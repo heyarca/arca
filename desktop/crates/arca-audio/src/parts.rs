@@ -7,12 +7,18 @@ use crate::{
 use cap_std::fs::{Dir, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const FINISHED: &str = "finished";
 const PENDING: &str = ".finished.pending";
 const COMPLETION: &[u8] = b"arca-audio-v1\n";
 const PART_PREFIX: &str = "part-";
+const RECORDINGS: &str = "recordings";
+const OWNERS: &str = "owners";
+const SESSIONS: &str = "sessions";
+const MANIFEST: &str = "session.json";
+const MANIFEST_VERSION: u32 = 1;
+const DAMAGED_ATTEMPTS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Channel {
@@ -134,15 +140,360 @@ pub(crate) fn duration(frames: u64) -> Duration {
     Duration::from_secs(frames / rate) + Duration::from_nanos(frames % rate * 1_000_000_000 / rate)
 }
 
+/// One validated session directory of an owner.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionCandidate {
+    pub session_id: String,
+    /// True when the completion marker is present and valid.
+    pub finished: bool,
+    /// Manifest creation time, the deterministic recovery order key.
+    pub created_at: SystemTime,
+}
+
+/// The private per-owner sessions directory under the app data directory:
+/// `<app_data>/recordings/owners/<owner key>/sessions`. Every directory it
+/// creates has mode 0700, every open refuses symlinks, and every entry must
+/// be owned by the current user.
+pub struct OwnerSessions {
+    dir: Dir,
+    path: PathBuf,
+    manifest: String,
+}
+
+impl OwnerSessions {
+    /// Opens the owner's sessions directory, creating the tree if needed.
+    /// Symlinked components and directories with group or other permission
+    /// bits are refused.
+    pub fn open(app_data: &Path, owner_key: &str) -> io::Result<Self> {
+        check_component(owner_key)?;
+        let root = session_fs::open_trusted(app_data)?;
+        let recordings = session_fs::ensure_private_dir(&root, RECORDINGS)?;
+        let owners = session_fs::ensure_private_dir(&recordings, OWNERS)?;
+        let owner = session_fs::ensure_private_dir(&owners, owner_key)?;
+        let dir = session_fs::ensure_private_dir(&owner, SESSIONS)?;
+        Ok(Self::verified(
+            dir,
+            app_data
+                .join(RECORDINGS)
+                .join(OWNERS)
+                .join(owner_key)
+                .join(SESSIONS),
+            owner_key,
+        ))
+    }
+
+    /// Opens the owner's existing sessions directory without creating it, so
+    /// reads never leave a trace under the app data directory.
+    pub fn open_existing(app_data: &Path, owner_key: &str) -> io::Result<Self> {
+        check_component(owner_key)?;
+        let root = session_fs::open_trusted(app_data)?;
+        let recordings = session_fs::open_private_dir(&root, RECORDINGS)?;
+        let owners = session_fs::open_private_dir(&recordings, OWNERS)?;
+        let owner = session_fs::open_private_dir(&owners, owner_key)?;
+        let dir = session_fs::open_private_dir(&owner, SESSIONS)?;
+        Ok(Self::verified(
+            dir,
+            app_data
+                .join(RECORDINGS)
+                .join(OWNERS)
+                .join(owner_key)
+                .join(SESSIONS),
+            owner_key,
+        ))
+    }
+
+    fn verified(dir: Dir, path: PathBuf, owner_key: &str) -> Self {
+        Self {
+            dir,
+            path,
+            manifest: manifest_bytes(owner_key),
+        }
+    }
+
+    /// The sessions directory path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Creates a session directory with its manifest and returns it held
+    /// open, so capture writes through verified descriptors instead of
+    /// re-walking a path. The name must be a canonical UUID, so a discovered
+    /// directory is never a guessed path.
+    pub fn create(&self, session_id: &str) -> io::Result<SessionDir> {
+        self.verify_held()?;
+        if !is_canonical_uuid(session_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Recording sessions are named by canonical UUIDs",
+            ));
+        }
+        // The session leaf is created exclusively: a pre-existing directory is
+        // never adopted and stamped with a manifest. Existing sessions are
+        // opened deliberately through `open_prepared`.
+        session_fs::create_dir(&self.dir, Path::new(session_id))?;
+        let dir = session_fs::open_private_dir(&self.dir, session_id)?;
+        let mut file = session_fs::create_file(&dir, MANIFEST)?;
+        file.write_all(self.manifest.as_bytes())?;
+        file.sync_all()?;
+        session_fs::sync_dir(&dir)?;
+        session_fs::sync_dir(&self.dir)?;
+        Ok(SessionDir::from_parts(
+            self.path.join(session_id),
+            self.dir.try_clone()?,
+            dir,
+        ))
+    }
+
+    /// Opens an already prepared session from the held parent: no symlinks,
+    /// privacy and ownership rechecked, and this owner's manifest required.
+    /// Returns it held open for capture or recovery.
+    pub fn open_prepared(&self, session_id: &str) -> io::Result<SessionDir> {
+        self.verify_held()?;
+        if !is_canonical_uuid(session_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Recording sessions are named by canonical UUIDs",
+            ));
+        }
+        let dir = session_fs::open_private_dir(&self.dir, session_id)?;
+        if !self.manifest_matches(&dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Recording session has no manifest of this owner",
+            ));
+        }
+        Ok(SessionDir::from_parts(
+            self.path.join(session_id),
+            self.dir.try_clone()?,
+            dir,
+        ))
+    }
+
+    /// A held handle whose directory was renamed or substituted on disk is
+    /// refused: the descriptors must still match the validated path.
+    fn verify_held(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            use std::os::unix::fs::MetadataExt as _;
+            let held = self.dir.dir_metadata()?;
+            let on_disk = std::fs::symlink_metadata(&self.path)?;
+            if (held.dev(), held.ino()) != (on_disk.dev(), on_disk.ino()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Recording sessions directory no longer matches the validated path",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validated sessions of this owner, in directory order. Symlinks, names
+    /// that are not canonical UUIDs, and directories without this app's
+    /// manifest are not sessions and are ignored.
+    pub fn candidates(&self) -> io::Result<Vec<SessionCandidate>> {
+        let mut found = Vec::new();
+        for entry in self.dir.entries()? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(session_id) = name.to_str().filter(|name| is_canonical_uuid(name)) else {
+                continue;
+            };
+            // Discovery applies the same validation as opening: a candidate
+            // that would refuse `open_prepared` is skipped without modification.
+            let Ok(dir) = session_fs::open_private_dir(&self.dir, session_id) else {
+                continue;
+            };
+            let Some(created_at) = self.manifest_time(&dir) else {
+                continue;
+            };
+            let finished = read_marker(&dir).unwrap_or(false);
+            found.push(SessionCandidate {
+                session_id: session_id.to_owned(),
+                finished,
+                created_at,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Removes a session whose complete contents are this app's manifest and
+    /// zero-length track files. Any other entry, including a non-empty track,
+    /// a foreign file or a damaged track, leaves everything untouched and
+    /// returns false, so ambiguous data always survives for recovery.
+    pub fn remove_empty_session(&self, session_id: &str) -> io::Result<bool> {
+        if !is_canonical_uuid(session_id) {
+            return Ok(false);
+        }
+        let Ok(dir) = session_fs::open_dir(&self.dir, Path::new(session_id)) else {
+            return Ok(false);
+        };
+        if !self.manifest_matches(&dir) {
+            return Ok(false);
+        }
+        let Some((files, parts)) = empty_artifacts(&dir) else {
+            return Ok(false);
+        };
+        for name in &files {
+            dir.remove_file(name)?;
+        }
+        for name in &parts {
+            dir.remove_dir(name)?;
+        }
+        self.dir.remove_dir(session_id)?;
+        session_fs::sync_dir(&self.dir)?;
+        Ok(true)
+    }
+
+    fn manifest_matches(&self, dir: &Dir) -> bool {
+        session_fs::open_file(dir, MANIFEST, false)
+            .ok()
+            .flatten()
+            .and_then(|file| read_exact_string(&file))
+            .is_some_and(|contents| contents == self.manifest)
+    }
+
+    fn manifest_time(&self, dir: &Dir) -> Option<SystemTime> {
+        let file = session_fs::open_file(dir, MANIFEST, false).ok()??;
+        let contents = read_exact_string(&file)?;
+        if contents != self.manifest {
+            return None;
+        }
+        let metadata = file.metadata().ok()?;
+        let raw = match metadata.created() {
+            Ok(created) => created,
+            Err(_) => metadata.modified().ok()?,
+        };
+        // Project to the standard clock: recovery only compares moments.
+        let since_epoch = raw
+            .duration_since(cap_std::time::SystemClock::UNIX_EPOCH)
+            .unwrap_or_default();
+        Some(std::time::SystemTime::UNIX_EPOCH + since_epoch)
+    }
+}
+
+fn read_exact_string(file: &File) -> Option<String> {
+    let mut contents = String::new();
+    let mut reader = file;
+    reader.read_to_string(&mut contents).ok()?;
+    Some(contents)
+}
+
+fn manifest_bytes(owner_key: &str) -> String {
+    format!("{{\"formatVersion\":{MANIFEST_VERSION},\"owner\":\"{owner_key}\"}}")
+}
+
+fn check_component(name: &str) -> io::Result<()> {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Recording owner keys and session names are plain directory names",
+        ));
+    }
+    Ok(())
+}
+
+/// A canonical UUID is the lowercase hyphenated 8-4-4-4-12 form.
+fn is_canonical_uuid(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|&at| bytes[at] == b'-')
+        && bytes.iter().enumerate().all(|(at, byte)| {
+            [8, 13, 18, 23].contains(&at) || matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+        })
+}
+
+fn is_part_dir(name: &str) -> bool {
+    name.strip_prefix(PART_PREFIX)
+        .and_then(|index| index.parse::<usize>().ok())
+        .is_some_and(|index| index > 0 && name == format!("{PART_PREFIX}{index}"))
+}
+
+fn is_track_name(name: &str) -> bool {
+    name == Channel::Microphone.filename() || name == Channel::SystemAudio.filename()
+}
+
+/// The verified-empty contents of a session directory: the manifest and
+/// zero-length track files, including those in part directories, plus the
+/// then-empty part directories. Any other entry makes the whole session
+/// non-removable.
+fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
+    let mut files = Vec::new();
+    let mut parts = Vec::new();
+    for entry in dir.entries().ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(file_type) = entry.file_type() else {
+            return None;
+        };
+        if file_type.is_dir() {
+            if !is_part_dir(&name) {
+                return None;
+            }
+            let part = dir.open_dir(Path::new(&name)).ok()?;
+            for sub in part.entries().ok()? {
+                let sub = sub.ok()?;
+                let sub_name = sub.file_name().to_string_lossy().into_owned();
+                let Ok(sub_type) = sub.file_type() else {
+                    return None;
+                };
+                if sub_type.is_dir() || !is_track_name(&sub_name) {
+                    return None;
+                }
+                if part.symlink_metadata(Path::new(&sub_name)).ok()?.len() != 0 {
+                    return None;
+                }
+                files.push(format!("{name}/{sub_name}"));
+            }
+            parts.push(name);
+        } else if name == MANIFEST {
+            files.push(name);
+        } else if is_track_name(&name) {
+            if dir.symlink_metadata(Path::new(&name)).ok()?.len() != 0 {
+                return None;
+            }
+            files.push(name);
+        } else {
+            return None;
+        }
+    }
+    Some((files, parts))
+}
+
+/// Reads the completion marker: true only for the exact completion bytes.
+/// A missing or unreadable marker leaves the session unfinished.
+fn read_marker(dir: &Dir) -> io::Result<bool> {
+    let Some(file) = session_fs::open_file(dir, FINISHED, false)? else {
+        return Ok(false);
+    };
+    let mut bytes = Vec::with_capacity(COMPLETION.len() + 1);
+    (&file)
+        .take((COMPLETION.len() + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == COMPLETION)
+}
+
 pub(crate) struct PartStore(SessionDir);
 
 impl PartStore {
-    pub(crate) fn create(directory: &Path) -> io::Result<Self> {
-        SessionDir::open(directory, true).map(Self)
+    /// Starts capture in a prepared, held session directory. Finalized
+    /// artifacts refuse capture: a session with a completion marker is never
+    /// reopened for writing.
+    pub(crate) fn create(directory: &SessionDir) -> io::Result<Self> {
+        if read_marker(&directory.root)? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Recording is already finalized",
+            ));
+        }
+        Ok(Self(directory.try_clone()?))
     }
 
-    pub(crate) fn recover(directory: &Path) -> io::Result<(Self, RecordingArtifacts)> {
-        let store = Self(SessionDir::open(directory, false)?);
+    pub(crate) fn recover(directory: &SessionDir) -> io::Result<(Self, RecordingArtifacts)> {
+        let store = Self(directory.try_clone()?);
         if store.is_finished()? {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -236,7 +587,20 @@ impl PartStore {
                 else {
                     continue;
                 };
-                let frames = caf::frames(&file, repair)?;
+                let frames = match caf::frames(&file, repair) {
+                    Ok(frames) => frames,
+                    Err(error) if repair && error.kind() == io::ErrorKind::InvalidData => {
+                        set_track_aside(directory, channel.filename())?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if repair && frames == 0 {
+                    // Positively verified empty: the header may go, so a
+                    // recovery pass can remove the file as an empty artifact.
+                    file.set_len(0)?;
+                    file.sync_all()?;
+                }
                 if frames > 0 {
                     sync(SyncPoint::Audio, SyncHandle::File(&file))?;
                     files.push(PartFile {
@@ -283,6 +647,22 @@ impl PartStore {
         }
         Ok(artifacts)
     }
+}
+
+/// Moves an undecodable app-written track beside its old name, so strict
+/// scans ignore it while its bytes stay on disk for inspection.
+fn set_track_aside(directory: &Dir, name: &str) -> io::Result<()> {
+    for attempt in 1..=DAMAGED_ATTEMPTS {
+        let damaged = if attempt == 1 {
+            format!("{name}.damaged")
+        } else {
+            format!("{name}.damaged-{attempt}")
+        };
+        if directory.symlink_metadata(Path::new(&damaged)).is_err() {
+            return directory.rename(Path::new(name), directory, Path::new(&damaged));
+        }
+    }
+    Err(io::Error::other("Too many damaged recording tracks"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +743,7 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     #[test]
@@ -371,7 +752,8 @@ mod tests {
         let order = [Audio, Audio, Part, Session, Parent, Marker, Published];
         let parent = tempdir().unwrap();
         for fail_at in 0..=order.len() {
-            let path = parent.path().join(fail_at.to_string());
+            let session_id = format!("00000000-0000-4000-8000-{fail_at:012}");
+            let path = prepared(parent.path(), &session_id);
             let store = PartStore::create(&path).unwrap();
             for _ in 0..2 {
                 let mut part = store.new_part(false).unwrap();
@@ -399,7 +781,7 @@ mod tests {
             if fail_at == order.len() {
                 assert_eq!(points, order);
                 assert_eq!(
-                    RecordingArtifacts::open_finished(&path).unwrap(),
+                    RecordingArtifacts::open_finished(path.path()).unwrap(),
                     result.unwrap()
                 );
             } else {
@@ -410,5 +792,244 @@ mod tests {
                 assert_eq!(recovered.finish().unwrap().files.len(), 2);
             }
         }
+    }
+
+    /// Prepares a manifest-bearing session via the owner's held directory.
+    fn prepared(parent: &Path, session_id: &str) -> SessionDir {
+        let sessions = OwnerSessions::open(parent, "tests").unwrap();
+        sessions.create(session_id).unwrap()
+    }
+
+    fn packet(samples: usize) -> PcmPacket {
+        PcmPacket {
+            sample_rate: SAMPLE_RATE,
+            channels: 1,
+            samples: vec![0.25; samples],
+        }
+    }
+
+    fn manifest_for(owner: &str) -> String {
+        format!("{{\"formatVersion\":1,\"owner\":\"{owner}\"}}")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owner_sessions_creates_a_private_tree_and_refuses_substitution() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let app_data = tempdir().unwrap();
+        let sessions = OwnerSessions::open(app_data.path(), "0123abcdef").unwrap();
+        let euid = unsafe { libc::geteuid() };
+        let mut path = app_data.path().to_path_buf();
+        for component in ["recordings", "owners", "0123abcdef", "sessions"] {
+            path.push(component);
+            let metadata = fs::metadata(&path).unwrap();
+            assert_eq!(metadata.mode() & 0o777, 0o700, "mode of {path:?}");
+            assert_eq!(metadata.uid(), euid, "owner of {path:?}");
+        }
+        assert_eq!(sessions.path(), path);
+
+        let outside = tempdir().unwrap();
+        let substituted = tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), substituted.path().join("recordings")).unwrap();
+        assert!(OwnerSessions::open(substituted.path(), "0123abcdef").is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn discovery_only_counts_owned_manifest_sessions() {
+        let app_data = tempdir().unwrap();
+        let sessions = OwnerSessions::open(app_data.path(), "key-a").unwrap();
+        let first = "00000000-0000-4000-8000-000000000001";
+        sessions.create(first).unwrap();
+
+        let stray = sessions.path().join("notes");
+        fs::create_dir(&stray).unwrap();
+        fs::write(stray.join("session.json"), manifest_for("key-a")).unwrap();
+        fs::create_dir(sessions.path().join("00000000-0000-4000-8000-000000000002")).unwrap();
+        let foreign = sessions.path().join("00000000-0000-4000-8000-000000000003");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("session.json"), manifest_for("key-b")).unwrap();
+
+        let candidates = sessions.candidates().unwrap();
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.session_id.as_str())
+                .collect::<Vec<_>>(),
+            [first]
+        );
+        assert!(!candidates[0].finished);
+    }
+
+    #[test]
+    fn cleanup_removes_only_verified_empty_sessions() {
+        let app_data = tempdir().unwrap();
+        let sessions = OwnerSessions::open(app_data.path(), "key-a").unwrap();
+        let empty = "00000000-0000-4000-8000-000000000001";
+        sessions.create(empty).unwrap();
+        fs::write(sessions.path().join(empty).join("microphone.caf"), b"").unwrap();
+        let part = sessions.path().join(empty).join("part-1");
+        fs::create_dir(&part).unwrap();
+        fs::write(part.join("systemAudio.caf"), b"").unwrap();
+        assert!(sessions.remove_empty_session(empty).unwrap());
+        assert!(!sessions.path().join(empty).exists());
+
+        let with_notes = "00000000-0000-4000-8000-000000000002";
+        sessions.create(with_notes).unwrap();
+        fs::write(
+            sessions.path().join(with_notes).join("notes.txt"),
+            "evidence",
+        )
+        .unwrap();
+        assert!(!sessions.remove_empty_session(with_notes).unwrap());
+        assert!(sessions.path().join(with_notes).join("notes.txt").is_file());
+        assert!(
+            sessions
+                .path()
+                .join(with_notes)
+                .join("session.json")
+                .is_file()
+        );
+
+        let with_audio = "00000000-0000-4000-8000-000000000003";
+        sessions.create(with_audio).unwrap();
+        fs::write(
+            sessions.path().join(with_audio).join("microphone.caf"),
+            b"payload",
+        )
+        .unwrap();
+        assert!(!sessions.remove_empty_session(with_audio).unwrap());
+        assert_eq!(
+            fs::read(sessions.path().join(with_audio).join("microphone.caf")).unwrap(),
+            b"payload"
+        );
+    }
+
+    #[test]
+    fn repair_sets_a_corrupt_track_aside_and_keeps_its_bytes() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        let store = PartStore::create(&path).unwrap();
+        let mut part = store.new_part(true).unwrap();
+        part.write(Channel::Microphone, packet(2)).unwrap();
+        part.write(Channel::SystemAudio, packet(1)).unwrap();
+        part.close().unwrap();
+        drop(store);
+
+        let corrupt = vec![0x11; 100];
+        fs::write(path.path().join("systemAudio.caf"), &corrupt).unwrap();
+        let (store, _) = PartStore::recover(&path).unwrap();
+        let artifacts = store.finish().unwrap();
+        assert_eq!(artifacts.files.len(), 1);
+        assert_eq!(artifacts.files[0].channel, Channel::Microphone);
+        assert!(!path.path().join("systemAudio.caf").exists());
+        assert_eq!(
+            fs::read(path.path().join("systemAudio.caf.damaged")).unwrap(),
+            corrupt
+        );
+        assert!(path.path().join("finished").is_file());
+    }
+
+    #[test]
+    fn start_refuses_finished_artifacts() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000002");
+        fs::write(path.path().join("finished"), COMPLETION).unwrap();
+        let error = PartStore::create(&path)
+            .err()
+            .expect("Finished artifacts refuse capture");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn creating_a_session_never_adopts_a_preexisting_directory() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        let session_id = "00000000-0000-4000-8000-000000000001";
+        // A pre-existing private UUID directory without a manifest, as an
+        // interrupted run or another process might leave behind.
+        let dir = sessions.path().join(session_id);
+        fs::create_dir(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("A pre-existing directory is never adopted and stamped");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(
+            !dir.join("session.json").exists(),
+            "no manifest is stamped onto the adopted directory"
+        );
+
+        // Creating the same session again stays refused, and no manifest
+        // appears either way.
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("An existing session leaf is never adopted");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(!dir.join("session.json").exists());
+    }
+
+    #[test]
+    fn discovery_applies_the_same_validation_as_opening() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        // The oldest candidate is not private, so opening it would refuse:
+        // discovery must skip it without modifying anything.
+        let foreign = sessions.path().join("00000000-0000-4000-8000-000000000001");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("session.json"), manifest_for("tests")).unwrap();
+        sessions
+            .create("00000000-0000-4000-8000-000000000002")
+            .unwrap();
+
+        let candidates = sessions.candidates().unwrap();
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.session_id.as_str())
+                .collect::<Vec<_>>(),
+            ["00000000-0000-4000-8000-000000000002"]
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let mode = fs::metadata(&foreign).unwrap().mode() & 0o777;
+            assert_eq!(mode, 0o755, "the skipped candidate stays untouched");
+        }
+        assert!(foreign.join("session.json").is_file());
+        assert!(
+            sessions
+                .open_prepared("00000000-0000-4000-8000-000000000001")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_open_prepared_session_refuses_a_renamed_parent() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        let session_id = "00000000-0000-4000-8000-000000000003";
+        let path = sessions.create(session_id).unwrap();
+        let renamed = parent.path().join("renamed");
+        fs::rename(sessions.path(), &renamed).unwrap();
+        let error = sessions
+            .open_prepared(session_id)
+            .err()
+            .expect("A renamed parent refuses to open a prepared session");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("A renamed parent refuses to create a session");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        drop(path);
+        assert!(renamed.join(session_id).is_dir(), "nothing was recreated");
     }
 }

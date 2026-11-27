@@ -12,7 +12,8 @@ export interface RecordingData {
   start(includeSystemAudio: boolean): Promise<RecordingStatus>;
   pause(): Promise<RecordingStatus>;
   resume(): Promise<RecordingStatus>;
-  stop(): Promise<string>;
+  stop(): Promise<string | null>;
+  recover(): Promise<string>;
   subscribe(onChange: (state: RecordingStatus) => void): Promise<() => void>;
 }
 
@@ -28,6 +29,7 @@ export const recordingData: RecordingData = {
   pause: () => unwrap(commands.recordingPause()),
   resume: () => unwrap(commands.recordingResume()),
   stop: () => unwrap(commands.recordingStop()),
+  recover: () => unwrap(commands.recordingRecover()),
   subscribe: async (onChange) => events.recordingStateChanged(getCurrentWebviewWindow()).listen(({ payload }) => onChange(payload)),
 };
 
@@ -46,10 +48,13 @@ export function recordingIssue(error: unknown): StringKey | null {
 }
 
 export function useRecording(data: RecordingData = recordingData) {
-  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null });
+  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
   const [issue, setIssue] = useState<StringKey | null>(null);
   const [busy, setBusy] = useState(false);
   const command = useRef(0);
+  // Delivery fence: payloads and seed reads from an older sign-in generation
+  // than the newest one seen are stale and never reach the state.
+  const generation = useRef(0);
 
   useEffect(() => {
     let current = true;
@@ -57,15 +62,20 @@ export function useRecording(data: RecordingData = recordingData) {
     // the first event and must never overwrite one.
     let received = false;
     let unsubscribe: (() => void) | undefined;
+    const accept = (payload: RecordingStatus) => {
+      if (payload.generation < generation.current) return;
+      generation.current = payload.generation;
+      if (current) setState(payload);
+    };
     void data.subscribe((change) => {
       received = true;
-      if (current) setState(change);
+      accept(change);
     }).then((unlisten) => {
       if (!current) { unlisten(); return; }
       unsubscribe = unlisten;
       if (received) return;
       void data.status().then((status) => {
-        if (current && !received) setState(status);
+        if (current && !received) accept(status);
       }, () => {
         if (current && !received) setIssue("recordErrorStartFailed");
       });
@@ -98,5 +108,6 @@ export function useRecording(data: RecordingData = recordingData) {
     pause: () => run(data.pause),
     resume: () => run(data.resume),
     stop: () => run(data.stop),
+    recover: () => run(data.recover),
   };
 }

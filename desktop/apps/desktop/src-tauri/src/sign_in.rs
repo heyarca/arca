@@ -9,7 +9,7 @@ use std::{
 };
 
 use arca_core::{
-    arca::{AccountIdentity, ArcaClient, ArcaError, ArcaServerClient},
+    arca::{ArcaClient, ArcaError, ArcaServerClient},
     secrets::SecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
@@ -37,6 +37,7 @@ pub(crate) struct SignInStateChanged {
     error: Option<DesktopError>,
     relay_generation: u32,
     relay_configured: bool,
+    owner_generation: u64,
 }
 
 impl SignInStateChanged {
@@ -92,6 +93,9 @@ pub(crate) struct ProfileSignIn {
     sign_out_gate: tokio::sync::Mutex<()>,
     events: mpsc::UnboundedSender<SignInStateChanged>,
     owner_generations: watch::Sender<u64>,
+    /// Admits native work: sign-out holds the write side while it retires an owner, so
+    /// operations hold a read side only while their requests may still be written.
+    admission: Arc<tokio::sync::RwLock<()>>,
 }
 
 struct LiveSignIn {
@@ -179,6 +183,7 @@ impl ProfileSignIn {
             secrets,
             events,
             sign_out_gate: tokio::sync::Mutex::new(()),
+            admission: Arc::default(),
             owner_generations,
             live: Mutex::new(LiveSignIn {
                 controller,
@@ -188,6 +193,7 @@ impl ProfileSignIn {
                     error: None,
                     relay_generation: relay.generation(),
                     relay_configured: relay::configured(),
+                    owner_generation: 0,
                 },
                 restoring: true,
                 relay_suspended: false,
@@ -229,6 +235,7 @@ impl ProfileSignIn {
             error,
             relay_generation,
             relay_configured: relay::configured(),
+            owner_generation: 0,
         };
         let fenced_owner = match (&next.state, live.relay_suspended || live.owner_conflict) {
             (SignInState::Linked { identity }, false) => Some((
@@ -237,6 +244,15 @@ impl ProfileSignIn {
             )),
             _ => None,
         };
+        // The fence drops and the generation advances synchronously with suspension, conflict
+        // and owner transitions, strictly before any account event is queued for the webview;
+        // u64 wraps long before any realistic session count.
+        if fenced_owner != live.fenced_owner {
+            live.fenced_owner = fenced_owner;
+            live.owner_generation = live.owner_generation.wrapping_add(1);
+            self.owner_generations.send_replace(live.owner_generation);
+        }
+        next.owner_generation = live.owner_generation;
         if next != live.snapshot {
             next.revision = next
                 .revision
@@ -245,13 +261,6 @@ impl ProfileSignIn {
             live.snapshot = next.clone();
             // Queue under the state lock to preserve order without evaluating JavaScript under it.
             let _ = self.events.send(next);
-        }
-        // The fence drops and the generation advances synchronously with suspension, conflict
-        // and owner transitions; u64 wraps long before any realistic session count.
-        if fenced_owner != live.fenced_owner {
-            live.fenced_owner = fenced_owner;
-            live.owner_generation = live.owner_generation.wrapping_add(1);
-            self.owner_generations.send_replace(live.owner_generation);
         }
     }
 
@@ -273,21 +282,30 @@ impl ProfileSignIn {
         })
     }
 
+    /// The owner fence and the current owner generation, both read under one
+    /// live-lock acquisition: a lease can never be paired with a generation
+    /// from a different point in the sign-in timeline.
+    pub(crate) fn owner_snapshot(&self) -> (Option<OwnerFence>, u64) {
+        let live = match self.live.lock() {
+            Ok(live) => live,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let fence = live.fenced_owner.as_ref().map(|(issuer, user)| OwnerFence {
+            generation: live.owner_generation,
+            issuer: issuer.clone(),
+            user: user.clone(),
+        });
+        (fence, live.owner_generation)
+    }
+
     /// Owner generation changes, for tasks that must stop when the owner changes.
     pub(crate) fn owner_changes(&self) -> watch::Receiver<u64> {
         self.owner_generations.subscribe()
     }
 
-    /// The linked identity, only while the published sign-in state is Linked.
-    pub(crate) fn linked_identity(&self) -> Option<AccountIdentity> {
-        let live = match self.live.lock() {
-            Ok(live) => live,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match live.snapshot.state.clone() {
-            SignInState::Linked { identity } => Some(identity),
-            _ => None,
-        }
+    /// The admission lock the native bridge reads per operation.
+    pub(crate) fn admission(&self) -> Arc<tokio::sync::RwLock<()>> {
+        Arc::clone(&self.admission)
     }
 
     fn snapshot(&self) -> SignInStateChanged {
@@ -300,6 +318,13 @@ impl ProfileSignIn {
     }
 
     async fn drive(&self, operation: Operation) -> Result<SignInState, DesktopError> {
+        // Sign-out fences native work before it advances anything: in-flight operations
+        // finish their requests first, and nothing new is admitted until it completes.
+        let _admission = if matches!(operation, Operation::SignOut) {
+            Some(self.admission.write().await)
+        } else {
+            None
+        };
         let (controller, relay_retired, verified_owner) = {
             let mut live = self
                 .live
@@ -477,7 +502,13 @@ mod owner_fence_tests {
     use std::sync::Arc;
 
     /// A manager whose published state is Linked for the synthetic user.
-    async fn linked_manager(profile: &str, vault: &Arc<InspectableSecrets>) -> Arc<ProfileSignIn> {
+    async fn linked_manager(
+        profile: &str,
+        vault: &Arc<InspectableSecrets>,
+    ) -> (
+        Arc<ProfileSignIn>,
+        mpsc::UnboundedReceiver<SignInStateChanged>,
+    ) {
         let issuer = Arc::new(ArcaClient::with_transport(ARCA_A, ArcaTransport("a")).unwrap());
         let source = SignIn::new(profile, issuer.clone(), vault.clone());
         assert!(source.start().await.unwrap().is_some());
@@ -486,7 +517,7 @@ mod owner_fence_tests {
             InspectableSecrets::default(),
             MemoryAttachmentStore::default(),
         ));
-        let (events, _event_rx) = mpsc::unbounded_channel();
+        let (events, event_rx) = mpsc::unbounded_channel();
         let manager = Arc::new(ProfileSignIn::new(
             profile.to_owned(),
             issuer,
@@ -495,13 +526,31 @@ mod owner_fence_tests {
             events,
         ));
         manager.drive(Operation::Restore).await.unwrap();
-        manager
+        (manager, event_rx)
+    }
+
+    #[tokio::test]
+    async fn queued_events_carry_the_advanced_owner_generation() {
+        let vault = Arc::new(InspectableSecrets::default());
+        let (manager, mut event_rx) = linked_manager("fence-queue", &vault).await;
+        let generation = manager.owner_fence().unwrap().generation;
+        while let Ok(event) = event_rx.try_recv() {
+            assert_eq!(event.owner_generation, generation);
+        }
+
+        // Every event queued after the fence advanced carries the advanced generation.
+        assert!(manager.drive(Operation::SignOut).await.is_ok());
+        let advanced = manager.owner_changes();
+        assert!(*advanced.borrow() > generation);
+        while let Ok(event) = event_rx.try_recv() {
+            assert!(event.owner_generation > generation);
+        }
     }
 
     #[tokio::test]
     async fn fence_tracks_suspension_without_a_clock() {
         let vault = Arc::new(InspectableSecrets::default());
-        let manager = linked_manager("fence-suspension", &vault).await;
+        let (manager, _event_rx) = linked_manager("fence-suspension", &vault).await;
         let fence = manager.owner_fence().unwrap();
         assert_eq!(fence.user, "a");
         assert_eq!(fence.issuer, ARCA_A);
@@ -526,7 +575,7 @@ mod owner_fence_tests {
     #[tokio::test]
     async fn fence_drops_on_an_owner_conflict() {
         let vault = Arc::new(InspectableSecrets::default());
-        let manager = linked_manager("fence-conflict", &vault).await;
+        let (manager, _event_rx) = linked_manager("fence-conflict", &vault).await;
         let generation = manager.owner_fence().unwrap().generation;
         for record in vault.0.lock().unwrap().values_mut() {
             let mut value = serde_json::from_str::<serde_json::Value>(record).unwrap();
@@ -537,5 +586,36 @@ mod owner_fence_tests {
         assert!(manager.owner_fence().is_none());
         let changes = manager.owner_changes();
         assert!(*changes.borrow() > generation);
+    }
+
+    #[tokio::test]
+    async fn owner_snapshot_pairs_the_lease_with_one_generation() {
+        let vault = Arc::new(InspectableSecrets::default());
+        let (manager, _events) = linked_manager("fence-snapshot", &vault).await;
+        let (fence, generation) = manager.owner_snapshot();
+        let fence = fence.expect("linked");
+        assert_eq!(fence.user, "a");
+        assert_eq!(fence.issuer, ARCA_A);
+        // One atomic read: the lease and the generation come from the same
+        // live-lock acquisition and can never disagree.
+        assert_eq!(fence.generation, generation);
+        let original_generation = generation;
+
+        // The snapshot advances with the fence across suspension, so masks
+        // built while unlinked stay comparable for consumers.
+        let signing_out = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move { manager.drive(Operation::SignOut).await }
+        });
+        while manager.owner_snapshot().0.is_some() {
+            tokio::task::yield_now().await;
+        }
+        let (fence, generation) = manager.owner_snapshot();
+        assert!(fence.is_none());
+        assert!(generation > original_generation);
+        signing_out.await.unwrap().unwrap();
+        let (fence, generation) = manager.owner_snapshot();
+        assert!(fence.is_none());
+        assert!(generation > original_generation);
     }
 }

@@ -30,13 +30,13 @@ export const commands = {
 	harnessPostMessage: (runId: string, text: string, idempotencyKey: string, options?: InvokeOptions) => typedError<RunSummary_Serialize, HarnessCommandError>(__TAURI_INVOKE("harness_post_message", { runId, text, idempotencyKey }, options)),
 	harnessStopRun: (runId: string, idempotencyKey: string, options?: InvokeOptions) => typedError<RunSummary_Serialize, HarnessCommandError>(__TAURI_INVOKE("harness_stop_run", { runId, idempotencyKey }, options)),
 	harnessRespondApproval: (approvalId: string, decision: ApprovalDecision, idempotencyKey: string, options?: InvokeOptions) => typedError<ApprovalSummary, HarnessCommandError>(__TAURI_INVOKE("harness_respond_approval", { approvalId, decision, idempotencyKey }, options)),
-	harnessSubscribe: (runId: string, lastEventId: number | null, channel: Channel<HarnessStreamItem_Deserialize>, options?: InvokeOptions) => typedError<number, HarnessCommandError>(__TAURI_INVOKE("harness_subscribe", { runId, lastEventId, channel }, options)),
+	harnessSubscribe: (runId: string, lastEventId: number | null, channel: Channel<HarnessStreamFrame_Deserialize>, options?: InvokeOptions) => typedError<number, HarnessCommandError>(__TAURI_INVOKE("harness_subscribe", { runId, lastEventId, channel }, options)),
 	harnessUnsubscribe: (subscriptionId: number, options?: InvokeOptions) => typedError<null, HarnessCommandError>(__TAURI_INVOKE("harness_unsubscribe", { subscriptionId }, options)),
 	recordingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<RecordingStatus_Serialize>("recording_status", undefined, options),
 	recordingStart: (includeSystemAudio: boolean, options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_start", { includeSystemAudio }, options)),
 	recordingPause: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_pause", undefined, options)),
 	recordingResume: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_resume", undefined, options)),
-	recordingStop: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
+	recordingStop: (options?: InvokeOptions) => typedError<string | null, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
 	recordingRecover: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_recover", undefined, options)),
 };
 
@@ -155,6 +155,39 @@ export type HarnessStatus = {
 	reachable: boolean,
 };
 
+/**
+ *  Forwards one client events stream into `sink` in order until the run ends, the owner
+ *  fence changes, the sink fails, or the subscription is cancelled. A cancelled or fenced-out
+ *  subscription sends no `End`; a fatal stream failure sends one redacted `Error` item.
+ *  One queued stream result: the item plus the owner generation it was enqueued under, so
+ *  the renderer can discard stale ones at the last step.
+ */
+export type HarnessStreamFrame = HarnessStreamFrame_Serialize | HarnessStreamFrame_Deserialize;
+
+/**
+ *  Forwards one client events stream into `sink` in order until the run ends, the owner
+ *  fence changes, the sink fails, or the subscription is cancelled. A cancelled or fenced-out
+ *  subscription sends no `End`; a fatal stream failure sends one redacted `Error` item.
+ *  One queued stream result: the item plus the owner generation it was enqueued under, so
+ *  the renderer can discard stale ones at the last step.
+ */
+export type HarnessStreamFrame_Deserialize = {
+	ownerGeneration: number,
+	item: HarnessStreamItem_Deserialize,
+};
+
+/**
+ *  Forwards one client events stream into `sink` in order until the run ends, the owner
+ *  fence changes, the sink fails, or the subscription is cancelled. A cancelled or fenced-out
+ *  subscription sends no `End`; a fatal stream failure sends one redacted `Error` item.
+ *  One queued stream result: the item plus the owner generation it was enqueued under, so
+ *  the renderer can discard stale ones at the last step.
+ */
+export type HarnessStreamFrame_Serialize = {
+	ownerGeneration: number,
+	item: HarnessStreamItem_Serialize,
+};
+
 /**  One item delivered to a subscribed webview, in stream order. The stream ends with `End`. */
 export type HarnessStreamItem = HarnessStreamItem_Serialize | HarnessStreamItem_Deserialize;
 
@@ -266,12 +299,16 @@ export type RecordingStateChanged_Deserialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId?: string | null,
+	recoverable: boolean,
+	generation: number,
 };
 
 export type RecordingStateChanged_Serialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId: string | null,
+	recoverable: boolean,
+	generation: number,
 };
 
 export type RecordingStatus = RecordingStatus_Serialize | RecordingStatus_Deserialize;
@@ -280,12 +317,24 @@ export type RecordingStatus_Deserialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId?: string | null,
+	recoverable: boolean,
+	/**
+	 *  The owner generation this state was produced under; 0 while unlinked.
+	 *  A reply older than the current generation is stale.
+	 */
+	generation: number,
 };
 
 export type RecordingStatus_Serialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId: string | null,
+	recoverable: boolean,
+	/**
+	 *  The owner generation this state was produced under; 0 while unlinked.
+	 *  A reply older than the current generation is stale.
+	 */
+	generation: number,
 };
 
 export type RelayConnection = {
@@ -423,6 +472,7 @@ export type SignInStateChanged_Deserialize = {
 	error?: DesktopError_Deserialize | null,
 	relayGeneration: number,
 	relayConfigured: boolean,
+	ownerGeneration: number,
 };
 
 export type SignInStateChanged_Serialize = {
@@ -431,6 +481,7 @@ export type SignInStateChanged_Serialize = {
 	error: DesktopError_Serialize | null,
 	relayGeneration: number,
 	relayConfigured: boolean,
+	ownerGeneration: number,
 };
 
 export type SignInState_Deserialize = { status: "idle" } | { status: "starting" } | { status: "waiting" } | { status: "saving" } | { status: "linked"; identity: AccountIdentity_Deserialize } | { status: "cancelled" } | { status: "expired" };

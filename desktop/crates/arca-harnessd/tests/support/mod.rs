@@ -4,6 +4,7 @@
 //! is synthetic.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::SinkExt;
 use futures_util::StreamExt;
@@ -42,6 +43,23 @@ impl FakeConnection {
             let value: Value = serde_json::from_str(&text).expect("client sends JSON");
             if value.get("_tag").and_then(Value::as_str) == Some("Request") {
                 return value;
+            }
+        }
+    }
+
+    /// Like `next_request`, but `None` when the connection dies or no request arrives
+    /// within the limit. Queued connections from adapters whose open failed are stale
+    /// and read as `None`.
+    pub async fn next_request_within(&self, limit: Duration) -> Option<Value> {
+        let mut incoming = self.incoming.lock().await;
+        loop {
+            let text = match tokio::time::timeout(limit, incoming.recv()).await.ok()? {
+                Some(text) => text,
+                None => return None,
+            };
+            let value: Value = serde_json::from_str(&text).ok()?;
+            if value.get("_tag").and_then(Value::as_str) == Some("Request") {
+                return Some(value);
             }
         }
     }

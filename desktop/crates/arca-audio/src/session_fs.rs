@@ -9,13 +9,33 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use cap_std::fs::{DirBuilderExt, OpenOptionsExt};
 
-pub(crate) struct SessionDir {
+/// A session directory held open after verification. Capture and recovery
+/// write through its descriptors, never by re-walking an ambient path, so a
+/// parent renamed or substituted after validation cannot redirect them.
+pub struct SessionDir {
     pub(crate) path: PathBuf,
     pub(crate) parent: Dir,
     pub(crate) root: Dir,
 }
 
 impl SessionDir {
+    /// The session directory's full path, for reporting artifacts.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            parent: self.parent.try_clone()?,
+            root: self.root.try_clone()?,
+        })
+    }
+
+    /// Exclusively creates the session child of `path`. Parent and child must
+    /// be owned by the current user and the child never follows a symlink; an
+    /// existing directory is refused. Prepared sessions are opened through
+    /// `OwnerSessions::open_prepared` instead.
     pub(crate) fn open(path: &Path, create: bool) -> io::Result<Self> {
         let name = path
             .file_name()
@@ -24,7 +44,7 @@ impl SessionDir {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let parent = Dir::open_ambient_dir(parent, ambient_authority())?;
+        let parent = open_trusted(parent)?;
         if create {
             create_dir(&parent, Path::new(name))?;
         }
@@ -35,6 +55,54 @@ impl SessionDir {
             root,
         })
     }
+
+    pub(crate) fn from_parts(path: PathBuf, parent: Dir, root: Dir) -> Self {
+        Self { path, parent, root }
+    }
+}
+
+/// Opens a trusted anchor directory by path, requiring its ownership. Only
+/// the storage root is opened this way; everything below it goes through
+/// descriptor-relative opens that never follow symlinks.
+pub(crate) fn open_trusted(path: &Path) -> io::Result<Dir> {
+    let dir = Dir::open_ambient_dir(path, ambient_authority())?;
+    require_owner(&dir.dir_metadata()?)?;
+    Ok(dir)
+}
+
+/// Creates `name` under `parent` with mode 0700, or accepts the existing
+/// directory. Either way it is opened without following symlinks and must be
+/// owned by the current user with no group or other permission bits.
+pub(crate) fn ensure_private_dir(parent: &Dir, name: &str) -> io::Result<Dir> {
+    match create_dir(parent, Path::new(name)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    open_private_dir(parent, name)
+}
+
+/// Opens `name` under `parent` without following symlinks and requires its
+/// ownership and privacy.
+pub(crate) fn open_private_dir(parent: &Dir, name: &str) -> io::Result<Dir> {
+    let dir = open_dir(parent, Path::new(name))?;
+    require_private(&dir.dir_metadata()?)?;
+    Ok(dir)
+}
+
+fn require_private(metadata: &cap_std::fs::Metadata) -> io::Result<()> {
+    require_owner(metadata)?;
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        if metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Recording directory must be private to the current user",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn create_dir(parent: &Dir, name: &Path) -> io::Result<()> {

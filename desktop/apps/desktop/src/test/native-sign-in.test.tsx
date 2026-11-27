@@ -18,11 +18,12 @@ it("subscribes before reading the snapshot and reacts to native polling without 
   const stop = vi.fn();
   const order: string[] = [];
   const checkSignIn = vi.fn(fixtureData().checkSignIn);
-  const app = render(<App data={fixtureData({
+  const data = fixtureData({
     signInState: async () => { order.push("read"); return currentSnapshot; },
     subscribeSignIn: async (callback) => { order.push("subscribe"); invalidate = callback; return stop; },
     checkSignIn,
-  })} />);
+  });
+  const app = render(<App data={data} />);
   openAccount();
   await screen.findByText(labels.signInWaiting);
   expect(order).toEqual(["subscribe", "read"]);
@@ -96,7 +97,9 @@ it("rejects an old account event and an old snapshot even at the same relay gene
   const olderSnapshot = { ...linked, revision: 7 };
   let notify!: (value: SignInSnapshot) => void;
   const read = vi.fn(async () => olderSnapshot);
-  render(<App data={fixtureData({ signInState: read, subscribeSignIn: async (callback) => { notify = callback; return () => {}; } })} />);
+  // A stable data identity keeps the hook's mount effect from re-reading on re-renders.
+  const data = fixtureData({ signInState: read, subscribeSignIn: async (callback) => { notify = callback; return () => {}; } });
+  render(<App data={data} />);
   openAccount();
   await screen.findByText(identity.email);
   const reads = read.mock.calls.length;
@@ -107,6 +110,41 @@ it("rejects an old account event and an old snapshot even at the same relay gene
   await act(async () => { notify(invalidated); });
   expect(screen.queryByText(identity.email)).toBeNull();
   expect(screen.getByText(labels.accountChanged)).toBeTruthy();
+});
+
+it("ignores a sign-in event from an older owner generation", async () => {
+  const identityB = { ...identity, userId: "owner-b", email: "b@example.invalid" };
+  let latest = snapshot({ status: "idle" }, { ownerGeneration: 5, revision: 10 });
+  const read = vi.fn(async () => latest);
+  let notify!: (event: SignInSnapshot) => void;
+  const data = fixtureData({
+    signInState: read,
+    subscribeSignIn: async (callback) => { notify = callback; return () => {}; },
+  });
+  render(<App data={data} />);
+  openAccount();
+
+  // The current owner 6 links and the read confirms it.
+  await act(async () => {
+    latest = snapshot({ status: "linked", identity: identityB }, { ownerGeneration: 6, revision: 11 });
+    notify(latest);
+  });
+  expect(await screen.findByText(identityB.email)).toBeTruthy();
+  const reads = read.mock.calls.length;
+
+  // An event queued by the superseded owner 5 never applies, even when it is newer.
+  await act(async () => {
+    notify(snapshot({ status: "linked", identity }, { ownerGeneration: 5, revision: 12 }));
+  });
+  expect(screen.queryByText(identity.email)).toBeNull();
+  expect(read.mock.calls.length).toBe(reads);
+
+  // The next event from the current owner applies.
+  await act(async () => {
+    latest = snapshot({ status: "linked", identity }, { ownerGeneration: 7, revision: 13 });
+    notify(latest);
+  });
+  expect(await screen.findByText(identity.email)).toBeTruthy();
 });
 
 it("does not apply a linked command reply after native invalidation", async () => {

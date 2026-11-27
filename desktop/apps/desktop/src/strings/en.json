@@ -73,6 +73,7 @@
   "recordStop": "Stop and save",
   "recordPause": "Pause",
   "recordResume": "Resume",
+  "recordRecover": "Recover recording",
   "recordElapsed": "Recording time",
   "recordBadgeIdle": "New Recording",
   "recordBadgeStarting": "Starting",

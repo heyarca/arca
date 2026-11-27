@@ -5,7 +5,12 @@
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+use axum::extract::State;
+use axum::routing::get;
+use axum::{Json, Router};
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::TestClock;
@@ -65,7 +70,7 @@ fn harness_dir(tag: &str) -> (tempfile::TempDir, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let directory = tempfile::Builder::new()
-        .prefix(&format!("arca-harness-bridge-{tag}-"))
+        .prefix(&format!("ahb-{tag}-"))
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(base)
         .unwrap();
@@ -102,10 +107,17 @@ async fn spawn_server() -> Server {
     }
 }
 
-fn connection(socket: &Path) -> HarnessConnection {
-    HarnessConnection {
-        client: HarnessClient::local(socket.to_path_buf(), server_identity()).unwrap(),
-    }
+/// One verified session to the synthetic server, like the production bridge holds.
+async fn session(socket: &Path) -> HarnessSession {
+    HarnessClient::local(socket.to_path_buf(), server_identity())
+        .unwrap()
+        .connect()
+        .await
+        .unwrap()
+}
+
+fn local_client(socket: &Path) -> HarnessClient {
+    HarnessClient::local(socket.to_path_buf(), server_identity()).unwrap()
 }
 
 fn run_request(text: &str, key: &str) -> CreateRunRequest {
@@ -119,12 +131,12 @@ fn run_request(text: &str, key: &str) -> CreateRunRequest {
 /// Applies one orchestrator update from a source position on the run's mapped thread.
 async fn apply(
     server: &Server,
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     run_id: &RunId,
     sequence: u64,
     update: OrchestratorUpdate,
 ) {
-    let run = get_run(connection, run_id.clone()).await.unwrap();
+    let run = get_run(session, run_id.clone()).await.unwrap();
     let thread_id = run.thread_id.expect("dispatched run has a thread");
     let source = SourcePosition {
         backend_instance: BACKEND_INSTANCE.into(),
@@ -138,16 +150,21 @@ async fn apply(
         .unwrap();
 }
 
-async fn next_item(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamItem>) -> HarnessStreamItem {
+async fn next_item(
+    receiver: &mut mpsc::UnboundedReceiver<HarnessStreamFrame>,
+) -> HarnessStreamFrame {
     timeout(Duration::from_secs(5), receiver.recv())
         .await
         .expect("the subscription stream timed out")
         .expect("the subscription stream closed early")
 }
 
-async fn next_event(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamItem>) -> RunEvent {
+async fn next_event(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamFrame>) -> RunEvent {
     match next_item(receiver).await {
-        HarnessStreamItem::Event { event } => event,
+        HarnessStreamFrame {
+            item: HarnessStreamItem::Event { event },
+            ..
+        } => event,
         other => panic!("expected an event, got {other:?}"),
     }
 }
@@ -155,17 +172,17 @@ async fn next_event(receiver: &mut mpsc::UnboundedReceiver<HarnessStreamItem>) -
 #[tokio::test]
 async fn create_list_get_round_trip() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    let run = create_run(&connection, run_request("ship the fix", "key-1"))
+    let session = session(&server.socket).await;
+    let run = create_run(&session, run_request("ship the fix", "key-1"))
         .await
         .unwrap();
     // Intake stores the run as accepted; the queued state arrives with the outbox delivery.
     assert_eq!(run.state, RunState::Accepted);
     server.core.deliver_pending().await.unwrap();
-    let list = list_runs(&connection).await.unwrap();
+    let list = list_runs(&session).await.unwrap();
     assert_eq!(list.runs.len(), 1);
     assert_eq!(list.runs[0].run.run_id, run.run_id);
-    let read = get_run(&connection, run.run_id.clone()).await.unwrap();
+    let read = get_run(&session, run.run_id.clone()).await.unwrap();
     assert_eq!(read.run_id, run.run_id);
     assert_eq!(read.state, RunState::Queued);
 }
@@ -173,24 +190,28 @@ async fn create_list_get_round_trip() {
 #[tokio::test(flavor = "multi_thread")]
 async fn subscribe_forwards_events_then_end() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    let run = create_run(&connection, run_request("watch this run", "key-2"))
+    let session = session(&server.socket).await;
+    let client = local_client(&server.socket);
+    let run = create_run(&session, run_request("watch this run", "key-2"))
         .await
         .unwrap();
     server.core.deliver_pending().await.unwrap();
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client,
         run.run_id.clone(),
         None,
         Arc::new(Notify::new()),
         1,
         fence(1),
-        move |item| sender.send(item).is_ok(),
+        move |frame| sender.send(frame).is_ok(),
     ));
     // The missing cursor resolves to one snapshot of the retained history.
     match next_item(&mut receiver).await {
-        HarnessStreamItem::Snapshot { run, events } => {
+        HarnessStreamFrame {
+            owner_generation: 1,
+            item: HarnessStreamItem::Snapshot { run, events },
+        } => {
             assert_eq!(run.run_id, run.run_id);
             assert_eq!(run.state, RunState::Queued);
             assert_eq!(events.len(), 2);
@@ -201,7 +222,7 @@ async fn subscribe_forwards_events_then_end() {
     }
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         1,
         OrchestratorUpdate::Started,
@@ -215,7 +236,7 @@ async fn subscribe_forwards_events_then_end() {
     ));
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         2,
         OrchestratorUpdate::Completed,
@@ -229,8 +250,11 @@ async fn subscribe_forwards_events_then_end() {
     ));
     assert_eq!(
         next_item(&mut receiver).await,
-        HarnessStreamItem::End {
-            last_event_sequence: 4,
+        HarnessStreamFrame {
+            owner_generation: 1,
+            item: HarnessStreamItem::End {
+                last_event_sequence: 4,
+            },
         }
     );
     task.await.unwrap();
@@ -239,15 +263,16 @@ async fn subscribe_forwards_events_then_end() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unsubscribe_stops_forwarding() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    let run = create_run(&connection, run_request("cancel me", "key-3"))
+    let session = session(&server.socket).await;
+    let client = local_client(&server.socket);
+    let run = create_run(&session, run_request("cancel me", "key-3"))
         .await
         .unwrap();
     server.core.deliver_pending().await.unwrap();
     let cancel = Arc::new(Notify::new());
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client,
         run.run_id.clone(),
         None,
         cancel.clone(),
@@ -263,7 +288,7 @@ async fn unsubscribe_stops_forwarding() {
         .unwrap();
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         1,
         OrchestratorUpdate::Started,
@@ -278,18 +303,16 @@ async fn unsubscribe_stops_forwarding() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dead_socket_reports_the_harness_unavailable() {
     let (_directory, socket) = harness_dir("dead");
-    let connection = connection(&socket);
-    let error = create_run(&connection, run_request("arrive nowhere", "key-4"))
-        .await
-        .unwrap_err();
+    let client = local_client(&socket);
+    let error = HarnessCommandError::from(client.connect().await.unwrap_err());
     assert!(matches!(error, HarnessCommandError::HarnessUnavailable));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_foreign_issuer_or_subject_is_refused_by_identity() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    create_run(&connection, run_request("anchor the run", "key-5"))
+    let session = session(&server.socket).await;
+    create_run(&session, run_request("anchor the run", "key-5"))
         .await
         .unwrap();
     for expected in [
@@ -303,10 +326,7 @@ async fn a_foreign_issuer_or_subject_is_refused_by_identity() {
         },
     ] {
         let client = HarnessClient::local(server.socket.clone(), expected).unwrap();
-        let connection = HarnessConnection { client };
-        let error = create_run(&connection, run_request("wrong account", "key-6"))
-            .await
-            .unwrap_err();
+        let error = HarnessCommandError::from(client.connect().await.unwrap_err());
         assert!(matches!(
             error,
             HarnessCommandError::HarnessIdentityMismatch
@@ -326,11 +346,11 @@ async fn an_unsafe_socket_directory_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fatal_stream_failure_sends_one_redacted_error_item() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
+    let client = local_client(&server.socket);
     let cancel = Arc::new(Notify::new());
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client,
         RunId("run-missing".into()),
         None,
         cancel,
@@ -340,8 +360,11 @@ async fn a_fatal_stream_failure_sends_one_redacted_error_item() {
     ));
     assert_eq!(
         next_item(&mut receiver).await,
-        HarnessStreamItem::Error {
-            error: HarnessClientError::NotFound,
+        HarnessStreamFrame {
+            owner_generation: 1,
+            item: HarnessStreamItem::Error {
+                error: HarnessClientError::NotFound,
+            },
         }
     );
     task.await.unwrap();
@@ -354,14 +377,15 @@ async fn a_fatal_stream_failure_sends_one_redacted_error_item() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_clean_end_reports_the_resume_cursor() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    let run = create_run(&connection, run_request("finish early", "key-resume"))
+    let session = session(&server.socket).await;
+    let client = local_client(&server.socket);
+    let run = create_run(&session, run_request("finish early", "key-resume"))
         .await
         .unwrap();
     server.core.deliver_pending().await.unwrap();
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         1,
         OrchestratorUpdate::Started,
@@ -369,7 +393,7 @@ async fn a_clean_end_reports_the_resume_cursor() {
     .await;
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         2,
         OrchestratorUpdate::Completed,
@@ -377,7 +401,7 @@ async fn a_clean_end_reports_the_resume_cursor() {
     .await;
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client,
         run.run_id,
         Some(4),
         Arc::new(Notify::new()),
@@ -387,18 +411,86 @@ async fn a_clean_end_reports_the_resume_cursor() {
     ));
     assert_eq!(
         next_item(&mut receiver).await,
-        HarnessStreamItem::End {
-            last_event_sequence: 4,
+        HarnessStreamFrame {
+            owner_generation: 1,
+            item: HarnessStreamItem::End {
+                last_event_sequence: 4,
+            },
         }
     );
     task.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_owner_change_during_enqueue_completes_it_and_stops_the_stream() {
+    let server = spawn_server().await;
+    let session = session(&server.socket).await;
+    let client = local_client(&server.socket);
+    let run = create_run(&session, run_request("watch across owners", "key-barrier"))
+        .await
+        .unwrap();
+    server.core.deliver_pending().await.unwrap();
+    let (generation_tx, changes) = watch::channel(1u64);
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let mut switched = false;
+    let task = tokio::spawn(stream_into(
+        client,
+        run.run_id.clone(),
+        None,
+        Arc::new(Notify::new()),
+        1,
+        changes,
+        move |frame| {
+            // The owner change lands between the fence read and the enqueue: the frame
+            // carries the generation it was enqueued under, exactly once.
+            if !switched {
+                switched = true;
+                generation_tx.send_replace(2);
+            }
+            sender.send(frame).is_ok()
+        },
+    ));
+    let delivered = next_item(&mut receiver).await;
+    assert!(matches!(
+        delivered,
+        HarnessStreamFrame {
+            owner_generation: 1,
+            item: HarnessStreamItem::Snapshot { .. },
+        }
+    ));
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the fenced-out stream kept running")
+        .unwrap();
+    server
+        .core
+        .apply_update(
+            &run.run_id,
+            SourcePosition {
+                backend_instance: BACKEND_INSTANCE.into(),
+                thread_id: get_run(&session, run.run_id.clone())
+                    .await
+                    .unwrap()
+                    .thread_id
+                    .unwrap(),
+                sequence: 1,
+            },
+            OrchestratorUpdate::Started,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
     let server = spawn_server().await;
-    let connection = connection(&server.socket);
-    let run = create_run(&connection, run_request("watch across owners", "key-fence"))
+    let session = session(&server.socket).await;
+    let client = local_client(&server.socket);
+    let run = create_run(&session, run_request("watch across owners", "key-fence"))
         .await
         .unwrap();
     server.core.deliver_pending().await.unwrap();
@@ -406,7 +498,7 @@ async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
     let cancel = Arc::new(Notify::new());
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client.clone(),
         run.run_id.clone(),
         None,
         cancel,
@@ -430,7 +522,7 @@ async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
             &run.run_id,
             SourcePosition {
                 backend_instance: BACKEND_INSTANCE.into(),
-                thread_id: get_run(&connection, run.run_id.clone())
+                thread_id: get_run(&session, run.run_id.clone())
                     .await
                     .unwrap()
                     .thread_id
@@ -450,7 +542,7 @@ async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
     // works again, resuming from the cursor the run actually reached.
     apply(
         &server,
-        &connection,
+        &session,
         &run.run_id,
         2,
         OrchestratorUpdate::Completed,
@@ -458,21 +550,236 @@ async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
     .await;
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(stream_into(
-        connection.client.clone(),
+        client.clone(),
         run.run_id.clone(),
         Some(4),
         Arc::new(Notify::new()),
         3,
         fence(3),
-        move |item| sender.send(item).is_ok(),
+        move |frame| sender.send(frame).is_ok(),
     ));
     assert_eq!(
         next_item(&mut receiver).await,
-        HarnessStreamItem::End {
-            last_event_sequence: 4,
+        HarnessStreamFrame {
+            owner_generation: 3,
+            item: HarnessStreamItem::End {
+                last_event_sequence: 4,
+            },
         }
     );
     task.await.unwrap();
+}
+
+/// An identity handshake that parks until the test releases it, plus a counted business
+/// route, so a refused operation is observable by absence.
+async fn spawn_gated_server(socket: &Path) -> (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>) {
+    let arrived = Arc::new(Notify::new());
+    let released = Arc::new(Notify::new());
+    let runs = Arc::new(AtomicU64::new(0));
+    let state = (arrived.clone(), released.clone(), runs.clone());
+    type NotifyGateState = (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>);
+    let app = Router::new()
+        .route(
+            "/v3/identity",
+            get(|State(state): State<NotifyGateState>| async move {
+                state.0.notify_one();
+                state.1.notified().await;
+                Json(server_identity())
+            }),
+        )
+        .route(
+            "/v3/runs",
+            get(|State(state): State<NotifyGateState>| async move {
+                state.2.fetch_add(1, Ordering::SeqCst);
+                Json(serde_json::json!({ "runs": [] }))
+            }),
+        )
+        .with_state(state);
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(serve_unix(listener, app));
+    (arrived, released, runs)
+}
+
+type GateState = (mpsc::UnboundedSender<()>, Arc<Notify>, Arc<AtomicU64>);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_admitted_before_the_handshake_is_refused_after_it() {
+    let (_directory, socket) = harness_dir("handshake");
+    let (arrived, released, runs) = spawn_gated_server(&socket).await;
+    let client = local_client(&socket);
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission,
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
+    // The handshake parks on the gate: the owner flips while it is in flight, and the
+    // fence check between the handshake and the request must refuse the operation.
+    arrived.notified().await;
+    generation_tx.send_replace(2);
+    released.notify_one();
+    let error = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the fenced session kept running")
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(error, HarnessCommandError::HarnessNotLinked));
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+/// An identity handshake plus a counted run list. `gate_identity` parks the handshake and
+/// `gate_runs` parks the business route, each until the test releases it; both routes push
+/// one arrival message per written request onto a channel (never coalescing) and count
+/// themselves in `runs`.
+async fn spawn_gated_runs_server(
+    socket: &Path,
+    gate_identity: bool,
+    gate_runs: bool,
+) -> (mpsc::UnboundedReceiver<()>, Arc<Notify>, Arc<AtomicU64>) {
+    let (arrivals_tx, arrivals_rx) = mpsc::unbounded_channel();
+    let released = Arc::new(Notify::new());
+    let runs = Arc::new(AtomicU64::new(0));
+    let state = (arrivals_tx, released.clone(), runs.clone());
+    let identity = move |State(state): State<GateState>| async move {
+        let _ = state.0.send(());
+        if gate_identity {
+            state.1.notified().await;
+        }
+        Json(server_identity())
+    };
+    let runs_route = move |State(state): State<GateState>| async move {
+        let _ = state.0.send(());
+        if gate_runs {
+            state.1.notified().await;
+        }
+        state.2.fetch_add(1, Ordering::SeqCst);
+        Json(serde_json::json!({ "runs": [] }))
+    };
+    let app = Router::new()
+        .route("/v3/identity", get(identity))
+        .route("/v3/runs", get(runs_route))
+        .with_state(state);
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(serve_unix(listener, app));
+    (arrivals_rx, released, runs)
+}
+
+/// Bounded wait for one arrival message, so a regression fails instead of hanging.
+async fn next_arrival(arrivals: &mut mpsc::UnboundedReceiver<()>) {
+    timeout(Duration::from_secs(5), arrivals.recv())
+        .await
+        .expect("the expected request arrival never appeared")
+        .expect("the arrival channel closed");
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn an_in_flight_operation_completes_before_sign_out_advances() {
+    let (_directory, socket) = harness_dir("drain");
+    let (mut arrivals, released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission.clone(),
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
+    // The request is written and parked on the server; sign-out begins and must wait for
+    // it instead of advancing the generation underneath the operation. Both the identity
+    // and the run-list arrivals are consumed separately, so a coalesced notification
+    // cannot hide one of them.
+    next_arrival(&mut arrivals).await;
+    next_arrival(&mut arrivals).await;
+    let sign_out = tokio::spawn(async move {
+        let _write = admission.write().await;
+        generation_tx.send_replace(2);
+    });
+    released.notify_one();
+    let reply = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the in-flight operation never finished")
+        .unwrap()
+        .unwrap();
+    assert!(reply.runs.is_empty());
+    // Sign-out proceeds only after the in-flight request finished.
+    timeout(Duration::from_secs(5), sign_out)
+        .await
+        .expect("sign-out never drained the in-flight operation")
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_out_blocks_a_new_operation_until_it_has_advanced() {
+    let (_directory, socket) = harness_dir("block");
+    let (_arrivals, _released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    // Sign-out begins first: it holds the write side and advances the generation.
+    let _sign_out = admission.write().await;
+    generation_tx.send_replace(2);
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission.clone(),
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
+    // The operation is admitted only after sign-out completes, sees the advanced
+    // generation, and is refused without writing a request.
+    drop(_sign_out);
+    let error = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the blocked operation never finished")
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(error, HarnessCommandError::HarnessNotLinked));
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_decides_staleness_after_the_probe() {
+    let (_directory, socket) = harness_dir("status");
+    let (mut arrivals, released, runs) = spawn_gated_runs_server(&socket, true, false).await;
+    let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    let task = tokio::spawn(status_probe(guard, admission.clone(), client));
+    // The handshake parks on the gate with no admission side held: the queued sign-out
+    // wins and advances, the probe drops the former owner's run list, and staleness is
+    // decided after the probe settles.
+    next_arrival(&mut arrivals).await;
+    let write = timeout(Duration::from_secs(1), admission.write())
+        .await
+        .expect("the queued sign-out could not start while the handshake held the read side");
+    generation_tx.send_replace(2);
+    drop(write);
+    released.notify_one();
+    let status = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the status probe never finished")
+        .unwrap();
+    assert!(!status.configured);
+    assert!(!status.reachable);
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

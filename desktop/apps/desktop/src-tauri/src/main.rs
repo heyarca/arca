@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 mod browser;
 mod commands;
@@ -62,7 +62,43 @@ fn main() {
             .plugin(tauri_plugin_wdio_webdriver::init_with_port(port.get()))
     };
 
+    // One exit coordinator: the first user exit defers the exit, drains
+    // recording on a background task within its budget, and requests the
+    // final exit from that task. Later user exits are prevented without
+    // spawning a second exiting task.
+    let exiting = std::sync::atomic::AtomicBool::new(false);
     builder
-        .run(context)
-        .expect("The desktop application failed to run");
+        .build(context)
+        .expect("The desktop application failed to build")
+        .run(move |app, event| {
+            if let RunEvent::ExitRequested { code, api, .. } = event
+                && code.is_none()
+            {
+                api.prevent_exit();
+                if exiting
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
+                    )
+                    .is_err()
+                {
+                    return;
+                }
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(service) =
+                        app.try_state::<std::sync::Arc<recording::RecordingService>>()
+                    {
+                        recording::shutdown_bounded(
+                            std::sync::Arc::clone(&*service),
+                            recording::SHUTDOWN_BUDGET,
+                        )
+                        .await;
+                    }
+                    app.exit(0);
+                });
+            }
+        });
 }
