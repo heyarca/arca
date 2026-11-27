@@ -111,6 +111,29 @@ export function mergeEvents(existing: RunEvent[], incoming: RunEvent[]): RunEven
   return [...bySequence.values()].sort((first, second) => first.sequence - second.sequence);
 }
 
+// The run view model: the last authoritative summary plus state applied from
+// contiguous events at their sequence.
+export type LiveRun = { summary: RunSummary; state: RunState; sequence: number };
+
+// Applies state changes from events that chain off the applied sequence; a gap
+// waits for the next snapshot.
+export function applyRunEvents(run: LiveRun, events: RunEvent[]): LiveRun {
+  let { state, sequence } = run;
+  for (const event of events) {
+    if (event.sequence <= sequence) continue;
+    if (event.sequence > sequence + 1) break;
+    if (event.kind.type === "stateChanged") state = event.kind.to;
+    sequence = event.sequence;
+  }
+  return { ...run, state, sequence };
+}
+
+// Applies a summary reply unless it is older than the applied view.
+export function newerSummary(run: LiveRun | null, reply: RunSummary): LiveRun {
+  if (run && reply.lastEventSequence < run.sequence) return run;
+  return { summary: reply, state: reply.state, sequence: reply.lastEventSequence };
+}
+
 export function errorBodyOf(error: unknown): ErrorBody | null {
   if (typeof error !== "object" || error === null) return null;
   const fields = error as Record<string, unknown>;

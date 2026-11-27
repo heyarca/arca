@@ -3,10 +3,10 @@ import { Composer } from "../../components/Composer";
 import { Icon } from "../../components/Icon";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
-import { asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
+import { applyRunEvents, asErrorBody, isTerminal, mergeEvents, newIdempotencyKey, newerSummary } from "../../data/harness";
 import type {
   ApprovalDecision, ApprovalState, ApprovalSummary, DiffFile, ErrorBody, EventsPage, HarnessData,
-  RunEvent, RunSummary, StepStatus, WorkflowStep,
+  LiveRun, RunEvent, StepStatus, WorkflowStep,
 } from "../../data/harness";
 import type { StringKey } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
@@ -22,10 +22,9 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   data: HarnessData; desktop: Desktop; runId: string; onBack: () => void;
 }) {
   const { t } = useLanguage();
-  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [run, setRun] = useState<LiveRun | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState<ErrorBody | null>(null);
-  const [streamError, setStreamError] = useState<ErrorBody | null>(null);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<StringKey | null>(null);
   const [approvalOverride, setApprovalOverride] = useState<ApprovalSummary | null>(null);
@@ -43,22 +42,40 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   useEffect(() => {
     let current = true;
     let unsubscribe: (() => void) | null = null;
+    // A fatal denial retires the whole live view; retry rebuilds it from
+    // scratch, and nothing old reappears until a fresh read succeeds.
+    const retire = (cause: ErrorBody) => {
+      if (!current) return;
+      setRun(null);
+      setEvents([]);
+      setApprovalOverride(null);
+      setNotice(null);
+      setApprovalNotice(null);
+      setPendingDecision(null);
+      setError(cause);
+    };
     const onItem = (page: EventsPage) => {
       if (!current) return;
       if (page.type === "snapshot") {
-        setSummary(page.run);
+        setRun({ summary: page.run, state: page.run.state, sequence: page.run.lastEventSequence });
         setEvents(page.events);
+        setError(null);
       } else if (page.type === "error") {
-        setStreamError({ code: page.code, message: "" });
+        retire({ code: page.code, message: "" });
       } else {
         setEvents((existing) => mergeEvents(existing, page.events));
+        setRun((currentRun) => (currentRun ? applyRunEvents(currentRun, page.events) : currentRun));
       }
     };
     void data.subscribe(runId, null, onItem).then((off) => {
       if (!current) off();
       else unsubscribe = off;
-    }, (cause) => { if (current) setError(asErrorBody(cause)); });
-    void data.getRun(runId).then((run) => { if (current) setSummary(run); }, (cause) => { if (current) setError(asErrorBody(cause)); });
+    }, (cause) => retire(asErrorBody(cause)));
+    void data.getRun(runId).then((reply) => {
+      if (!current) return;
+      setError(null);
+      setRun((currentRun) => newerSummary(currentRun, reply));
+    }, (cause) => retire(asErrorBody(cause)));
     return () => {
       current = false;
       unsubscribe?.();
@@ -110,10 +127,11 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   }
 
   async function stop() {
-    if (!summary || isTerminal(summary.state)) return;
+    if (!run || isTerminal(run.state)) return;
     setNotice(null);
     try {
-      setSummary(await data.stopRun(runId, { idempotencyKey: keyFor(`stop:${runId}`) }));
+      const updated = await data.stopRun(runId, { idempotencyKey: keyFor(`stop:${runId}`) });
+      setRun((currentRun) => (currentRun ? newerSummary(currentRun, updated) : currentRun));
     } catch (cause) {
       setNotice(errorKey(asErrorBody(cause).code));
     }
@@ -122,27 +140,14 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   async function send(text: string) {
     setNotice(null);
     try {
-      setSummary(await data.postMessage(runId, { text, idempotencyKey: newIdempotencyKey() }));
+      const updated = await data.postMessage(runId, { text, idempotencyKey: newIdempotencyKey() });
+      setRun((currentRun) => (currentRun ? newerSummary(currentRun, updated) : currentRun));
     } catch (cause) {
       setNotice(errorKey(asErrorBody(cause).code));
     }
   }
 
-  if (streamError) {
-    // A fatal stream failure retires the stale live view; retry rebuilds it from scratch.
-    return (
-      <article className="run-detail">
-        <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
-        <StatusPanel title={t(errorKey(streamError.code))} icon="check">
-          <button type="button" className="button" onClick={() => {
-            setStreamError(null);
-            setAttempt((value) => value + 1);
-          }}>{t("tryAgain")}</button>
-        </StatusPanel>
-      </article>
-    );
-  }
-  if (error && summary === null && events.length === 0) {
+  if (error && run === null && events.length === 0) {
     return (
       <article className="run-detail">
         <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
@@ -152,16 +157,16 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       </article>
     );
   }
-  const terminal = summary !== null && isTerminal(summary.state);
+  const terminal = run !== null && isTerminal(run.state);
   return (
     <article className="run-detail">
       <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
       <header className="run-header">
         <div className="run-title">
           <h2>{derived.title ?? t("untitledRun")}</h2>
-          {summary && <span className="badge state-badge" data-state={summary.state}>{t(runStateKey[summary.state])}</span>}
+          {run && <span className="badge state-badge" data-state={run.state}>{t(runStateKey[run.state])}</span>}
         </div>
-        {summary && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
+        {run && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
       </header>
       {notice && <p className="run-notice" role="alert">{t(notice)}</p>}
       <WorkflowGraph steps={derived.steps} />
