@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use arca_core::harness::{HarnessClient, HarnessClientError, StreamItem};
+use arca_core::harness::{HarnessClient, HarnessClientError, HarnessSession, StreamItem};
 use arca_harness_api::{
     ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest,
     DEFAULT_SOCKET_PATH, IdempotencyKey, PostMessageRequest, ProjectId, RunId, RunList, RunSummary,
@@ -199,21 +199,37 @@ fn resolved(
     resolved_with(&socket, app)
 }
 
-/// Runs one harness call under the owner fence. The reply is refused when the owner
-/// generation changed while the credentials were read or the call was in flight.
+/// Runs one harness call under the owner fence over one verified session. The handshake is
+/// followed by a fresh fence check, so an operation admitted before the handshake is refused
+/// after it, and the reply is refused when the owner changed while it was in flight.
 async fn fenced_call<T, F>(
     app: &AppHandle,
-    call: impl FnOnce(HarnessConnection) -> F,
+    call: impl FnOnce(HarnessSession) -> F,
 ) -> Result<T, HarnessCommandError>
 where
     F: std::future::Future<Output = Result<T, HarnessCommandError>>,
 {
     let guard = owner_guard(app)?;
     let (connection, _) = resolved(app)?;
+    fenced_session(guard, connection.client, call).await
+}
+
+async fn fenced_session<T, F>(
+    guard: OwnerGuard,
+    client: HarnessClient,
+    call: impl FnOnce(HarnessSession) -> F,
+) -> Result<T, HarnessCommandError>
+where
+    F: std::future::Future<Output = Result<T, HarnessCommandError>>,
+{
     if !guard.current() {
         return Err(HarnessCommandError::HarnessNotLinked);
     }
-    checked_reply(&guard, call(connection).await)
+    let session = client.connect().await?;
+    if !guard.current() {
+        return Err(HarnessCommandError::HarnessNotLinked);
+    }
+    checked_reply(&guard, call(session).await)
 }
 
 /// A reply is delivered only under the fence it was issued with.
@@ -231,8 +247,13 @@ fn checked_reply<T>(
 /// Forwards one client events stream into `sink` in order until the run ends, the owner
 /// fence changes, the sink fails, or the subscription is cancelled. A cancelled or fenced-out
 /// subscription sends no `End`; a fatal stream failure sends one redacted `Error` item.
-fn fenced(changes: &watch::Receiver<u64>, fence: u64) -> bool {
-    *changes.borrow() == fence
+/// One queued stream result: the item plus the owner generation it was enqueued under, so
+/// the renderer can discard stale ones at the last step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HarnessStreamFrame {
+    owner_generation: u64,
+    item: HarnessStreamItem,
 }
 
 async fn stream_into(
@@ -241,28 +262,49 @@ async fn stream_into(
     last_event_id: Option<u64>,
     cancel: Arc<Notify>,
     fence: u64,
-    mut changes: watch::Receiver<u64>,
-    mut sink: impl FnMut(HarnessStreamItem) -> bool,
+    changes: watch::Receiver<u64>,
+    mut sink: impl FnMut(HarnessStreamFrame) -> bool,
 ) {
     // The delivered cursor starts at the resume position so a stream that ends without new
     // items still reports where the subscription stands.
     let mut cursor = last_event_id.unwrap_or(0);
-    if !fenced(&changes, fence) {
-        return;
-    }
+    let mut wake = changes.clone();
     let mut events = std::pin::pin!(client.events(run_id, last_event_id));
     loop {
-        tokio::select! {
-            _ = cancel.notified() => return,
-            // Wakes the parked stream on an owner change; the checks below run first.
-            _ = changes.changed() => {}
-            item = events.next() => match item {
+        // The generation is read fresh for every enqueue; a change that lands between this
+        // read and the send is carried on the frame for the renderer to discard, and the
+        // loop stops on the next read.
+        let owner_generation = *changes.borrow();
+        if owner_generation != fence {
+            return;
+        }
+        enum Step {
+            Cancel,
+            Change,
+            Item(Box<Option<Result<StreamItem, HarnessClientError>>>),
+        }
+        let step = tokio::select! {
+            _ = cancel.notified() => Step::Cancel,
+            // Wakes the parked stream on an owner change; the fence read above runs first.
+            _ = wake.changed() => Step::Change,
+            item = events.next() => Step::Item(Box::new(item)),
+        };
+        let owner_generation = *changes.borrow();
+        if owner_generation != fence {
+            return;
+        }
+        match step {
+            Step::Cancel => return,
+            Step::Change => {}
+            // The client stream ends cleanly only on the server's terminal `end` frame.
+            Step::Item(boxed) => match *boxed {
+                None => break,
                 Some(Ok(StreamItem::Event(event))) => {
                     cursor = event.sequence;
-                    if !fenced(&changes, fence) {
-                        return;
-                    }
-                    if !sink(HarnessStreamItem::Event { event }) {
+                    if !sink(HarnessStreamFrame {
+                        owner_generation,
+                        item: HarnessStreamItem::Event { event },
+                    }) {
                         return;
                     }
                 }
@@ -270,94 +312,76 @@ async fn stream_into(
                     cursor = run
                         .last_event_sequence
                         .max(events.last().map_or(0, |event| event.sequence));
-                    if !fenced(&changes, fence) {
-                        return;
-                    }
-                    if !sink(HarnessStreamItem::Snapshot { run, events }) {
+                    if !sink(HarnessStreamFrame {
+                        owner_generation,
+                        item: HarnessStreamItem::Snapshot { run, events },
+                    }) {
                         return;
                     }
                 }
                 Some(Err(error)) => {
-                    if !fenced(&changes, fence) {
-                        return;
-                    }
-                    sink(HarnessStreamItem::Error { error });
+                    sink(HarnessStreamFrame {
+                        owner_generation,
+                        item: HarnessStreamItem::Error { error },
+                    });
                     return;
                 }
-                None => break,
             },
         }
-        if !fenced(&changes, fence) {
-            return;
-        }
     }
-    sink(HarnessStreamItem::End {
-        last_event_sequence: cursor,
+    // End carries the same fence read; it is only sent while the fence still holds.
+    let owner_generation = *changes.borrow();
+    if owner_generation != fence {
+        return;
+    }
+    sink(HarnessStreamFrame {
+        owner_generation,
+        item: HarnessStreamItem::End {
+            last_event_sequence: cursor,
+        },
     });
 }
 
-async fn list_runs(connection: &HarnessConnection) -> Result<RunList, HarnessCommandError> {
-    Ok(connection.client.list_runs().await?)
+async fn list_runs(session: &HarnessSession) -> Result<RunList, HarnessCommandError> {
+    Ok(session.list_runs().await?)
 }
 
 async fn create_run(
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     request: CreateRunRequest,
 ) -> Result<RunSummary, HarnessCommandError> {
-    Ok(connection.client.create_run(request).await?)
+    Ok(session.create_run(request).await?)
 }
 
 async fn get_run(
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     run_id: RunId,
 ) -> Result<RunSummary, HarnessCommandError> {
-    Ok(connection.client.get_run(&run_id).await?)
+    Ok(session.get_run(&run_id).await?)
 }
 
 async fn post_message(
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     run_id: RunId,
     request: PostMessageRequest,
 ) -> Result<RunSummary, HarnessCommandError> {
-    Ok(connection.client.post_message(&run_id, request).await?)
+    Ok(session.post_message(&run_id, request).await?)
 }
 
 async fn stop_run(
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     run_id: RunId,
     request: StopRunRequest,
 ) -> Result<RunSummary, HarnessCommandError> {
-    Ok(connection.client.stop_run(&run_id, request).await?)
+    Ok(session.stop_run(&run_id, request).await?)
 }
 
 async fn respond_approval(
-    connection: &HarnessConnection,
+    session: &HarnessSession,
     approval_id: ApprovalId,
     request: ApprovalRespondRequest,
 ) -> Result<ApprovalSummary, HarnessCommandError> {
-    Ok(connection
-        .client
-        .respond_approval(&approval_id, request)
-        .await?)
-}
-
-/// Probes the service through the run list. Any answer that decodes as a Harness response
-/// means the service is reachable; only transport failures report it as down.
-async fn status_of(connection: Result<HarnessConnection, HarnessCommandError>) -> HarnessStatus {
-    let Ok(connection) = connection else {
-        return HarnessStatus {
-            configured: false,
-            reachable: false,
-        };
-    };
-    let reachable = !matches!(
-        connection.client.list_runs().await,
-        Err(HarnessClientError::Transport) | Err(HarnessClientError::Unavailable)
-    );
-    HarnessStatus {
-        configured: true,
-        reachable,
-    }
+    Ok(session.respond_approval(&approval_id, request).await?)
 }
 
 #[tauri::command]
@@ -366,31 +390,47 @@ pub(crate) async fn harness_status(app: AppHandle) -> Result<HarnessStatus, Harn
     let socket = bridge(&app)?.socket.clone();
     let guard = owner_guard(&app)?;
     let (connection, _) = resolved_with(&socket, &app)?;
-    if !guard.current() {
-        return Ok(HarnessStatus {
+    let client = connection.client;
+    let probe = async {
+        if !guard.current() {
+            return Err(HarnessCommandError::HarnessNotLinked);
+        }
+        let session = client.connect().await?;
+        if !guard.current() {
+            return Err(HarnessCommandError::HarnessNotLinked);
+        }
+        session
+            .list_runs()
+            .await
+            .map(|_| ())
+            .map_err(HarnessCommandError::from)
+    };
+    let stale = !guard.current();
+    let status = match (probe.await, stale) {
+        (_, true) => HarnessStatus {
             configured: false,
             reachable: false,
-        });
-    }
-    let status = status_of(Ok(connection)).await;
-    if guard.current() {
-        Ok(status)
-    } else {
-        Ok(HarnessStatus {
+        },
+        (Ok(()), false) => HarnessStatus {
+            configured: true,
+            reachable: true,
+        },
+        (Err(HarnessCommandError::HarnessUnavailable), false) => HarnessStatus {
+            configured: true,
+            reachable: false,
+        },
+        (Err(_), false) => HarnessStatus {
             configured: false,
             reachable: false,
-        })
-    }
+        },
+    };
+    Ok(status)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn harness_list_runs(app: AppHandle) -> Result<RunList, HarnessCommandError> {
-    fenced_call(
-        &app,
-        |connection| async move { list_runs(&connection).await },
-    )
-    .await
+    fenced_call(&app, |session| async move { list_runs(&session).await }).await
 }
 
 #[tauri::command]
@@ -401,9 +441,9 @@ pub(crate) async fn harness_create_run(
     text: String,
     idempotency_key: String,
 ) -> Result<RunSummary, HarnessCommandError> {
-    fenced_call(&app, |connection| async move {
+    fenced_call(&app, |session| async move {
         create_run(
-            &connection,
+            &session,
             CreateRunRequest {
                 project_id: ProjectId(project_id),
                 text,
@@ -421,8 +461,8 @@ pub(crate) async fn harness_get_run(
     app: AppHandle,
     run_id: String,
 ) -> Result<RunSummary, HarnessCommandError> {
-    fenced_call(&app, |connection| async move {
-        get_run(&connection, RunId(run_id)).await
+    fenced_call(&app, |session| async move {
+        get_run(&session, RunId(run_id)).await
     })
     .await
 }
@@ -435,9 +475,9 @@ pub(crate) async fn harness_post_message(
     text: String,
     idempotency_key: String,
 ) -> Result<RunSummary, HarnessCommandError> {
-    fenced_call(&app, |connection| async move {
+    fenced_call(&app, |session| async move {
         post_message(
-            &connection,
+            &session,
             RunId(run_id),
             PostMessageRequest {
                 text,
@@ -456,9 +496,9 @@ pub(crate) async fn harness_stop_run(
     run_id: String,
     idempotency_key: String,
 ) -> Result<RunSummary, HarnessCommandError> {
-    fenced_call(&app, |connection| async move {
+    fenced_call(&app, |session| async move {
         stop_run(
-            &connection,
+            &session,
             RunId(run_id),
             StopRunRequest {
                 idempotency_key: IdempotencyKey(idempotency_key),
@@ -477,9 +517,9 @@ pub(crate) async fn harness_respond_approval(
     decision: ApprovalDecision,
     idempotency_key: String,
 ) -> Result<ApprovalSummary, HarnessCommandError> {
-    fenced_call(&app, |connection| async move {
+    fenced_call(&app, |session| async move {
         respond_approval(
-            &connection,
+            &session,
             ApprovalId(approval_id),
             ApprovalRespondRequest {
                 decision,
@@ -497,11 +537,12 @@ pub(crate) async fn harness_subscribe(
     app: AppHandle,
     run_id: String,
     last_event_id: Option<u64>,
-    channel: Channel<HarnessStreamItem>,
+    channel: Channel<HarnessStreamFrame>,
 ) -> Result<u64, HarnessCommandError> {
     let subscription_bridge = bridge(&app)?;
     let guard = owner_guard(&app)?;
     let (connection, _) = resolved_with(&subscription_bridge.socket.clone(), &app)?;
+    let client = connection.client;
     // A registration that lands after the old batch was drained belongs to no owner.
     if !guard.current() {
         return Err(HarnessCommandError::HarnessNotLinked);
@@ -512,13 +553,13 @@ pub(crate) async fn harness_subscribe(
     let changes = guard.changes;
     tauri::async_runtime::spawn(async move {
         stream_into(
-            connection.client,
+            client,
             RunId(run_id),
             last_event_id,
             cancel,
             fence,
             changes,
-            |item| channel.send(item).is_ok(),
+            |frame| channel.send(frame).is_ok(),
         )
         .await;
         unregister(&subscriptions, subscription_id);

@@ -183,6 +183,7 @@ dependencies = [
  "arca-harness-http",
  "arca-store",
  "async-trait",
+ "axum",
  "block2",
  "futures-util",
  "objc2",

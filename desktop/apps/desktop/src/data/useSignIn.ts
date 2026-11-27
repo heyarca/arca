@@ -34,6 +34,7 @@ export function useSignIn(data: DesktopData) {
   const commands = useRef(0);
   const reads = useRef(0);
   const revision = useRef(-1);
+  const ownerGeneration = useRef(0);
   const signingOut = useRef(false);
 
   const advanceRelay = useCallback((generation: number, configured = relayScopeRef.current.configured) => {
@@ -49,8 +50,11 @@ export function useSignIn(data: DesktopData) {
   const relayGeneration = useCallback(() => relayScopeRef.current.generation, []);
 
   const observeSnapshot = useCallback((snapshot: SignInSnapshot) => {
+    // An event queued by a superseded owner never applies, even when it is newer.
+    if (snapshot.ownerGeneration < ownerGeneration.current) return false;
     if (snapshot.revision < revision.current) return false;
     revision.current = snapshot.revision;
+    ownerGeneration.current = snapshot.ownerGeneration;
     advanceRelay(snapshot.relayGeneration, snapshot.relayConfigured);
     return true;
   }, [advanceRelay]);

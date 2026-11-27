@@ -36,6 +36,7 @@ async fn successful_sign_out_retry_clears_the_published_error() {
         error: None,
         relay_generation: 0,
         relay_configured: false,
+        owner_generation: 0,
     };
     let failed = controller.sign_out().await.map_err(sign_out_error);
     assert_eq!(controller.state(), SignInState::Cancelled);
