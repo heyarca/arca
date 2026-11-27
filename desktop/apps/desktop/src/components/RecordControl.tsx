@@ -18,7 +18,7 @@ const badges: Record<RecordingPhase, StringKey> = {
 export function RecordControl() {
   const { t, lang } = useLanguage();
   const recording = useRecording();
-  const { phase, elapsedMs } = recording.state;
+  const { phase, elapsedMs, recoverable } = recording.state;
   const busy = recording.busy;
   const stopButton = (
     <button type="button" className="button" disabled={busy} onClick={recording.stop}>
@@ -30,6 +30,11 @@ export function RecordControl() {
       {recording.issue !== null && <span role="alert">{t(recording.issue)}</span>}
       <span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(elapsedMs / 1000, lang)}</span>
       <span className="record-badge">{t(badges[phase])}</span>
+      {recoverable && (
+        <button type="button" className="button" disabled={busy} onClick={recording.recover}>
+          {t("recordRecover")}
+        </button>
+      )}
       {phase === "recording" ? (
         <>
           <button type="button" className="button" disabled={busy} onClick={recording.pause}>{t("recordPause")}</button>

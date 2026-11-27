@@ -6,8 +6,8 @@ use arca_core::transport::Url;
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
     ApprovalSummary, CreateRunRequest, EventsPage, IdempotencyKey, PostMessageRequest, ProjectId,
-    RunEvent, RunEventKind, RunId, RunList, RunListItem, RunState, RunSummary, StopRunRequest,
-    ThreadId,
+    RunEvent, RunEventKind, RunId, RunList, RunListItem, RunState, RunSummary, ServiceIdentity,
+    StopRunRequest, ThreadId, UserId,
 };
 use futures_util::Stream;
 use futures_util::StreamExt;
@@ -120,6 +120,450 @@ async fn await_client_close(stream: &mut TcpStream) {
         .expect("timed out waiting for the client to drop the connection")
         .unwrap();
     assert_eq!(read, 0, "the client kept the desynced connection open");
+}
+
+#[cfg(unix)]
+mod local_socket {
+    use super::*;
+    use bytes::Bytes;
+    use http_body_util::BodyExt as _;
+    use hyper_util::rt::TokioIo;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    type BoxBody = http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>;
+    type Recorded = std::sync::Arc<Mutex<Vec<RecordedRequest>>>;
+
+    struct RecordedRequest {
+        path: String,
+        headers: Vec<(String, String)>,
+    }
+
+    fn local_identity(user: &str) -> ServiceIdentity {
+        ServiceIdentity {
+            issuer: "https://arca.example.com".into(),
+            user_id: UserId(user.into()),
+        }
+    }
+
+    fn temp_harness_dir(tag: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        // The default temporary directory sits behind a symlink on macOS; the client
+        // refuses symlinked components, so the directory must be created at the real path.
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let dir = base.join(format!(
+            "arca-h-{}-{}-{tag}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    fn json_response(status: u16, body: &serde_json::Value) -> http::Response<BoxBody> {
+        http::Response::builder()
+            .status(status)
+            .header("content-type", "application/json")
+            .body(http_body_util::Full::new(Bytes::from(body.to_string())).boxed())
+            .unwrap()
+    }
+
+    fn sse_response(chunks: Vec<Vec<u8>>) -> http::Response<BoxBody> {
+        let stream = futures_util::stream::iter(chunks.into_iter().map(|chunk| {
+            Ok::<_, std::convert::Infallible>(hyper::body::Frame::data(Bytes::from(chunk)))
+        }));
+        http::Response::builder()
+            .status(200)
+            .header("content-type", "text/event-stream")
+            .body(http_body_util::BodyExt::boxed(
+                http_body_util::StreamBody::new(stream),
+            ))
+            .unwrap()
+    }
+
+    async fn handle_local(
+        request: http::Request<hyper::body::Incoming>,
+        recorded: Recorded,
+        identity: ServiceIdentity,
+        events_connections: std::sync::Arc<AtomicUsize>,
+    ) -> http::Response<BoxBody> {
+        let headers = request
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_owned(),
+                    value.to_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        let path = request.uri().path().to_owned();
+        recorded.lock().unwrap().push(RecordedRequest {
+            path: path.clone(),
+            headers,
+        });
+        let identity_of_run = run_summary(RunState::Queued, 0);
+        match (request.method().as_str(), path.as_str()) {
+            ("GET", "/v3/identity") => json_response(200, &serde_json::to_value(identity).unwrap()),
+            ("GET", "/v3/runs") => {
+                let list = RunList {
+                    runs: vec![RunListItem {
+                        run: identity_of_run,
+                        title: Some("local run".into()),
+                    }],
+                };
+                json_response(200, &serde_json::to_value(list).unwrap())
+            }
+            ("POST", "/v3/runs") => {
+                json_response(201, &serde_json::to_value(identity_of_run).unwrap())
+            }
+            ("GET", "/v3/runs/run-1") => {
+                json_response(200, &serde_json::to_value(identity_of_run).unwrap())
+            }
+            ("GET", "/v3/runs/run-1/events") => {
+                let connection = events_connections.fetch_add(1, Ordering::Relaxed);
+                if connection == 0 {
+                    // Events 1 and 2, then the connection closes without `end`.
+                    sse_response(vec![
+                        sse_frame(
+                            "run-event",
+                            &run_event_value(
+                                1,
+                                RunEventKind::UserMessage {
+                                    text: "first".into(),
+                                },
+                            ),
+                            1,
+                        ),
+                        sse_frame(
+                            "run-event",
+                            &run_event_value(
+                                2,
+                                RunEventKind::UserMessage {
+                                    text: "on it".into(),
+                                },
+                            ),
+                            2,
+                        ),
+                    ])
+                } else {
+                    sse_response(vec![
+                        sse_frame(
+                            "run-event",
+                            &run_event_value(
+                                2,
+                                RunEventKind::UserMessage {
+                                    text: "on it".into(),
+                                },
+                            ),
+                            2,
+                        ),
+                        sse_frame(
+                            "run-event",
+                            &run_event_value(
+                                3,
+                                RunEventKind::UserMessage {
+                                    text: "again".into(),
+                                },
+                            ),
+                            3,
+                        ),
+                        sse_frame(
+                            "run-event",
+                            &run_event_value(
+                                4,
+                                RunEventKind::StateChanged {
+                                    from: RunState::Running,
+                                    to: RunState::Stopped,
+                                },
+                            ),
+                            4,
+                        ),
+                        end_frame(4),
+                    ])
+                }
+            }
+            _ => json_response(404, &json!({ "code": "notFound", "message": "no detail" })),
+        }
+    }
+
+    async fn spawn_local_harness(
+        socket_path: &std::path::Path,
+        identity: ServiceIdentity,
+    ) -> (Recorded, Arc<AtomicUsize>) {
+        let listener = tokio::net::UnixListener::bind(socket_path).unwrap();
+        let recorded: Recorded = Arc::default();
+        let events_connections = Arc::new(AtomicUsize::new(0));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let recorded_task = recorded.clone();
+        let connections_task = connections.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                connections_task.fetch_add(1, Ordering::Relaxed);
+                let recorded = recorded_task.clone();
+                let identity = identity.clone();
+                let events_connections = events_connections.clone();
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |request| {
+                        let recorded = recorded.clone();
+                        let identity = identity.clone();
+                        let events_connections = events_connections.clone();
+                        async move {
+                            Ok::<_, std::convert::Infallible>(
+                                handle_local(request, recorded, identity, events_connections).await,
+                            )
+                        }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        (recorded, connections)
+    }
+
+    fn delivered_sequences(items: Vec<StreamItem>) -> Vec<u64> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                StreamItem::Event(event) => Some(event.sequence),
+                StreamItem::Snapshot { .. } => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn operations_never_reach_a_replaced_daemon() {
+        let dir = temp_harness_dir("replace");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, _connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        // The first operation verifies daemon A and warms nothing.
+        client.list_runs().await.unwrap();
+
+        // Daemon A is replaced at the same path by a same-uid daemon provisioned for
+        // another account.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _connections_b) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
+
+        let error = client.list_runs().await.unwrap_err();
+        assert_eq!(error, HarnessClientError::IdentityMismatch);
+
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
+        let a = recorded_a.lock().unwrap();
+        assert_eq!(a.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn sse_reconnect_after_replacement_verifies_again() {
+        let dir = temp_harness_dir("reconnect");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, _connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        let mut stream = client.events(RunId(RUN_ID.into()), None);
+        assert!(matches!(
+            next_item(&mut stream).await,
+            StreamItem::Event(event) if event.sequence == 1
+        ));
+        next_item(&mut stream).await;
+
+        // Daemon A closes the stream and is replaced before the client reconnects.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _connections_b) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
+
+        match tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+            .await
+            .expect("timed out waiting for the reconnect")
+        {
+            None => panic!("the stream must end with the refusal, not silently"),
+            Some(Err(HarnessClientError::IdentityMismatch)) => {}
+            Some(other) => panic!("the replaced daemon must not be subscribed to: {other:?}"),
+        }
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
+        let _ = recorded_a;
+    }
+
+    fn local_client(socket: &std::path::Path) -> HarnessClient {
+        HarnessClient::local(socket.to_path_buf(), local_identity("user-1")).unwrap()
+    }
+
+    fn assert_no_authorization(requests: &[RecordedRequest]) {
+        for request in requests {
+            assert!(
+                !request
+                    .headers
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
+                "no Authorization header may be sent over the socket"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn local_transport_never_sends_an_authorization_header() {
+        let dir = temp_harness_dir("auth");
+        let socket = dir.join("harness.sock");
+        let identity = local_identity("user-1");
+        let (recorded, _connections) = spawn_local_harness(&socket, identity.clone()).await;
+        let client = local_client(&socket);
+
+        client.list_runs().await.unwrap();
+        client
+            .create_run(CreateRunRequest {
+                project_id: ProjectId("proj-1".into()),
+                text: "fix the build".into(),
+                idempotency_key: IdempotencyKey("key-a".into()),
+            })
+            .await
+            .unwrap();
+
+        let requests = recorded.lock().unwrap();
+        assert_no_authorization(&requests);
+        // Every operation opens a verified connection: identity, list, identity, create.
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/v3/identity", "/v3/runs", "/v3/identity", "/v3/runs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn local_identity_mismatch_is_refused_before_any_api_call() {
+        let dir = temp_harness_dir("mismatch");
+        let socket = dir.join("harness.sock");
+        let (recorded, _connections) =
+            spawn_local_harness(&socket, local_identity("someone-else")).await;
+        let client = local_client(&socket);
+
+        let error = client.list_runs().await.unwrap_err();
+        assert_eq!(error, HarnessClientError::IdentityMismatch);
+
+        let requests = recorded.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].path, "/v3/identity");
+    }
+
+    #[tokio::test]
+    async fn session_operations_share_one_verified_connection() {
+        let dir = temp_harness_dir("session");
+        let socket = dir.join("harness.sock");
+        let (recorded_a, connections_a) =
+            spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        {
+            let session = client.connect().await.unwrap();
+            session.list_runs().await.unwrap();
+            session.get_run(&RunId(RUN_ID.into())).await.unwrap();
+        }
+
+        // Identity, list and get ran over one keep-alive connection to daemon A.
+        assert_eq!(connections_a.load(Ordering::Relaxed), 1);
+        {
+            let a = recorded_a.lock().unwrap();
+            assert_eq!(
+                a.iter()
+                    .map(|request| request.path.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["/v3/identity", "/v3/runs", "/v3/runs/run-1"]
+            );
+        }
+
+        // A session opened after the replacement refuses the new daemon.
+        std::fs::remove_file(&socket).unwrap();
+        let (recorded_b, _) = spawn_local_harness(&socket, local_identity("someone-else")).await;
+        let error = client.connect().await.unwrap_err();
+        assert_eq!(error, HarnessClientError::IdentityMismatch);
+        let b = recorded_b.lock().unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].path, "/v3/identity");
+    }
+
+    #[tokio::test]
+    async fn unsafe_local_socket_paths_are_refused() {
+        let shared = temp_harness_dir("shared");
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let socket = shared.join("harness.sock");
+        let error = HarnessClient::local(socket.clone(), local_identity("user-1")).unwrap_err();
+        assert_eq!(error, HarnessClientError::UnsafeSocket);
+
+        let safe = temp_harness_dir("symlinked");
+        std::fs::create_dir(safe.join("real")).unwrap();
+        std::os::unix::fs::symlink(safe.join("real"), safe.join("link")).unwrap();
+        let socket = safe.join("link").join("harness.sock");
+        let error = HarnessClient::local(socket, local_identity("user-1")).unwrap_err();
+        assert_eq!(error, HarnessClientError::UnsafeSocket);
+
+        let safe_socket = temp_harness_dir("socketlink");
+        std::fs::write(safe_socket.join("elsewhere"), b"not a socket").unwrap();
+        std::os::unix::fs::symlink(
+            safe_socket.join("elsewhere"),
+            safe_socket.join("harness.sock"),
+        )
+        .unwrap();
+        let error =
+            HarnessClient::local(safe_socket.join("harness.sock"), local_identity("user-1"))
+                .unwrap_err();
+        assert_eq!(error, HarnessClientError::UnsafeSocket);
+    }
+
+    #[tokio::test]
+    async fn local_socket_stream_resumes_and_ends() {
+        let dir = temp_harness_dir("stream");
+        let socket = dir.join("harness.sock");
+        let (recorded, _connections) = spawn_local_harness(&socket, local_identity("user-1")).await;
+        let client = local_client(&socket);
+
+        let mut stream = client.events(RunId(RUN_ID.into()), None);
+        let mut delivered = Vec::new();
+        while let Some(item) = tokio::time::timeout(ITEM_TIMEOUT, stream.next())
+            .await
+            .expect("timed out waiting for a stream item")
+        {
+            delivered.push(item.unwrap());
+        }
+        assert_eq!(delivered_sequences(delivered), vec![1, 2, 3, 4]);
+
+        let requests = recorded.lock().unwrap();
+        assert_no_authorization(&requests);
+        let events: Vec<&RecordedRequest> = requests
+            .iter()
+            .filter(|request| request.path.ends_with("/events"))
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert!(
+            !events[0]
+                .headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("last-event-id"))
+        );
+        assert_eq!(
+            events[1]
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("last-event-id"))
+                .map(|(_, value)| value.as_str()),
+            Some("2")
+        );
+    }
 }
 
 #[tokio::test]

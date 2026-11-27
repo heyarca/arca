@@ -2,26 +2,43 @@
 //! auth secret is not part of the file; it is read from the macOS Keychain (see
 //! `crate::secret`).
 
-use std::net::SocketAddr;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use arca_harness_http::ensure_loopback;
+use arca_harness_api::DEFAULT_SOCKET_PATH;
 use arca_t3::RuntimeMode;
 use serde::Deserialize;
 use url::Url;
 
 use crate::Error;
+use crate::socket::refuse_symlink_components;
 
-fn default_bind() -> SocketAddr {
-    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 4733)
+/// `$HOME` joined with the contract's per-user socket path.
+fn default_socket_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    Path::new(&home).join(DEFAULT_SOCKET_PATH)
+}
+
+/// How long shutdown waits for an in-flight delivery before the process exits without
+/// releasing the database lock.
+fn default_worker_deadline_ms() -> u64 {
+    10_000
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DaemonConfig {
     pub database_path: PathBuf,
-    #[serde(default = "default_bind")]
-    pub bind: SocketAddr,
+    /// Canonical origin of the Arca deployment that issued `userId`; served as the
+    /// identity issuer and checked by local clients.
+    pub issuer: String,
+    #[serde(default = "default_socket_path")]
+    pub socket_path: PathBuf,
+    /// Shutdown budget for an in-flight delivery in milliseconds. Past the deadline the
+    /// process exits without releasing the database lock and the claim recovers by lease
+    /// on the next start.
+    #[serde(default = "default_worker_deadline_ms")]
+    pub worker_deadline_ms: u64,
     pub user_id: String,
     #[serde(default)]
     pub t3: Option<T3Config>,
@@ -39,6 +56,10 @@ pub struct ProjectConfig {
     pub model: Option<ModelConfig>,
     #[serde(default)]
     pub runtime_mode: Option<RuntimeMode>,
+    /// The pinned ref every per-run worktree starts from; required while t3 is
+    /// configured (the adapter refuses an unpinned launch).
+    #[serde(default)]
+    pub base_ref: Option<String>,
     #[serde(default)]
     pub test_commands: Vec<String>,
 }
@@ -69,6 +90,10 @@ pub struct T3Config {
 pub struct T3AuthConfig {
     #[serde(rename = "type")]
     pub kind: T3AuthKind,
+    /// File holding the token as an alternative to the Keychain item: absolute, mode
+    /// 0600, owned by the running user, no symlinks on the path.
+    #[serde(default)]
+    pub secret_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -93,7 +118,20 @@ impl DaemonConfig {
     }
 
     fn validate(&self) -> Result<(), Error> {
-        ensure_loopback(self.bind).map_err(|error| Error::Config(error.to_string()))?;
+        if self.issuer.trim().is_empty() {
+            return Err(Error::Config("issuer must not be empty".to_owned()));
+        }
+        if self.worker_deadline_ms == 0 {
+            return Err(Error::Config(
+                "workerDeadlineMs must be greater than zero".to_owned(),
+            ));
+        }
+        if !self.socket_path.is_absolute() {
+            return Err(Error::Config(format!(
+                "socketPath must be an absolute path: {}",
+                self.socket_path.display()
+            )));
+        }
         for project in &self.projects {
             if !project.repo_path.is_absolute() {
                 return Err(Error::Config(format!(
@@ -113,21 +151,41 @@ impl DaemonConfig {
                 project.t3_project_id.is_some(),
                 project.model.is_some(),
                 project.runtime_mode.is_some(),
+                project.base_ref.is_some(),
             );
             match self.t3 {
-                Some(_) if configured != (true, true, true) => {
+                Some(_) if configured != (true, true, true, true) => {
                     return Err(Error::Config(format!(
-                        "project {} requires t3ProjectId, model and runtimeMode while the t3 section is configured",
+                        "project {} requires t3ProjectId, model, runtimeMode and baseRef while the t3 section is configured",
                         project.id
                     )));
                 }
-                None if configured != (false, false, false) => {
+                None if configured != (false, false, false, false) => {
                     return Err(Error::Config(format!(
                         "project {} carries t3 fields but the t3 section is null",
                         project.id
                     )));
                 }
                 _ => {}
+            }
+            if self.t3.is_some() {
+                let base_ref_unpinned = project
+                    .base_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .is_none_or(|trimmed| trimmed.is_empty());
+                if base_ref_unpinned {
+                    return Err(Error::Config(format!(
+                        "project {} baseRef must not be empty",
+                        project.id
+                    )));
+                }
+                if project.runtime_mode != Some(RuntimeMode::ApprovalRequired) {
+                    return Err(Error::Config(format!(
+                        "project {} runtimeMode must be approval-required",
+                        project.id
+                    )));
+                }
             }
         }
         if let Some(t3) = &self.t3 {
@@ -145,7 +203,46 @@ impl DaemonConfig {
             t3.url
                 .parse::<Url>()
                 .map_err(|error| Error::Config(format!("t3.url is not a valid URL: {error}")))?;
+            if let Some(secret_file) = &t3.auth.secret_file {
+                validate_secret_file(secret_file)?;
+            }
         }
         Ok(())
     }
+}
+
+/// The t3 secret file is deployment-provisioned: it must exist, belong to the running
+/// user, be owner-only, and name no symlinks, so a provisioned token cannot be swapped
+/// or widened through the path.
+fn validate_secret_file(path: &Path) -> Result<(), Error> {
+    refuse_symlink_components(path).map_err(|error| Error::Config(error.to_string()))?;
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        Error::Config(format!(
+            "cannot read the t3 secret file {}: {error}",
+            path.display()
+        ))
+    })?;
+    if !meta.is_file() {
+        return Err(Error::Config(format!(
+            "{} exists and is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(Error::Config(format!(
+            "{} is owned by uid {}, not by the running user {}",
+            path.display(),
+            meta.uid(),
+            unsafe { libc::geteuid() }
+        )));
+    }
+    let mode = meta.permissions().mode() & 0o777;
+    if mode != 0o600 {
+        return Err(Error::Config(format!(
+            "{} has mode {:o}; the t3 secret file must have mode 600",
+            path.display(),
+            mode
+        )));
+    }
+    Ok(())
 }

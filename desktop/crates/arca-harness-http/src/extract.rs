@@ -1,4 +1,5 @@
 use crate::Ctx;
+use crate::RequestIdentity;
 use crate::error::HttpError;
 use arca_harness_api::UserId;
 use axum::body::Bytes;
@@ -13,8 +14,9 @@ use std::sync::Arc;
 
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 
-/// The authenticated user, resolved from the `Authorization: Bearer <token>` header through
-/// the [`Authenticator`]. The user id sent by the client is never trusted.
+/// The user a request is attributed to: authenticated through the `Authorization: Bearer`
+/// header on remote listeners, or taken from the provisioned service identity on the
+/// per-user Unix socket.
 pub(crate) struct AuthUser(pub UserId);
 
 impl<S> FromRequestParts<S> for AuthUser
@@ -26,20 +28,25 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let ctx = Arc::<Ctx>::from_ref(state);
-        let value = parts
-            .headers
-            .get(AUTHORIZATION)
-            .ok_or_else(|| HttpError::unauthorized("missing Authorization header"))?;
-        let raw = value
-            .to_str()
-            .map_err(|_| HttpError::unauthorized("Authorization header is not valid UTF-8"))?;
-        let token = raw
-            .strip_prefix("Bearer ")
-            .filter(|token| !token.is_empty())
-            .ok_or_else(|| {
-                HttpError::unauthorized("Authorization header must be a Bearer token")
-            })?;
-        let user = ctx.auth.authenticate(token).await?;
+        let user = match &ctx.identity {
+            RequestIdentity::Local(identity) => identity.user_id.clone(),
+            RequestIdentity::Bearer(auth) => {
+                let value = parts
+                    .headers
+                    .get(AUTHORIZATION)
+                    .ok_or_else(|| HttpError::unauthorized("missing Authorization header"))?;
+                let raw = value.to_str().map_err(|_| {
+                    HttpError::unauthorized("Authorization header is not valid UTF-8")
+                })?;
+                let token = raw
+                    .strip_prefix("Bearer ")
+                    .filter(|token| !token.is_empty())
+                    .ok_or_else(|| {
+                        HttpError::unauthorized("Authorization header must be a Bearer token")
+                    })?;
+                auth.authenticate(token).await?
+            }
+        };
         Ok(AuthUser(user))
     }
 }

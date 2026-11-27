@@ -12,7 +12,11 @@ vi.mock("@tauri-apps/api/core", () => {
 });
 
 import { commands } from "../bindings";
-import type { HarnessCommandError, HarnessStreamItem_Serialize } from "../bindings";
+import type {
+  HarnessCommandError,
+  HarnessStreamFrame_Serialize,
+  HarnessStreamItem_Serialize,
+} from "../bindings";
 import { nativeHarnessData } from "../data/harness";
 import type { EventsPage, RunSummary } from "../data/harness";
 
@@ -37,16 +41,17 @@ function event(sequence: number): SentEvent {
   return { sequence, runId: "run-fixture", at, kind: { type: "userMessage", text: "Fix the login bug" } };
 }
 
-function eventItem(sequence: number): HarnessStreamItem_Serialize {
-  return { type: "event", event: event(sequence) };
+type SentFrame = HarnessStreamFrame_Serialize;
+type SentSink = { onmessage: ((frame: SentFrame) => void) | null };
+
+function eventFrame(sequence: number): SentFrame {
+  return { ownerGeneration: 1, item: { type: "event", event: event(sequence) } };
 }
 
-function sentChannel(subscribe: { mock: { calls: readonly unknown[][] } }): {
-  onmessage: ((item: HarnessStreamItem_Serialize) => void) | null;
-} {
+function sentChannel(subscribe: { mock: { calls: readonly unknown[][] } }): SentSink {
   const channel = subscribe.mock.calls[0]?.[2];
   if (!channel) throw new Error("the subscribe command received no channel");
-  return channel as { onmessage: ((item: HarnessStreamItem_Serialize) => void) | null };
+  return channel as SentSink;
 }
 
 describe("nativeHarnessData", () => {
@@ -84,6 +89,19 @@ describe("nativeHarnessData", () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith("approval-fixture", "approve", "key-4");
   });
 
+  it("maps a stream error item to a final error page", async () => {
+    const subscribe = vi.spyOn(commands, "harnessSubscribe").mockResolvedValue(ok(11));
+    const unsubscribe = vi.spyOn(commands, "harnessUnsubscribe").mockResolvedValue(ok(null));
+    const pages: EventsPage[] = [];
+    const stop = await nativeHarnessData.subscribe("run-fixture", null, (page) => pages.push(page));
+    const channel = sentChannel(subscribe);
+    channel.onmessage?.({ ownerGeneration: 1, item: { type: "error", error: { kind: "transport" } } });
+    channel.onmessage?.({ ownerGeneration: 2, item: { type: "error", error: { kind: "decode" } } });
+    expect(pages).toEqual([{ type: "error", ownerGeneration: 1, code: "transport" }]);
+    stop();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
   it("forwards channel items as pages and stops after the end item", async () => {
     const subscribe = vi.spyOn(commands, "harnessSubscribe").mockResolvedValue(ok(7));
     const unsubscribe = vi.spyOn(commands, "harnessUnsubscribe").mockResolvedValue(ok(null));
@@ -91,15 +109,22 @@ describe("nativeHarnessData", () => {
     const stop = await nativeHarnessData.subscribe("run-fixture", null, (page) => pages.push(page));
     const channel = sentChannel(subscribe);
     expect(subscribe).toHaveBeenCalledExactlyOnceWith("run-fixture", null, channel);
-    channel.onmessage?.(eventItem(1));
-    channel.onmessage?.({ type: "snapshot", run: summary("stopped"), events: [event(2)] });
+    channel.onmessage?.(eventFrame(1));
+    channel.onmessage?.({
+      ownerGeneration: 1,
+      item: { type: "snapshot", run: summary("stopped"), events: [event(2)] },
+    });
+    // Every frame is forwarded with its generation; the run view fences against the
+    // current sign-in generation.
+    channel.onmessage?.({ ownerGeneration: 2, item: eventFrame(3).item });
     expect(pages).toEqual([
-      { type: "events", events: [event(1)] },
-      { type: "snapshot", run: summary("stopped"), events: [event(2)] },
+      { type: "events", ownerGeneration: 1, events: [event(1)] },
+      { type: "snapshot", ownerGeneration: 1, run: summary("stopped"), events: [event(2)] },
+      { type: "events", ownerGeneration: 2, events: [event(3)] },
     ]);
-    channel.onmessage?.({ type: "end", lastEventSequence: 2 });
-    channel.onmessage?.(eventItem(5));
-    expect(pages).toHaveLength(2);
+    channel.onmessage?.({ ownerGeneration: 1, item: { type: "end", lastEventSequence: 2 } });
+    channel.onmessage?.(eventFrame(5));
+    expect(pages).toHaveLength(3);
     stop();
     expect(unsubscribe).not.toHaveBeenCalled();
   });
@@ -113,7 +138,7 @@ describe("nativeHarnessData", () => {
     expect(subscribe).toHaveBeenCalledExactlyOnceWith("run-fixture", 4, channel);
     stop();
     expect(unsubscribe).toHaveBeenCalledExactlyOnceWith(9);
-    channel.onmessage?.(eventItem(5));
+    channel.onmessage?.(eventFrame(5));
     expect(pages).toEqual([]);
   });
 
@@ -124,6 +149,8 @@ describe("nativeHarnessData", () => {
     [fail({ kind: "harnessUnavailable" }), { code: "unavailable", message: "" }],
     [fail({ kind: "harnessNotLinked" }), { code: "unauthorized", message: "" }],
     [fail({ kind: "harnessNotSetUp" }), { code: "notAvailable", message: "" }],
+    [fail({ kind: "harnessUnsafeSocket" }), { code: "unsafeSocket", message: "" }],
+    [fail({ kind: "harnessIdentityMismatch" }), { code: "identityMismatch", message: "" }],
     [fail({ kind: "somethingElse" }), { code: "internal", message: "" }],
   ])("maps command errors to error bodies %#", async (rejection, expected) => {
     const list = vi.spyOn(commands, "harnessListRuns").mockResolvedValue(rejection);

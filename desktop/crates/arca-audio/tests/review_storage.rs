@@ -1,9 +1,21 @@
 use arca_audio::fake::{FixtureSource, ManualClock};
-use arca_audio::{Channel, PcmPacket, Recording, RecordingArtifacts, SAMPLE_RATE, SourceEvent};
+use arca_audio::{
+    Channel, OwnerSessions, PcmPacket, Recording, RecordingArtifacts, SAMPLE_RATE, SessionDir,
+    SourceEvent,
+};
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::Duration;
 use tempfile::tempdir;
+
+/// Prepares a manifest-bearing session directory under `parent`.
+fn prepared(parent: &Path, index: u32) -> SessionDir {
+    let sessions = OwnerSessions::open(parent, "tests").unwrap();
+    sessions
+        .create(&format!("00000000-0000-4000-8000-{index:012}"))
+        .unwrap()
+}
 
 fn mic_only(events: Vec<SourceEvent>) -> Recording {
     Recording::new(
@@ -24,7 +36,7 @@ fn samples(n: usize) -> SourceEvent {
 #[test]
 fn recover_sums_sequential_part_lengths_not_concurrent_track_totals() {
     let parent = tempdir().unwrap();
-    let path = parent.path().join("recording");
+    let path = prepared(parent.path(), 1);
     let mic = FixtureSource::new([vec![samples(16_000)], vec![], vec![samples(2_000)]]);
     let system = FixtureSource::new([vec![], vec![samples(24_000)], vec![samples(4_000)]]);
     let mut r = Recording::new(
@@ -58,12 +70,12 @@ fn repair_refuses_a_symlinked_root_part_or_track_and_multiply_linked_track() {
     use std::os::unix::fs::symlink;
 
     let parent = tempdir().unwrap();
-    let outside = parent.path().join("outside");
+    let outside = prepared(parent.path(), 2);
     let mut foreign = mic_only(vec![samples(2)]);
     foreign.start(&outside).unwrap();
     foreign.poll().unwrap();
     drop(foreign);
-    let foreign_track = outside.join("microphone.caf");
+    let foreign_track = outside.path().join("microphone.caf");
     fs::OpenOptions::new()
         .append(true)
         .open(&foreign_track)
@@ -72,15 +84,25 @@ fn repair_refuses_a_symlinked_root_part_or_track_and_multiply_linked_track() {
         .unwrap();
     let original = fs::read(&foreign_track).unwrap();
 
-    let path = parent.path().join("recording");
-    symlink(&outside, &path).unwrap();
+    // A substituted session directory is refused when the owner's handle
+    // opens it, and substituted entries inside a real session are refused by
+    // the repair scan.
+    let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+    symlink(
+        outside.path(),
+        sessions.path().join("00000000-0000-4000-8000-000000000003"),
+    )
+    .unwrap();
+    assert!(
+        sessions
+            .open_prepared("00000000-0000-4000-8000-000000000003")
+            .is_err()
+    );
+    let path = prepared(parent.path(), 4);
+    symlink(outside.path(), path.path().join("part-1")).unwrap();
     assert!(mic_only(vec![]).recover(&path).is_err());
-    fs::remove_file(&path).unwrap();
-    fs::create_dir(&path).unwrap();
-    symlink(&outside, path.join("part-1")).unwrap();
-    assert!(mic_only(vec![]).recover(&path).is_err());
-    fs::remove_file(path.join("part-1")).unwrap();
-    let track = path.join("microphone.caf");
+    fs::remove_file(path.path().join("part-1")).unwrap();
+    let track = path.path().join("microphone.caf");
     symlink(&foreign_track, &track).unwrap();
     assert!(mic_only(vec![]).recover(&path).is_err());
     fs::remove_file(&track).unwrap();
@@ -92,21 +114,25 @@ fn repair_refuses_a_symlinked_root_part_or_track_and_multiply_linked_track() {
 #[test]
 fn reopening_refuses_a_directory_or_corrupt_completion_marker() {
     let parent = tempdir().unwrap();
-    let path = parent.path().join("recording");
+    let path = prepared(parent.path(), 5);
     let mut recording = mic_only(vec![samples(1)]);
     recording.start(&path).unwrap();
     recording.stop().unwrap();
-    let marker = path.join("finished");
+    let marker = path.path().join("finished");
     fs::remove_file(&marker).unwrap();
     fs::create_dir(&marker).unwrap();
     assert_eq!(
-        RecordingArtifacts::open_finished(&path).unwrap_err().kind(),
+        RecordingArtifacts::open_finished(path.path())
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::InvalidData
     );
     fs::remove_dir(&marker).unwrap();
     fs::write(&marker, b"not a completion marker").unwrap();
     assert_eq!(
-        RecordingArtifacts::open_finished(&path).unwrap_err().kind(),
+        RecordingArtifacts::open_finished(path.path())
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::InvalidData
     );
     assert_eq!(

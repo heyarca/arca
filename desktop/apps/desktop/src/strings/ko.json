@@ -73,6 +73,7 @@
   "recordStop": "녹음 끝내기",
   "recordPause": "일시정지",
   "recordResume": "이어서 녹음",
+  "recordRecover": "녹음 복구",
   "recordElapsed": "녹음 시간",
   "recordBadgeIdle": "새 녹음",
   "recordBadgeStarting": "시작하는 중이에요",
@@ -183,5 +184,7 @@
  "errApprovalConsumed": "이 승인은 이미 처리되었어요.",
  "errUnavailable": "서비스에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.",
  "errInternal": "문제가 생겼어요. 다시 시도해 주세요.",
- "errNotAvailable": "이 버전에서는 작업을 사용할 수 없어요."
+ "errNotAvailable": "이 버전에서는 작업을 사용할 수 없어요.",
+ "errUnsafeSocket": "로컬 Harness 서비스에 안전하게 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.",
+ "errIdentityMismatch": "로컬 Harness 서비스가 다른 계정에 연결되어 있어요."
 }

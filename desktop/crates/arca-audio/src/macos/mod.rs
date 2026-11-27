@@ -172,7 +172,11 @@ mod tests {
             Some(Box::new(system)),
             Box::new(ManualClock::default()),
         );
-        recording.start(&parent.path().join("overflow")).unwrap();
+        let session = crate::OwnerSessions::open(parent.path(), "tests")
+            .unwrap()
+            .create("00000000-0000-4000-8000-000000000001")
+            .unwrap();
+        recording.start(&session).unwrap();
         let packet = |n| PcmPacket {
             sample_rate: crate::SAMPLE_RATE,
             channels: 1,

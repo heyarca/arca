@@ -57,6 +57,8 @@ const errorKeys: Record<string, StringKey> = {
   unavailable: "errUnavailable",
   internal: "errInternal",
   notAvailable: "errNotAvailable",
+  unsafeSocket: "errUnsafeSocket",
+  identityMismatch: "errIdentityMismatch",
 };
 
 export function errorKey(code: string): StringKey {

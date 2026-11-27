@@ -1357,3 +1357,140 @@ async fn sse_delivers_event_committed_during_the_initial_read() {
     assert_eq!(payload["lastEventSequence"], 2);
     assert_eq!(service.after_calls(), vec![None, Some(1)]);
 }
+
+// ---------- per-user Unix socket ----------
+
+#[cfg(unix)]
+mod local_socket {
+    use super::*;
+    use arca_harness_api::ServiceIdentity;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn socket_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("arca-harness-http-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    async fn serve_on(
+        dir: &std::path::Path,
+        service: &Arc<MockService>,
+    ) -> (PathBuf, tokio::task::JoinHandle<()>) {
+        let path = dir.join("harness.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let app = arca_harness_http::local_router(
+            service.clone() as Arc<dyn HarnessService>,
+            ServiceIdentity {
+                issuer: "arca.test".into(),
+                user_id: UserId("u1".into()),
+            },
+        );
+        let handle = tokio::spawn(async move {
+            arca_harness_http::serve_unix(listener, app).await.unwrap();
+        });
+        (path, handle)
+    }
+
+    fn http_get(path: &str) -> String {
+        format!("GET {path} HTTP/1.1\r\nHost: arca\r\nConnection: close\r\n\r\n")
+    }
+
+    fn http_post(path: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: arca\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    async fn read_response(stream: &mut tokio::net::UnixStream) -> String {
+        let mut buf = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut buf))
+            .await
+            .expect("response did not finish within 5s")
+            .expect("socket read failed");
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[tokio::test]
+    async fn local_socket_reports_the_service_identity() {
+        let dir = socket_dir("identity");
+        let service = Arc::new(MockService::new(16));
+        let (path, server) = serve_on(&dir, &service).await;
+
+        let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(http_get("/v3/identity").as_bytes())
+            .await
+            .unwrap();
+        let response = read_response(&mut stream).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.contains("\"issuer\":\"arca.test\""), "{response}");
+        assert!(response.contains("\"userId\":\"u1\""), "{response}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_socket_serves_the_run_flow_without_an_authorization_header() {
+        let dir = socket_dir("runflow");
+        let service = Arc::new(MockService::new(16));
+        let (path, server) = serve_on(&dir, &service).await;
+
+        let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(http_post("/v3/runs", &create_body("k1", "hi").to_string()).as_bytes())
+            .await
+            .unwrap();
+        let created = read_response(&mut stream).await;
+        assert!(created.starts_with("HTTP/1.1 201"), "{created}");
+        assert!(created.contains("\"runId\":\"run-1\""), "{created}");
+
+        service
+            .commit(
+                "run-1",
+                RunEventKind::UserMessage {
+                    text: "work".into(),
+                },
+            )
+            .await;
+        service
+            .commit(
+                "run-1",
+                RunEventKind::StateChanged {
+                    from: RunState::Accepted,
+                    to: RunState::Succeeded,
+                },
+            )
+            .await;
+
+        let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(http_get("/v3/runs").as_bytes())
+            .await
+            .unwrap();
+        let list = read_response(&mut stream).await;
+        assert!(list.starts_with("HTTP/1.1 200"), "{list}");
+        assert!(list.contains("\"runId\":\"run-1\""), "{list}");
+        assert!(list.contains("\"state\":\"succeeded\""), "{list}");
+
+        let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(http_get("/v3/runs/run-1/events").as_bytes())
+            .await
+            .unwrap();
+        let events = read_response(&mut stream).await;
+        assert!(events.contains("id: 1"), "{events}");
+        assert!(events.contains("id: 2"), "{events}");
+        assert!(events.contains("event: end"), "{events}");
+        assert!(events.contains("\"lastEventSequence\":2"), "{events}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

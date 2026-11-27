@@ -39,6 +39,10 @@ impl HttpError {
     pub(crate) fn unauthorized(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, CODE_UNAUTHORIZED, message)
     }
+
+    pub(crate) fn not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "notFound", "no route for this path")
+    }
 }
 
 impl From<HarnessError> for HttpError {
