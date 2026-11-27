@@ -273,10 +273,7 @@ impl OwnerSessions {
             use cap_std::fs::MetadataExt as _;
             use std::os::unix::fs::MetadataExt as _;
             let held = self.dir.dir_metadata()?;
-            let on_disk = match std::fs::symlink_metadata(&self.path) {
-                Ok(metadata) => metadata,
-                Err(error) => return Err(error),
-            };
+            let on_disk = std::fs::symlink_metadata(&self.path)?;
             if (held.dev(), held.ino()) != (on_disk.dev(), on_disk.ino()) {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -933,7 +930,9 @@ mod tests {
         let parent = tempdir().unwrap();
         let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000002");
         fs::write(path.path().join("finished"), COMPLETION).unwrap();
-        let error = PartStore::create(&path).err().expect("Finished artifacts refuse capture");
+        let error = PartStore::create(&path)
+            .err()
+            .expect("Finished artifacts refuse capture");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     }
 
