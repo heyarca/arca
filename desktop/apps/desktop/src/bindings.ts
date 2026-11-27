@@ -122,17 +122,31 @@ export type DevicePoll = { kind: "pending"; intervalSeconds: number } | { kind: 
 export type DiffFile = DiffFile_Serialize | DiffFile_Deserialize;
 
 export type DiffFile_Deserialize = {
+	/**  Path relative to the project root. */
 	path: string,
-	additions: number,
-	deletions: number,
+	/**  The previous path when the file was renamed. */
+	oldPath?: string | null,
+	/**
+	 *  Added and removed line counts; `None` when the backend did not report them (show
+	 *  "unknown", never zero).
+	 */
+	additions?: number | null,
+	deletions?: number | null,
 	/**  Unified diff text, when it is small enough to send in the event. */
 	patch?: string | null,
 };
 
 export type DiffFile_Serialize = {
+	/**  Path relative to the project root. */
 	path: string,
-	additions: number,
-	deletions: number,
+	/**  The previous path when the file was renamed. */
+	oldPath: string | null,
+	/**
+	 *  Added and removed line counts; `None` when the backend did not report them (show
+	 *  "unknown", never zero).
+	 */
+	additions: number | null,
+	deletions: number | null,
 	/**  Unified diff text, when it is small enough to send in the event. */
 	patch: string | null,
 };
