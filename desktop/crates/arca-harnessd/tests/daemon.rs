@@ -18,8 +18,8 @@ use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
     ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
     CreateRunRequest, DEFAULT_SOCKET_PATH, EventsPage, HarnessError, HarnessService,
-    IdempotencyKey, ProjectId, RunEvent, RunEventKind, RunId, RunState, RunSummary,
-    ServiceIdentity, ThreadId, UserId,
+    IdempotencyKey, PostMessageRequest, ProjectId, RunEvent, RunEventKind, RunId, RunState,
+    RunSummary, ServiceIdentity, ThreadId, UserId,
 };
 use arca_harnessd::Error;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
@@ -2710,4 +2710,333 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
     // The lock guard was forgotten on the deadline path: the flock is still held.
     assert!(DatabaseLock::acquire(&database_path).is_err());
     busy_responder.abort();
+}
+
+/// The Final 7 regression: an ordinary outbox drain error used to return from the
+/// shutdown block before the delivery worker was joined, and serve released the
+/// database lock while the worker was still parked in a paused launch RPC; the old
+/// worker then committed its receipt under the new owner. The ordered stop now joins
+/// the worker and checks the followers after a drain error, and serve keeps the lock on
+/// every failure: the released RPC's receipt commits while the lock is still held, and
+/// the lock cannot be acquired while the old daemon state is alive.
+#[tokio::test]
+async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = std::sync::Arc::new(support::start_fake_server().await);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let worktree_a = repo.join(".worktrees").join("run-1");
+    let worktree_b = repo.join(".worktrees").join("run-2");
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "t3": {
+                "url": fake.url.clone(),
+                "auth": {"type": "bearer"},
+                "backendInstance": "t3-daemon-test",
+                "stateDir": dir.path().join("t3-state"),
+            },
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    // One connection carries every RPC. Run A's launch is held; run B launches and
+    // stays running, and every queued message is answered with a receipt. The held
+    // launch is answered after the 250th message receipt, so the worker's in-flight RPC
+    // resolves only after the drain already failed: the drain errors on its 250th
+    // productive pass, one message per pass behind run B's head-of-line intent.
+    const MESSAGES_BEFORE_RELEASE: usize = 250;
+    let (launch_arrived_tx, launch_arrived_rx) = tokio::sync::oneshot::channel();
+    let fake_for_responder = Arc::clone(&fake);
+    let responder = tokio::spawn(async move {
+        let connection = fake_for_responder.next_connection().await;
+        let mut held_launch: Option<String> = None;
+        let mut launch_arrived_tx = Some(launch_arrived_tx);
+        let mut messages = 0u64;
+        loop {
+            let request = connection.next_request().await;
+            let tag = request["tag"].as_str().unwrap_or_default().to_owned();
+            let id = request["id"].as_str().unwrap_or_default().to_owned();
+            if tag == "orchestration.launchThread" {
+                if held_launch.is_none() {
+                    held_launch = Some(id.clone());
+                    if let Some(sender) = launch_arrived_tx.take() {
+                        let _ = sender.send(());
+                    }
+                } else {
+                    connection
+                        .send_exit(&id, support::launch_result("thread-t3-2", &worktree_b))
+                        .await;
+                }
+            } else if tag == "orchestration.subscribeThread" {
+                let thread = request["payload"]["threadId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let run = thread.replacen("thread-", "run-", 1);
+                connection
+                    .send_chunk(
+                        &id,
+                        vec![support::stream_event_on(
+                            1,
+                            &thread,
+                            &run,
+                            "run.updated",
+                            json!({"status": "running"}),
+                        )],
+                    )
+                    .await;
+            } else if tag == "orchestration.dispatchCommand" {
+                messages += 1;
+                connection
+                    .send_exit(&id, json!({"sequence": messages}))
+                    .await;
+                if messages == MESSAGES_BEFORE_RELEASE as u64
+                    && let Some(launch) = held_launch.take()
+                {
+                    connection
+                        .send_exit(&launch, support::launch_result("thread-t3-1", &worktree_a))
+                        .await;
+                }
+            }
+        }
+    });
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let adapter = arca_harness_t3::T3Orchestrator::connect(
+        fake.url.parse().unwrap(),
+        T3Auth::Bearer("fake-t3-token".into()),
+        "t3-daemon-test".into(),
+        arca_harnessd::build_project_map(&config).unwrap(),
+        dir.path().join("t3-state"),
+    )
+    .await
+    .unwrap();
+    let core = HarnessCore::open(
+        &db_path,
+        adapter.clone(),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            config.projects.clone(),
+        )),
+    )
+    .await
+    .unwrap();
+
+    // The adapter is served without the follower drain: the run B follower stays
+    // subscribed by design, and the scenario under test is the drain error, the worker
+    // join and the lock, not the follower check.
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let database_path = config.database_path.clone();
+    // The deadline only bounds a wedged stop: the drain of 252 messages takes seconds
+    // under load, and the scenario under test is the drain error, not the timing.
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(120),
+    ));
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+
+    // Run A dispatches into a held launch: the daemon worker parks inside the RPC.
+    let run_a = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "paused launch".into(),
+            idempotency_key: IdempotencyKey("drain-a".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(run_a.state, RunState::Accepted);
+    launch_arrived_rx.await.unwrap();
+
+    // Run B dispatches immediately (the worker cannot claim it) and stays running;
+    // then 252 messages queue behind its head-of-line intent, one delivered per drain
+    // pass.
+    let run_b = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "message flood".into(),
+            idempotency_key: IdempotencyKey("drain-b".into()),
+        })
+        .await
+        .unwrap();
+    let delivered = core.deliver_pending().await.unwrap();
+    assert_eq!(
+        delivered, 1,
+        "run B's dispatch should be the only claimable intent"
+    );
+    let dispatched = client.get_run(&run_b.run_id).await.unwrap();
+    assert_eq!(dispatched.thread_id, Some(ThreadId("thread-t3-2".into())));
+    for index in 0..252 {
+        client
+            .post_message(
+                &run_b.run_id,
+                PostMessageRequest {
+                    text: format!("queued message {index}"),
+                    idempotency_key: IdempotencyKey(format!("drain-b-{index}")),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    shutdown_tx.send(()).unwrap();
+    let error = server.await.unwrap().unwrap_err();
+    let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle"));
+    assert!(is_drain_error, "{error}");
+
+    // The lock is still held while the old daemon state is alive: no new owner can
+    // acquire it, so no write can land after a hand-off.
+    assert!(
+        DatabaseLock::acquire(&database_path).is_err(),
+        "the lock was released on the drain error path"
+    );
+
+    // The released RPC's receipt committed during the join, before serve returned.
+    let receipted = core
+        .get_run(&UserId("user-1".into()), &run_a.run_id)
+        .await
+        .unwrap();
+    assert_eq!(receipted.thread_id, Some(ThreadId("thread-t3-1".into())));
+
+    // The worker was joined: no delivery pass runs after serve returned, so nothing
+    // writes, and the messages still queued at the error stay queued.
+    let digest_at_return = database_digest(&db_path);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        database_digest(&db_path),
+        digest_at_return,
+        "a write landed after serve returned"
+    );
+    // Two messages are still queued when the drain errors (252 minus the 250 delivered
+    // passes), and one pass delivers the single head-of-line message per run.
+    let leftover = core.deliver_pending().await.unwrap();
+    assert_eq!(
+        leftover, 1,
+        "the drain must stop with messages still queued"
+    );
+    responder.abort();
+}
+
+/// A clock that works until the test breaks it: the shutdown drain then fails on its
+/// first pass with a typed internal error, with no RPC in flight anywhere.
+struct BreakableClock {
+    broken: std::sync::atomic::AtomicBool,
+}
+
+impl arca_harness::clock::Clock for BreakableClock {
+    fn now(&self) -> time::OffsetDateTime {
+        if self.broken.load(std::sync::atomic::Ordering::Acquire) {
+            // A negative year is a valid OffsetDateTime and outside the RFC 3339 year
+            // range, so formatting fails inside the core and the drain errors on its
+            // first pass.
+            time::Date::from_calendar_date(-5, time::Month::January, 1)
+                .unwrap()
+                .midnight()
+                .assume_utc()
+        } else {
+            time::OffsetDateTime::now_utc()
+        }
+    }
+}
+
+/// A drain error with no paused RPC still runs the worker join before returning, and
+/// the database lock is not released: acquiring it fails while the old daemon state is
+/// alive, and the joined worker cannot write anything after serve returned.
+#[tokio::test]
+async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path: PathBuf = dir.path().join("harness.db");
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let clock = Arc::new(BreakableClock {
+        broken: std::sync::atomic::AtomicBool::new(false),
+    });
+    let core = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        clock.clone(),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            config.projects.clone(),
+        )),
+    )
+    .await
+    .unwrap();
+
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        WORKER_DEADLINE,
+    ));
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let created = client
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "healthy until the clock breaks".into(),
+            idempotency_key: IdempotencyKey("clock-1".into()),
+        })
+        .await
+        .unwrap();
+    let queued = wait_for_state(&client, &created.run_id, RunState::Queued).await;
+    assert_eq!(queued.thread_id, Some(ThreadId("thread-1".into())));
+
+    clock
+        .broken
+        .store(true, std::sync::atomic::Ordering::Release);
+    shutdown_tx.send(()).unwrap();
+    let error = server.await.unwrap().unwrap_err();
+    let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("timestamp formatting failed"));
+    assert!(is_drain_error, "{error}");
+
+    // The lock stays held past serve returning.
+    assert!(
+        DatabaseLock::acquire(&database_path).is_err(),
+        "the lock was released on the drain error path"
+    );
+
+    // The worker was joined: no pass runs after serve returned, so nothing writes.
+    let digest_at_return = database_digest(&db_path);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        database_digest(&db_path),
+        digest_at_return,
+        "a write landed after serve returned"
+    );
 }
