@@ -1541,9 +1541,21 @@ async fn r4_stop_wins_stale_target_races() {
         let delivering = tokio::spawn(async move {
             stop_core.deliver_pending().await.expect("delivery pass");
         });
-        let interrupt = tokio::time::timeout(Duration::from_secs(60), connection.next_request())
-            .await
-            .expect("the stop command arrives within twenty seconds");
+        // The follow loop may re-subscribe on the live connection after a
+        // server-side stream completion; keep such subscriptions open and
+        // keep reading until the stop command arrives.
+        let interrupt = loop {
+            let request = tokio::time::timeout(Duration::from_secs(60), connection.next_request())
+                .await
+                .expect("the stop command arrives within twenty seconds");
+            if request["tag"] == "orchestration.subscribeThread" {
+                connection
+                    .send_chunk(request["id"].as_str().expect("request id"), vec![])
+                    .await;
+                continue;
+            }
+            break request;
+        };
         assert_eq!(interrupt["payload"]["type"], "run.interrupt");
         let targeted = interrupt["payload"]["runId"]
             .as_str()
@@ -2827,12 +2839,39 @@ async fn rr2b_same_run_cancel_then_interrupt_executes() {
         .as_str()
         .expect("command id")
         .to_owned();
+    // The queued run starts while the cancel is still in flight (before the
+    // receipt is answered): the re-read sees a running target, so the stop
+    // must re-derive an INTERRUPT command id (kind-scoped) on the retry
+    // instead of replaying the cancel's receipt.
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![stream_event_on(
+                6,
+                SYNTHETIC_THREAD,
+                "run-a",
+                "run.updated",
+                serde_json::json!({"id": "run-a", "status": "running"}),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            ctx.adapter
+                .run_entry(&run_id.0)
+                .filter(|entry| {
+                    entry
+                        .runs
+                        .iter()
+                        .any(|(id, status)| id == "run-a" && status == "running")
+                })
+                .map(|_| ())
+        },
+        "run-a started before the retry",
+    )
+    .await;
     let _ = receipts.answer(&ctx.connection, &cancel).await;
     delivering.await.expect("delivery task joins");
-
-    // The queued run starts before the retry pass: the stop must re-derive
-    // an INTERRUPT command id (kind-scoped) so T3 executes a real second
-    // command instead of replaying the cancel's receipt.
     ctx.core
         .stop_run(
             &user(),

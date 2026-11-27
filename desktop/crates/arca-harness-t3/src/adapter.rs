@@ -383,7 +383,8 @@ impl T3Orchestrator {
             return Err(OrchestratorError::Unavailable(TICKET_MESSAGE.to_owned()));
         }
         let client = self.current_client().await;
-        match step(&client).await {
+        let outcome = step(&client).await;
+        match outcome {
             Ok(value) => Ok(value),
             Err(T3Error::Closed(_) | T3Error::Connection(_)) => {
                 self.refresh_client().await;
@@ -428,6 +429,7 @@ impl T3Orchestrator {
                 }
                 Watermark::Foreign | Watermark::Gone => return,
             };
+            let mut transport_failed = false;
             match self
                 .current_client()
                 .await
@@ -473,7 +475,11 @@ impl T3Orchestrator {
                             }
                         };
                         match next {
-                            None | Some(Err(_)) => {
+                            None => {
+                                break;
+                            }
+                            Some(Err(error)) => {
+                                transport_failed = true;
                                 break;
                             }
                             Some(Ok(item)) => {
@@ -503,12 +509,17 @@ impl T3Orchestrator {
                         }
                     }
                 }
-                Err(error) => log::warn!("subscribing {thread_id} failed: {error}"),
+                Err(error) => {
+                    transport_failed = matches!(error, T3Error::Closed(_) | T3Error::Connection(_));
+                    log::warn!("subscribing {thread_id} failed: {error}");
+                }
             }
             if self.reauth_required.load(Ordering::Relaxed) {
                 return;
             }
-            self.refresh_client().await;
+            if transport_failed {
+                self.refresh_client().await;
+            }
             if self.reauth_required.load(Ordering::Relaxed) {
                 return;
             }
@@ -1688,8 +1699,13 @@ impl OrchestratorPort for T3Orchestrator {
             .by_thread(&thread_id.0)
             .and_then(|(_, entry)| entry.stop_target());
         match target_after {
-            // Delivered against the still-current target.
-            Some((current, _)) if current == t3_run_id => Ok(StopReceipt),
+            // Delivered against the still-current target AND kind: a queued
+            // run that started while the cancel was in flight is a different
+            // command (the ids are kind-scoped), so the intent retries as an
+            // interrupt.
+            Some((current, current_status)) if current == t3_run_id && current_status == status => {
+                Ok(StopReceipt)
+            }
             // The target run finished while the stop was in flight: nothing
             // is left to stop, and terminal evidence arrives as an event.
             None => {
