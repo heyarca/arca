@@ -188,8 +188,12 @@ pub async fn stop_delivery(
             gate.close();
             gate.wait_quiet().await;
         }
-        let _ = core.wait_for_outbox().await;
-        let _ = handle.await;
+        core.wait_for_outbox().await?;
+        handle.await.map_err(|error| {
+            Error::Core(HarnessError::Internal(format!(
+                "delivery worker join failed: {error}"
+            )))
+        })?;
         if let Some(adapter) = adapter {
             followers_confirmed = adapter.wait_idle().await;
             if !followers_confirmed {
@@ -198,13 +202,15 @@ pub async fn stop_delivery(
                 );
             }
         }
+        Ok::<(), Error>(())
     };
     match tokio::time::timeout(deadline, stop).await {
-        Ok(()) if followers_confirmed => Ok(()),
-        Ok(()) => {
+        Ok(Ok(())) if followers_confirmed => Ok(()),
+        Ok(Ok(())) => {
             eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
             Err(Error::ShutdownDeadlineExceeded)
         }
+        Ok(Err(error)) => Err(error),
         Err(_) => {
             eprintln!(
                 "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
