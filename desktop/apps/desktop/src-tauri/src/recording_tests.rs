@@ -126,34 +126,15 @@ impl AudioSource for CountingFixture {
 impl MicrophoneSource for CountingFixture {}
 impl SystemAudioSource for CountingFixture {}
 
-/// The tap prepares, then flips the account and refuses to start: the first
-/// attempt fails after the session directory was created and the retry
-/// re-authorizes against the flipped account.
-#[derive(Clone)]
-struct FlipThenFailStart {
-    gate: GateCell,
-    opens: Arc<AtomicUsize>,
-    starts: Arc<AtomicUsize>,
-}
+/// The tap prepares but refuses to start, so the first attempt fails after
+/// the session directory was created.
+struct FailingStartSystemAudio;
 
-impl FlipThenFailStart {
-    fn new(gate: GateCell) -> Self {
-        Self {
-            gate,
-            opens: Arc::new(AtomicUsize::new(0)),
-            starts: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-}
-
-impl AudioSource for FlipThenFailStart {
+impl AudioSource for FailingStartSystemAudio {
     fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     fn start(&mut self) -> io::Result<()> {
-        self.starts.fetch_add(1, Ordering::SeqCst);
-        self.gate.link(OTHER_OWNER);
         Err(io::Error::from(io::ErrorKind::NotFound))
     }
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
@@ -162,7 +143,7 @@ impl AudioSource for FlipThenFailStart {
     fn stop(&mut self) {}
 }
 
-impl SystemAudioSource for FlipThenFailStart {}
+impl SystemAudioSource for FailingStartSystemAudio {}
 
 /// Serves its packets, then flips the account on the first empty read, so the
 /// account changes while the stop's finalization runs.
@@ -1375,20 +1356,19 @@ async fn a_second_shutdown_signal_returns_at_once() {
 async fn a_fallback_reuses_one_session_under_one_lease() {
     let root = tempdir().unwrap();
     let clock = ManualClock::default();
-    // The account changes when the tap's stream starts, before the retry's
-    // authorization: the retry must be refused, never re-leased.
-    let gate = GateCell::default();
-    gate.link(OWNER);
+    // The account changes between the failed first attempt and the retry:
+    // the pre-fix code re-authorizes by taking a new lease at the second
+    // reservation and captures under the new account.
+    let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 6);
     let mic = CountingFixture::default();
     let opens = Arc::clone(&mic.opens);
-    let tap = FlipThenFailStart::new(gate.clone());
     let factories = factories(
         move || Box::new(mic.clone()),
-        move || Box::new(tap.clone()),
+        || Box::new(FailingStartSystemAudio),
         &clock,
         fixed_permission(true),
     );
-    let (service, _events) = service(root.path(), factories, &gate);
+    let (service, _events) = service_with_gate(root.path(), factories, gate);
     let started = service.start(true).await;
     assert!(
         matches!(started, Err(RecordingError::NotLinked)),

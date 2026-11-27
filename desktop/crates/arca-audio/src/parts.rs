@@ -943,18 +943,37 @@ mod tests {
     }
 
     #[test]
-    fn creating_a_session_twice_is_refused() {
+    fn creating_a_session_never_adopts_a_preexisting_directory() {
         let parent = tempdir().unwrap();
         let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
         let session_id = "00000000-0000-4000-8000-000000000001";
-        sessions.create(session_id).unwrap();
+        // A pre-existing private UUID directory without a manifest, as an
+        // interrupted run or another process might leave behind.
+        let dir = sessions.path().join(session_id);
+        fs::create_dir(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("A pre-existing directory is never adopted and stamped");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(
+            !dir.join("session.json").exists(),
+            "no manifest is stamped onto the adopted directory"
+        );
+
+        // Creating the same session again stays refused, and no manifest
+        // appears either way.
         let error = sessions
             .create(session_id)
             .err()
             .expect("An existing session leaf is never adopted");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        let manifest = fs::read(sessions.path().join(session_id).join("session.json")).unwrap();
-        assert_eq!(manifest, manifest_for("tests").as_bytes());
+        assert!(!dir.join("session.json").exists());
     }
 
     #[test]
