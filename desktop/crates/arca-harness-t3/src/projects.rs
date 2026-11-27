@@ -34,6 +34,11 @@ impl ProjectMap {
     pub fn get(&self, project_id: &HarnessProjectId) -> Option<&ProjectEntry> {
         self.0.get(project_id)
     }
+
+    /// Mutable access for tests that simulate configuration drift.
+    pub fn get_mut(&mut self, project_id: &HarnessProjectId) -> Option<&mut ProjectEntry> {
+        self.0.get_mut(project_id)
+    }
 }
 
 /// The first non-empty line of the run text, cut to `TITLE_MAX_CHARS`.

@@ -16,8 +16,10 @@ use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
 use arca_harness::policy::{AuthorizedProject, ProjectPolicy};
 use arca_harness_api::{
-    CreateRunRequest, DEFAULT_SOCKET_PATH, HarnessError, HarnessService, IdempotencyKey, ProjectId,
-    RunEvent, RunEventKind, RunId, RunState, RunSummary, ServiceIdentity, ThreadId, UserId,
+    ApprovalAction, ApprovalDecision, ApprovalId, ApprovalRespondRequest, ApprovalState,
+    CreateRunRequest, DEFAULT_SOCKET_PATH, EventsPage, HarnessError, HarnessService,
+    IdempotencyKey, ProjectId, RunEvent, RunEventKind, RunId, RunState, RunSummary,
+    ServiceIdentity, ThreadId, UserId,
 };
 use arca_harnessd::Error;
 use arca_harnessd::config::{DaemonConfig, T3AuthKind};
@@ -585,9 +587,15 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
-    core.apply_update(&run_id, position(3), OrchestratorUpdate::Completed)
-        .await
-        .unwrap();
+    core.apply_update(
+        &run_id,
+        position(3),
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await
+    .unwrap();
     let watermark = core.source_watermark(&run_id).await.unwrap();
     assert_eq!(watermark, Some(position(3)));
 
@@ -666,7 +674,16 @@ async fn wait_for_state(client: &HarnessClient, run_id: &RunId, target: RunState
         last = Some(run.state);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("the run did not reach {target:?} through the delivery worker; last state was {last:?}");
+    let mut detail = String::new();
+    let items = collect_stream_items(client.clone(), run_id.clone(), None).await;
+    for item in items {
+        if let StreamItem::Event(event) = item {
+            detail.push_str(&format!("\n  {}: {:?}", event.sequence, event.kind));
+        }
+    }
+    panic!(
+        "the run did not reach {target:?} through the delivery worker; last state was {last:?}; events:{detail}"
+    );
 }
 
 /// Collects every item of one events stream; the stream ends only on the final `end`
@@ -1795,6 +1812,291 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
     assert!(DatabaseLock::acquire(&database_path).is_err());
     client_call.abort();
     drop(permit_tx);
+}
+
+/// An executor that parks each execution until the test releases it and reports the
+/// moment a detached task reached the external action.
+struct PausedExecutor {
+    entered: std::sync::mpsc::Sender<()>,
+    release: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+#[async_trait::async_trait]
+impl arca_harness::executor::ActionExecutor for PausedExecutor {
+    async fn execute(
+        &self,
+        _execution: &arca_harness::executor::ApprovedExecution,
+    ) -> Result<(), arca_harness::executor::ExecuteError> {
+        let _ = self.entered.send(());
+        let mut release = self.release.subscribe();
+        while !*release.borrow_and_update() {
+            if release.changed().await.is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Builds a core with a pending approval for one dispatched run and returns the run and
+/// approval ids. The approval exists only because the orchestrator reported
+/// `ApprovalNeeded`; the daemon side of the flow is exercised through the real socket.
+async fn core_with_pending_approval(
+    db_path: &std::path::Path,
+    repo: &std::path::Path,
+    executor: Arc<dyn arca_harness::executor::ActionExecutor>,
+) -> (Arc<HarnessCore>, RunId, ApprovalId) {
+    let core = HarnessCore::open(
+        db_path,
+        Arc::new(FakeOrchestrator::new()),
+        executor,
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&config_json(repo.parent().unwrap(), json!({})))
+                .unwrap()
+                .projects
+                .clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let user = UserId("user-1".into());
+    let (summary, _) = core
+        .create_run(
+            &user,
+            CreateRunRequest {
+                project_id: ProjectId("p1".into()),
+                text: "approval needed".into(),
+                idempotency_key: IdempotencyKey("approval-1".into()),
+            },
+        )
+        .await
+        .unwrap();
+    core.deliver_pending().await.unwrap();
+    let run = core.get_run(&user, &summary.run_id).await.unwrap();
+    let thread_id = run.thread_id.expect("the dispatched run has a thread");
+    let source = |sequence: u64| SourcePosition {
+        backend_instance: "t3-daemon-test".into(),
+        thread_id: thread_id.clone(),
+        sequence,
+    };
+    core.apply_update(&summary.run_id, source(1), OrchestratorUpdate::Started)
+        .await
+        .unwrap();
+    core.apply_update(
+        &summary.run_id,
+        source(2),
+        OrchestratorUpdate::ApprovalNeeded {
+            action: ApprovalAction::GitPush {
+                remote: "origin".into(),
+                branch: "feature/synthetic".into(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let page = core
+        .events_after(&user, &summary.run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    for event in events {
+        if let RunEventKind::ApprovalRequested { approval } = event.kind {
+            return (core, summary.run_id, approval.approval_id);
+        }
+    }
+    panic!("no approval was requested");
+}
+
+/// An approval whose task was detached by a client disconnect still owns a database
+/// write: shutdown waits for its final commit before the lock is released.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let release = Arc::new(release_tx);
+    let executor = Arc::new(PausedExecutor {
+        entered: entered_tx,
+        release: release.clone(),
+    });
+    let (core, run_id, approval_id) = core_with_pending_approval(&db_path, &repo, executor).await;
+
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(5),
+    ));
+
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let approving = client.clone();
+    let approval_for_call = approval_id.clone();
+    let call = tokio::spawn(async move {
+        approving
+            .respond_approval(
+                &approval_for_call,
+                ApprovalRespondRequest {
+                    decision: ApprovalDecision::Approve,
+                    idempotency_key: IdempotencyKey("resolve-1".into()),
+                },
+            )
+            .await
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the detached approval task never reached the executor");
+
+    // The client disconnects mid-call; the detached task keeps ownership of the write.
+    call.abort();
+    std::thread::sleep(Duration::from_millis(150));
+
+    shutdown_tx.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    // The task is still parked: the lock must not be released while it survives.
+    assert!(
+        DatabaseLock::acquire(&database_path).is_err(),
+        "the lock was released while a detached approval task was still parked"
+    );
+
+    release.send_replace(true);
+    let serve_result = server.await.unwrap();
+    assert!(serve_result.is_ok());
+    DatabaseLock::acquire(&database_path).unwrap();
+
+    // The resolution committed before the lock was released: the reopened core shows the
+    // succeeded approval, and the run that was running at restart is held for
+    // reconciliation.
+    let reopened = HarnessCore::open(
+        &db_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        Arc::new(ConfigProjectPolicy::new(
+            UserId("user-1".into()),
+            DaemonConfig::from_json(&config_json(dir.path(), json!({})))
+                .unwrap()
+                .projects
+                .clone(),
+        )),
+    )
+    .await
+    .unwrap();
+    let page = reopened
+        .events_after(&UserId("user-1".into()), &run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    assert!(
+        events.iter().any(|event| matches!(
+            event.kind,
+            RunEventKind::ApprovalResolved {
+                state: ApprovalState::Succeeded,
+                ..
+            }
+        )),
+        "the approval resolution was not committed before the lock was released"
+    );
+    let run = reopened
+        .get_run(&UserId("user-1".into()), &run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::NeedsReconciliation);
+}
+
+/// A detached approval task that never finishes holds the lock past the deadline: the
+/// shutdown fails closed instead of releasing the write to the next owner.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let raw = config_json(dir.path(), json!({ "socketPath": socket_path }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let executor = Arc::new(PausedExecutor {
+        entered: entered_tx,
+        release: Arc::new(release_tx),
+    });
+    let (core, _run_id, approval_id) = core_with_pending_approval(&db_path, &repo, executor).await;
+
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core_on_socket(
+        config,
+        core.clone(),
+        None,
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_millis(400),
+    ));
+
+    wait_for_socket(&socket_path).await;
+    let client = local_client(&socket_path);
+    let approving = client.clone();
+    let approval_for_call = approval_id.clone();
+    let call = tokio::spawn(async move {
+        approving
+            .respond_approval(
+                &approval_for_call,
+                ApprovalRespondRequest {
+                    decision: ApprovalDecision::Approve,
+                    idempotency_key: IdempotencyKey("resolve-2".into()),
+                },
+            )
+            .await
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the detached approval task never reached the executor");
+    call.abort();
+
+    shutdown_tx.send(()).unwrap();
+    let serve_result = server.await.unwrap();
+    assert!(matches!(serve_result, Err(Error::ShutdownDeadlineExceeded)));
+    assert!(DatabaseLock::acquire(&database_path).is_err());
 }
 // ---------- the real binary in a subprocess ----------
 

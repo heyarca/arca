@@ -7,6 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use std::collections::HashMap;
+
 use futures_util::SinkExt;
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -93,6 +95,7 @@ pub async fn start_fake_server() -> FakeT3Server {
     let address = listener.local_addr().expect("local addr");
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
+    #[allow(clippy::result_large_err)]
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
@@ -102,7 +105,7 @@ pub async fn start_fake_server() -> FakeT3Server {
             tokio::spawn(async move {
                 let Ok(websocket) =
                     accept_hdr_async(socket, move |_request: &Request, response: Response| {
-                        Ok::<Response, ErrorResponse>(response)
+                        Ok::<Response, ErrorResponse>(response) as Result<Response, ErrorResponse>
                     })
                     .await
                 else {
@@ -193,7 +196,7 @@ pub fn launch_result(thread_id: &str) -> Value {
     serde_json::json!({
         "threadId": thread_id,
         "projection": {
-            "thread": {"id": thread_id, "worktreePath": SYNTHETIC_WORKTREE},
+            "thread": {"id": thread_id, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
             "runs": []
         },
         "resumed": false,
@@ -291,6 +294,7 @@ pub async fn start_ticketless_server() -> FakeT3Server {
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
     let first_connection = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    #[allow(clippy::result_large_err)]
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let authenticated = first_connection.swap(false, std::sync::atomic::Ordering::SeqCst);
@@ -364,5 +368,97 @@ pub async fn start_ticketless_server() -> FakeT3Server {
     FakeT3Server {
         url: format!("ws://{address}"),
         connections: Mutex::new(connections_rx),
+    }
+}
+
+/// Tracks stop command executions the way T3's receipt store does: a
+/// repeated command id replays its stored receipt WITHOUT a second
+/// execution.
+#[derive(Default)]
+pub struct StopReceipts {
+    inner: Arc<Mutex<HashMap<String, u64>>>,
+    executed: Arc<Mutex<Vec<String>>>,
+}
+
+impl StopReceipts {
+    /// Answers one stop command. Returns the targeted run id, the receipt
+    /// sequence and whether the command executed (false for a replayed
+    /// receipt).
+    pub async fn answer(
+        &self,
+        connection: &FakeConnection,
+        request: &Value,
+    ) -> (String, u64, bool) {
+        let command_id = request["payload"]["commandId"]
+            .as_str()
+            .expect("stop command id")
+            .to_owned();
+        let run_id = request["payload"]["runId"]
+            .as_str()
+            .expect("run id")
+            .to_owned();
+        let request_id = request["id"].as_str().expect("request id").to_owned();
+        let mut executed = self.executed.lock().await;
+        if let Some(sequence) = self.inner.lock().await.get(&command_id) {
+            let sequence = *sequence;
+            connection
+                .send_exit(&request_id, serde_json::json!({"sequence": sequence}))
+                .await;
+            return (run_id, sequence, false);
+        }
+        let sequence = 100 + executed.len() as u64;
+        self.inner.lock().await.insert(command_id.clone(), sequence);
+        executed.push(run_id.clone());
+        connection
+            .send_exit(&request_id, serde_json::json!({"sequence": sequence}))
+            .await;
+        (run_id, sequence, true)
+    }
+
+    /// The run ids of stop commands that actually executed, in order.
+    pub async fn executed_runs(&self) -> Vec<String> {
+        self.executed.lock().await.clone()
+    }
+
+    /// The command ids of stop commands that actually executed, in order.
+    pub async fn executed_command_ids(&self) -> Vec<String> {
+        self.inner.lock().await.keys().cloned().collect()
+    }
+}
+
+/// A server that drops every connection mid-handshake without an HTTP
+/// status, the shape of a transport failure rather than an auth refusal.
+pub async fn start_handshake_drop_server() -> FakeT3Server {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback");
+    let address = listener.local_addr().expect("local addr");
+    let authenticated = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    #[allow(clippy::result_large_err)]
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let authenticated = Arc::clone(&authenticated);
+            tokio::spawn(async move {
+                if authenticated.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    let (connections_tx, _) = mpsc::channel::<FakeConnection>(1);
+                    let _ = connections_tx;
+                    let _ =
+                        accept_hdr_async(socket, move |_request: &Request, response: Response| {
+                            Ok::<Response, ErrorResponse>(response)
+                        })
+                        .await;
+                    // The first upgrade succeeds but no frames follow: the
+                    // session then dies like a stale ticket's socket.
+                    return;
+                }
+                // Later handshakes fail mid-handshake WITHOUT an HTTP
+                // status: a transport failure, not an auth refusal.
+                drop(socket);
+            });
+        }
+    });
+    FakeT3Server {
+        url: format!("ws://{address}"),
+        connections: Mutex::new(mpsc::channel(1).1),
     }
 }

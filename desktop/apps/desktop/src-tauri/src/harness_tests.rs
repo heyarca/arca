@@ -239,7 +239,9 @@ async fn subscribe_forwards_events_then_end() {
         &session,
         &run.run_id,
         2,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let fourth = next_event(&mut receiver).await;
@@ -396,7 +398,9 @@ async fn a_clean_end_reports_the_resume_cursor() {
         &session,
         &run.run_id,
         2,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let (sender, mut receiver) = mpsc::unbounded_channel();
@@ -545,7 +549,9 @@ async fn a_fenced_out_subscription_stops_and_the_same_owner_re_registers() {
         &session,
         &run.run_id,
         2,
-        OrchestratorUpdate::Completed,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
     )
     .await;
     let (sender, mut receiver) = mpsc::unbounded_channel();

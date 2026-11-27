@@ -159,6 +159,21 @@ impl ApprovalPolicy {
         self.worktree.as_deref()
     }
 
+    /// The only supported wire verdict on this pin, re-derived at every
+    /// send: stored decisions are never trusted.
+    pub fn current_decision() -> ApprovalDecision {
+        Self::unsupported_verdict()
+    }
+
+    fn unsupported_verdict() -> ApprovalDecision {
+        ApprovalDecision::Decline
+    }
+
+    /// The wire spelling of the only supported verdict.
+    pub fn current_decision_wire() -> &'static str {
+        "decline"
+    }
+
     /// Declines every grant. On the pinned T3 Codex adapter a runtime
     /// request payload names an id, kind, status and response capability
     /// but carries no authoritative targets, argv, working directory,
@@ -200,6 +215,24 @@ pub(crate) fn lexically_normalized(path: &Path) -> PathBuf {
         }
     }
     normalized
+}
+
+/// The wire spelling of an approval decision, used for durable intent
+/// records.
+pub trait DecisionWire {
+    fn to_wire(&self) -> &'static str;
+}
+
+impl DecisionWire for ApprovalDecision {
+    fn to_wire(&self) -> &'static str {
+        match self {
+            ApprovalDecision::Accept => "accept",
+            ApprovalDecision::AcceptForSession => "acceptForSession",
+            ApprovalDecision::AcceptAlways => "acceptAlways",
+            ApprovalDecision::Decline => "decline",
+            ApprovalDecision::Cancel => "cancel",
+        }
+    }
 }
 
 #[cfg(test)]

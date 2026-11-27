@@ -16,7 +16,6 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,6 +30,16 @@ const LOCK_FILE: &str = "registry.lock";
 /// One runtime response that was sent. An intent stays until its request is
 /// known settled on the source; a settled intent is never replayed but keeps
 /// proving the answer happened.
+/// One admitted message whose backend turn has not finished yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutstandingFollowup {
+    /// The stable Arca message command id of the admitted message.
+    pub message_command_id: String,
+    /// The backend turn bound when the turn started (the T3 run id).
+    pub backend_turn_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingResponse {
@@ -49,6 +58,31 @@ pub struct PendingResponse {
 pub struct FollowEntry {
     pub thread_id: String,
     pub project_id: String,
+    /// The T3 project the launch was staged for, persisted at staging time
+    /// so identity validation never depends on mutable configuration.
+    #[serde(default)]
+    pub t3_project_id: String,
+    /// Follow-up messages delivered on this thread whose run has not yet
+    /// turned terminal, keyed by the message's stable Arca command id and
+    /// bound to its backend turn (the T3 run) once one starts. An observer
+    /// stays while this is non-empty.
+    #[serde(default)]
+    pub outstanding_followups: Vec<OutstandingFollowup>,
+    /// The stable Arca message command id of the thread's latest admitted
+    /// message: TurnStarted lineage binds backend turns to it. At dispatch
+    /// this is the INTAKE dispatch command id; the intake turn is started
+    /// with `Started`, follow-up turns with `TurnStarted` once a follow-up
+    /// message re-records this id.
+    #[serde(default)]
+    pub message_command_id: Option<String>,
+    /// The intake dispatch command id, recorded at launch staging: a
+    /// TurnStarted naming THIS id is the intake's own turn.
+    #[serde(default)]
+    pub intake_command_id: Option<String>,
+    /// Backend turn ids bound via TurnStarted: a snapshot may name one of
+    /// these to finish that turn.
+    #[serde(default)]
+    pub bound_turn_backends: Vec<String>,
     /// The backend instance that performed the launch. A ledger entry only
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
@@ -253,6 +287,20 @@ impl Ledger {
         })
     }
 
+    /// Runs with outstanding follow-ups, regardless of their terminal
+    /// state: their observer must survive until the follow-up's own run
+    /// settles.
+    pub fn with_outstanding_followups(&self) -> Vec<String> {
+        self.read(|state| {
+            state
+                .runs
+                .iter()
+                .filter(|(_, entry)| !entry.outstanding_followups.is_empty() && !entry.quarantined)
+                .map(|(run_id, _)| run_id.clone())
+                .collect()
+        })
+    }
+
     /// Every entry this adapter instance may follow: dispatched here, not
     /// finished, not quarantined and not awaiting a launch result.
     pub fn followable(&self, backend_instance: &str) -> Vec<(String, FollowEntry)> {
@@ -350,6 +398,103 @@ impl Ledger {
         })
     }
 
+    /// Records the stable Arca message command id of the latest admitted
+    /// message on the thread.
+    pub fn record_message_command_id(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            if let Some(entry) = state.runs.get_mut(run_id) {
+                entry.message_command_id = Some(message_command_id.to_owned());
+            }
+        })
+    }
+
+    /// Records a delivered follow-up keyed by its message command id,
+    /// idempotently. The caller must fail the delivery when this fails: an
+    /// untracked follow-up loses its observer.
+    pub fn record_outstanding_followup(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            if entry
+                .outstanding_followups
+                .iter()
+                .any(|f| f.message_command_id == message_command_id)
+            {
+                return;
+            }
+            entry.outstanding_followups.push(OutstandingFollowup {
+                message_command_id: message_command_id.to_owned(),
+                backend_turn_id: None,
+            });
+        })
+    }
+
+    /// Binds a started backend turn (the T3 run id) to the outstanding
+    /// follow-up admitted with `message_command_id`.
+    /// Binds a started backend turn to the OLDEST outstanding follow-up
+    /// without one: T3 executes one turn at a time per thread in admission
+    /// order, so the started turn belongs to the first admitted message.
+    pub fn bind_followup_turn(
+        &self,
+        run_id: &str,
+        backend_turn_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            if let Some(followup) = entry
+                .outstanding_followups
+                .iter_mut()
+                .find(|f| f.backend_turn_id.is_none())
+            {
+                followup.backend_turn_id = Some(backend_turn_id.to_owned());
+            }
+            if !entry
+                .bound_turn_backends
+                .iter()
+                .any(|bound| bound == backend_turn_id)
+            {
+                entry.bound_turn_backends.push(backend_turn_id.to_owned());
+            }
+        })
+    }
+
+    /// Retires the OLDEST outstanding follow-up: the finished turn was
+    /// started for the first admitted message still outstanding. Returns
+    /// whether an entry was retired.
+    pub fn retire_turn(&self, run_id: &str) -> Result<bool, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return false;
+            };
+            if entry.outstanding_followups.is_empty() {
+                return false;
+            }
+            entry.outstanding_followups.remove(0);
+            true
+        })
+    }
+
+    pub fn outstanding_followups(&self, run_id: &str) -> Vec<OutstandingFollowup> {
+        self.read(|state| {
+            state
+                .runs
+                .get(run_id)
+                .map(|entry| entry.outstanding_followups.clone())
+                .unwrap_or_default()
+        })
+    }
+
     pub fn mark_needs_reconciliation(&self, run_id: &str) -> Result<(), T3AdapterError> {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
@@ -396,7 +541,9 @@ impl Ledger {
 
     /// Records that a response is about to be sent. The intent stays until
     /// its request settles on the source; settled intents are never
-    /// replayed. A duplicate record is a no-op.
+    /// replayed. A duplicate record is reconciled: the stored decision and
+    /// session are replaced with the freshly derived ones, so a stale
+    /// persisted verdict can never race a re-derived one.
     pub fn record_response(
         &self,
         run_id: &str,
@@ -406,8 +553,17 @@ impl Ledger {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return false;
             };
-            if entry.response_recorded(&pending.request_id) {
-                return false;
+            let request_id = pending.request_id.clone();
+            if let Some(existing) = entry
+                .pending_responses
+                .iter_mut()
+                .find(|record| record.request_id == request_id)
+            {
+                if existing.settled {
+                    return false;
+                }
+                *existing = pending;
+                return true;
             }
             entry.pending_responses.push(pending);
             true
@@ -439,104 +595,24 @@ impl Ledger {
     }
 }
 
-/// Creates the exclusive lock file or refuses when a live owner holds it.
-/// The lock records the owner's pid and process start time; a lock whose
-/// owner is provably dead (no such process, or the start time no longer
-/// matches a recycled pid) is stolen. A live owner's lock is never removed.
+/// Opens the stable lock file and takes the kernel's exclusive advisory
+/// lock on it before anything is read. The file is never unlinked: the
+/// kernel releases the lock when the owning process dies, so a crashed
+/// adapter never blocks a restart and two simultaneous openers can never
+/// both hold it.
 fn acquire_lock(lock_path: &Path) -> Result<File, T3AdapterError> {
-    loop {
-        match File::create_new(lock_path) {
-            Ok(mut lock) => {
-                let _ = write!(
-                    lock,
-                    "{}\n{}",
-                    std::process::id(),
-                    process_start_time(std::process::id() as i32)
-                );
-                let _ = lock.sync_all();
-                return Ok(lock);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                match lock_owner_state(lock_path) {
-                    OwnerState::Alive => {
-                        return Err(T3AdapterError::State(format!(
-                            "{}: the ledger is already open by another adapter",
-                            lock_path.display()
-                        )));
-                    }
-                    OwnerState::Dead => {
-                        let _ = std::fs::remove_file(lock_path);
-                    }
-                    OwnerState::Unknown => {
-                        return Err(T3AdapterError::State(format!(
-                            "{}: a lock exists and its owner cannot be verified; remove it by hand",
-                            lock_path.display()
-                        )));
-                    }
-                }
-            }
-            Err(error) => {
-                return Err(T3AdapterError::State(format!(
-                    "{}: {error}",
-                    lock_path.display()
-                )));
-            }
-        }
+    let file = File::create(lock_path)
+        .map_err(|error| T3AdapterError::State(format!("{}: {error}", lock_path.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
-}
-
-enum OwnerState {
-    Alive,
-    Dead,
-    Unknown,
-}
-
-fn lock_owner_state(lock_path: &Path) -> OwnerState {
-    let Ok(mut file) = File::open(lock_path) else {
-        return OwnerState::Unknown;
-    };
-    let mut text = String::new();
-    if file.read_to_string(&mut text).is_err() {
-        return OwnerState::Unknown;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(error) => Err(T3AdapterError::State(format!(
+            "{}: the ledger is already open by another adapter ({error})",
+            lock_path.display()
+        ))),
     }
-    let mut lines = text.lines();
-    let Some(pid_text) = lines.next().map(|line| line.trim().to_owned()) else {
-        return OwnerState::Unknown;
-    };
-    let Ok(pid) = pid_text.parse::<i32>() else {
-        return OwnerState::Unknown;
-    };
-    let recorded_start = lines.next().unwrap_or_default().trim().to_owned();
-    let current_start = process_start_time(pid);
-    if current_start.is_empty() {
-        // No such process: the owner died.
-        return OwnerState::Dead;
-    }
-    if recorded_start.is_empty() {
-        // A pid is alive but the lock predates start-time recording: refuse
-        // rather than guess.
-        return OwnerState::Unknown;
-    }
-    if current_start == recorded_start {
-        OwnerState::Alive
-    } else {
-        // The pid was recycled by a different process; the owner is dead.
-        OwnerState::Dead
-    }
-}
-
-/// The process start time as the host renders it, or an empty string when
-/// the process does not exist or the host cannot answer.
-fn process_start_time(pid: i32) -> String {
-    Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .output()
-        .map(|output| {
-            if output.status.success() {
-                String::from_utf8_lossy(&output.stdout).trim().to_owned()
-            } else {
-                String::new()
-            }
-        })
-        .unwrap_or_default()
 }
