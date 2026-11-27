@@ -160,13 +160,14 @@ pub fn spawn_delivery_worker(core: Arc<HarnessCore>) -> DeliveryWorker {
 /// exceeds the deadline is left running with its claim for lease recovery (the same
 /// stable command id re-dispatches idempotently on the next start) instead of being
 /// aborted mid-RPC.
-/// Stops delivery after the current pass. One deadline bounds the whole shutdown: the
-/// outbox drain, the adapter follower wait, and the worker join. The worker is never
-/// aborted mid-RPC; if the deadline passes, the in-flight claim is left for lease
-/// recovery (the same stable command id re-dispatches idempotently on the next start)
-/// and [`Error::ShutdownDeadlineExceeded`] is returned: the caller must exit the process
-/// without releasing the database lock, so the kernel drops the flock only after every
-/// thread is gone.
+/// Stops delivery in order inside one deadline: the producers first (the outbox drains
+/// and the delivery worker finishes its current pass - an in-flight RPC and its receipt
+/// transaction always commit - and is joined), then the adapter followers. The worker is
+/// never aborted mid-RPC; if the deadline passes or the followers cannot confirm they
+/// stopped, [`Error::ShutdownDeadlineExceeded`] is returned: the caller must exit the
+/// process without releasing the database lock (the kernel drops the flock only after
+/// every thread is gone), and the claim recovers by lease on the next start, where the
+/// same stable command id re-dispatches idempotently.
 pub async fn stop_delivery(
     core: &Arc<HarnessCore>,
     adapter: Option<&Arc<T3Orchestrator>>,
@@ -176,17 +177,25 @@ pub async fn stop_delivery(
     worker.signal_stop();
     let DeliveryWorker { handle, stop } = worker;
     drop(stop);
-    let shutdown = async {
+    let mut followers_confirmed = adapter.is_none();
+    let stop = async {
         let _ = core.wait_for_outbox().await;
-        if let Some(adapter) = adapter
-            && !adapter.wait_idle().await
-        {
-            eprintln!("arca-harnessd: adapter followers did not stop within the shutdown budget");
-        }
         let _ = handle.await;
+        if let Some(adapter) = adapter {
+            followers_confirmed = adapter.wait_idle().await;
+            if !followers_confirmed {
+                eprintln!(
+                    "arca-harnessd: adapter followers did not stop within the shutdown budget"
+                );
+            }
+        }
     };
-    match tokio::time::timeout(deadline, shutdown).await {
-        Ok(()) => Ok(()),
+    match tokio::time::timeout(deadline, stop).await {
+        Ok(()) if followers_confirmed => Ok(()),
+        Ok(()) => {
+            eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
+            Err(Error::ShutdownDeadlineExceeded)
+        }
         Err(_) => {
             eprintln!(
                 "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
@@ -223,13 +232,26 @@ pub async fn serve_core_on_socket(
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
+    // The serving future owns the accept loop; aborting it at shutdown stops accepting
+    // and drops the listener. The per-connection tasks die with the process on the
+    // fail-closed path, and close on their own once their runs go terminal otherwise.
+    let mut server =
+        tokio::spawn(async move { serve_unix(listener, local_router(service, identity)).await });
+
     let serve_result = tokio::select! {
-        served = serve_unix(listener, local_router(service, identity)) => {
-            // The accept loop failed on its own; shut down and report the error.
-            served.map_err(Error::from)
+        served = &mut server => {
+            // The accept loop failed on its own; shut down and report the error. A
+            // cancelled accept loop is not an error.
+            match served {
+                Ok(result) => result.map_err(Error::from),
+                Err(join_error) if join_error.is_cancelled() => Ok(()),
+                Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
+            }
         }
         _ = shutdown => {
-            eprintln!("arca-harnessd shutdown signal received");
+            eprintln!("arca-harnessd shutdown signal received; no longer accepting");
+            server.abort();
+            let _ = (&mut server).await;
             Ok(())
         }
     };
