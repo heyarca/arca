@@ -1530,7 +1530,25 @@ impl Store {
         )?);
         let to = if unfinished_rows == 0 && turn_rows > 0 {
             // Every row finished: seal by the last NON-REJECTED finish (a rejected row
-            // records a message T3 refused and never decides the outcome).
+            // records a message T3 refused and never decides the outcome). Approvals are
+            // a seal barrier: with one unresolved, the lift refuses and stays held.
+            if Self::approvals_blocking_tx(&tx, &run.run_id)? {
+                run.reconciliation_hold = true;
+                run.hold_kind = Some("approvalBarrier".into());
+                events.push(append_event_tx(
+                    &tx,
+                    &mut run,
+                    &RunEventKind::Error {
+                        code: "approvalBarrier".into(),
+                        message: "an approval of the run is unresolved; the lift cannot seal"
+                            .into(),
+                    },
+                    now,
+                )?);
+                write_run_tx(&tx, &run)?;
+                tx.commit().map_err(db)?;
+                return Err(HarnessError::Forbidden);
+            }
             let last_outcome: Option<String> = tx
                 .query_row(
                     "SELECT outcome FROM turns
@@ -1563,9 +1581,24 @@ impl Store {
                 TurnOutcome::Failed | TurnOutcome::Rejected => RunState::Failed,
             }
         } else if unfinished_rows > 0 && mapped {
-            // Unfinished turns or intents on a mapped, reauthorized thread resume
-            // running — started or merely admitted (queued delivery still happens).
-            RunState::Running
+            // Unfinished work on a mapped, reauthorized thread resumes delivery. If a
+            // turn already STARTED, execution was observed: resume running. If nothing
+            // has started yet, restore QUEUED so the later Started works naturally
+            // (delivery still happens for queued runs).
+            let started_unfinished: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM turns
+                     WHERE run_id = ?1 AND start_seq IS NOT NULL AND finish_seq IS NULL",
+                    params![run.run_id.0],
+                    |row| row.get(0),
+                )
+                .map_err(db)?;
+            if started_unfinished > 0 {
+                Self::ensure_start_evidence_tx(&tx, &run.run_id)?;
+                RunState::Running
+            } else {
+                RunState::Queued
+            }
         } else {
             // The initial row unstarted with a verified pending dispatch intent resumes
             // accepted (keeping the intent); anything else refuses and stays held.
@@ -3311,6 +3344,22 @@ impl Store {
         Ok(())
     }
 
+    /// Approvals are a seal barrier: any Pending or Executing approval of the run blocks
+    /// normal terminal publication until it settles.
+    fn approvals_blocking_tx(tx: &Transaction<'_>, run_id: &RunId) -> Result<bool, HarnessError> {
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM approvals
+             WHERE run_id = ?1 AND (state = ?2 OR state = ?3))",
+            params![
+                run_id.0,
+                encode_state(&ApprovalState::Pending)?,
+                encode_state(&ApprovalState::Executing)?
+            ],
+            |row| row.get(0),
+        )
+        .map_err(db)
+    }
+
     /// THE seal decision (rule 5), run after every finish or rejection: the run seals
     /// only when EVERY turn row has finish_seq set and the run is not held. The final
     /// state is the outcome of the non-rejected row with the highest finish_seq (a
@@ -3323,6 +3372,11 @@ impl Store {
         now: &str,
     ) -> Result<bool, HarnessError> {
         if run.state != RunState::Running || run.reconciliation_hold {
+            return Ok(false);
+        }
+        // Approvals are a seal barrier everywhere: no terminal publication while an
+        // approval of the run is pending or executing.
+        if Self::approvals_blocking_tx(tx, &run.run_id)? {
             return Ok(false);
         }
         let unfinished_rows: i64 = tx
@@ -3739,10 +3793,17 @@ impl Store {
         // Backend projection stays separate from local hold and approval state: a backend
         // Running never flips a held or approval-pending run; Completed/Failed outcomes
         // for held runs are recorded on the turn rows and the run stays held.
+        // Approvals are a seal barrier: Pending AND Executing both block normal
+        // terminal publication.
         let pending_approval: bool = tx
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM approvals WHERE run_id = ?1 AND state = ?2)",
-                params![run.run_id.0, encode_state(&ApprovalState::Pending)?],
+                "SELECT EXISTS (SELECT 1 FROM approvals
+                 WHERE run_id = ?1 AND (state = ?2 OR state = ?3))",
+                params![
+                    run.run_id.0,
+                    encode_state(&ApprovalState::Pending)?,
+                    encode_state(&ApprovalState::Executing)?
+                ],
                 |row| row.get(0),
             )
             .map_err(db)?;
