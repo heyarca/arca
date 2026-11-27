@@ -35,8 +35,8 @@ vi.mock("../bindings", () => ({
 let deliver: ((event: { payload: RecordingStatus }) => void) | undefined;
 // The mocked listener receives the Tauri event envelope, like the real one.
 const emit = (state: RecordingStatus) => deliver?.({ payload: state });
-const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false };
-const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1", recoverable: false });
+const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 7 };
+const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1", recoverable: false, generation: 7 });
 
 beforeEach(() => {
   deliver = undefined;
@@ -133,5 +133,20 @@ it("offers an explicit recover action while a session is recoverable", async () 
   fireEvent.click(await screen.findByRole("button", { name: labels.recordRecover }));
   await waitFor(() => expect(mocks.recover).toHaveBeenCalled());
   await act(async () => emit(idle));
+  expect(screen.queryByRole("button", { name: labels.recordRecover })).toBeNull();
+});
+
+it("keeps the recover action for every session without remounting", async () => {
+  render(<RecordControl />);
+  await act(async () => emit({ ...idle, recoverable: true }));
+  fireEvent.click(await screen.findByRole("button", { name: labels.recordRecover }));
+  await waitFor(() => expect(mocks.recover).toHaveBeenCalledTimes(1));
+  // The first recovery finishes; another session is still recoverable, so
+  // the same mounted control offers recovery again.
+  await act(async () => emit({ ...idle, recoverable: true }));
+  fireEvent.click(screen.getByRole("button", { name: labels.recordRecover }));
+  await waitFor(() => expect(mocks.recover).toHaveBeenCalledTimes(2));
+  // The second recovery finishes and the action goes away.
+  await act(async () => emit({ ...idle, recoverable: false }));
   expect(screen.queryByRole("button", { name: labels.recordRecover })).toBeNull();
 });
