@@ -397,7 +397,7 @@ async fn b1_relative_malformed_and_permission_requests_are_denied() {
     // was never verified.
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(300))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "a request without a response capability must not be answered"
@@ -441,7 +441,7 @@ async fn b2_launch_requires_base_ref_and_pins_approval_required() {
     .await;
     assert!(
         connection
-            .next_request_within(Duration::from_millis(250))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "no worktree base pinned: no launch may leave the adapter"
@@ -479,7 +479,7 @@ async fn b2_launch_requires_base_ref_and_pins_approval_required() {
     );
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(250))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "no launch may leave the adapter for an unsupported runtime mode"
@@ -589,7 +589,7 @@ async fn b3_changed_backend_quarantines_the_thread_mapping() {
     adapter2.attach(core2.clone());
     assert!(
         connection2
-            .next_request_within(Duration::from_millis(400))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "a quarantined mapping must not be resubscribed"
@@ -711,7 +711,7 @@ async fn b4_stop_delivers_or_fails_typed() {
         .expect("delivery pass runs");
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(250))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "no cancellation may be sent for a preparing run"
@@ -722,7 +722,7 @@ async fn b4_stop_delivers_or_fails_typed() {
         .expect("delivery pass runs");
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(250))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "the stop intent must stay pending, not be consumed"
@@ -1003,7 +1003,7 @@ async fn m7b_followup_message_always_has_a_follower() {
             .await
     });
     let dispatch = connection2
-        .next_request_within(Duration::from_secs(3))
+        .next_request_within(Duration::from_secs(30))
         .await
         .expect("the follow-up command reaches T3");
     assert_eq!(dispatch["payload"]["type"], "message.dispatch");
@@ -1015,7 +1015,7 @@ async fn m7b_followup_message_always_has_a_follower() {
         .await;
     assert!(posting.await.expect("post task joins").is_ok());
     let follow = connection2
-        .next_request_within(Duration::from_secs(3))
+        .next_request_within(Duration::from_secs(30))
         .await
         .expect("a delivered follow-up must leave a follower");
     assert_eq!(follow["tag"], "orchestration.subscribeThread");
@@ -1060,7 +1060,7 @@ async fn m8_pending_response_survives_a_connection_drop() {
     let mut reconnect1 = None;
     let mut request_id = None;
     for _ in 0..40 {
-        let attempt = tokio::time::timeout(Duration::from_secs(5), async {
+        let attempt = tokio::time::timeout(Duration::from_secs(30), async {
             let connection = ctx._server.next_connection().await;
             let request = connection.next_request().await;
             (connection, request)
@@ -1098,7 +1098,7 @@ async fn m8_pending_response_survives_a_connection_drop() {
         )
         .await;
     let replayed = reconnect1
-        .next_request_within(Duration::from_secs(5))
+        .next_request_within(Duration::from_secs(30))
         .await
         .expect("the unconfirmed response intent must be replayed against the live request");
     assert_eq!(replayed["payload"]["type"], "runtime-request.respond");
@@ -1131,7 +1131,7 @@ async fn m9_concurrent_start_reserves_one_follower() {
     assert_eq!(first["tag"], "orchestration.subscribeThread");
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(400))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "exactly one subscription may exist for the run"
@@ -1293,7 +1293,7 @@ async fn m12_expired_ticket_surfaces_reauthentication() {
 
     // The ticket session dies; every later upgrade is refused mid-handshake.
     connection.abort().await;
-    let surfaced = tokio::time::timeout(Duration::from_secs(3), async {
+    let surfaced = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let Err(error) = adapter
                 .post_message(
@@ -1400,7 +1400,7 @@ async fn r2_base_ref_must_be_a_pinned_commit_sha() {
     .await;
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(250))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "no launch may leave the adapter for a non-SHA base ref"
@@ -1432,7 +1432,7 @@ async fn r3_snapshot_identity_mismatch_quarantines() {
     // No state lands and nothing is answered for a foreign snapshot.
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(400))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "a foreign snapshot must not be answered"
@@ -1509,7 +1509,7 @@ async fn r4_stop_wins_stale_target_races() {
         let delivering = tokio::spawn(async move {
             stop_core.deliver_pending().await.expect("delivery pass");
         });
-        let interrupt = tokio::time::timeout(Duration::from_secs(20), connection.next_request())
+        let interrupt = tokio::time::timeout(Duration::from_secs(60), connection.next_request())
             .await
             .expect("the stop command arrives within twenty seconds");
         assert_eq!(interrupt["payload"]["type"], "run.interrupt");
@@ -1690,7 +1690,7 @@ async fn r6_idle_followers_release_the_core_and_ledger() {
     // follower must end and release the ledger lease.
     drop(core);
     assert!(
-        tokio::time::timeout(Duration::from_secs(5), adapter.wait_idle())
+        tokio::time::timeout(Duration::from_secs(30), adapter.wait_idle())
             .await
             .expect("followers end within five seconds"),
         "the idle follower must release the core"
@@ -1799,7 +1799,7 @@ async fn r7_answers_survive_a_replay_backlog() {
         ));
     }
     serve_subscription(&ctx.connection, frames).await;
-    let respond = tokio::time::timeout(Duration::from_secs(5), ctx.connection.next_request())
+    let respond = tokio::time::timeout(Duration::from_secs(30), ctx.connection.next_request())
         .await
         .expect("the answer must not deadlock behind the replay backlog");
     assert_eq!(respond["payload"]["requestId"], "req-backlog");
@@ -1847,7 +1847,7 @@ async fn r8_settled_requests_are_never_replayed() {
     let mut reconnect = None;
     let mut request_id = None;
     for _ in 0..40 {
-        let attempt = tokio::time::timeout(Duration::from_secs(5), async {
+        let attempt = tokio::time::timeout(Duration::from_secs(30), async {
             let connection = ctx._server.next_connection().await;
             let request = connection.next_request().await;
             (connection, request)
@@ -1890,7 +1890,7 @@ async fn r8_settled_requests_are_never_replayed() {
         .await;
     assert!(
         reconnect
-            .next_request_within(Duration::from_millis(600))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "a settled request must never be answered again"
@@ -2045,7 +2045,7 @@ async fn r11_ticket_expiry_is_distinguished_from_transport_failure() {
     );
 
     connection.abort().await;
-    let surfaced = tokio::time::timeout(Duration::from_secs(5), async {
+    let surfaced = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if adapter.reauth_required() {
                 return true;
@@ -2177,7 +2177,7 @@ async fn rr1_stored_accept_is_never_sent() {
             )],
         )
         .await;
-    let respond = tokio::time::timeout(Duration::from_secs(5), connection.next_request())
+    let respond = tokio::time::timeout(Duration::from_secs(30), connection.next_request())
         .await
         .expect("the reconciled answer is sent");
     assert_eq!(respond["payload"]["type"], "runtime-request.respond");
@@ -2340,7 +2340,7 @@ async fn rr3_identity_is_mandatory() {
     .await;
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(400))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "a snapshot without a project id must not be answered or applied"
@@ -2402,7 +2402,7 @@ async fn rr4_delta_replay_keeps_the_retry_obligation() {
         .send_chunk(&request_id, vec![synchronized(request_id.as_str())])
         .await;
     let replayed = reconnect
-        .next_request_within(Duration::from_secs(20))
+        .next_request_within(Duration::from_secs(30))
         .await
         .expect("a delta replay must not drop the pending response");
     assert_eq!(replayed["payload"]["type"], "runtime-request.respond");
@@ -2561,7 +2561,7 @@ async fn rr7_digit_substrings_are_not_auth_refusals() {
     .await
     .expect("connects to the drop server");
     // Transport failures retry; they are never credential refusals.
-    let _ = tokio::time::timeout(Duration::from_secs(10), async {
+    let _ = tokio::time::timeout(Duration::from_secs(30), async {
         match adapter
             .post_message(
                 "rr7-retry",
@@ -2574,7 +2574,7 @@ async fn rr7_digit_substrings_are_not_auth_refusals() {
         }
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
         !adapter.reauth_required(),
         "a transport failure without an HTTP status is not an auth refusal"

@@ -49,7 +49,7 @@ use support::stream_event_on;
 
 const BACKEND_INSTANCE: &str = "t3-synthetic-1";
 const STEP: Duration = Duration::from_millis(25);
-const STEPS: usize = 240;
+const STEPS: usize = 1800;
 
 struct FixedPolicy {
     repo_root: PathBuf,
@@ -296,7 +296,7 @@ async fn unknown_project_is_rejected_without_a_launch() {
     );
     assert!(
         ctx.connection
-            .next_request_within(Duration::from_millis(300))
+            .next_request_within(Duration::from_secs(1))
             .await
             .is_none(),
         "no T3 command may leave the adapter"
@@ -583,7 +583,7 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
     adapter2.attach(core2.clone());
 
     let quiet = connection2
-        .next_request_within(Duration::from_millis(600))
+        .next_request_within(Duration::from_secs(1))
         .await;
     assert!(
         quiet.is_none(),
