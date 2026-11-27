@@ -5,6 +5,10 @@ import { interpolate } from "./labels";
 const addedLine = (count: number) => `+${count}`;
 const removedLine = (count: number) => `-${count}`;
 
+function hasPatch(patch: string | null): patch is string {
+  return patch !== null && patch.trim().length > 0;
+}
+
 function lineKind(line: string): "added" | "removed" | "meta" | "context" {
   if (line.startsWith("@@") || line.startsWith("diff ") || line.startsWith("index ")) return "meta";
   if (line.startsWith("+++") || line.startsWith("---")) return "meta";
@@ -30,7 +34,7 @@ export function DiffViewer({ files }: { files: DiffFile[] }) {
                 {file.deletions === null ? t("countUnknown") : removedLine(file.deletions)}
               </span>
             </div>
-            {file.patch !== null ? <DiffPatch patch={file.patch} /> : <p className="muted diff-note">{t("patchUnavailable")}</p>}
+            {hasPatch(file.patch) ? <DiffPatch patch={file.patch} /> : <p className="muted diff-note">{t("patchUnavailable")}</p>}
           </li>
         ))}
       </ul>

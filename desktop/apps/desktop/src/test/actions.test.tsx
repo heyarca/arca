@@ -616,6 +616,24 @@ describe("Diff viewer", () => {
     expect(within(diff).getAllByText(labels.patchUnavailable)).toHaveLength(2);
     expect(document.querySelectorAll(".diff-patch")).toHaveLength(0);
   });
+
+  it.each([
+    ["en", catalogs.en.patchUnavailable],
+    ["ko", catalogs.ko.patchUnavailable],
+  ] as const)("treats an empty or blank patch as missing (%s)", async (language, note) => {
+    localStorage.setItem("appLanguage", language);
+    const catalog = catalogs[language];
+    const files: DiffFile[] = [
+      { path: "src/empty.ts", additions: 1, deletions: 1, patch: "" },
+      { path: "src/blank.ts", additions: 0, deletions: 0, patch: "   \n  " },
+    ];
+    const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const diff = await screen.findByRole("region", { name: catalog.changes });
+    expect(within(diff).getAllByText(note)).toHaveLength(2);
+    expect(document.querySelectorAll(".diff-patch")).toHaveLength(0);
+  });
 });
 
 describe("Approval card", () => {
