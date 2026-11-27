@@ -2580,3 +2580,218 @@ async fn rr7_digit_substrings_are_not_auth_refusals() {
         "a transport failure without an HTTP status is not an auth refusal"
     );
 }
+
+/// Re-review 3 major 5 (authoritative variant): an authoritative snapshot
+/// with an EMPTY live set settles a pending intent by absence; nothing is
+/// replayed for it. (Fails before: absence in a delta replay settled the
+/// intent, or the replay re-sent it without authority.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr12_authoritative_absence_settles_without_resend() {
+    let ctx = setup().await;
+    let _run_id = create_and_deliver(&ctx, "rr12", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![
+            stream_event(
+                5,
+                "run.updated",
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            ),
+            runtime_request_event(
+                6,
+                "req-gone",
+                "file-change",
+                None,
+                &[&format!("{SYNTHETIC_WORKTREE}/src/lib.rs")],
+            ),
+        ],
+    )
+    .await;
+    // The response goes out; kill the connection before its receipt so the
+    // answer is unconfirmed.
+    let respond1 = ctx.connection.next_request().await;
+    assert_eq!(respond1["payload"]["requestId"], "req-gone");
+    ctx.connection.abort().await;
+    let reconnect = ctx._server.next_connection().await;
+    loop {
+        let request = reconnect.next_request().await;
+        if request["tag"] == "orchestration.subscribeThread" {
+            break;
+        }
+        // A retried respond racing onto this connection is answered (the
+        // retry DID deliver); the test then waits for the authoritative
+        // settle semantics on the subscribed stream.
+        assert_eq!(request["payload"]["type"], "runtime-request.respond");
+        reconnect
+            .send_exit(
+                request["id"].as_str().expect("request id"),
+                serde_json::json!({"sequence": 8}),
+            )
+            .await;
+    }
+    let request = reconnect.next_request().await;
+    assert_eq!(request["tag"], "orchestration.subscribeThread");
+    let subscribe_id = request["id"].as_str().expect("request id").to_owned();
+    reconnect
+        .send_chunk(
+            &subscribe_id,
+            vec![snapshot_frame(
+                50,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "running"}],
+                    "runtimeRequests": []
+                }),
+            )],
+        )
+        .await;
+    // An authoritative snapshot with an EMPTY live set settles the intent
+    // by absence: nothing is replayed for it.
+    let replayed = reconnect.next_request_within(Duration::from_secs(10)).await;
+    assert!(
+        replayed.is_none(),
+        "an authoritative absence must settle the intent without a replay: {replayed:?}"
+    );
+    let _ = subscription;
+}
+
+/// Re-review 3 blocker 1 (same-run variant): a queued target that starts
+/// before its cancel arrives makes T3 persist a rejected receipt under the
+/// cancel's command id; the retry's interrupt must derive a NEW command id
+/// (command kind included) so T3 executes it instead of replaying the
+/// rejection. The fake enforces receipt replay. (Fails before: both
+/// commands shared one id and the interrupt never executed.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr2b_same_run_cancel_then_interrupt_executes() {
+    let ctx = setup().await;
+    let receipts = support::StopReceipts::default();
+    let run_id = create_and_deliver(&ctx, "rr2b", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![stream_event_on(
+            5,
+            SYNTHETIC_THREAD,
+            "run-a",
+            "run.updated",
+            serde_json::json!({"id": "run-a", "status": "queued"}),
+        )],
+    )
+    .await;
+    until(
+        async || {
+            ctx.adapter
+                .run_entry(&run_id.0)
+                .filter(|entry| {
+                    entry
+                        .runs
+                        .iter()
+                        .any(|(id, status)| id == "run-a" && status == "queued")
+                })
+                .map(|_| ())
+        },
+        "run-a is queued",
+    )
+    .await;
+    ctx.core
+        .stop_run(
+            &user(),
+            &run_id,
+            StopRunRequest {
+                idempotency_key: IdempotencyKey("rr2b-stop".to_owned()),
+            },
+        )
+        .await
+        .expect("stop intent stored");
+    let delivering = deliver_async(&ctx);
+    let cancel = ctx.connection.next_request().await;
+    assert_eq!(cancel["payload"]["type"], "queued-run.cancel");
+    let cancel_id = cancel["payload"]["commandId"]
+        .as_str()
+        .expect("command id")
+        .to_owned();
+    let _ = receipts.answer(&ctx.connection, &cancel).await;
+    delivering.await.expect("delivery task joins");
+
+    // The queued run starts before the retry pass: the stop must re-derive
+    // an INTERRUPT command id (kind-scoped) so T3 executes a real second
+    // command instead of replaying the cancel's receipt.
+    ctx.core
+        .stop_run(
+            &user(),
+            &run_id,
+            StopRunRequest {
+                idempotency_key: IdempotencyKey("rr2b-stop".to_owned()),
+            },
+        )
+        .await
+        .expect("stop intent still pending");
+    let delivering = deliver_async(&ctx);
+    let interrupt = ctx.connection.next_request().await;
+    assert_eq!(interrupt["payload"]["type"], "run.interrupt");
+    let interrupt_id = interrupt["payload"]["commandId"]
+        .as_str()
+        .expect("command id")
+        .to_owned();
+    assert_ne!(
+        interrupt_id, cancel_id,
+        "the interrupt must not reuse the cancel's command id"
+    );
+    let (_, _, executed) = receipts.answer(&ctx.connection, &interrupt).await;
+    assert!(executed, "the interrupt must execute, not replay");
+    delivering.await.expect("delivery task joins");
+    let _ = subscription;
+}
+
+/// Re-review 3 major 6: a populated snapshot carries replacement content
+/// (assistant text, file changes, test summary) that must reach the core,
+/// not be discarded. (Fails before: agent_message/diff/test_result were
+/// None even when the projection carried them.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr13_populated_snapshot_content_reaches_the_core() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr13", SYNTHETIC_THREAD).await;
+    serve_subscription(
+        &ctx.connection,
+        vec![snapshot_frame(
+            40,
+            serde_json::json!({
+                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
+                "messages": [
+                    {"id": "m1", "role": "user", "text": "do it", "streaming": false},
+                    {"id": "m2", "role": "assistant", "text": "replacement summary", "streaming": false}
+                ],
+                "turnItems": [
+                    {"type": "file_change", "status": "completed", "fileName": "src/rr13.rs",
+                     "additions": 7, "deletions": 2,
+                     "diffStr": "@@ -1 +1 @@", "changes": [{"operation": "write", "path": "src/rr13.rs"}]},
+                    {"type": "command_execution", "status": "completed",
+                     "input": "cargo test", "output": "ok", "exitCode": 0}
+                ],
+                "runtimeRequests": []
+            }),
+        )],
+    )
+    .await;
+    until(
+        async || {
+            let events = run_events(&ctx, &run_id).await;
+            (events
+                .iter()
+                .any(|kind| matches!(kind, RunEventKind::AgentMessage { text } if text == "replacement summary"))
+                && events.iter().any(|kind| matches!(kind, RunEventKind::DiffAvailable { files } if !files.is_empty()))
+                && events.iter().any(|kind| matches!(kind, RunEventKind::TestResult { passed: 1, failed: 0, .. })))
+            .then_some(events)
+        },
+        "populated snapshot content reaches the core",
+    )
+    .await;
+    let events = run_events(&ctx, &run_id).await;
+    assert!(matches!(
+        events.last(),
+        Some(RunEventKind::StateChanged {
+            from: RunState::Running,
+            to: RunState::Succeeded
+        })
+    ));
+}

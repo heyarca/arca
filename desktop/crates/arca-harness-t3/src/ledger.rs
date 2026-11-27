@@ -30,6 +30,16 @@ const LOCK_FILE: &str = "registry.lock";
 /// One runtime response that was sent. An intent stays until its request is
 /// known settled on the source; a settled intent is never replayed but keeps
 /// proving the answer happened.
+/// One admitted message whose backend turn has not finished yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutstandingFollowup {
+    /// The stable Arca message command id of the admitted message.
+    pub message_command_id: String,
+    /// The backend turn bound when the turn started (the T3 run id).
+    pub backend_turn_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingResponse {
@@ -53,9 +63,11 @@ pub struct FollowEntry {
     #[serde(default)]
     pub t3_project_id: String,
     /// Follow-up messages delivered on this thread whose run has not yet
-    /// turned terminal: an observer stays until this is zero.
+    /// turned terminal, keyed by the message's stable Arca command id and
+    /// bound to its backend turn (the T3 run) once one starts. An observer
+    /// stays while this is non-empty.
     #[serde(default)]
-    pub outstanding_followups: u32,
+    pub outstanding_followups: Vec<OutstandingFollowup>,
     /// The stable Arca message command id of the thread's latest admitted
     /// message: TurnStarted lineage binds backend turns to it.
     #[serde(default)]
@@ -272,7 +284,7 @@ impl Ledger {
             state
                 .runs
                 .iter()
-                .filter(|(_, entry)| entry.outstanding_followups > 0 && !entry.quarantined)
+                .filter(|(_, entry)| !entry.outstanding_followups.is_empty() && !entry.quarantined)
                 .map(|(run_id, _)| run_id.clone())
                 .collect()
         })
@@ -389,22 +401,79 @@ impl Ledger {
         })
     }
 
-    /// Records a delivered follow-up whose run has not turned terminal.
-    pub fn record_outstanding_followup(&self, run_id: &str) -> Result<(), T3AdapterError> {
+    /// Records a delivered follow-up keyed by its message command id,
+    /// idempotently. The caller must fail the delivery when this fails: an
+    /// untracked follow-up loses its observer.
+    pub fn record_outstanding_followup(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<(), T3AdapterError> {
         self.update(|state| {
-            if let Some(entry) = state.runs.get_mut(run_id) {
-                entry.outstanding_followups += 1;
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            if entry
+                .outstanding_followups
+                .iter()
+                .any(|f| f.message_command_id == message_command_id)
+            {
+                return;
+            }
+            entry.outstanding_followups.push(OutstandingFollowup {
+                message_command_id: message_command_id.to_owned(),
+                backend_turn_id: None,
+            });
+        })
+    }
+
+    /// Binds a started backend turn (the T3 run id) to the outstanding
+    /// follow-up admitted with `message_command_id`.
+    /// Binds a started backend turn to the OLDEST outstanding follow-up
+    /// without one: T3 executes one turn at a time per thread in admission
+    /// order, so the started turn belongs to the first admitted message.
+    pub fn bind_followup_turn(
+        &self,
+        run_id: &str,
+        backend_turn_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            if let Some(followup) = entry
+                .outstanding_followups
+                .iter_mut()
+                .find(|f| f.backend_turn_id.is_none())
+            {
+                followup.backend_turn_id = Some(backend_turn_id.to_owned());
             }
         })
     }
 
-    /// Clears outstanding follow-ups once a run on the thread turned
-    /// terminal (the follow-up's own run reached its outcome).
-    pub fn clear_outstanding_followups(&self, run_id: &str) -> Result<(), T3AdapterError> {
+    /// Retires the OLDEST outstanding follow-up: the finished turn was
+    /// started for the first admitted message still outstanding. Returns
+    /// whether an entry was retired.
+    pub fn retire_turn(&self, run_id: &str) -> Result<bool, T3AdapterError> {
         self.update(|state| {
-            if let Some(entry) = state.runs.get_mut(run_id) {
-                entry.outstanding_followups = 0;
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return false;
+            };
+            if entry.outstanding_followups.is_empty() {
+                return false;
             }
+            entry.outstanding_followups.remove(0);
+            true
+        })
+    }
+
+    pub fn outstanding_followups(&self, run_id: &str) -> Vec<OutstandingFollowup> {
+        self.read(|state| {
+            state
+                .runs
+                .get(run_id)
+                .map(|entry| entry.outstanding_followups.clone())
+                .unwrap_or_default()
         })
     }
 

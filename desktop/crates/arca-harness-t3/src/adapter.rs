@@ -412,7 +412,7 @@ impl T3Orchestrator {
             let Some(entry) = self.ledger.get(&run_id.0) else {
                 return;
             };
-            if entry.quarantined || (entry.terminal && entry.outstanding_followups == 0) {
+            if entry.quarantined || (entry.terminal && entry.outstanding_followups.is_empty()) {
                 return;
             }
             let thread_id = T3ThreadId::new(entry.thread_id.clone());
@@ -439,6 +439,9 @@ impl T3Orchestrator {
                     // state (snapshot or synchronized marker) was consumed.
                     let mut reconciled = false;
                     let mut live_requests: HashMap<String, Option<String>> = HashMap::new();
+                    // Only a full snapshot makes the live set authoritative:
+                    // a delta replay mentioning B says nothing about A.
+                    let mut live_authoritative = false;
                     loop {
                         let next = tokio::select! {
                             item = stream.next() => item,
@@ -447,14 +450,19 @@ impl T3Orchestrator {
                                 let entry = self.ledger.get(&run_id.0);
                                 let entry_live = entry.is_some_and(|entry| {
                                     !entry.quarantined
-                                        && (!entry.terminal || entry.outstanding_followups > 0)
+                                        && (!entry.terminal || !entry.outstanding_followups.is_empty())
                                 });
                                 if !core_alive || !entry_live {
                                     return;
                                 }
                                 if reconciled {
                                     let flow = self
-                                        .flush_pending_responses(&run_id, &thread_id, &live_requests)
+                                        .flush_pending_responses(
+                                            &run_id,
+                                            &thread_id,
+                                            &live_requests,
+                                            live_authoritative,
+                                        )
                                         .await;
                                     if flow == Flow::Stop {
                                         return;
@@ -479,6 +487,7 @@ impl T3Orchestrator {
                                         item,
                                         &mut reconciled,
                                         &mut live_requests,
+                                        &mut live_authoritative,
                                     )
                                     .await;
                                 drop(core);
@@ -576,11 +585,12 @@ impl T3Orchestrator {
         item: ThreadItem,
         reconciled: &mut bool,
         live_requests: &mut HashMap<String, Option<String>>,
+        live_authoritative: &mut bool,
     ) -> Flow {
         match item {
             ThreadItem::Synchronized => {
                 *reconciled = true;
-                self.flush_pending_responses(run_id, thread_id, live_requests)
+                self.flush_pending_responses(run_id, thread_id, live_requests, *live_authoritative)
                     .await
             }
             ThreadItem::Snapshot {
@@ -597,6 +607,7 @@ impl T3Orchestrator {
                         projection,
                         reconciled,
                         live_requests,
+                        live_authoritative,
                     )
                     .await;
                 if flow != Flow::Continue {
@@ -604,12 +615,20 @@ impl T3Orchestrator {
                 }
                 // The snapshot replaced the authoritative state: replay
                 // responses against it now.
-                self.flush_pending_responses(run_id, thread_id, live_requests)
+                self.flush_pending_responses(run_id, thread_id, live_requests, *live_authoritative)
                     .await
             }
             ThreadItem::Event { sequence, event } => {
-                self.process_event(core, run_id, thread_id, sequence, event, live_requests)
-                    .await
+                self.process_event(
+                    core,
+                    run_id,
+                    thread_id,
+                    sequence,
+                    event,
+                    live_requests,
+                    live_authoritative,
+                )
+                .await
             }
         }
     }
@@ -623,6 +642,7 @@ impl T3Orchestrator {
         sequence: u64,
         event: arca_t3::DomainEvent,
         live_requests: &mut HashMap<String, Option<String>>,
+        live_authoritative: &mut bool,
     ) -> Flow {
         // The stream is bound to one thread; an event naming another thread
         // means the backend identity cannot be trusted for this mapping.
@@ -637,6 +657,7 @@ impl T3Orchestrator {
             return Flow::Stop;
         }
         if event.event_type == "runtime-request.updated" {
+            *live_authoritative = false;
             let flow = self
                 .handle_runtime_request(run_id, thread_id, &event.payload, live_requests)
                 .await;
@@ -691,8 +712,24 @@ impl T3Orchestrator {
         projection: Value,
         reconciled: &mut bool,
         live_requests: &mut HashMap<String, Option<String>>,
+        live_authoritative: &mut bool,
     ) -> Flow {
-        let reconciliation = events::reconcile_snapshot(&projection);
+        let (test_commands, worktree) = self
+            .ledger
+            .get(&run_id.0)
+            .map(|entry| {
+                let project = arca_harness_api::ProjectId(entry.project_id.clone());
+                (
+                    self.projects
+                        .get(&project)
+                        .map(|project| project.test_commands.clone())
+                        .unwrap_or_default(),
+                    entry.worktree,
+                )
+            })
+            .unwrap_or_default();
+        let reconciliation =
+            events::reconcile_snapshot(&projection, &test_commands, worktree.as_deref());
         // The snapshot must name BOTH the thread and the project this
         // mapping was launched for; an absent or mismatched id is untrusted
         // content and quarantines the run.
@@ -775,6 +812,7 @@ impl T3Orchestrator {
         {
             live_requests.insert(request_id, session);
         }
+        *live_authoritative = true;
         let position = self.position(thread_id, snapshot_sequence);
         let snapshot_state = reconciliation.snapshot.as_ref().map(|s| s.state);
         let Some(snapshot) = reconciliation.snapshot else {
@@ -801,7 +839,7 @@ impl T3Orchestrator {
                         !matches!(snapshot_state, Some(OrchestratorSnapshotState::Running));
                     if terminal {
                         let _ = self.ledger.mark_terminal(&run_id.0);
-                        let _ = self.ledger.clear_outstanding_followups(&run_id.0);
+                        let _ = self.ledger.retire_turn(&run_id.0);
                     }
                 }
                 Flow::Continue
@@ -840,7 +878,7 @@ impl T3Orchestrator {
         for update in updates {
             let terminal = matches!(
                 update,
-                OrchestratorUpdate::Completed
+                OrchestratorUpdate::Completed { .. }
                     | OrchestratorUpdate::Failed { .. }
                     | OrchestratorUpdate::Stopped
             );
@@ -855,9 +893,17 @@ impl T3Orchestrator {
             match outcome {
                 ApplyOutcome::Consumed if terminal && advanced => {
                     // The watermark moved over this position: the terminal
-                    // transition committed durably.
+                    // transition committed durably. A terminal update names
+                    // its backend turn: retire only that turn's outstanding
+                    // follow-up.
                     let _ = self.ledger.mark_terminal(&run_id.0);
-                    let _ = self.ledger.clear_outstanding_followups(&run_id.0);
+                    match self.ledger.retire_turn(&run_id.0) {
+                        Ok(_) => {}
+                        Err(error) => log::warn!(
+                            "the turn retirement for run {} did not persist: {error}",
+                            run_id.0
+                        ),
+                    }
                 }
                 ApplyOutcome::Consumed if terminal => {
                     // The core returned Ok without consuming the position
@@ -1153,6 +1199,7 @@ impl T3Orchestrator {
         run_id: &HarnessRunId,
         thread_id: &T3ThreadId,
         live_requests: &HashMap<String, Option<String>>,
+        live_authoritative: bool,
     ) -> Flow {
         let pending = self.ledger.pending_responses(&run_id.0);
         for intent in pending {
@@ -1176,7 +1223,7 @@ impl T3Orchestrator {
                     let _ = self.ledger.settle_response(&run_id.0, &intent.request_id);
                     continue;
                 }
-            } else if !live_requests.is_empty() {
+            } else if live_authoritative {
                 // An authoritative live set that no longer carries this
                 // request means the request resolved elsewhere.
                 log::info!(
@@ -1252,6 +1299,32 @@ impl T3Orchestrator {
         })
     }
 
+    /// Test/observability hook: stages a launch binding exactly as
+    /// dispatch would, without sending any RPC.
+    pub fn stage_launch_for_test(
+        &self,
+        run_id: &str,
+        t3_project_id: &str,
+    ) -> Result<(), T3AdapterError> {
+        let entry = FollowEntry {
+            thread_id: String::new(),
+            project_id: String::new(),
+            t3_project_id: t3_project_id.to_owned(),
+            backend_instance: self.backend_instance.clone(),
+            repo_root: PathBuf::new(),
+            worktree: None,
+            runs: Vec::new(),
+            terminal: false,
+            quarantined: false,
+            launching: true,
+            needs_reconciliation: false,
+            outstanding_followups: Vec::new(),
+            message_command_id: None,
+            pending_responses: Vec::new(),
+        };
+        self.ledger.stage_launch(run_id, entry)
+    }
+
     /// The ledger entry of a run, for observability and tests.
     pub fn run_entry(&self, run_id: &str) -> Option<crate::ledger::FollowEntry> {
         self.ledger.get(run_id)
@@ -1281,6 +1354,25 @@ impl OrchestratorPort for T3Orchestrator {
                     "run {} is quarantined: its thread mapping belongs to backend instance '{}', not '{}'",
                     run.run_id.0, entry.backend_instance, self.backend_instance
                 )));
+            }
+            // A staged-but-unsent launch is checked against the PERSISTED
+            // staging project id BEFORE any RPC: a remapped project on the
+            // same backend must quarantine, never execute in the new
+            // project.
+            if entry.launching {
+                let current = self.projects.get(&execution.project.id);
+                match current {
+                    Some(configured) if configured.t3_project_id.0 == entry.t3_project_id => {}
+                    _ => {
+                        let _ = self.ledger.quarantine(&run.run_id.0);
+                        return Err(OrchestratorError::Rejected(format!(
+                            "run {} is staged for T3 project {} but the project mapping now resolves to {:?}; quarantined before any launch",
+                            run.run_id.0,
+                            entry.t3_project_id,
+                            current.map(|c| c.t3_project_id.0.clone())
+                        )));
+                    }
+                }
             }
             if !entry.launching {
                 return Ok(DispatchReceipt {
@@ -1316,7 +1408,7 @@ impl OrchestratorPort for T3Orchestrator {
                 quarantined: false,
                 launching: true,
                 needs_reconciliation: false,
-                outstanding_followups: 0,
+                outstanding_followups: Vec::new(),
                 message_command_id: None,
                 pending_responses: Vec::new(),
             };
@@ -1444,11 +1536,26 @@ impl OrchestratorPort for T3Orchestrator {
         })
         .await
         .map(|_| ())?;
+        // The message's stable command id binds its backend turn lineage.
+        self.ledger
+            .record_message_command_id(&run_id, command_id)
+            .map_err(|error| {
+                OrchestratorError::Unavailable(format!(
+                    "the message lineage for thread {} did not persist: {error}",
+                    thread_id.0
+                ))
+            })?;
         // A delivered follow-up keeps its observer until its own run turns
-        // terminal, across restarts: the outstanding count persists. The
-        // message's stable command id binds its backend turn lineage.
-        let _ = self.ledger.record_outstanding_followup(&run_id);
-        let _ = self.ledger.record_message_command_id(&run_id, command_id);
+        // terminal, across restarts: the outstanding record persists and the
+        // caller fails the delivery when it cannot.
+        self.ledger
+            .record_outstanding_followup(&run_id, command_id)
+            .map_err(|error| {
+                OrchestratorError::Unavailable(format!(
+                    "the follow-up observer record for thread {} did not persist: {error}",
+                    thread_id.0
+                ))
+            })?;
         self.spawn_follower(HarnessRunId(run_id), true);
         Ok(())
     }
@@ -1485,7 +1592,17 @@ impl OrchestratorPort for T3Orchestrator {
                 thread_id.0
             )));
         };
-        let stop_command_id = CommandId::new(format!("{command_id}/{t3_run_id}"));
+        // The command id is scoped by INTENT, command KIND and target run:
+        // a queued target that starts before its cancel arrives makes T3
+        // persist a rejected receipt under the cancel id; an interrupt
+        // reusing that id would replay the rejection forever. A distinct
+        // interrupt id performs a real second command.
+        let command_kind = if status == "queued" {
+            "cancel"
+        } else {
+            "interrupt"
+        };
+        let stop_command_id = CommandId::new(format!("{command_id}/{command_kind}/{t3_run_id}"));
         let command = if status == "queued" {
             DispatchCommand::QueuedRunCancel(QueuedRunCancel {
                 command_id: stop_command_id,

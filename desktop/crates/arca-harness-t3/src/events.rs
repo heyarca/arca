@@ -126,7 +126,11 @@ pub struct SnapshotReconciliation {
 /// always preceded by `Started` so a snapshot can reconcile a queued Arca
 /// run. Pending runtime requests survive the snapshot and are answered by
 /// the adapter with the same deduplicated command ids as live ones.
-pub fn reconcile_snapshot(projection: &Value) -> SnapshotReconciliation {
+pub fn reconcile_snapshot(
+    projection: &Value,
+    test_commands: &[String],
+    worktree_root: Option<&Path>,
+) -> SnapshotReconciliation {
     let latest = projection
         .get("runs")
         .and_then(Value::as_array)
@@ -152,15 +156,79 @@ pub fn reconcile_snapshot(projection: &Value) -> SnapshotReconciliation {
             "interrupted" | "cancelled" => Some(OrchestratorSnapshotState::Stopped),
             // preparing, queued, starting, waiting: no target state to
             // apply. rolled_back never maps to a terminal state: the core
-            // lands it on needs-reconciliation for reconciliation.
+            // lands it on a reconciliation hold.
             "rolled_back" => Some(OrchestratorSnapshotState::RolledBack),
             _ => None,
         };
+        // Replacement content extracted with the same lineage rules as live
+        // events: the latest completed assistant message, the latest
+        // completed file-change turn item, and the latest finished test
+        // command. Unknown counts stay None (never zero).
+        let agent_message = projection
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|messages| {
+                messages
+                    .iter()
+                    .filter(|message| {
+                        message.get("role").and_then(Value::as_str) == Some("assistant")
+                            && message.get("streaming").and_then(Value::as_bool) == Some(false)
+                    })
+                    .filter_map(|message| message.get("text").and_then(Value::as_str))
+                    .next_back()
+                    .map(str::to_owned)
+            });
+        let diff: Vec<DiffFile> = projection
+            .get("turnItems")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        item.get("type").and_then(Value::as_str) == Some("file_change")
+                            && item.get("status").and_then(Value::as_str) == Some("completed")
+                    })
+                    .filter_map(|item| file_change_diff(item, worktree_root))
+                    .flat_map(|update| match update {
+                        OrchestratorUpdate::Diff { files } => files,
+                        _ => Vec::new(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let test_result = projection
+            .get("turnItems")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        item.get("type").and_then(Value::as_str) == Some("command_execution")
+                            && item.get("status").and_then(Value::as_str) == Some("completed")
+                    })
+                    .filter(|item| {
+                        item.get("input")
+                            .and_then(Value::as_str)
+                            .map(|text| test_commands.iter().any(|c| c.trim() == text.trim()))
+                            .unwrap_or(false)
+                    })
+                    .next_back()
+                    .map(|item| {
+                        let succeeded = !item
+                            .get("exitCode")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|code| code != 0)
+                            && !(item.get("outputIndicatesFailure").and_then(Value::as_bool)
+                                == Some(true));
+                        let (passed, failed) = if succeeded { (1, 0) } else { (0, 1) };
+                        (passed, failed, command_summary(item))
+                    })
+            });
         snapshot = state.map(|state| OrchestratorSnapshot {
             state,
-            agent_message: None,
-            diff: Vec::new(),
-            test_result: None,
+            agent_message,
+            diff,
+            test_result,
             failure: (status == "failed")
                 .then(|| (FAILED_RUN_CODE.to_owned(), FAILED_RUN_MESSAGE.to_owned())),
         });
@@ -313,9 +381,21 @@ fn file_change_diff(payload: &Value, worktree_root: Option<&Path>) -> Option<Orc
             continue;
         };
         let carries_detail = raw == &primary_raw;
+        let old_path = payload
+            .get("changes")
+            .and_then(Value::as_array)
+            .and_then(|changes| {
+                changes
+                    .iter()
+                    .find(|change| change.get("path").and_then(Value::as_str) == Some(raw))
+            })
+            .and_then(|change| change.get("oldPath"))
+            .and_then(Value::as_str)
+            .and_then(|old| normalized_display_path(root, Path::new(old)))
+            .filter(|old| old != &display);
         files.push(DiffFile {
             path: display,
-            old_path: None,
+            old_path,
             additions: if carries_detail { additions } else { None },
             deletions: if carries_detail { deletions } else { None },
             patch: if carries_detail { patch.clone() } else { None },
@@ -707,7 +787,7 @@ mod tests {
                 {"id": "req-2", "kind": "permission", "status": "resolved"}
             ]
         });
-        let reconciliation = reconcile_snapshot(&projection);
+        let reconciliation = reconcile_snapshot(&projection, &[], Some(Path::new(ROOT)));
         assert!(matches!(
             reconciliation.snapshot.as_ref().map(|s| &s.state),
             Some(OrchestratorSnapshotState::Running)
@@ -722,14 +802,14 @@ mod tests {
         );
 
         let failed = json!({"runs": [{"id": "r", "ordinal": 1, "status": "failed"}]});
-        let reconciliation = reconcile_snapshot(&failed);
+        let reconciliation = reconcile_snapshot(&failed, &[], Some(Path::new(ROOT)));
         assert!(matches!(
             reconciliation.snapshot.as_ref().map(|s| &s.state),
             Some(OrchestratorSnapshotState::Failed)
         ));
         let cancelled = json!({"runs": [{"id": "r", "ordinal": 1, "status": "cancelled"}]});
         assert!(matches!(
-            reconcile_snapshot(&cancelled)
+            reconcile_snapshot(&cancelled, &[], Some(Path::new(ROOT)))
                 .snapshot
                 .as_ref()
                 .map(|s| &s.state),
@@ -737,14 +817,14 @@ mod tests {
         ));
         let rolled_back = json!({"runs": [{"id": "r", "ordinal": 1, "status": "rolled_back"}]});
         assert!(matches!(
-            reconcile_snapshot(&rolled_back)
+            reconcile_snapshot(&rolled_back, &[], Some(Path::new(ROOT)))
                 .snapshot
                 .as_ref()
                 .map(|s| &s.state),
             Some(OrchestratorSnapshotState::RolledBack)
         ));
         let empty = json!({"runs": [], "runtimeRequests": []});
-        let reconciliation = reconcile_snapshot(&empty);
+        let reconciliation = reconcile_snapshot(&empty, &[], Some(Path::new(ROOT)));
         assert_eq!(reconciliation.snapshot, None);
         assert_eq!(reconciliation.run_id, None);
         assert_eq!(reconciliation.runs, Vec::new());

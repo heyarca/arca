@@ -431,10 +431,27 @@ pub async fn start_handshake_drop_server() -> FakeT3Server {
         .await
         .expect("bind loopback");
     let address = listener.local_addr().expect("local addr");
+    let authenticated = Arc::new(std::sync::atomic::AtomicBool::new(true));
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            // Drop without reading or answering: a transport failure.
-            drop(socket);
+            let authenticated = Arc::clone(&authenticated);
+            tokio::spawn(async move {
+                if authenticated.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    let (connections_tx, _) = mpsc::channel::<FakeConnection>(1);
+                    let _ = connections_tx;
+                    let _ =
+                        accept_hdr_async(socket, move |_request: &Request, response: Response| {
+                            Ok::<Response, ErrorResponse>(response)
+                        })
+                        .await;
+                    // The first upgrade succeeds but no frames follow: the
+                    // session then dies like a stale ticket's socket.
+                    return;
+                }
+                // Later handshakes fail mid-handshake WITHOUT an HTTP
+                // status: a transport failure, not an auth refusal.
+                drop(socket);
+            });
         }
     });
     FakeT3Server {
