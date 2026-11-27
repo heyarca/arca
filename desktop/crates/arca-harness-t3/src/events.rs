@@ -34,7 +34,7 @@ pub fn map_event(
     event: &DomainEvent,
     test_commands: &[String],
     worktree_root: Option<&Path>,
-    turn: Option<(Option<String>, String)>,
+    turn: Option<(String, String)>,
 ) -> Vec<OrchestratorUpdate> {
     let payload = &event.payload;
     match event.event_type.as_str() {
@@ -116,23 +116,27 @@ pub fn turn_message_id(message_command_id: &str) -> String {
 /// the intake turn and to which admitted follow-up commands.
 #[derive(Debug, Clone, Default)]
 pub struct TurnLineage {
+    /// The deterministic T3 message id of the intake message.
     pub intake_message_id: Option<String>,
+    /// The stable Arca command id of the intake dispatch: it names the
+    /// intake turn row in the core.
+    pub intake_command_id: Option<String>,
+    /// The deterministic T3 message ids of admitted follow-up messages.
     pub followup_message_ids: Vec<String>,
 }
 
 impl TurnLineage {
-    /// The turn a run with `user_message_id` belongs to: `None`-command
-    /// means the intake turn; `Some(command)` names the admitted follow-up.
-    /// An unknown lineage maps to nothing.
-    pub fn turn_for(&self, user_message_id: Option<&str>) -> Option<Option<String>> {
-        let user_message_id = user_message_id?;
+    /// The command whose turn a run with this `user_message_id` started:
+    /// the intake command for the intake message, the admitted follow-up
+    /// command for its own message. An unknown lineage maps to nothing.
+    pub fn turn_command_for(&self, user_message_id: &str) -> Option<String> {
         if self.intake_message_id.as_deref() == Some(user_message_id) {
-            return Some(None);
+            return self.intake_command_id.clone();
         }
         self.followup_message_ids
             .iter()
             .find(|id| id.as_str() == user_message_id)
-            .map(|id| Some(id.strip_suffix("-message").unwrap_or(id).to_owned()))
+            .map(|id| id.strip_suffix("-message").unwrap_or(id).to_owned())
     }
 }
 
@@ -222,9 +226,17 @@ pub fn reconcile_snapshot(
             _ => None,
         };
         // Replacement content extracted with the same lineage rules as live
-        // events: the latest completed assistant message, the latest
-        // completed file-change turn item, and the latest finished test
-        // command. Unknown counts stay None (never zero).
+        // events, scoped to the REPORTED run: the latest completed assistant
+        // message of that run, the completed file-change turn items of that
+        // run, and that run's latest finished test command (a failed test is
+        // a finished result, never replaced by an earlier passing one).
+        // Unknown counts stay None (never zero).
+        let reported = run_id.clone();
+        let from_reported = |row: &Value| {
+            reported
+                .as_deref()
+                .is_some_and(|run| row.get("runId").and_then(Value::as_str) == Some(run))
+        };
         let agent_message = projection
             .get("messages")
             .and_then(Value::as_array)
@@ -235,6 +247,7 @@ pub fn reconcile_snapshot(
                         message.get("role").and_then(Value::as_str) == Some("assistant")
                             && message.get("streaming").and_then(Value::as_bool) == Some(false)
                     })
+                    .filter(|message| from_reported(message))
                     .filter_map(|message| message.get("text").and_then(Value::as_str))
                     .next_back()
                     .map(str::to_owned)
@@ -249,6 +262,7 @@ pub fn reconcile_snapshot(
                         item.get("type").and_then(Value::as_str) == Some("file_change")
                             && item.get("status").and_then(Value::as_str) == Some("completed")
                     })
+                    .filter(|item| from_reported(item))
                     .filter_map(|item| file_change_diff(item, worktree_root))
                     .flat_map(|update| match update {
                         OrchestratorUpdate::Diff { files } => files,
@@ -265,8 +279,12 @@ pub fn reconcile_snapshot(
                     .iter()
                     .filter(|item| {
                         item.get("type").and_then(Value::as_str) == Some("command_execution")
-                            && item.get("status").and_then(Value::as_str) == Some("completed")
+                            && matches!(
+                                item.get("status").and_then(Value::as_str),
+                                Some("completed") | Some("failed")
+                            )
                     })
+                    .filter(|item| from_reported(item))
                     .rev()
                     .find(|item| {
                         item.get("input")
@@ -275,10 +293,12 @@ pub fn reconcile_snapshot(
                             .unwrap_or(false)
                     })
                     .map(|item| {
-                        let succeeded = !item
-                            .get("exitCode")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|code| code != 0)
+                        let succeeded = item.get("status").and_then(Value::as_str)
+                            == Some("completed")
+                            && !item
+                                .get("exitCode")
+                                .and_then(Value::as_i64)
+                                .is_some_and(|code| code != 0)
                             && !(item.get("outputIndicatesFailure").and_then(Value::as_bool)
                                 == Some(true));
                         let (passed, failed) = if succeeded { (1, 0) } else { (0, 1) };
@@ -345,7 +365,7 @@ pub fn reconcile_snapshot(
 fn map_run_updated(
     event: &DomainEvent,
     payload: &Value,
-    turn: Option<(Option<String>, String)>,
+    turn: Option<(String, String)>,
 ) -> Vec<OrchestratorUpdate> {
     let run_ref = || {
         event
@@ -355,13 +375,15 @@ fn map_run_updated(
     };
     match payload.get("status").and_then(Value::as_str) {
         Some("running") => vec![match turn {
-            // A follow-up turn names its admitted message; the intake turn
-            // is a plain Started (it was never an admitted message).
-            Some((Some(message_command_id), backend_turn_id)) => OrchestratorUpdate::TurnStarted {
+            // A started run names the admitted command whose turn it is:
+            // the intake dispatch command for the intake message, the
+            // follow-up command for its own. Without a resolvable command
+            // the start stays lifecycle-only (Started).
+            Some((message_command_id, backend_turn_id)) => OrchestratorUpdate::TurnStarted {
                 message_command_id,
                 backend_turn_id,
             },
-            _ => OrchestratorUpdate::Started,
+            None => OrchestratorUpdate::Started,
         }],
         Some("completed") => vec![OrchestratorUpdate::Completed {
             backend_turn_id: run_ref(),

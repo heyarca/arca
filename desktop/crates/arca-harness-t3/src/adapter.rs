@@ -344,6 +344,13 @@ impl T3Orchestrator {
         }
     }
 
+    /// Only a dead or failed connection is a transport failure. Decode,
+    /// protocol and server rejections arrive ON a healthy connection and
+    /// must never replace the shared client.
+    fn transport_failure(error: &T3Error) -> bool {
+        matches!(error, T3Error::Closed(_) | T3Error::Connection(_))
+    }
+
     /// An HTTP refusal on the upgrade is the server rejecting the
     /// credential; connection-level failures stay transient.
     fn credential_refused(&self, error: &T3Error) -> bool {
@@ -421,8 +428,9 @@ impl T3Orchestrator {
             let after = match self.watermark_of(&core_weak, &run_id).await {
                 Watermark::Value(sequence) => sequence,
                 Watermark::Retry => {
-                    // No subscribe without a position: back off and retry.
-                    self.refresh_client().await;
+                    // No subscribe without a position, and the connection
+                    // stays: a watermark read error is a storage problem,
+                    // never a transport failure, so the client is kept.
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
                     continue;
@@ -479,10 +487,7 @@ impl T3Orchestrator {
                                 break;
                             }
                             Some(Err(error)) => {
-                                // Decoding, protocol and server rejections are
-                                // not transport failures: the connection stays.
-                                transport_failed =
-                                    matches!(error, T3Error::Closed(_) | T3Error::Connection(_));
+                                transport_failed = Self::transport_failure(&error);
                                 break;
                             }
                             Some(Ok(item)) => {
@@ -709,6 +714,7 @@ impl T3Orchestrator {
                 let project = arca_harness_api::ProjectId(entry.project_id.clone());
                 let lineage = events::TurnLineage {
                     intake_message_id: entry.intake_message_id.clone(),
+                    intake_command_id: entry.intake_command_id.clone(),
                     followup_message_ids: entry
                         .outstanding_followups
                         .iter()
@@ -727,20 +733,17 @@ impl T3Orchestrator {
             })
             .unwrap_or_else(|| (Vec::new(), None, Some(events::TurnLineage::default())));
         // Turn lineage comes from T3's userMessageId: the run names the
-        // message that started it, so a follow-up run's start is TurnStarted
-        // keyed by THAT message's command id, and the intake run's own start
-        // is plain Started. Queued or repeated events bind nothing.
+        // message that started it, and TurnStarted names THAT message's
+        // command. The intake run of a fresh thread is its launch message's
+        // turn: with no userMessageId on the wire, the still-unbound intake
+        // command is derived deterministically, never FIFO-guessed into an
+        // admitted follow-up. Queued or repeated events bind nothing.
         let user_message_id = events::run_user_message_id(&event);
-        let turn_command: Option<Option<String>> = if t3_run_status.as_deref() == Some("running") {
+        let turn_command: Option<String> = if t3_run_status.as_deref() == Some("running") {
             match user_message_id.as_deref() {
-                // The run names its message: lineage-exact.
                 Some(user_message_id) => lineage
                     .as_ref()
-                    .and_then(|lineage| lineage.turn_for(Some(user_message_id))),
-                // No userMessageId: the FIRST running run of a fresh thread
-                // is the intake's own turn (the launch message started it).
-                // Any later run without a lineage binds nothing — never
-                // FIFO-guessed into an admitted follow-up.
+                    .and_then(|lineage| lineage.turn_command_for(user_message_id)),
                 None => {
                     let intake_unbound = entry
                         .as_ref()
@@ -748,7 +751,13 @@ impl T3Orchestrator {
                     let nothing_bound = entry
                         .as_ref()
                         .is_some_and(|entry| entry.bound_turn_backends.is_empty());
-                    (intake_unbound && nothing_bound).then_some(None)
+                    if intake_unbound && nothing_bound {
+                        entry
+                            .as_ref()
+                            .and_then(|entry| entry.intake_command_id.clone())
+                    } else {
+                        None
+                    }
                 }
             }
         } else {
@@ -759,25 +768,20 @@ impl T3Orchestrator {
         let flow = self.apply(core, run_id, position, updates).await;
         // Bind the backend turn only AFTER the core start committed: a
         // binding the core never accepted would let a snapshot name an
-        // unknown turn. Only a start binds; queued and repeated events do
-        // not.
+        // unknown turn. Only a lineage-exact start binds; queued and
+        // repeated events do not.
         if flow == Flow::Continue
             && t3_run_status.as_deref() == Some("running")
-            && let Some(backend_turn_id) = &t3_run_id
+            && let (Some(backend_turn_id), Some(message_command_id)) = (&t3_run_id, &turn_command)
+            && let Err(error) =
+                self.ledger
+                    .bind_turn(&run_id.0, backend_turn_id, Some(message_command_id))
         {
-            let bound_message_command = turn_command;
-            if let Some(bound_message_command) = bound_message_command
-                && let Err(error) =
-                    self.ledger
-                        .bind_turn(&run_id.0, backend_turn_id, bound_message_command)
-            {
-                log::warn!(
-                    "the turn binding for run {} could not be recorded durably; the stream stops here",
-                    run_id.0
-                );
-                let _ = error;
-                return Flow::Reconcile;
-            }
+            log::warn!(
+                "the turn binding for run {} could not be recorded durably: {error}",
+                run_id.0
+            );
+            return Flow::Reconcile;
         }
         flow
     }
@@ -962,19 +966,24 @@ impl T3Orchestrator {
                         Some(OrchestratorSnapshotState::RolledBack) => {
                             let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
                         }
-                        // Running or content-only snapshots prove nothing
-                        // about the lifecycle.
+                        // Running, content-only and unnamed snapshots
+                        // prove nothing about the lifecycle: the watermark
+                        // moving is not a terminal core state, so the
+                        // mapping stays live and the core alone decides.
                         Some(OrchestratorSnapshotState::Running) | None => {}
                         // A NAMED terminal snapshot finished its turn inside
-                        // the core. The mapping is finished only when no
-                        // admitted follow-up work is outstanding; otherwise
-                        // the observer stays for that work.
+                        // the core. The mapping is finished only when the
+                        // finished turn was bound (the core could only then
+                        // have consumed the finish) and no admitted
+                        // follow-up work is outstanding; otherwise the
+                        // observer stays for that work.
                         Some(_) => {
+                            let named = bound_backend.is_some();
                             let outstanding = self
                                 .ledger
                                 .get(&run_id.0)
                                 .is_some_and(|entry| !entry.outstanding_followups.is_empty());
-                            if !outstanding {
+                            if named && !outstanding {
                                 let _ = self.ledger.mark_terminal(&run_id.0);
                                 if let Some(backend_turn_id) = bound_backend.as_deref() {
                                     let _ =
@@ -1880,5 +1889,32 @@ fn orchestrator_error(error: T3Error) -> OrchestratorError {
     match error {
         T3Error::Rejected { summary, .. } => OrchestratorError::Rejected(summary),
         other => OrchestratorError::Unavailable(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a dead or failed connection replaces the shared client; decode,
+    /// protocol and server errors arrive on a healthy connection.
+    #[test]
+    fn transport_failure_is_transport_only() {
+        assert!(T3Orchestrator::transport_failure(&T3Error::Closed(
+            "dropped".into()
+        )));
+        assert!(T3Orchestrator::transport_failure(&T3Error::Connection(
+            "refused".into()
+        )));
+        let decode = T3Error::protocol("subscribe", "undecodable stream item: bad shape");
+        assert!(
+            !T3Orchestrator::transport_failure(&decode),
+            "a decode error arrives on a healthy connection"
+        );
+        let rejected = T3Error::rejected(arca_t3::frame::RpcExitFailure::default());
+        assert!(
+            !T3Orchestrator::transport_failure(&rejected),
+            "a server rejection is not a transport failure"
+        );
     }
 }

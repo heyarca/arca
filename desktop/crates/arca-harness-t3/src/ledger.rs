@@ -447,22 +447,24 @@ impl Ledger {
     }
 
     /// Binds a started backend turn (the T3 run id) to its admitted message
-    /// lineage: `Some(command)` binds THAT follow-up; `None` binds the
-    /// intake turn. Unknown lineages bind nothing.
+    /// command: the intake command binds the intake turn, an admitted
+    /// follow-up command binds that follow-up. An unknown command binds
+    /// nothing, so a snapshot can never name an unbound turn.
     pub fn bind_turn(
         &self,
         run_id: &str,
         backend_turn_id: &str,
-        message_command_id: Option<String>,
+        message_command_id: Option<&str>,
     ) -> Result<(), T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return;
             };
             match message_command_id {
+                Some(command) if entry.intake_command_id.as_deref() == Some(command) => {
+                    entry.intake_turn_id = Some(backend_turn_id.to_owned());
+                }
                 Some(command) => {
-                    // Bind the exact admitted follow-up the run's
-                    // userMessageId named; an unknown command binds nothing.
                     if let Some(followup) = entry
                         .outstanding_followups
                         .iter_mut()
@@ -471,10 +473,7 @@ impl Ledger {
                         followup.backend_turn_id = Some(backend_turn_id.to_owned());
                     }
                 }
-                None => {
-                    // The intake turn: recorded once, never FIFO-guessed.
-                    entry.intake_turn_id = Some(backend_turn_id.to_owned());
-                }
+                None => {}
             }
             if !entry
                 .bound_turn_backends
@@ -506,22 +505,6 @@ impl Ledger {
                 return false;
             };
             entry.outstanding_followups.remove(position);
-            true
-        })
-    }
-
-    /// Retires the OLDEST outstanding follow-up: the finished turn was
-    /// started for the first admitted message still outstanding. Returns
-    /// whether an entry was retired.
-    pub fn retire_turn(&self, run_id: &str) -> Result<bool, T3AdapterError> {
-        self.update(|state| {
-            let Some(entry) = state.runs.get_mut(run_id) else {
-                return false;
-            };
-            if entry.outstanding_followups.is_empty() {
-                return false;
-            }
-            entry.outstanding_followups.remove(0);
             true
         })
     }

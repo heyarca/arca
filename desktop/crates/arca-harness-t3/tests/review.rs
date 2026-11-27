@@ -2989,14 +2989,14 @@ async fn rr13_populated_snapshot_content_reaches_the_core() {
                     "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
                     "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
                     "messages": [
-                    {"id": "m1", "role": "user", "text": "do it", "streaming": false},
-                    {"id": "m2", "role": "assistant", "text": "replacement summary", "streaming": false}
+                    {"id": "m1", "runId": SYNTHETIC_RUN, "role": "user", "text": "do it", "streaming": false},
+                    {"id": "m2", "runId": SYNTHETIC_RUN, "role": "assistant", "text": "replacement summary", "streaming": false}
                 ],
                 "turnItems": [
-                    {"type": "file_change", "status": "completed", "fileName": "src/rr13.rs",
+                    {"type": "file_change", "runId": SYNTHETIC_RUN, "status": "completed", "fileName": "src/rr13.rs",
                      "additions": 7, "deletions": 2,
                      "diffStr": "@@ -1 +1 @@", "changes": [{"operation": "write", "path": "src/rr13.rs"}]},
-                    {"type": "command_execution", "status": "completed",
+                    {"type": "command_execution", "runId": SYNTHETIC_RUN, "status": "completed",
                      "input": "cargo test", "output": "ok", "exitCode": 0}
                 ],
                     "runtimeRequests": []
