@@ -693,7 +693,7 @@ impl T3Orchestrator {
         let t3_run_status = events::t3_run_status(&event);
         if self
             .ledger
-            .record_run_event(&run_id.0, t3_run_id.clone(), t3_run_status)
+            .record_run_event(&run_id.0, t3_run_id.clone(), t3_run_status.clone())
             .is_err()
         {
             log::warn!(
@@ -702,43 +702,87 @@ impl T3Orchestrator {
             );
             return Flow::Reconcile;
         }
-        if let Some(backend_turn_id) = &t3_run_id
-            && let Err(error) = self.ledger.bind_followup_turn(&run_id.0, backend_turn_id)
-        {
-            log::warn!(
-                "the turn binding for run {} could not be recorded durably; the stream stops here",
-                run_id.0
-            );
-            let _ = error;
-            return Flow::Reconcile;
-        }
         let position = self.position(thread_id, sequence);
-        let (test_commands, worktree, message_command_id) = entry
+        let (test_commands, worktree, lineage) = entry
             .as_ref()
             .map(|entry| {
                 let project = arca_harness_api::ProjectId(entry.project_id.clone());
+                let lineage = events::TurnLineage {
+                    intake_message_id: entry.intake_message_id.clone(),
+                    followup_message_ids: entry
+                        .outstanding_followups
+                        .iter()
+                        .map(|f| events::turn_message_id(&f.message_command_id))
+                        .collect(),
+                };
+                let lineage = Some(lineage);
                 (
                     self.projects
                         .get(&project)
                         .map(|project| project.test_commands.clone())
                         .unwrap_or_default(),
                     entry.worktree.clone(),
-                    entry.message_command_id.clone(),
+                    lineage,
                 )
             })
-            .unwrap_or_default();
-        // A follow-up run's start is TurnStarted (binding the queued message
-        // command id); the intake run's own start is plain Started — the
-        // intake was never an admitted follow-up message.
-        let turn = message_command_id
-            .zip(t3_run_id.clone())
-            .filter(|(message_command_id, _)| {
-                entry
+            .unwrap_or_else(|| (Vec::new(), None, Some(events::TurnLineage::default())));
+        // Turn lineage comes from T3's userMessageId: the run names the
+        // message that started it, so a follow-up run's start is TurnStarted
+        // keyed by THAT message's command id, and the intake run's own start
+        // is plain Started. Queued or repeated events bind nothing.
+        let user_message_id = events::run_user_message_id(&event);
+        let turn_command: Option<Option<String>> = if t3_run_status.as_deref() == Some("running") {
+            match user_message_id.as_deref() {
+                // The run names its message: lineage-exact.
+                Some(user_message_id) => lineage
                     .as_ref()
-                    .is_some_and(|e| e.message_command_id.as_deref() == Some(message_command_id))
-            });
+                    .and_then(|lineage| lineage.turn_for(Some(user_message_id))),
+                // No userMessageId: the FIRST running run of a fresh thread
+                // is the intake's own turn (the launch message started it).
+                // Any later run without a lineage binds nothing — never
+                // FIFO-guessed into an admitted follow-up.
+                None => {
+                    let intake_unbound = entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.intake_turn_id.is_none());
+                    let nothing_bound = entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.bound_turn_backends.is_empty());
+                    (intake_unbound && nothing_bound).then_some(None)
+                }
+            }
+        } else {
+            None
+        };
+        let turn = turn_command
+            .clone()
+            .zip(t3_run_id.clone())
+            .map(|(message_command_id, backend)| (message_command_id, backend));
         let updates = events::map_event(&event, &test_commands, worktree.as_deref(), turn);
-        self.apply(core, run_id, position, updates).await
+        let flow = self.apply(core, run_id, position, updates).await;
+        // Bind the backend turn only AFTER the core start committed: a
+        // binding the core never accepted would let a snapshot name an
+        // unknown turn. Only a start binds; queued and repeated events do
+        // not.
+        if flow == Flow::Continue
+            && t3_run_status.as_deref() == Some("running")
+            && let Some(backend_turn_id) = &t3_run_id
+        {
+            let bound_message_command = turn_command;
+            if let Some(bound_message_command) = bound_message_command
+                && let Err(error) =
+                    self.ledger
+                        .bind_turn(&run_id.0, backend_turn_id, bound_message_command)
+            {
+                log::warn!(
+                    "the turn binding for run {} could not be recorded durably; the stream stops here",
+                    run_id.0
+                );
+                let _ = error;
+                return Flow::Reconcile;
+            }
+        }
+        flow
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -753,34 +797,93 @@ impl T3Orchestrator {
         live_requests: &mut HashMap<String, Option<String>>,
         live_authoritative: &mut bool,
     ) -> Flow {
-        let (test_commands, worktree) = self
+        let test_commands = self
             .ledger
             .get(&run_id.0)
             .map(|entry| {
                 let project = arca_harness_api::ProjectId(entry.project_id.clone());
-                (
-                    self.projects
-                        .get(&project)
-                        .map(|project| project.test_commands.clone())
-                        .unwrap_or_default(),
-                    entry.worktree,
-                )
+                self.projects
+                    .get(&project)
+                    .map(|project| project.test_commands.clone())
+                    .unwrap_or_default()
             })
             .unwrap_or_default();
-        // The snapshot's top run id names the backend turn ONLY when
+        // Identity FIRST: untrusted snapshots are quarantined before any
+        // content is derived from them.
+        let (wire_thread, wire_project, wire_worktree) = events::snapshot_identity(&projection);
+        let Some(wire_thread) = wire_thread else {
+            log::error!(
+                "a snapshot without a thread id arrived on run {}; quarantining",
+                run_id.0
+            );
+            let _ = self.ledger.quarantine(&run_id.0);
+            return Flow::Stop;
+        };
+        if wire_thread != thread_id.0 {
+            log::error!(
+                "a snapshot for thread {wire_thread} arrived on the stream of thread {}; quarantining run {}",
+                wire_thread,
+                run_id.0
+            );
+            let _ = self.ledger.quarantine(&run_id.0);
+            return Flow::Stop;
+        }
+        let expected_project = self
+            .ledger
+            .get(&run_id.0)
+            .map(|entry| entry.t3_project_id.clone())
+            .unwrap_or_default();
+        let Some(wire_project) = wire_project else {
+            log::error!(
+                "a snapshot without a project id arrived on run {}; quarantining",
+                run_id.0
+            );
+            let _ = self.ledger.quarantine(&run_id.0);
+            return Flow::Stop;
+        };
+        if wire_project != expected_project {
+            log::error!(
+                "a snapshot for project {wire_project} arrived on run {} of project {expected_project}; quarantining",
+                run_id.0
+            );
+            let _ = self.ledger.quarantine(&run_id.0);
+            return Flow::Stop;
+        }
+        // Accept the snapshot's OWN worktree (identity validated above) so
+        // content extraction verifies against the CURRENT checkout, not an
+        // older ledger one.
+        if let Some(worktree) = wire_worktree
+            && self.accept_worktree(&run_id.0, worktree).await.is_err()
+        {
+            return Flow::Reconcile;
+        }
+        let worktree = self
+            .ledger
+            .get(&run_id.0)
+            .map(|entry| entry.worktree)
+            .unwrap_or_default();
+        // The snapshot's reported run id names the backend turn ONLY when
         // TurnStarted bound it; an unbound backend id would be an unknown
         // turn and the core would refuse it.
         let bound_backend = self
             .ledger
             .get(&run_id.0)
             .map(|ledger_entry| {
-                let top_run = projection
+                // The reported turn is the HIGHEST-ORDINAL run, not
+                // whichever entry the wire listed last.
+                let reported_run = projection
                     .get("runs")
                     .and_then(Value::as_array)
-                    .and_then(|runs| runs.last())
-                    .and_then(|run| run.get("id"))
-                    .and_then(Value::as_str);
-                top_run.and_then(|top| {
+                    .and_then(|runs| {
+                        runs.iter()
+                            .filter_map(|run| {
+                                let ordinal = run.get("ordinal").and_then(Value::as_u64)?;
+                                Some((ordinal, run))
+                            })
+                            .max_by_key(|(ordinal, _)| *ordinal)
+                    })
+                    .and_then(|(_, run)| run.get("id").and_then(Value::as_str));
+                reported_run.and_then(|top| {
                     ledger_entry
                         .bound_turn_backends
                         .iter()
@@ -795,52 +898,6 @@ impl T3Orchestrator {
             worktree.as_deref(),
             bound_backend.as_deref(),
         );
-        // The snapshot must name BOTH the thread and the project this
-        // mapping was launched for; an absent or mismatched id is untrusted
-        // content and quarantines the run.
-        let Some(wire_thread) = &reconciliation.thread_id else {
-            log::error!(
-                "a snapshot without a thread id arrived on run {}; quarantining",
-                run_id.0
-            );
-            let _ = self.ledger.quarantine(&run_id.0);
-            return Flow::Stop;
-        };
-        if wire_thread != &thread_id.0 {
-            log::error!(
-                "a snapshot for thread {wire_thread} arrived on the stream of thread {}; quarantining run {}",
-                wire_thread,
-                run_id.0
-            );
-            let _ = self.ledger.quarantine(&run_id.0);
-            return Flow::Stop;
-        }
-        let expected_project = self
-            .ledger
-            .get(&run_id.0)
-            .map(|entry| entry.t3_project_id.clone())
-            .unwrap_or_default();
-        let Some(wire_project) = &reconciliation.project_id else {
-            log::error!(
-                "a snapshot without a project id arrived on run {}; quarantining",
-                run_id.0
-            );
-            let _ = self.ledger.quarantine(&run_id.0);
-            return Flow::Stop;
-        };
-        if wire_project != &expected_project {
-            log::error!(
-                "a snapshot for project {wire_project} arrived on run {} of project {expected_project}; quarantining",
-                run_id.0
-            );
-            let _ = self.ledger.quarantine(&run_id.0);
-            return Flow::Stop;
-        }
-        if let Some(worktree) = events::worktree_from_value(&projection)
-            && (self.accept_worktree(&run_id.0, worktree).await).is_err()
-        {
-            return Flow::Reconcile;
-        }
         // The authoritative per-run status set, before anything applies.
         if self
             .ledger
@@ -863,20 +920,22 @@ impl T3Orchestrator {
             }
         }
         *reconciled = true;
-        for (request_id, session) in reconciliation
-            .pending_requests
-            .iter()
-            .filter_map(|payload| {
-                let id = payload.get("id").and_then(Value::as_str)?;
-                let session = payload
-                    .get("responseCapability")
-                    .and_then(|capability| capability.get("providerSessionId"))
-                    .and_then(Value::as_str);
-                Some((id.to_owned(), session.map(str::to_owned)))
-            })
-        {
-            live_requests.insert(request_id, session);
-        }
+        // A snapshot REPLACES the live set: stale entries from earlier
+        // deltas must not answer settlement questions.
+        live_requests.clear();
+        live_requests.extend(
+            reconciliation
+                .pending_requests
+                .iter()
+                .filter_map(|payload| {
+                    let id = payload.get("id").and_then(Value::as_str)?;
+                    let session = payload
+                        .get("responseCapability")
+                        .and_then(|capability| capability.get("providerSessionId"))
+                        .and_then(Value::as_str);
+                    Some((id.to_owned(), session.map(str::to_owned)))
+                }),
+        );
         *live_authoritative = true;
         let position = self.position(thread_id, snapshot_sequence);
         let snapshot_state = reconciliation.snapshot.as_ref().map(|s| s.state);
@@ -899,12 +958,33 @@ impl T3Orchestrator {
                     _ => false,
                 };
                 if advanced {
-                    // The snapshot's terminal state committed: durable proof.
-                    let terminal =
-                        !matches!(snapshot_state, Some(OrchestratorSnapshotState::Running));
-                    if terminal {
-                        let _ = self.ledger.mark_terminal(&run_id.0);
-                        let _ = self.ledger.retire_turn(&run_id.0);
+                    match snapshot_state {
+                        // A rolled-back snapshot lands the core on a
+                        // reconciliation hold: mirror it and never treat it
+                        // as terminal.
+                        Some(OrchestratorSnapshotState::RolledBack) => {
+                            let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+                        }
+                        // Running or content-only snapshots prove nothing
+                        // about the lifecycle.
+                        Some(OrchestratorSnapshotState::Running) | None => {}
+                        // A NAMED terminal snapshot finished its turn inside
+                        // the core. The mapping is finished only when no
+                        // admitted follow-up work is outstanding; otherwise
+                        // the observer stays for that work.
+                        Some(_) => {
+                            let outstanding = self
+                                .ledger
+                                .get(&run_id.0)
+                                .is_some_and(|entry| !entry.outstanding_followups.is_empty());
+                            if !outstanding {
+                                let _ = self.ledger.mark_terminal(&run_id.0);
+                                if let Some(backend_turn_id) = bound_backend.as_deref() {
+                                    let _ =
+                                        self.ledger.retire_backend_turn(&run_id.0, backend_turn_id);
+                                }
+                            }
+                        }
                     }
                 }
                 Flow::Continue
@@ -941,6 +1021,15 @@ impl T3Orchestrator {
         updates: Vec<OrchestratorUpdate>,
     ) -> Flow {
         for update in updates {
+            // The backend turn a terminal update names: retirement is exact
+            // (only THAT turn's follow-up), never FIFO.
+            let finished_backend_turn = match &update {
+                OrchestratorUpdate::Completed { backend_turn_id }
+                | OrchestratorUpdate::Failed {
+                    backend_turn_id, ..
+                } => backend_turn_id.clone(),
+                _ => None,
+            };
             let terminal = matches!(
                 update,
                 OrchestratorUpdate::Completed { .. }
@@ -962,12 +1051,17 @@ impl T3Orchestrator {
                     // its backend turn: retire only that turn's outstanding
                     // follow-up.
                     let _ = self.ledger.mark_terminal(&run_id.0);
-                    match self.ledger.retire_turn(&run_id.0) {
-                        Ok(_) => {}
-                        Err(error) => log::warn!(
+                    let retirement = match &finished_backend_turn {
+                        Some(backend_turn_id) => {
+                            self.ledger.retire_backend_turn(&run_id.0, backend_turn_id)
+                        }
+                        None => Ok(false),
+                    };
+                    if let Err(error) = retirement {
+                        log::warn!(
                             "the turn retirement for run {} did not persist: {error}",
                             run_id.0
-                        ),
+                        );
                     }
                 }
                 ApplyOutcome::Consumed if terminal => {
@@ -1103,9 +1197,26 @@ impl T3Orchestrator {
         };
         if request.status != "pending" {
             // The request settled on the source: retire any intent we still
-            // hold instead of answering a resolved request again.
-            let _ = self.ledger.settle_response(&run_id.0, &request.request_id);
+            // hold instead of answering a resolved request again, and drop
+            // it from the live set.
+            live_requests.remove(&request.request_id);
+            if let Err(error) = self.ledger.settle_response(&run_id.0, &request.request_id) {
+                log::warn!(
+                    "the settlement for request {} on run {} did not persist: {error}",
+                    request.request_id,
+                    run_id.0
+                );
+                return Flow::Reconcile;
+            }
             return Flow::Continue;
+        }
+        // A pending update refreshes the live entry (session moves are real).
+        if let Some(session) = payload
+            .get("responseCapability")
+            .and_then(|capability| capability.get("providerSessionId"))
+            .and_then(Value::as_str)
+        {
+            live_requests.insert(request.request_id.clone(), Some(session.to_owned()));
         }
         if request.capability != policy::Capability::Live {
             log::info!(
@@ -1279,24 +1390,36 @@ impl T3Orchestrator {
             if in_flight {
                 continue;
             }
-            if let Some(session) = live_requests.get(&intent.request_id) {
-                if session != &intent.session {
+            let settlement = if let Some(session) = live_requests.get(&intent.request_id) {
+                (session != &intent.session).then(|| {
                     log::info!(
                         "response intent for request {} settles without a send: the live session changed",
                         intent.request_id
                     );
-                    let _ = self.ledger.settle_response(&run_id.0, &intent.request_id);
-                    continue;
-                }
+                    self.ledger.settle_response(&run_id.0, &intent.request_id)
+                })
             } else if live_authoritative {
                 // An authoritative live set that no longer carries this
                 // request means the request resolved elsewhere.
-                log::info!(
-                    "response intent for request {} settles without a send: the request is no longer live",
-                    intent.request_id
-                );
-                let _ = self.ledger.settle_response(&run_id.0, &intent.request_id);
-                continue;
+                Some(self.ledger.settle_response(&run_id.0, &intent.request_id))
+            } else {
+                None
+            };
+            if let Some(settlement) = settlement {
+                // A settlement write failure stops the stream at this
+                // position: the replay re-derives instead of advancing past
+                // a lost settlement.
+                match settlement {
+                    Ok(_) => continue,
+                    Err(error) => {
+                        log::warn!(
+                            "the settlement for request {} on run {} did not persist: {error}",
+                            intent.request_id,
+                            run_id.0
+                        );
+                        return Flow::Reconcile;
+                    }
+                }
             }
             // With no authoritative live set (delta replay) the request is
             // simply unknown: the intent keeps its retry obligation and is
@@ -1328,12 +1451,18 @@ impl T3Orchestrator {
             session: info.session.clone(),
             settled: false,
         };
-        if self.ledger.record_response(&run_id.0, intent).is_err() {
-            log::warn!(
-                "the response intent for snapshot request {} could not be recorded durably; the stream stops here and replays",
-                info.request_id
-            );
-            return Flow::Reconcile;
+        match self.ledger.record_response(&run_id.0, intent) {
+            Err(error) => {
+                log::warn!(
+                    "the response intent for snapshot request {} could not be recorded durably; the stream stops here and replays",
+                    info.request_id
+                );
+                let _ = error;
+                return Flow::Reconcile;
+            }
+            // Already recorded AND settled: never staged for sending again.
+            Ok(false) => return Flow::Continue,
+            Ok(true) => {}
         }
         Flow::Continue
     }
@@ -1377,6 +1506,8 @@ impl T3Orchestrator {
             t3_project_id: t3_project_id.to_owned(),
             backend_instance: self.backend_instance.clone(),
             intake_command_id: None,
+            intake_message_id: None,
+            intake_turn_id: None,
             repo_root: PathBuf::new(),
             worktree: None,
             runs: Vec::new(),
@@ -1469,6 +1600,8 @@ impl OrchestratorPort for T3Orchestrator {
                 t3_project_id: entry.t3_project_id.0.clone(),
                 backend_instance: self.backend_instance.clone(),
                 intake_command_id: Some(command_id.to_owned()),
+                intake_message_id: Some(format!("{command_id}-message")),
+                intake_turn_id: None,
                 repo_root: execution.project.repo_path.clone(),
                 worktree: None,
                 runs: Vec::new(),
@@ -1496,7 +1629,10 @@ impl OrchestratorPort for T3Orchestrator {
             interaction_mode: ProviderInteractionMode::Default,
             workspace_strategy: strategy,
             initial_message: Some(LaunchInitialMessage {
-                message_id: None,
+                // A deterministic message id pins the intake run's
+                // userMessageId lineage: the intake turn binds to the intake
+                // dispatch without FIFO guessing.
+                message_id: Some(MessageId::new(format!("{command_id}-message"))),
                 text: text.to_owned(),
                 attachments: Vec::new(),
             }),

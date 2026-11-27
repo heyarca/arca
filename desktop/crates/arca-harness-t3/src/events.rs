@@ -34,7 +34,7 @@ pub fn map_event(
     event: &DomainEvent,
     test_commands: &[String],
     worktree_root: Option<&Path>,
-    turn: Option<(String, String)>,
+    turn: Option<(Option<String>, String)>,
 ) -> Vec<OrchestratorUpdate> {
     let payload = &event.payload;
     match event.event_type.as_str() {
@@ -93,6 +93,49 @@ pub fn t3_run_status(event: &DomainEvent) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The T3 message id of the user message a run was started for
+/// (`run.userMessageId`), pinning the run to its admitted message lineage.
+pub fn run_user_message_id(event: &DomainEvent) -> Option<String> {
+    if !event.event_type.starts_with("run") {
+        return None;
+    }
+    event
+        .payload
+        .get("userMessageId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// The deterministic T3 message id for an admitted Arca message command:
+/// both the intake launch and follow-up dispatches derive it the same way.
+pub fn turn_message_id(message_command_id: &str) -> String {
+    format!("{message_command_id}-message")
+}
+
+/// The admitted-message lineage of one thread: which T3 message ids map to
+/// the intake turn and to which admitted follow-up commands.
+#[derive(Debug, Clone, Default)]
+pub struct TurnLineage {
+    pub intake_message_id: Option<String>,
+    pub followup_message_ids: Vec<String>,
+}
+
+impl TurnLineage {
+    /// The turn a run with `user_message_id` belongs to: `None`-command
+    /// means the intake turn; `Some(command)` names the admitted follow-up.
+    /// An unknown lineage maps to nothing.
+    pub fn turn_for(&self, user_message_id: Option<&str>) -> Option<Option<String>> {
+        let user_message_id = user_message_id?;
+        if self.intake_message_id.as_deref() == Some(user_message_id) {
+            return Some(None);
+        }
+        self.followup_message_ids
+            .iter()
+            .find(|id| id.as_str() == user_message_id)
+            .map(|id| Some(id.strip_suffix("-message").unwrap_or(id).to_owned()))
+    }
+}
+
 /// The run worktree path carried by thread events (`worktreePath` on the
 /// thread payload) or by a thread projection (`projection.thread`).
 pub fn worktree_from_value(value: &Value) -> Option<PathBuf> {
@@ -126,6 +169,23 @@ pub struct SnapshotReconciliation {
 /// always preceded by `Started` so a snapshot can reconcile a queued Arca
 /// run. Pending runtime requests survive the snapshot and are answered by
 /// the adapter with the same deduplicated command ids as live ones.
+/// The identity a snapshot claims, readable before any content extraction:
+/// the thread id, the project id and the thread worktree.
+pub fn snapshot_identity(projection: &Value) -> (Option<String>, Option<String>, Option<PathBuf>) {
+    let thread = projection.get("thread").unwrap_or(&Value::Null);
+    let thread_id = thread.get("id").and_then(Value::as_str).map(str::to_owned);
+    let project_id = thread
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let worktree = thread
+        .get("worktreePath")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    (thread_id, project_id, worktree)
+}
+
 pub fn reconcile_snapshot(
     projection: &Value,
     test_commands: &[String],
@@ -285,7 +345,7 @@ pub fn reconcile_snapshot(
 fn map_run_updated(
     event: &DomainEvent,
     payload: &Value,
-    turn: Option<(String, String)>,
+    turn: Option<(Option<String>, String)>,
 ) -> Vec<OrchestratorUpdate> {
     let run_ref = || {
         event
@@ -295,11 +355,13 @@ fn map_run_updated(
     };
     match payload.get("status").and_then(Value::as_str) {
         Some("running") => vec![match turn {
-            Some((message_command_id, backend_turn_id)) => OrchestratorUpdate::TurnStarted {
+            // A follow-up turn names its admitted message; the intake turn
+            // is a plain Started (it was never an admitted message).
+            Some((Some(message_command_id), backend_turn_id)) => OrchestratorUpdate::TurnStarted {
                 message_command_id,
                 backend_turn_id,
             },
-            None => OrchestratorUpdate::Started,
+            _ => OrchestratorUpdate::Started,
         }],
         Some("completed") => vec![OrchestratorUpdate::Completed {
             backend_turn_id: run_ref(),

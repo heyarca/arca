@@ -79,6 +79,14 @@ pub struct FollowEntry {
     /// TurnStarted naming THIS id is the intake's own turn.
     #[serde(default)]
     pub intake_command_id: Option<String>,
+    /// The deterministic T3 message id of the intake message: the intake
+    /// run's userMessageId pins the intake turn's lineage.
+    #[serde(default)]
+    pub intake_message_id: Option<String>,
+    /// The backend turn id of the INTAKE turn, bound when the intake run
+    /// started (its userMessageId names the intake message).
+    #[serde(default)]
+    pub intake_turn_id: Option<String>,
     /// Backend turn ids bound via TurnStarted: a snapshot may name one of
     /// these to finish that turn.
     #[serde(default)]
@@ -149,7 +157,6 @@ struct LedgerFile {
 
 pub struct Ledger {
     path: PathBuf,
-    lock_path: PathBuf,
     state: Mutex<LedgerFile>,
     /// Keeps the exclusive lock file alive for the ledger's lifetime.
     _lock: Mutex<Option<File>>,
@@ -200,7 +207,6 @@ impl Ledger {
         }
         Ok(Self {
             path,
-            lock_path,
             state: Mutex::new(parsed.unwrap_or_default()),
             _lock: Mutex::new(Some(lock)),
         })
@@ -440,26 +446,35 @@ impl Ledger {
         })
     }
 
-    /// Binds a started backend turn (the T3 run id) to the outstanding
-    /// follow-up admitted with `message_command_id`.
-    /// Binds a started backend turn to the OLDEST outstanding follow-up
-    /// without one: T3 executes one turn at a time per thread in admission
-    /// order, so the started turn belongs to the first admitted message.
-    pub fn bind_followup_turn(
+    /// Binds a started backend turn (the T3 run id) to its admitted message
+    /// lineage: `Some(command)` binds THAT follow-up; `None` binds the
+    /// intake turn. Unknown lineages bind nothing.
+    pub fn bind_turn(
         &self,
         run_id: &str,
         backend_turn_id: &str,
+        message_command_id: Option<String>,
     ) -> Result<(), T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return;
             };
-            if let Some(followup) = entry
-                .outstanding_followups
-                .iter_mut()
-                .find(|f| f.backend_turn_id.is_none())
-            {
-                followup.backend_turn_id = Some(backend_turn_id.to_owned());
+            match message_command_id {
+                Some(command) => {
+                    // Bind the exact admitted follow-up the run's
+                    // userMessageId named; an unknown command binds nothing.
+                    if let Some(followup) = entry
+                        .outstanding_followups
+                        .iter_mut()
+                        .find(|f| f.message_command_id == command)
+                    {
+                        followup.backend_turn_id = Some(backend_turn_id.to_owned());
+                    }
+                }
+                None => {
+                    // The intake turn: recorded once, never FIFO-guessed.
+                    entry.intake_turn_id = Some(backend_turn_id.to_owned());
+                }
             }
             if !entry
                 .bound_turn_backends
@@ -468,6 +483,30 @@ impl Ledger {
             {
                 entry.bound_turn_backends.push(backend_turn_id.to_owned());
             }
+        })
+    }
+
+    /// Retires the outstanding follow-up whose OWN backend turn finished
+    /// (exact backend id match); other follow-ups keep their observers.
+    /// Returns whether an entry was retired.
+    pub fn retire_backend_turn(
+        &self,
+        run_id: &str,
+        backend_turn_id: &str,
+    ) -> Result<bool, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return false;
+            };
+            let Some(position) = entry
+                .outstanding_followups
+                .iter()
+                .position(|f| f.backend_turn_id.as_deref() == Some(backend_turn_id))
+            else {
+                return false;
+            };
+            entry.outstanding_followups.remove(position);
+            true
         })
     }
 

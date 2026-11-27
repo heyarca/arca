@@ -1474,7 +1474,7 @@ async fn r4_stop_wins_stale_target_races() {
                 SYNTHETIC_THREAD,
                 "run-b",
                 "run.updated",
-                serde_json::json!({"id": "run-b", "status": "queued"}),
+                serde_json::json!({"id": "run-b", "status": "queued", "userMessageId": "rr6-followup-message"}),
             ),
         ],
     )
@@ -1581,7 +1581,7 @@ async fn r4_stop_wins_stale_target_races() {
                             SYNTHETIC_THREAD,
                             "run-b",
                             "run.updated",
-                            serde_json::json!({"id": "run-b", "status": "running"}),
+                            serde_json::json!({"id": "run-b", "status": "running", "userMessageId": "r4-followup-message"}),
                         ),
                     ],
                 )
@@ -2288,7 +2288,7 @@ async fn rr2_retargeted_stop_uses_a_fresh_command_id() {
                 SYNTHETIC_THREAD,
                 "run-b",
                 "run.updated",
-                serde_json::json!({"id": "run-b", "status": "queued"}),
+                serde_json::json!({"id": "run-b", "status": "queued", "userMessageId": "rr6-followup-message"}),
             ),
         ],
     )
@@ -2366,7 +2366,7 @@ async fn rr2_retargeted_stop_uses_a_fresh_command_id() {
                     SYNTHETIC_THREAD,
                     "run-b",
                     "run.updated",
-                    serde_json::json!({"id": "run-b", "status": "running"}),
+                    serde_json::json!({"id": "run-b", "status": "running", "userMessageId": "rr2-followup-message"}),
                 ),
             ],
         )
@@ -2574,7 +2574,7 @@ async fn rr6_outstanding_followups_keep_the_observer() {
                 SYNTHETIC_THREAD,
                 "run-b",
                 "run.updated",
-                serde_json::json!({"id": "run-b", "status": "queued"}),
+                serde_json::json!({"id": "run-b", "status": "queued", "userMessageId": "rr6-followup-message"}),
             ),
         ],
     )
@@ -2640,7 +2640,7 @@ async fn rr6_outstanding_followups_keep_the_observer() {
                 SYNTHETIC_THREAD,
                 "run-b",
                 "run.updated",
-                serde_json::json!({"id": "run-b", "status": "completed"}),
+                serde_json::json!({"id": "run-b", "status": "completed", "userMessageId": "rr6-followup-message"}),
             )],
         )
         .await;
