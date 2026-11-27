@@ -353,6 +353,25 @@ describe("Run detail", () => {
     expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("lets a sequenced outcome replace an executing reply override", async () => {
+    const respondApproval = vi.fn(async () => ({ ...approvalSummary("pending"), state: "executing" as ApprovalState }));
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    const article = await openRun(fx);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    expect(await within(article).findByText(labels.approvalExecuting)).toBeTruthy();
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [event(5, { type: "approvalResolved", approvalId: "approval-fixture", state: "failed" })] });
+    });
+    expect(await within(article).findByText(labels.stateFailed)).toBeTruthy();
+    expect(within(article).queryByText(labels.approvalExecuting)).toBeNull();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("detaches the active stream when a fatal getRun denial retires the view", async () => {
     let deny!: (cause: unknown) => void;
     const fx = harnessFixture({

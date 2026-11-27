@@ -32,6 +32,7 @@ type RunViewState = {
   notice: StringKey | null;
   approvalNotice: StringKey | null;
   pending: { decision: ApprovalDecision; requestId: string } | null;
+  resolvedApprovals: string[];
 };
 
 type RunViewAction =
@@ -47,7 +48,21 @@ type RunViewAction =
   | { type: "decisionFailed"; requestId: string; notice: StringKey };
 
 function emptyRunView(): RunViewState {
-  return { run: null, events: [], sequence: 0, error: null, approvalOverride: null, notice: null, approvalNotice: null, pending: null };
+  return { run: null, events: [], sequence: 0, error: null, approvalOverride: null, notice: null, approvalNotice: null, pending: null, resolvedApprovals: [] };
+}
+
+// A sequenced approval outcome always wins over a reply-based override:
+// applying one records the id and drops that id's reply placeholder.
+function sequencedOutcomes(state: RunViewState, incoming: RunEvent[]): RunViewState {
+  let resolved = state.resolvedApprovals;
+  let override = state.approvalOverride;
+  for (const event of incoming) {
+    if (event.kind.type !== "approvalResolved") continue;
+    if (!resolved.includes(event.kind.approvalId)) resolved = [...resolved, event.kind.approvalId];
+    if (override?.approvalId === event.kind.approvalId) override = null;
+  }
+  if (resolved === state.resolvedApprovals && override === state.approvalOverride) return state;
+  return { ...state, resolvedApprovals: resolved, approvalOverride: override };
 }
 
 function applyEvents(state: RunViewState): RunViewState {
@@ -65,18 +80,18 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
   switch (action.type) {
     case "snapshot": {
       if (action.page.run.lastEventSequence < state.sequence) {
-        return { ...state, events: mergeEvents(state.events, action.page.events) };
+        return sequencedOutcomes({ ...state, events: mergeEvents(state.events, action.page.events) }, action.page.events);
       }
-      return applyEvents({
+      return sequencedOutcomes(applyEvents({
         ...state,
         events: action.page.events,
         run: { summary: action.page.run, state: action.page.run.state },
         sequence: action.page.run.lastEventSequence,
         error: null,
-      });
+      }), action.page.events);
     }
     case "events":
-      return applyEvents({ ...state, events: mergeEvents(state.events, action.page.events) });
+      return sequencedOutcomes(applyEvents({ ...state, events: mergeEvents(state.events, action.page.events) }), action.page.events);
     case "retire":
       return { ...emptyRunView(), error: action.cause };
     case "retry":
@@ -104,9 +119,11 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
       return { ...state, notice: action.notice };
     case "decisionPending":
       return { ...state, pending: { decision: action.decision, requestId: action.requestId }, approvalNotice: null };
-    case "decisionCompleted":
+    case "decisionCompleted": {
       if (state.pending?.requestId !== action.requestId) return state;
+      if (state.resolvedApprovals.includes(action.updated.approvalId)) return { ...state, pending: null };
       return { ...state, pending: null, approvalOverride: action.updated };
+    }
     case "decisionFailed":
       if (state.pending?.requestId !== action.requestId) return state;
       return { ...state, pending: null, approvalNotice: action.notice };
