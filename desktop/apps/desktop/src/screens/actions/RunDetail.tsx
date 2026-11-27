@@ -30,6 +30,10 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   const [approvalOverride, setApprovalOverride] = useState<ApprovalSummary | null>(null);
   const [pendingDecision, setPendingDecision] = useState<ApprovalDecision | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // The view epoch retires in-flight replies after a fatal denial or retry;
+  // the applied sequence mirror drops snapshots older than the live view.
+  const epoch = useRef(0);
+  const appliedSequence = useRef(0);
   const keys = useRef(new Map<string, string>());
   const keyFor = (action: string) => {
     const existing = keys.current.get(action);
@@ -42,10 +46,14 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   useEffect(() => {
     let current = true;
     let unsubscribe: (() => void) | null = null;
-    // A fatal denial retires the whole live view; retry rebuilds it from
-    // scratch, and nothing old reappears until a fresh read succeeds.
+    const atIssue = epoch.current;
+    const stale = () => !current || atIssue !== epoch.current;
+    // A fatal denial retires the whole live view and starts a new view epoch;
+    // replies issued earlier are dropped, and retry rebuilds from scratch.
     const retire = (cause: ErrorBody) => {
-      if (!current) return;
+      if (stale()) return;
+      epoch.current += 1;
+      appliedSequence.current = 0;
       setRun(null);
       setEvents([]);
       setApprovalOverride(null);
@@ -55,8 +63,10 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       setError(cause);
     };
     const onItem = (page: EventsPage) => {
-      if (!current) return;
+      if (stale()) return;
       if (page.type === "snapshot") {
+        if (page.run.lastEventSequence < appliedSequence.current) return;
+        appliedSequence.current = page.run.lastEventSequence;
         setRun({ summary: page.run, state: page.run.state, sequence: page.run.lastEventSequence });
         setEvents(page.events);
         setError(null);
@@ -65,15 +75,23 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       } else {
         setEvents((existing) => mergeEvents(existing, page.events));
         setRun((currentRun) => (currentRun ? applyRunEvents(currentRun, page.events) : currentRun));
+        for (const item of page.events) {
+          if (item.sequence === appliedSequence.current + 1) appliedSequence.current = item.sequence;
+          else if (item.sequence > appliedSequence.current + 1) break;
+        }
       }
     };
     void data.subscribe(runId, null, onItem).then((off) => {
-      if (!current) off();
-      else unsubscribe = off;
+      if (stale()) {
+        off();
+        return;
+      }
+      unsubscribe = off;
     }, (cause) => retire(asErrorBody(cause)));
     void data.getRun(runId).then((reply) => {
-      if (!current) return;
+      if (stale()) return;
       setError(null);
+      appliedSequence.current = Math.max(appliedSequence.current, reply.lastEventSequence);
       setRun((currentRun) => newerSummary(currentRun, reply));
     }, (cause) => retire(asErrorBody(cause)));
     return () => {
@@ -111,6 +129,7 @@ export function RunDetail({ data, desktop, runId, onBack }: {
 
   async function respond(decision: ApprovalDecision) {
     if (!approval || pendingDecision !== null) return;
+    const atIssue = epoch.current;
     setPendingDecision(decision);
     setApprovalNotice(null);
     try {
@@ -118,8 +137,10 @@ export function RunDetail({ data, desktop, runId, onBack }: {
         decision,
         idempotencyKey: keyFor(`approval:${approval.approvalId}:${decision}`),
       });
+      if (atIssue !== epoch.current) return;
       setApprovalOverride(updated);
     } catch (cause) {
+      if (atIssue !== epoch.current) return;
       setApprovalNotice(errorKey(asErrorBody(cause).code));
     } finally {
       setPendingDecision(null);
@@ -128,21 +149,29 @@ export function RunDetail({ data, desktop, runId, onBack }: {
 
   async function stop() {
     if (!run || isTerminal(run.state)) return;
+    const atIssue = epoch.current;
     setNotice(null);
     try {
       const updated = await data.stopRun(runId, { idempotencyKey: keyFor(`stop:${runId}`) });
+      if (atIssue !== epoch.current) return;
+      appliedSequence.current = Math.max(appliedSequence.current, updated.lastEventSequence);
       setRun((currentRun) => (currentRun ? newerSummary(currentRun, updated) : currentRun));
     } catch (cause) {
+      if (atIssue !== epoch.current) return;
       setNotice(errorKey(asErrorBody(cause).code));
     }
   }
 
   async function send(text: string) {
+    const atIssue = epoch.current;
     setNotice(null);
     try {
       const updated = await data.postMessage(runId, { text, idempotencyKey: newIdempotencyKey() });
+      if (atIssue !== epoch.current) return;
+      appliedSequence.current = Math.max(appliedSequence.current, updated.lastEventSequence);
       setRun((currentRun) => (currentRun ? newerSummary(currentRun, updated) : currentRun));
     } catch (cause) {
+      if (atIssue !== epoch.current) return;
       setNotice(errorKey(asErrorBody(cause).code));
     }
   }
@@ -152,7 +181,11 @@ export function RunDetail({ data, desktop, runId, onBack }: {
       <article className="run-detail">
         <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
         <StatusPanel title={t(errorKey(error.code))} icon="check">
-          <button type="button" className="button" onClick={() => setAttempt((value) => value + 1)}>{t("tryAgain")}</button>
+          <button type="button" className="button" onClick={() => {
+            epoch.current += 1;
+            appliedSequence.current = 0;
+            setAttempt((value) => value + 1);
+          }}>{t("tryAgain")}</button>
         </StatusPanel>
       </article>
     );
