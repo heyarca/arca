@@ -86,13 +86,57 @@ pub enum OrchestratorUpdate {
     ApprovalNeeded {
         action: ApprovalAction,
     },
-    Completed,
+    /// Terminal evidence that the orchestrator cancelled or interrupted the thread.
+    Stopped,
+    /// A backend turn started for a previously admitted message. The stable Arca message
+    /// command id ties the backend turn to the run's turn lineage.
+    TurnStarted {
+        message_command_id: String,
+        backend_turn_id: String,
+    },
+    /// The backend finished a turn. `backend_turn_id` names the turn it finished; `None`
+    /// means the current/latest turn. A run seals only when its last admitted turn is
+    /// finished - a completion for turn A while turn B is queued finishes A only.
+    Completed {
+        backend_turn_id: Option<String>,
+    },
+    /// The backend finished a turn with a failure. `backend_turn_id` names the turn it
+    /// finished; `None` means the current/latest turn. Sealing follows the same
+    /// last-admitted-turn rule as `Completed`.
     Failed {
         code: String,
         message: String,
+        backend_turn_id: Option<String>,
     },
-    /// Terminal evidence that the orchestrator cancelled or interrupted the thread.
+}
+
+/// The target state of an orchestrator thread snapshot. `RolledBack` never maps to a
+/// terminal run state: it always lands on a held reconciliation state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrchestratorSnapshotState {
+    Running,
+    Completed,
+    Failed,
     Stopped,
+    RolledBack,
+}
+
+/// A thread snapshot: the observed target state plus replacement content. Applied
+/// atomically, deduplicated by source watermark like incremental updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrchestratorSnapshot {
+    pub state: OrchestratorSnapshotState,
+    /// The backend turn this snapshot describes; `None` means the current/latest turn.
+    pub backend_turn_id: Option<String>,
+    /// Replacement assistant text, when the snapshot carries one.
+    pub agent_message: Option<String>,
+    /// Replacement diff summary. `Some(empty)` CLEARS the previous diff; `None` carries no
+    /// diff information.
+    pub diff: Option<Vec<DiffFile>>,
+    /// Replacement test summary (passed, failed, summary text).
+    pub test_result: Option<(u32, u32, String)>,
+    /// Failure code and message when `state` is `Failed`.
+    pub failure: Option<(String, String)>,
 }
 
 #[async_trait]

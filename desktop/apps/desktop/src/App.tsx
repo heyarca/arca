@@ -3,6 +3,7 @@ import { ArcaMark, Icon } from "./components/Icon";
 import type { IconName } from "./components/Icon";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, DesktopData } from "./data/contract";
+import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { Actions } from "./screens/actions/ActionsScreen";
@@ -28,6 +29,7 @@ function Shell({ data }: { data: DesktopData }) {
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
   const openProfile = () => setPlace("profile");
   return (
+    <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
     <div className="shell">
       <aside className="sidebar">
         <div className="brand"><ArcaMark /><span>{t("product")}</span></div>
@@ -46,6 +48,7 @@ function Shell({ data }: { data: DesktopData }) {
           : <Workspace data={data} signIn={signIn} place={place} openProfile={openProfile} relay={null} />}
       </main>
     </div>
+    </OwnerGenerationContext.Provider>
   );
 }
 
@@ -60,7 +63,9 @@ function Workspace({ data, signIn, place, openProfile, relay }: WorkspaceProps &
   switch (place) {
     case "chat": return <Chat data={data} openProfile={relay ? undefined : openProfile} />;
     case "library": return <Library data={data} relay={relay} openProfile={openProfile} />;
-    case "actions": return <Actions desktop={data} />;
+    // The actions view is keyed by the authoritative owner generation so a change
+    // retires its list, selection and detail like a fresh mount.
+    case "actions": return <Actions key={signIn.ownerGeneration} desktop={data} />;
     case "profile": return <Profile signIn={signIn} relay={relay} />;
   }
 }

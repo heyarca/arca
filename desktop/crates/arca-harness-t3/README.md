@@ -114,21 +114,20 @@ The pinned runtime request payload names an id, kind, status and response
 capability but no targets or command, so a real Codex approval carries no
 readable target and declines. Decisions use only what the payload proves:
 
-- Allowed: file reads and file changes with a complete, readable, non-empty
-  set of absolute target paths that all stay lexically inside the known run
-  worktree, and command requests whose exact trimmed command text matches
-  one configured build/test command while a worktree is known.
-- Denied: requests whose target entries are malformed or unreadable
-  (a malformed set is never treated as an empty-but-inside set), requests
-  with no targets at all, relative paths (nothing pins their resolution),
-  paths outside the worktree, commands with any other text (flags, env
-  prefixes, shell operators do not match an allowlist entry), permission
-  requests (the payload does not name the capabilities actually requested,
-  so an increase cannot be ruled out), MCP elicitation, user input, auth
-  refresh, dynamic tool calls and unknown kinds. A request is never
-  answered at all when its response capability is missing or not live.
-  Symlink targets, rename endpoints and new-file parents are the executing
-  sandbox's boundary; the adapter enforces the lexical rule only.
+- Declined: EVERY grant. The pinned request payload names an id, kind,
+  status and response capability but no authoritative targets, argv,
+  working directory, session binding or sandbox attestation, so no
+  requested operation can be verified well enough to accept. Reads, edits
+  and configured build/test commands proceed under the provider's own
+  approval-required policy; the payload's alleged target paths or command
+  text can never change the decision, and a stored verdict is never
+  trusted (the decision is re-derived at every send). Restoring
+  adapter-side grants requires verified structured targets, argv, session,
+  sandbox and cwd. Requests without a live response capability are never
+  answered at all. Symlink targets, rename endpoints and new-file parents
+  are the executing sandbox's boundary; HARD PREREQUISITE for real use:
+  an attested per-user sandbox, credentials, immutable checkout and
+  confined workspace writes, none of which the adapter can self-verify.
 - Answers go out as `runtime-request.respond` with decision `accept` or
   `decline`. The respond command id derives from the request id, so a
   replayed request answers with the same command and T3 deduplicates it.
@@ -139,14 +138,20 @@ readable target and declines. Decisions use only what the payload proves:
 ## Ledger
 
 `connect(state_dir)` keeps `registry.json`: per harness run the T3 thread id,
-project id, the backend instance that launched it, the repository root (for
-diff-path normalization only), the learned worktree, per-T3-run statuses,
-durable runtime-response intents, and the terminal and quarantined flags.
-Writes are atomic (private temp file, fsync, rename, directory fsync) and
-propagated: a dispatch whose ledger write fails returns no receipt and
-replays. The directory is held under an exclusive `registry.lock` (removed on
-drop; a lock left by a killed process is removed by hand). Any read error
-other than a missing file refuses the open. A ledger entry authorizes work
+project id, the T3 project id and backend instance that launched it, the
+repository root (for diff display-path normalization only), the learned
+worktree, per-T3-run statuses, the stable Arca message command id of the
+latest admitted message, outstanding follow-up counts, durable
+runtime-response intents (whose stored verdicts are never trusted on
+send), and the terminal, quarantined and reconciliation flags.
+Writes are atomic (private 0600 temp file, fsync, rename, directory fsync)
+and propagated: a dispatch whose ledger write fails returns no receipt and
+replays, and a staged launch binding persists before the launch RPC is sent.
+The directory is held under a kernel advisory lock on a stable,
+never-unlinked `registry.lock`: the lock frees automatically when the
+owning process dies, two simultaneous openers cannot both hold it, and a
+second live opener is refused. Any read error other than a missing file
+refuses the open. A ledger entry authorizes work
 only against its launching backend instance; `attach` quarantines entries
 from other instances instead of reusing them, and quarantined mappings are
 never subscribed, dispatched to, messaged, stopped or answered. Event

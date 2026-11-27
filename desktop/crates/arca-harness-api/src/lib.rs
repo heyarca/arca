@@ -173,9 +173,14 @@ pub enum StepStatus {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DiffFile {
+    /// Path relative to the project root.
     pub path: String,
-    pub additions: u32,
-    pub deletions: u32,
+    /// The previous path when the file was renamed.
+    pub old_path: Option<String>,
+    /// Added and removed line counts; `None` when the backend did not report them (show
+    /// "unknown", never zero).
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
     /// Unified diff text, when it is small enough to send in the event.
     pub patch: Option<String>,
 }

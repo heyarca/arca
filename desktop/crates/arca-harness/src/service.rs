@@ -22,14 +22,14 @@ use arca_harness_api::{
 use crate::clock::{self, Clock};
 use crate::executor::{ActionExecutor, ApprovedExecution, ExecuteError};
 use crate::orchestrator::{
-    ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorUpdate, SourcePosition,
-    command_id,
+    ExecutionContext, OrchestratorError, OrchestratorPort, OrchestratorSnapshot,
+    OrchestratorUpdate, SourcePosition, command_id,
 };
 use crate::policy::{AuthorizedProject, ProjectPolicy};
 use crate::store::{
     ApprovalClaimOutcome, ApprovalClaimRequest, CreateRunOutcome, MessageOutcome, MessageRequest,
     NewRun, OutboxCompletion, OutboxIntent, RunOutcome, StopLookup, Store, StoreMutation,
-    StoredApprovalResponse,
+    StoredApprovalResponse, TurnRecord,
 };
 
 /// How long a pending approval stays actionable.
@@ -65,6 +65,42 @@ fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Tracks in-flight background mutation tasks (approval claim/execute/finish and any
+/// other service-owned write). A task holds a guard from its spawn until its final
+/// transaction commits, independent of the caller's lifetime, so a host can drain them
+/// before handing the database to another owner.
+#[derive(Default)]
+struct MutationTracker {
+    open: std::sync::atomic::AtomicUsize,
+    done: tokio::sync::Notify,
+}
+
+impl MutationTracker {
+    fn begin(self: &std::sync::Arc<Self>) -> MutationTaskGuard {
+        self.open.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        MutationTaskGuard {
+            tracker: std::sync::Arc::clone(self),
+        }
+    }
+
+    fn finish(&self) {
+        self.open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.done.notify_waiters();
+    }
+}
+
+/// Held by a spawned mutation task for its whole lifetime; dropping it releases the
+/// tracker slot.
+pub struct MutationTaskGuard {
+    tracker: std::sync::Arc<MutationTracker>,
+}
+
+impl Drop for MutationTaskGuard {
+    fn drop(&mut self) {
+        self.tracker.finish();
+    }
+}
+
 pub struct HarnessCore {
     store: Store,
     orchestrator: Arc<dyn OrchestratorPort>,
@@ -75,6 +111,8 @@ pub struct HarnessCore {
     delivery_notify: Notify,
     /// Set once by `open`; lets service-owned tasks (approval execution) hold the core.
     self_arc: std::sync::Mutex<std::sync::Weak<HarnessCore>>,
+    /// Tracks service-owned mutation tasks that outlive the HTTP caller.
+    mutation_tasks: std::sync::Arc<MutationTracker>,
 }
 
 impl HarnessCore {
@@ -96,12 +134,37 @@ impl HarnessCore {
             events_tx: broadcast::channel(1024).0,
             delivery_notify: Notify::new(),
             self_arc: std::sync::Mutex::new(std::sync::Weak::new()),
+            mutation_tasks: std::sync::Arc::new(MutationTracker::default()),
         });
         if let Ok(mut guard) = core.self_arc.lock() {
             *guard = Arc::downgrade(&core);
         }
         core.recover().await?;
         Ok(core)
+    }
+
+    /// Marks the start of a service-owned mutation task. The returned guard tracks the
+    /// task until it is dropped — the task must hold it across its final transaction,
+    /// even when the HTTP caller is gone.
+    pub fn begin_mutation_task(self: &Arc<Self>) -> MutationTaskGuard {
+        self.mutation_tasks.begin()
+    }
+
+    /// Resolves once no tracked mutation task remains: every spawned write has committed
+    /// its final transaction, so the database can safely change owners.
+    pub async fn wait_for_tasks(&self) {
+        loop {
+            let notified = self.mutation_tasks.done.notified();
+            if self
+                .mutation_tasks
+                .open
+                .load(std::sync::atomic::Ordering::SeqCst)
+                == 0
+            {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Spawns the delivery worker: it drains the outbox in per-run order, retries pending
@@ -431,6 +494,9 @@ impl HarnessCore {
             RunOutcome::Duplicate => Err(HarnessError::Internal(
                 "unexpected duplicate outcome while lifting a hold".into(),
             )),
+            RunOutcome::Refused(_) => Err(HarnessError::Internal(
+                "unexpected refused outcome while lifting a hold".into(),
+            )),
         }
     }
 
@@ -445,15 +511,23 @@ impl HarnessCore {
         let (_, now) = self.now_parts().await?;
         match update {
             OrchestratorUpdate::Started => {
-                self.transition(
-                    run_id,
-                    RunState::Queued,
-                    RunState::Running,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                let store_run_id = run_id.clone();
+                let outcome = self
+                    .store_call(move |store| {
+                        store.initial_turn_started(&store_run_id, Some(&source), &now)
+                    })
+                    .await?;
+                match outcome {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(
+                            "update refused; the run is held".into(),
+                        ));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::AgentMessage { text } => {
                 self.append(
@@ -532,33 +606,108 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Duplicate | RunOutcome::Missing => {}
                 }
             }
             // Outcomes are mapped as observed; only cancellation or interruption evidence
             // proves a stop.
-            OrchestratorUpdate::Completed => {
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Succeeded,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+            OrchestratorUpdate::Completed { backend_turn_id } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            "succeeded",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
-            OrchestratorUpdate::Failed { code, message } => {
+            OrchestratorUpdate::Failed {
+                code,
+                message,
+                backend_turn_id,
+            } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
                 let error = RunEventKind::Error { code, message };
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Failed,
-                    Some(error),
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished_with_error(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            error,
+                            "failed",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
+            }
+            OrchestratorUpdate::TurnStarted {
+                message_command_id,
+                backend_turn_id,
+            } => {
+                let store_run_id = run_id.clone();
+                match self
+                    .store_call(move |store| {
+                        store.turn_started(
+                            &store_run_id,
+                            &source,
+                            &message_command_id,
+                            &backend_turn_id,
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        // The refusal committed (hold + audit + watermark): publish it once,
+                        // then surface the refusal to the caller.
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::Stopped => {
                 let store_run_id = run_id.clone();
@@ -569,6 +718,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -577,27 +733,67 @@ impl HarnessCore {
         Ok(())
     }
 
-    async fn transition(
+    /// Applies a thread snapshot atomically, deduplicated by watermark like
+    /// `apply_update`. Queued -> running -> terminal edges are applied in order with their
+    /// events; a rolled-back snapshot lands on a held reconciliation state, never a false
+    /// terminal.
+    pub async fn apply_snapshot(
         &self,
         run_id: &RunId,
-        expected: RunState,
-        next: RunState,
-        extra: Option<RunEventKind>,
-        source: Option<SourcePosition>,
-        now: String,
+        source: SourcePosition,
+        snapshot: OrchestratorSnapshot,
     ) -> Result<(), HarnessError> {
+        let (_, now) = self.now_parts().await?;
         let store_run_id = run_id.clone();
-        let outcome = self
-            .store_call(move |store| {
-                store.run_transition(&store_run_id, expected, next, extra, source.as_ref(), &now)
-            })
-            .await?;
-        match outcome {
+        match self
+            .store_call(move |store| store.apply_snapshot(&store_run_id, &source, &snapshot, &now))
+            .await?
+        {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
         Ok(())
+    }
+
+    /// Adapter-requested reconciliation hold: blocks new effects (messages, approvals,
+    /// dispatch delivery) while reads continue. Audited with the given reason.
+    pub async fn hold_for_reconciliation(
+        &self,
+        run_id: &RunId,
+        reason: &str,
+    ) -> Result<RunSummary, HarnessError> {
+        let (_, now) = self.now_parts().await?;
+        let store_run_id = run_id.clone();
+        let store_reason = reason.to_owned();
+        let mutation = self
+            .store_call(move |store| {
+                store.hold_for_reconciliation(&store_run_id, &store_reason, &now)
+            })
+            .await?
+            .ok_or(HarnessError::NotFound)?;
+        self.broadcast(&mutation);
+        Ok(mutation.run)
+    }
+
+    /// Owner-scoped turn lineage for a run, oldest first.
+    pub async fn turns(
+        &self,
+        user: &UserId,
+        run_id: &RunId,
+    ) -> Result<Vec<TurnRecord>, HarnessError> {
+        let store_user = user.clone();
+        let store_run_id = run_id.clone();
+        self.store_call(move |store| store.turns_for_user(&store_user, &store_run_id))
+            .await?
+            .ok_or(HarnessError::NotFound)
     }
 
     async fn append(
@@ -615,6 +811,13 @@ impl HarnessCore {
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
@@ -635,8 +838,18 @@ impl HarnessCore {
         T: Send + 'static,
         F: FnOnce(&Store) -> Result<T, HarnessError> + Send + 'static,
     {
+        // Every database write registered here is tracked until its closure (and its
+        // commits) finish — a cancelled caller never fakes a clean drain.
+        let tracker = std::sync::Arc::clone(&self.mutation_tasks);
+        let guard = tracker.begin();
         let store = self.store.clone();
-        match tokio::task::spawn_blocking(move || operation(&store)).await {
+        match tokio::task::spawn_blocking(move || {
+            let outcome = operation(&store);
+            drop(guard);
+            outcome
+        })
+        .await
+        {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(error)) => Err(error),
             Err(error) => Err(HarnessError::Internal(format!(
@@ -940,7 +1153,11 @@ impl HarnessService for HarnessCore {
         let task_hash = hash.clone();
         let task_resolution = resolution_command_id.clone();
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        // The task owns its tracker guard: the mutation stays admitted until its final
+        // transaction commits, even if this caller (or the HTTP request) disappears.
+        let task_guard = core.begin_mutation_task();
         tokio::spawn(async move {
+            let _guard = task_guard;
             let outcome = core
                 .claim_and_apply(
                     task_user,
