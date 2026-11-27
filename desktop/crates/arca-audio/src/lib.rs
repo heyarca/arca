@@ -14,7 +14,8 @@ pub mod macos;
 
 pub use lifecycle::{Phase, Snapshot};
 pub use parts::{
-    Channel, LabeledUtterance, PartFile, RecordingArtifacts, Speaker, label_utterance,
+    Channel, LabeledUtterance, OwnerSessions, PartFile, RecordingArtifacts, SessionCandidate,
+    Speaker, label_utterance,
 };
 pub use pcm::SAMPLE_RATE;
 pub use recording::Recording;
