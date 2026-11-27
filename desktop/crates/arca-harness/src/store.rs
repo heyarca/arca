@@ -3629,7 +3629,14 @@ impl Store {
             }
             SourceCheck::NotDuplicate => {}
         }
-        if run.state != RunState::Running && run.state != RunState::NeedsReconciliation {
+        // Finish evidence is accepted in every live state, including
+        // AwaitingApproval: the receipt records the turn's finish and consumes the
+        // source position; the approval barrier keeps the run from publishing a
+        // terminal state until the approval settles.
+        if !matches!(
+            run.state,
+            RunState::Running | RunState::NeedsReconciliation | RunState::AwaitingApproval
+        ) {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
                 to: match outcome {
@@ -3747,7 +3754,12 @@ impl Store {
             }
             SourceCheck::NotDuplicate => {}
         }
-        if run.state != RunState::Running && run.state != RunState::NeedsReconciliation {
+        // Failed finish evidence is accepted in every live state, including
+        // AwaitingApproval (same rule as success).
+        if !matches!(
+            run.state,
+            RunState::Running | RunState::NeedsReconciliation | RunState::AwaitingApproval
+        ) {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
                 to: RunState::Failed,
