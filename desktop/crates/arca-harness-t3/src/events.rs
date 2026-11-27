@@ -207,13 +207,13 @@ pub fn reconcile_snapshot(
                         item.get("type").and_then(Value::as_str) == Some("command_execution")
                             && item.get("status").and_then(Value::as_str) == Some("completed")
                     })
-                    .filter(|item| {
+                    .rev()
+                    .find(|item| {
                         item.get("input")
                             .and_then(Value::as_str)
                             .map(|text| test_commands.iter().any(|c| c.trim() == text.trim()))
                             .unwrap_or(false)
                     })
-                    .next_back()
                     .map(|item| {
                         let succeeded = !item
                             .get("exitCode")
@@ -376,7 +376,7 @@ fn file_change_diff(payload: &Value, worktree_root: Option<&Path>) -> Option<Orc
     let patch = payload
         .get("diffStr")
         .and_then(Value::as_str)
-        .filter(|text| text.len() <= MAX_PATCH_BYTES)
+        .filter(|text| !text.is_empty() && text.len() <= MAX_PATCH_BYTES)
         .map(str::to_owned);
     let mut raw_paths = payload
         .get("changes")
@@ -638,6 +638,27 @@ mod tests {
             panic!("expected a diff");
         };
         assert_eq!(files[0].patch, None);
+    }
+
+    #[test]
+    fn empty_diff_text_carries_no_patch() {
+        let mapped = map_event(
+            &event(
+                "t3.file_change.completed",
+                serde_json::json!({
+                    "runId": "run-1",
+                    "status": "completed",
+                    "changes": [{"path": "src/lib.rs", "diffStr": ""}]
+                }),
+            ),
+            &[],
+            None,
+            None,
+        );
+        let OrchestratorUpdate::Diff { files } = mapped.into_iter().next().expect("diff") else {
+            panic!("expected a diff");
+        };
+        assert_eq!(files[0].patch, None, "an empty diff text is no patch");
     }
 
     #[test]

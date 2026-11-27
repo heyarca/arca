@@ -580,6 +580,7 @@ impl T3Orchestrator {
     /// bookkeeping, runtime requests, event mapping and watermark-committed
     /// applies. Snapshot and synchronized items establish the authoritative
     /// live-request set that response replays are validated against.
+    #[allow(clippy::too_many_arguments)]
     async fn process_item(
         &self,
         core: &Arc<HarnessCore>,
@@ -687,15 +688,15 @@ impl T3Orchestrator {
             );
             return Flow::Reconcile;
         }
-        if let Some(backend_turn_id) = &t3_run_id {
-            if let Err(error) = self.ledger.bind_followup_turn(&run_id.0, backend_turn_id) {
-                log::warn!(
-                    "the turn binding for run {} could not be recorded durably; the stream stops here",
-                    run_id.0
-                );
-                let _ = error;
-                return Flow::Reconcile;
-            }
+        if let Some(backend_turn_id) = &t3_run_id
+            && let Err(error) = self.ledger.bind_followup_turn(&run_id.0, backend_turn_id)
+        {
+            log::warn!(
+                "the turn binding for run {} could not be recorded durably; the stream stops here",
+                run_id.0
+            );
+            let _ = error;
+            return Flow::Reconcile;
         }
         let position = self.position(thread_id, sequence);
         let (test_commands, worktree, message_command_id) = entry

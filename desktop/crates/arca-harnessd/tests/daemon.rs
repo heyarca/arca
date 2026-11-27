@@ -585,7 +585,7 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     )
     .await
     .unwrap();
-    core.apply_update(&run_id, position(3), OrchestratorUpdate::Completed)
+    core.apply_update(&run_id, position(3), OrchestratorUpdate::Completed { backend_turn_id: None })
         .await
         .unwrap();
     let watermark = core.source_watermark(&run_id).await.unwrap();

@@ -95,6 +95,7 @@ pub async fn start_fake_server() -> FakeT3Server {
     let address = listener.local_addr().expect("local addr");
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
+    #[allow(clippy::result_large_err)]
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
@@ -104,7 +105,7 @@ pub async fn start_fake_server() -> FakeT3Server {
             tokio::spawn(async move {
                 let Ok(websocket) =
                     accept_hdr_async(socket, move |_request: &Request, response: Response| {
-                        Ok::<Response, ErrorResponse>(response)
+                        Ok::<Response, ErrorResponse>(response) as Result<Response, ErrorResponse>
                     })
                     .await
                 else {
@@ -293,6 +294,7 @@ pub async fn start_ticketless_server() -> FakeT3Server {
     let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
     let connections_tx = Arc::new(connections_tx);
     let first_connection = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    #[allow(clippy::result_large_err)]
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let authenticated = first_connection.swap(false, std::sync::atomic::Ordering::SeqCst);
@@ -432,6 +434,7 @@ pub async fn start_handshake_drop_server() -> FakeT3Server {
         .expect("bind loopback");
     let address = listener.local_addr().expect("local addr");
     let authenticated = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    #[allow(clippy::result_large_err)]
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let authenticated = Arc::clone(&authenticated);
