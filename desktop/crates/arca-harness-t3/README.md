@@ -84,8 +84,12 @@ Source of every field: the pinned contract
 
 | T3 event | Condition | Harness update |
 | --- | --- | --- |
-| `run.updated` | payload `status: "running"` | `Started` |
-| `run.updated` | payload `status: "completed"` | `Completed` (the core maps it to `Stopped` while a stop intent is set) |
+| `run.updated` | payload `status: "running"` | `TurnStarted { message_command_id, backend_turn_id }` when the run's `userMessageId` resolves to an admitted command (the intake turn binds by its deterministic dispatch command); `Started` otherwise |
+| `run.updated` | payload `status: "completed"` | `Completed { backend_turn_id }` (the core maps it to `Stopped` while a stop intent is set); the finished run's `userMessageId` retires its outstanding follow-up even when the run never reported running |
+| `run.updated` | payload `status: "failed"` | `Failed { code: "runFailed", message: "the T3 run reported status failed" }` |
+| `run.updated` | payload `status: "interrupted"` or `"cancelled"` | `Stopped` |
+| `run.updated` | `preparing`, `queued`, `starting`, `waiting`, `rolled_back` | none |
+| `run.created` | any | none: the harness run is already `queued` |
 | `run.updated` | payload `status: "failed"` | `Failed { code: "runFailed", message: "the T3 run reported status failed" }` |
 | `run.updated` | payload `status: "interrupted"` or `"cancelled"` | `Stopped` |
 | `run.updated` | `preparing`, `queued`, `starting`, `waiting`, `rolled_back` | none |
@@ -141,7 +145,9 @@ readable target and declines. Decisions use only what the payload proves:
 project id, the T3 project id and backend instance that launched it, the
 repository root (for diff display-path normalization only), the learned
 worktree, per-T3-run statuses, the stable Arca message command id of the
-latest admitted message, outstanding follow-up counts, durable
+latest admitted message, the admitted follow-ups with the backend turn
+each one bound (a follow-up retires only when its own run finishes, by
+exact backend id or by the finishing run's `userMessageId`), durable
 runtime-response intents (whose stored verdicts are never trusted on
 send), and the terminal, quarantined and reconciliation flags.
 Writes are atomic (private 0600 temp file, fsync, rename, directory fsync)
@@ -151,7 +157,10 @@ The directory is held under a kernel advisory lock on a stable,
 never-unlinked `registry.lock`: the lock frees automatically when the
 owning process dies, two simultaneous openers cannot both hold it, and a
 second live opener is refused. Any read error other than a missing file
-refuses the open. A ledger entry authorizes work
+refuses the open. `wait_idle` waits for the followers AND every spawned
+response worker; a worker's in-flight slot is held through its receipt
+write, so a clean shutdown never releases the state directory with a
+response writer still running. A ledger entry authorizes work
 only against its launching backend instance; `attach` quarantines entries
 from other instances instead of reusing them, and quarantined mappings are
 never subscribed, dispatched to, messaged, stopped or answered. Event
