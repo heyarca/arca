@@ -734,8 +734,19 @@ impl RecordingService {
                 lease.owner == active.owner && lease.generation == active.generation
             });
             if !held {
-                let _ = active.recording.pause();
+                if let Err(error) = active.recording.pause() {
+                    // The seal failed: retire the active slot without
+                    // deleting any audio, so the session stays a recovery
+                    // candidate and new capture is not blocked.
+                    eprintln!("Recording resume rollback failed: {error}");
+                    state.active = None;
+                }
                 state.recoverable_dirty = true;
+                let mut status = Self::status_of(&state, &current);
+                // The reservation's lease is revoked: never hand its id to
+                // the new epoch, even when the same owner relinked.
+                status.session_id = None;
+                return Ok(status);
             }
             Ok(Self::status_of(&state, &current))
         })

@@ -575,7 +575,7 @@ mod owner_fence_tests {
     #[tokio::test]
     async fn owner_snapshot_pairs_the_lease_with_one_generation() {
         let vault = Arc::new(InspectableSecrets::default());
-        let manager = linked_manager("fence-snapshot", &vault).await;
+        let (manager, _events) = linked_manager("fence-snapshot", &vault).await;
         let (fence, generation) = manager.owner_snapshot();
         let fence = fence.expect("linked");
         assert_eq!(fence.user, "a");
