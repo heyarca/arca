@@ -247,6 +247,52 @@ describe("Run detail", () => {
     expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
     expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
   });
+
+  it("drops a getRun reply that arrives after a fatal denial", async () => {
+    let finishGetRun!: (value: RunSummary) => void;
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      getRun: async () => new Promise<RunSummary>((resolve) => { finishGetRun = resolve; }),
+    });
+    const article = await openRun(fx);
+    expect(within(article).getByRole("list", { name: labels.activity })).toBeTruthy();
+    await act(async () => { fx.emit(runId, { type: "error", code: "forbidden" }); });
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    await act(async () => { finishGetRun(summary("running")); });
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    expect(within(article).queryByRole("button", { name: labels.send })).toBeNull();
+    expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
+  });
+
+  it("ignores a snapshot older than the applied sequence", async () => {
+    let deliver: ((page: EventsPage) => void) | null = null;
+    let staleSnapshot: EventsPage | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("running"), title }],
+      subscribe: (id, _lastEventId, onItem) => {
+        deliver = onItem;
+        onItem({ type: "snapshot", run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() });
+        staleSnapshot = { type: "snapshot", run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() };
+        return Promise.resolve(() => {});
+      },
+    });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    await act(async () => {
+      deliver?.({ type: "events", events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    await act(async () => { deliver?.(staleSnapshot!); });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+    const timeline = within(article).getByRole("list", { name: labels.activity });
+    expect(within(timeline).getAllByRole("listitem")).toHaveLength(4);
+  });
 });
 
 describe("Workflow graph", () => {
