@@ -353,6 +353,69 @@ describe("Run detail", () => {
     expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("applies a terminal failed receipt after a sequenced executing outcome", async () => {
+    let settleApprove!: (value: ApprovalSummary) => void;
+    const respondApproval = vi.fn(async () => new Promise<ApprovalSummary>((resolve) => { settleApprove = resolve; }));
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    const article = await openRun(fx);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [
+        event(5, { type: "approvalResolved", approvalId: "approval-fixture", state: "executing" }),
+        event(6, { type: "stateChanged", from: "awaitingApproval", to: "stopped" }),
+      ] });
+    });
+    expect(await within(article).findByText(labels.approvalExecuting)).toBeTruthy();
+    expect(within(article).getByText(labels.stateStopped)).toBeTruthy();
+    await act(async () => { settleApprove({ ...approvalSummary("pending"), state: "failed" as ApprovalState }); });
+    expect(await within(article).findByText(labels.stateFailed)).toBeTruthy();
+    expect(within(article).queryByText(labels.approvalExecuting)).toBeNull();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("ignores a stale executing receipt after a sequenced failed outcome", async () => {
+    let settleApprove!: (value: ApprovalSummary) => void;
+    const respondApproval = vi.fn(async () => new Promise<ApprovalSummary>((resolve) => { settleApprove = resolve; }));
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    const article = await openRun(fx);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [event(5, { type: "approvalResolved", approvalId: "approval-fixture", state: "failed" })] });
+    });
+    expect(await within(article).findByText(labels.stateFailed)).toBeTruthy();
+    await act(async () => { settleApprove({ ...approvalSummary("pending"), state: "executing" as ApprovalState }); });
+    expect(within(article).getByText(labels.stateFailed)).toBeTruthy();
+    expect(within(article).queryByText(labels.approvalExecuting)).toBeNull();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("lets a sequenced outcome replace an executing reply override", async () => {
+    const respondApproval = vi.fn(async () => ({ ...approvalSummary("pending"), state: "executing" as ApprovalState }));
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    const article = await openRun(fx);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    expect(await within(article).findByText(labels.approvalExecuting)).toBeTruthy();
+    await act(async () => {
+      fx.emit(runId, { type: "events", events: [event(5, { type: "approvalResolved", approvalId: "approval-fixture", state: "failed" })] });
+    });
+    expect(await within(article).findByText(labels.stateFailed)).toBeTruthy();
+    expect(within(article).queryByText(labels.approvalExecuting)).toBeNull();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("detaches the active stream when a fatal getRun denial retires the view", async () => {
     let deny!: (cause: unknown) => void;
     const fx = harnessFixture({
