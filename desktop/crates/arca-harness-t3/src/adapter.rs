@@ -687,6 +687,16 @@ impl T3Orchestrator {
             );
             return Flow::Reconcile;
         }
+        if let Some(backend_turn_id) = &t3_run_id {
+            if let Err(error) = self.ledger.bind_followup_turn(&run_id.0, backend_turn_id) {
+                log::warn!(
+                    "the turn binding for run {} could not be recorded durably; the stream stops here",
+                    run_id.0
+                );
+                let _ = error;
+                return Flow::Reconcile;
+            }
+        }
         let position = self.position(thread_id, sequence);
         let (test_commands, worktree, message_command_id) = entry
             .as_ref()
@@ -742,8 +752,34 @@ impl T3Orchestrator {
                 )
             })
             .unwrap_or_default();
-        let reconciliation =
-            events::reconcile_snapshot(&projection, &test_commands, worktree.as_deref());
+        // The snapshot's top run id names the backend turn ONLY when
+        // TurnStarted bound it; an unbound backend id would be an unknown
+        // turn and the core would refuse it.
+        let bound_backend = self
+            .ledger
+            .get(&run_id.0)
+            .map(|ledger_entry| {
+                let top_run = projection
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .and_then(|runs| runs.last())
+                    .and_then(|run| run.get("id"))
+                    .and_then(Value::as_str);
+                top_run.and_then(|top| {
+                    ledger_entry
+                        .bound_turn_backends
+                        .iter()
+                        .find(|bound| bound.as_str() == top)
+                        .cloned()
+                })
+            })
+            .unwrap_or_default();
+        let reconciliation = events::reconcile_snapshot(
+            &projection,
+            &test_commands,
+            worktree.as_deref(),
+            bound_backend.as_deref(),
+        );
         // The snapshot must name BOTH the thread and the project this
         // mapping was launched for; an absent or mismatched id is untrusted
         // content and quarantines the run.
@@ -1334,6 +1370,7 @@ impl T3Orchestrator {
             launching: true,
             needs_reconciliation: false,
             outstanding_followups: Vec::new(),
+            bound_turn_backends: Vec::new(),
             message_command_id: None,
             pending_responses: Vec::new(),
         };
@@ -1425,6 +1462,7 @@ impl OrchestratorPort for T3Orchestrator {
                 launching: true,
                 needs_reconciliation: false,
                 outstanding_followups: Vec::new(),
+                bound_turn_backends: Vec::new(),
                 message_command_id: None,
                 pending_responses: Vec::new(),
             };

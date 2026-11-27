@@ -79,6 +79,10 @@ pub struct FollowEntry {
     /// TurnStarted naming THIS id is the intake's own turn.
     #[serde(default)]
     pub intake_command_id: Option<String>,
+    /// Backend turn ids bound via TurnStarted: a snapshot may name one of
+    /// these to finish that turn.
+    #[serde(default)]
+    pub bound_turn_backends: Vec<String>,
     /// The backend instance that performed the launch. A ledger entry only
     /// authorizes work against this instance; a changed instance quarantines
     /// the entry instead of reusing it.
@@ -454,6 +458,13 @@ impl Ledger {
                 .find(|f| f.backend_turn_id.is_none())
             {
                 followup.backend_turn_id = Some(backend_turn_id.to_owned());
+            }
+            if !entry
+                .bound_turn_backends
+                .iter()
+                .any(|bound| bound == backend_turn_id)
+            {
+                entry.bound_turn_backends.push(backend_turn_id.to_owned());
             }
         })
     }

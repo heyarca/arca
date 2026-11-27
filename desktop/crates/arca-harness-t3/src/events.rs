@@ -130,6 +130,7 @@ pub fn reconcile_snapshot(
     projection: &Value,
     test_commands: &[String],
     worktree_root: Option<&Path>,
+    bound_backend_turn: Option<&str>,
 ) -> SnapshotReconciliation {
     let latest = projection
         .get("runs")
@@ -226,7 +227,7 @@ pub fn reconcile_snapshot(
             });
         snapshot = state.map(|state| OrchestratorSnapshot {
             state,
-            backend_turn_id: run_id.clone(),
+            backend_turn_id: bound_backend_turn.map(str::to_owned),
             agent_message,
             // `Some(files)` REPLACES the run's diff; `None` carries no diff
             // information. An empty projection diff clears the summary.
@@ -793,7 +794,7 @@ mod tests {
                 {"id": "req-2", "kind": "permission", "status": "resolved"}
             ]
         });
-        let reconciliation = reconcile_snapshot(&projection, &[], Some(Path::new(ROOT)));
+        let reconciliation = reconcile_snapshot(&projection, &[], Some(Path::new(ROOT)), None);
         assert!(matches!(
             reconciliation.snapshot.as_ref().map(|s| &s.state),
             Some(OrchestratorSnapshotState::Running)
@@ -808,14 +809,14 @@ mod tests {
         );
 
         let failed = json!({"runs": [{"id": "r", "ordinal": 1, "status": "failed"}]});
-        let reconciliation = reconcile_snapshot(&failed, &[], Some(Path::new(ROOT)));
+        let reconciliation = reconcile_snapshot(&failed, &[], Some(Path::new(ROOT)), None);
         assert!(matches!(
             reconciliation.snapshot.as_ref().map(|s| &s.state),
             Some(OrchestratorSnapshotState::Failed)
         ));
         let cancelled = json!({"runs": [{"id": "r", "ordinal": 1, "status": "cancelled"}]});
         assert!(matches!(
-            reconcile_snapshot(&cancelled, &[], Some(Path::new(ROOT)))
+            reconcile_snapshot(&cancelled, &[], Some(Path::new(ROOT)), None)
                 .snapshot
                 .as_ref()
                 .map(|s| &s.state),
@@ -823,14 +824,14 @@ mod tests {
         ));
         let rolled_back = json!({"runs": [{"id": "r", "ordinal": 1, "status": "rolled_back"}]});
         assert!(matches!(
-            reconcile_snapshot(&rolled_back, &[], Some(Path::new(ROOT)))
+            reconcile_snapshot(&rolled_back, &[], Some(Path::new(ROOT)), None)
                 .snapshot
                 .as_ref()
                 .map(|s| &s.state),
             Some(OrchestratorSnapshotState::RolledBack)
         ));
         let empty = json!({"runs": [], "runtimeRequests": []});
-        let reconciliation = reconcile_snapshot(&empty, &[], Some(Path::new(ROOT)));
+        let reconciliation = reconcile_snapshot(&empty, &[], Some(Path::new(ROOT)), None);
         assert_eq!(reconciliation.snapshot, None);
         assert_eq!(reconciliation.run_id, None);
         assert_eq!(reconciliation.runs, Vec::new());
