@@ -754,10 +754,7 @@ impl T3Orchestrator {
         } else {
             None
         };
-        let turn = turn_command
-            .clone()
-            .zip(t3_run_id.clone())
-            .map(|(message_command_id, backend)| (message_command_id, backend));
+        let turn = turn_command.clone().zip(t3_run_id.clone());
         let updates = events::map_event(&event, &test_commands, worktree.as_deref(), turn);
         let flow = self.apply(core, run_id, position, updates).await;
         // Bind the backend turn only AFTER the core start committed: a
