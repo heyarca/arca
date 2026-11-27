@@ -115,19 +115,6 @@ export function mergeEvents(existing: RunEvent[], incoming: RunEvent[]): RunEven
 // contiguous events at their sequence.
 export type LiveRun = { summary: RunSummary; state: RunState; sequence: number };
 
-// Applies state changes from events that chain off the applied sequence; a gap
-// waits for the next snapshot.
-export function applyRunEvents(run: LiveRun, events: RunEvent[]): LiveRun {
-  let { state, sequence } = run;
-  for (const event of events) {
-    if (event.sequence <= sequence) continue;
-    if (event.sequence > sequence + 1) break;
-    if (event.kind.type === "stateChanged") state = event.kind.to;
-    sequence = event.sequence;
-  }
-  return { ...run, state, sequence };
-}
-
 // Applies a summary reply unless it is older than the applied view.
 export function newerSummary(run: LiveRun | null, reply: RunSummary): LiveRun {
   if (run && reply.lastEventSequence < run.sequence) return run;

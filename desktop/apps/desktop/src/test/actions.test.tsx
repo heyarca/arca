@@ -143,11 +143,11 @@ describe("Run detail", () => {
     expect(within(timeline).getAllByRole("listitem")).toHaveLength(4);
   });
 
-  it("replaces the local events and summary when a snapshot arrives", async () => {
+  it("replaces the local events and summary when a current snapshot arrives", async () => {
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents() });
     const article = await openRun(fx);
     await act(async () => {
-      fx.emit(runId, { type: "snapshot", run: summary("stopped"), events: [event(7, { type: "agentMessage", text: "Stopped early." })] });
+      fx.emit(runId, { type: "snapshot", run: { ...summary("stopped"), lastEventSequence: 3 }, events: [event(7, { type: "agentMessage", text: "Stopped early." })] });
     });
     const timeline = within(article).getByRole("list", { name: labels.activity });
     expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
@@ -292,6 +292,79 @@ describe("Run detail", () => {
     expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
     const timeline = within(article).getByRole("list", { name: labels.activity });
     expect(within(timeline).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("merges an older first snapshot's history while ignoring its stale summary", async () => {
+    let deliver: ((page: EventsPage) => void) | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("succeeded"), title }],
+      getRun: async () => ({ ...summary("succeeded"), lastEventSequence: 4 }),
+      subscribe: (_id, _lastEventId, onItem) => {
+        deliver = onItem;
+        return Promise.resolve(() => {});
+      },
+    });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    await act(async () => {
+      deliver?.({ type: "snapshot", run: { ...summary("running"), lastEventSequence: 3 }, events: baseEvents() });
+    });
+    await act(async () => {
+      deliver?.({ type: "events", events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    const timeline = within(article).getByRole("list", { name: labels.activity });
+    const items = within(timeline).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining(title),
+      expect.stringContaining("Queued"),
+      expect.stringContaining("Starting on it."),
+      expect.stringContaining("Succeeded"),
+    ]);
+    expect(within(article).getByRole("heading", { name: title })).toBeTruthy();
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("keeps the pending decision until its own reply settles", async () => {
+    const completions: Array<(value: ApprovalSummary) => void> = [];
+    const respondApproval = vi.fn(async () => new Promise<ApprovalSummary>((resolve) => { completions.push(resolve); }));
+    const fx = harnessFixture({
+      runs: [{ run: summary("awaitingApproval"), title }],
+      events: [...baseEvents(), event(4, { type: "approvalRequested", approval: approvalSummary("pending") })],
+      respondApproval,
+    });
+    const article = await openRun(fx);
+    fireEvent.click(await within(article).findByRole("button", { name: labels.approve }));
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { fx.emit(runId, { type: "error", code: "forbidden" }); });
+    fireEvent.click(within(article).getByRole("button", { name: labels.tryAgain }));
+    fireEvent.click(await within(article).findByRole("button", { name: labels.reject }));
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { completions[0]?.({ ...approvalSummary("pending"), state: "approved" as ApprovalState }); });
+    expect(within(article).queryByText(labels.approvalApproved)).toBeNull();
+    expect((within(article).getByRole("button", { name: labels.reject }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { completions[1]?.({ ...approvalSummary("pending"), state: "rejected" as ApprovalState }); });
+    expect(await within(article).findByText(labels.approvalRejected)).toBeTruthy();
+    expect((within(article).getByRole("button", { name: labels.approve }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("detaches the active stream when a fatal getRun denial retires the view", async () => {
+    let deny!: (cause: unknown) => void;
+    const fx = harnessFixture({
+      runs: [{ run: summary(), title }],
+      events: baseEvents(),
+      getRun: async () => new Promise<RunSummary>((_resolve, reject) => { deny = reject; }),
+    });
+    const article = await openRun(fx);
+    expect(fx.subscriberCount(runId)).toBe(1);
+    await act(async () => { deny({ code: "forbidden", message: "denied" }); });
+    expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
+    await waitFor(() => expect(fx.subscriberCount(runId)).toBe(0));
   });
 });
 
