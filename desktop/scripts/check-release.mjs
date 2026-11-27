@@ -1,9 +1,10 @@
+import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { assertReleaseAclManifest, assertReleasePolicy } from "./security-policy.mjs";
 
@@ -23,6 +24,49 @@ const binaryMarkers = [
 ];
 
 class Finding extends Error {}
+
+// The macOS usage descriptions and entitlements the recording feature relies
+// on, checked against the built bundle: microphone and system audio capture
+// must be declared, speech recognition must not be requested, and the
+// entitlement set must match exactly. Derived from src-tauri/Info.plist and
+// src-tauri/entitlements.plist as of 2026-11-27. The expectations live here,
+// never in the files under test.
+export const usageExpectations = {
+  required: ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"],
+  forbidden: ["NSSpeechRecognitionUsageDescription"],
+};
+
+export function checkInfoPlist(plist) {
+  if (!isObject(plist)) throw new Error("Info.plist is not a dictionary");
+  for (const key of usageExpectations.required) {
+    const value = plist[key];
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new Finding(`Info.plist: ${key} is missing or empty`);
+    }
+  }
+  for (const key of usageExpectations.forbidden) {
+    if (plist[key] !== undefined) {
+      throw new Finding(`Info.plist: ${key} must not be requested`);
+    }
+  }
+}
+
+export const entitlementExpectations = {
+  release: { "com.apple.security.device.audio-input": true },
+  e2e: { "com.apple.security.device.audio-input": true },
+};
+
+export function checkEntitlements(entitlements, mode = "release") {
+  const expected = entitlementExpectations[mode];
+  if (!expected) throw new Error(`Unknown signing mode: ${mode}`);
+  try {
+    assert.deepStrictEqual(entitlements, expected);
+  } catch {
+    throw new Finding(
+      `entitlements: ${JSON.stringify(entitlements)} differ from the expected ${JSON.stringify(expected)}`,
+    );
+  }
+}
 
 function run(executable, args, { requireSilent = false } = {}) {
   const result = spawnSync(executable, args, { cwd: desktop, encoding: "utf8" });
@@ -191,6 +235,29 @@ function checkBinary() {
   return path;
 }
 
+function checkSignedBundle(appPath, mode) {
+  const info = JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(bundle, "Info.plist")]));
+  try {
+    checkInfoPlist(info);
+  } catch (error) {
+    throw new Finding(error.message);
+  }
+  const raw = run("/usr/bin/codesign", ["-d", "--entitlements", ":-", appPath]);
+  const directory = mkdtempSync(join(desktop, "target/release-entitlements-"));
+  try {
+    const plistPath = join(directory, "entitlements.plist");
+    writeFileSync(plistPath, raw);
+    const entitlements = JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath]));
+    try {
+      checkEntitlements(entitlements, mode);
+    } catch (error) {
+      throw new Finding(error.message);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function checkListener(path) {
   const home = mkdtempSync(join(desktop, "target/release-smoke-"));
   const app = spawn(path, [], {
@@ -221,24 +288,32 @@ async function checkListener(path) {
   }
 }
 
-try {
-  const { values } = parseArgs({ options: {
-    e2e: { type: "boolean" },
-    "config-dir": { type: "string" },
-  } });
-  if (values.e2e && values["config-dir"] !== undefined) {
-    throw new Error("Negative controls must run independently");
+async function main() {
+  try {
+    const { values } = parseArgs({ options: {
+      e2e: { type: "boolean" },
+      "config-dir": { type: "string" },
+    } });
+    if (values.e2e && values["config-dir"] !== undefined) {
+      throw new Error("Negative controls must run independently");
+    }
+    if (process.platform !== "darwin" || process.env.TAURI_CONFIG !== undefined) {
+      throw new Error("Run the macOS release check without a TAURI_CONFIG override");
+    }
+    checkDependencies(values.e2e);
+    const frontend = checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri")));
+    checkFrontend(frontend);
+    checkReleaseAcl();
+    await checkListener(checkSignedBundle(checkBinary(), values.e2e ? "e2e" : "release"));
+    console.log("Release check passed: no test dependencies, permissions, binary or frontend markers, unexpected entitlements or usage descriptions, or listeners.");
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = error instanceof Finding ? 1 : 2;
   }
-  if (process.platform !== "darwin" || process.env.TAURI_CONFIG !== undefined) {
-    throw new Error("Run the macOS release check without a TAURI_CONFIG override");
-  }
-  checkDependencies(values.e2e);
-  const frontend = checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri")));
-  checkFrontend(frontend);
-  checkReleaseAcl();
-  await checkListener(checkBinary());
-  console.log("Release check passed: no test dependencies, permissions, binary or frontend markers, or listeners.");
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = error instanceof Finding ? 1 : 2;
+}
+
+const invokedDirectly = process.argv[1] !== undefined
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (invokedDirectly) {
+  await main();
 }
