@@ -127,7 +127,8 @@ fn manual_resume_failure_allows_stop_or_retry() {
             fail_second_start: true,
         };
         let mut r = Recording::new(Box::new(mic), None, Box::new(ManualClock::default()));
-        r.start(&prepared(parent.path(), 20 + retry as u32)).unwrap();
+        r.start(&prepared(parent.path(), 20 + retry as u32))
+            .unwrap();
         r.poll().unwrap();
         r.pause().unwrap();
         assert_eq!(r.resume().unwrap_err().kind(), io::ErrorKind::NotFound);
@@ -316,7 +317,9 @@ fn stop_and_timeout_then_stop_report_the_same_captured_duration() {
         assert_eq!(r.snapshot().phase, Phase::Finished);
         assert_eq!(artifacts.elapsed(), captured);
         assert_eq!(
-            RecordingArtifacts::open_finished(path.path()).unwrap().elapsed(),
+            RecordingArtifacts::open_finished(path.path())
+                .unwrap()
+                .elapsed(),
             captured
         );
     }

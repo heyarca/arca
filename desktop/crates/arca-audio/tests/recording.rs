@@ -1,8 +1,8 @@
 use arca_audio::SourceEvent::{self, Pcm};
 use arca_audio::fake::{FixtureSource, ManualClock};
 use arca_audio::{
-    AudioSource, CaptureGate, Channel, LabeledUtterance, MicrophoneSource, OwnerSessions, PcmPacket,
-    Phase, Recording, RecordingArtifacts, SessionDir, Speaker, label_utterance,
+    AudioSource, CaptureGate, Channel, LabeledUtterance, MicrophoneSource, OwnerSessions,
+    PcmPacket, Phase, Recording, RecordingArtifacts, SessionDir, Speaker, label_utterance,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -142,7 +142,9 @@ fn recover_retains_complete_frames_and_never_appends_into_the_crashed_part() {
     assert!(RecordingArtifacts::open_finished(directory.path()).is_err());
 
     let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
-    let directory = sessions.open_prepared("00000000-0000-4000-8000-000000000006").unwrap();
+    let directory = sessions
+        .open_prepared("00000000-0000-4000-8000-000000000006")
+        .unwrap();
     let mut recovered = replay(vec![mono(&[-0.5])]);
     assert_eq!(recovered.recover(&directory).unwrap().files[0].frames, 2);
     assert_eq!(recovered.snapshot().phase, Phase::Recovering);
@@ -156,7 +158,11 @@ fn recover_retains_complete_frames_and_never_appends_into_the_crashed_part() {
     assert_eq!(contents(&artifacts.files[1].path), [-16384]);
     assert_eq!(
         replay(vec![])
-            .recover(&sessions.open_prepared("00000000-0000-4000-8000-000000000006").unwrap())
+            .recover(
+                &sessions
+                    .open_prepared("00000000-0000-4000-8000-000000000006")
+                    .unwrap()
+            )
             .unwrap_err()
             .kind(),
         io::ErrorKind::AlreadyExists

@@ -13,13 +13,13 @@ pub mod transcribe;
 pub mod macos;
 
 pub use lifecycle::{Phase, Snapshot};
-pub use session_fs::SessionDir;
 pub use parts::{
     Channel, LabeledUtterance, OwnerSessions, PartFile, RecordingArtifacts, SessionCandidate,
     Speaker, label_utterance,
 };
 pub use pcm::SAMPLE_RATE;
 pub use recording::Recording;
+pub use session_fs::SessionDir;
 pub use source::{
     AudioSource, CaptureGate, Clock, MicrophoneSource, MonotonicClock, PcmPacket, SourceEvent,
     SystemAudioSource, fake,

@@ -88,11 +88,16 @@ fn repair_refuses_a_symlinked_root_part_or_track_and_multiply_linked_track() {
     // opens it, and substituted entries inside a real session are refused by
     // the repair scan.
     let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
-    symlink(outside.path(), sessions.path().join("00000000-0000-4000-8000-000000000003"))
-        .unwrap();
-    assert!(sessions
-        .open_prepared("00000000-0000-4000-8000-000000000003")
-        .is_err());
+    symlink(
+        outside.path(),
+        sessions.path().join("00000000-0000-4000-8000-000000000003"),
+    )
+    .unwrap();
+    assert!(
+        sessions
+            .open_prepared("00000000-0000-4000-8000-000000000003")
+            .is_err()
+    );
     let path = prepared(parent.path(), 4);
     symlink(outside.path(), path.path().join("part-1")).unwrap();
     assert!(mic_only(vec![]).recover(&path).is_err());
@@ -117,13 +122,17 @@ fn reopening_refuses_a_directory_or_corrupt_completion_marker() {
     fs::remove_file(&marker).unwrap();
     fs::create_dir(&marker).unwrap();
     assert_eq!(
-        RecordingArtifacts::open_finished(path.path()).unwrap_err().kind(),
+        RecordingArtifacts::open_finished(path.path())
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::InvalidData
     );
     fs::remove_dir(&marker).unwrap();
     fs::write(&marker, b"not a completion marker").unwrap();
     assert_eq!(
-        RecordingArtifacts::open_finished(path.path()).unwrap_err().kind(),
+        RecordingArtifacts::open_finished(path.path())
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::InvalidData
     );
     assert_eq!(
