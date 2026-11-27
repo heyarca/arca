@@ -96,8 +96,8 @@ describe("nativeHarnessData", () => {
     const stop = await nativeHarnessData.subscribe("run-fixture", null, (page) => pages.push(page));
     const channel = sentChannel(subscribe);
     channel.onmessage?.({ ownerGeneration: 1, item: { type: "error", error: { kind: "transport" } } });
-    channel.onmessage?.(eventFrame(2));
-    expect(pages).toEqual([{ type: "error", code: "transport" }]);
+    channel.onmessage?.({ ownerGeneration: 2, item: { type: "error", error: { kind: "decode" } } });
+    expect(pages).toEqual([{ type: "error", ownerGeneration: 1, code: "transport" }]);
     stop();
     expect(unsubscribe).not.toHaveBeenCalled();
   });
@@ -114,15 +114,17 @@ describe("nativeHarnessData", () => {
       ownerGeneration: 1,
       item: { type: "snapshot", run: summary("stopped"), events: [event(2)] },
     });
-    // A frame enqueued by a superseded owner is discarded at this last step.
+    // Every frame is forwarded with its generation; the run view fences against the
+    // current sign-in generation.
     channel.onmessage?.({ ownerGeneration: 2, item: eventFrame(3).item });
     expect(pages).toEqual([
-      { type: "events", events: [event(1)] },
-      { type: "snapshot", run: summary("stopped"), events: [event(2)] },
+      { type: "events", ownerGeneration: 1, events: [event(1)] },
+      { type: "snapshot", ownerGeneration: 1, run: summary("stopped"), events: [event(2)] },
+      { type: "events", ownerGeneration: 2, events: [event(3)] },
     ]);
     channel.onmessage?.({ ownerGeneration: 1, item: { type: "end", lastEventSequence: 2 } });
     channel.onmessage?.(eventFrame(5));
-    expect(pages).toHaveLength(2);
+    expect(pages).toHaveLength(3);
     stop();
     expect(unsubscribe).not.toHaveBeenCalled();
   });

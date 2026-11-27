@@ -143,14 +143,16 @@ fn unregister(subscriptions: &Subscriptions, subscription_id: u64) {
 /// Managed state of the harness bridge. Created on first use.
 struct HarnessBridge {
     socket: PathBuf,
+    admission: Arc<tokio::sync::RwLock<()>>,
     subscriptions: Subscriptions,
     next_subscription: AtomicU64,
 }
 
 impl HarnessBridge {
-    fn new(socket: PathBuf) -> Self {
+    fn new(socket: PathBuf, admission: Arc<tokio::sync::RwLock<()>>) -> Self {
         Self {
             socket,
+            admission,
             subscriptions: Arc::default(),
             next_subscription: AtomicU64::new(1),
         }
@@ -167,7 +169,8 @@ impl HarnessBridge {
 /// The managed bridge, created on first use.
 fn bridge(app: &AppHandle) -> Result<tauri::State<'_, HarnessBridge>, HarnessCommandError> {
     if app.try_state::<HarnessBridge>().is_none() {
-        app.manage(HarnessBridge::new(harness_socket_path()?));
+        let admission = app.state::<crate::sign_in::ProfileSignIn>().admission();
+        app.manage(HarnessBridge::new(harness_socket_path()?, admission));
     }
     Ok(app.state::<HarnessBridge>())
 }
@@ -211,17 +214,23 @@ where
 {
     let guard = owner_guard(app)?;
     let (connection, _) = resolved(app)?;
-    fenced_session(guard, connection.client, call).await
+    let admission = bridge(app)?.admission.clone();
+    fenced_session(guard, admission, connection.client, call).await
 }
 
+/// Runs one operation under the owner fence and the admission lock. The read side is held
+/// from the final fence check through the request, so once sign-out begins (write side) no
+/// further request is written; a mutation the service already received is not undone.
 async fn fenced_session<T, F>(
     guard: OwnerGuard,
+    admission: Arc<tokio::sync::RwLock<()>>,
     client: HarnessClient,
     call: impl FnOnce(HarnessSession) -> F,
 ) -> Result<T, HarnessCommandError>
 where
     F: std::future::Future<Output = Result<T, HarnessCommandError>>,
 {
+    let _admitted = admission.read().await;
     if !guard.current() {
         return Err(HarnessCommandError::HarnessNotLinked);
     }
@@ -384,29 +393,18 @@ async fn respond_approval(
     Ok(session.respond_approval(&approval_id, request).await?)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub(crate) async fn harness_status(app: AppHandle) -> Result<HarnessStatus, HarnessCommandError> {
-    let socket = bridge(&app)?.socket.clone();
-    let guard = owner_guard(&app)?;
-    let (connection, _) = resolved_with(&socket, &app)?;
-    let client = connection.client;
-    let probe = async {
-        if !guard.current() {
-            return Err(HarnessCommandError::HarnessNotLinked);
-        }
+/// Probes reachability through the run list. Staleness is decided only after the probe
+/// settles, from the fence as it stands then.
+async fn status_probe(guard: OwnerGuard, client: HarnessClient) -> HarnessStatus {
+    let probed = async {
         let session = client.connect().await?;
-        if !guard.current() {
-            return Err(HarnessCommandError::HarnessNotLinked);
-        }
         session
             .list_runs()
             .await
             .map(|_| ())
             .map_err(HarnessCommandError::from)
     };
-    let stale = !guard.current();
-    let status = match (probe.await, stale) {
+    match (probed.await, !guard.current()) {
         (_, true) => HarnessStatus {
             configured: false,
             reachable: false,
@@ -423,8 +421,16 @@ pub(crate) async fn harness_status(app: AppHandle) -> Result<HarnessStatus, Harn
             configured: false,
             reachable: false,
         },
-    };
-    Ok(status)
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn harness_status(app: AppHandle) -> Result<HarnessStatus, HarnessCommandError> {
+    let socket = bridge(&app)?.socket.clone();
+    let guard = owner_guard(&app)?;
+    let (connection, _) = resolved_with(&socket, &app)?;
+    Ok(status_probe(guard, connection.client).await)
 }
 
 #[tauri::command]

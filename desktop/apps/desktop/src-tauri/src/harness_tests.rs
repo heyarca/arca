@@ -611,9 +611,13 @@ async fn an_operation_admitted_before_the_handshake_is_refused_after_it() {
         generation: 1,
         changes,
     };
-    let task = tokio::spawn(fenced_session(guard, client, |session| async move {
-        list_runs(&session).await
-    }));
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission,
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
     // The handshake parks on the gate: the owner flips while it is in flight, and the
     // fence check between the handshake and the request must refuse the operation.
     arrived.notified().await;
@@ -626,6 +630,136 @@ async fn an_operation_admitted_before_the_handshake_is_refused_after_it() {
         .unwrap_err();
     assert!(matches!(error, HarnessCommandError::HarnessNotLinked));
     assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+/// An identity handshake plus a counted run list. `gate_identity` parks the handshake and
+/// `gate_runs` parks the business route, each until the test releases it; both routes
+/// signal `arrived` when their request is written and count themselves in `runs`.
+async fn spawn_gated_runs_server(
+    socket: &Path,
+    gate_identity: bool,
+    gate_runs: bool,
+) -> (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>) {
+    let arrived = Arc::new(Notify::new());
+    let released = Arc::new(Notify::new());
+    let runs = Arc::new(AtomicU64::new(0));
+    let state = (arrived.clone(), released.clone(), runs.clone());
+    let identity = move |State(state): State<GateState>| async move {
+        state.0.notify_one();
+        if gate_identity {
+            state.1.notified().await;
+        }
+        Json(server_identity())
+    };
+    let runs_route = move |State(state): State<GateState>| async move {
+        state.0.notify_one();
+        if gate_runs {
+            state.1.notified().await;
+        }
+        state.2.fetch_add(1, Ordering::SeqCst);
+        Json(serde_json::json!({ "runs": [] }))
+    };
+    let app = Router::new()
+        .route("/v3/identity", get(identity))
+        .route("/v3/runs", get(runs_route))
+        .with_state(state);
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(serve_unix(listener, app));
+    (arrived, released, runs)
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn an_in_flight_operation_completes_before_sign_out_advances() {
+    let (_directory, socket) = harness_dir("drain");
+    let (arrived, released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission.clone(),
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
+    // The request is written and parked on the server; sign-out begins and must wait for
+    // it instead of advancing the generation underneath the operation.
+    arrived.notified().await;
+    let sign_out = tokio::spawn(async move {
+        let _write = admission.write().await;
+        generation_tx.send_replace(2);
+    });
+    released.notify_one();
+    let reply = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the in-flight operation never finished")
+        .unwrap()
+        .unwrap();
+    assert!(reply.runs.is_empty());
+    // Sign-out proceeds only after the in-flight request finished.
+    timeout(Duration::from_secs(5), sign_out)
+        .await
+        .expect("sign-out never drained the in-flight operation")
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_out_blocks_a_new_operation_until_it_has_advanced() {
+    let (_directory, socket) = harness_dir("block");
+    let (_arrived, _released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    // Sign-out begins first: it holds the write side and advances the generation.
+    let _sign_out = admission.write().await;
+    generation_tx.send_replace(2);
+    let task = tokio::spawn(fenced_session(
+        guard,
+        admission.clone(),
+        client,
+        |session| async move { list_runs(&session).await },
+    ));
+    // The operation is admitted only after sign-out completes, sees the advanced
+    // generation, and is refused without writing a request.
+    drop(_sign_out);
+    let error = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the blocked operation never finished")
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(error, HarnessCommandError::HarnessNotLinked));
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_decides_staleness_after_the_probe() {
+    let (_directory, socket) = harness_dir("status");
+    let (arrived, released, _runs) = spawn_gated_runs_server(&socket, true, false).await;
+    let client = local_client(&socket);
+    let (generation_tx, changes) = watch::channel(1u64);
+    let guard = OwnerGuard {
+        generation: 1,
+        changes,
+    };
+    let task = tokio::spawn(status_probe(guard, client));
+    // The fence flips while the probe is in flight; the decision happens after it
+    // settles, and the probe itself still ran.
+    arrived.notified().await;
+    generation_tx.send_replace(2);
+    released.notify_one();
+    let status = timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the status probe never finished")
+        .unwrap();
+    assert!(!status.configured);
+    assert!(!status.reachable);
 }
 
 #[tokio::test]
