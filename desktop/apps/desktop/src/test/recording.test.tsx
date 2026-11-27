@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   pause: vi.fn(),
   resume: vi.fn(),
   stop: vi.fn(),
+  recover: vi.fn(),
   listen: vi.fn(),
 }));
 
@@ -24,6 +25,7 @@ vi.mock("../bindings", () => ({
     recordingPause: mocks.pause,
     recordingResume: mocks.resume,
     recordingStop: mocks.stop,
+    recordingRecover: mocks.recover,
   },
   events: {
     recordingStateChanged: () => ({ listen: mocks.listen }),
@@ -33,8 +35,8 @@ vi.mock("../bindings", () => ({
 let deliver: ((event: { payload: RecordingStatus }) => void) | undefined;
 // The mocked listener receives the Tauri event envelope, like the real one.
 const emit = (state: RecordingStatus) => deliver?.({ payload: state });
-const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null };
-const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1" });
+const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false };
+const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1", recoverable: false });
 
 beforeEach(() => {
   deliver = undefined;
@@ -43,6 +45,7 @@ beforeEach(() => {
   mocks.pause.mockReset().mockResolvedValue(recording());
   mocks.resume.mockReset().mockResolvedValue(recording());
   mocks.stop.mockReset().mockResolvedValue("session-1");
+  mocks.recover.mockReset().mockResolvedValue("session-1");
   mocks.listen.mockReset().mockImplementation(async (callback: typeof deliver) => {
     deliver = callback;
     return () => {};
@@ -122,4 +125,13 @@ it("offers resume while a capture source is recovering", async () => {
   await act(async () => emit({ ...recording(6400), phase: "recovering" }));
   expect(screen.getByText(labels.recordBadgeRecovering)).toBeTruthy();
   expect(screen.getByRole("button", { name: labels.recordResume })).toBeTruthy();
+});
+
+it("offers an explicit recover action while a session is recoverable", async () => {
+  render(<RecordControl />);
+  await act(async () => emit({ ...idle, recoverable: true }));
+  fireEvent.click(await screen.findByRole("button", { name: labels.recordRecover }));
+  await waitFor(() => expect(mocks.recover).toHaveBeenCalled());
+  await act(async () => emit(idle));
+  expect(screen.queryByRole("button", { name: labels.recordRecover })).toBeNull();
 });

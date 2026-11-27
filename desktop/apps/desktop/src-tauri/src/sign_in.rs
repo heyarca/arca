@@ -9,7 +9,7 @@ use std::{
 };
 
 use arca_core::{
-    arca::{AccountIdentity, ArcaClient, ArcaError, ArcaServerClient},
+    arca::{ArcaClient, ArcaError, ArcaServerClient},
     secrets::SecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
@@ -276,18 +276,6 @@ impl ProfileSignIn {
     /// Owner generation changes, for tasks that must stop when the owner changes.
     pub(crate) fn owner_changes(&self) -> watch::Receiver<u64> {
         self.owner_generations.subscribe()
-    }
-
-    /// The linked identity, only while the published sign-in state is Linked.
-    pub(crate) fn linked_identity(&self) -> Option<AccountIdentity> {
-        let live = match self.live.lock() {
-            Ok(live) => live,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match live.snapshot.state.clone() {
-            SignInState::Linked { identity } => Some(identity),
-            _ => None,
-        }
     }
 
     fn snapshot(&self) -> SignInStateChanged {

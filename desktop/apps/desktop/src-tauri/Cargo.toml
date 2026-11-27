@@ -20,6 +20,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 thiserror = "2.0"
 percent-encoding = "2.3"
 serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.10"
 specta = "=2.0.0-rc.28"
 tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-clipboard-manager = "=2.5.0"

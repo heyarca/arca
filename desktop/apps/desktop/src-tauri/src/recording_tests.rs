@@ -1,15 +1,28 @@
-use std::{io, path::Path, sync::Arc, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use arca_audio::{
-    AudioSource, CaptureGate, PcmPacket, SAMPLE_RATE, SourceEvent, SystemAudioSource,
+    AudioSource, CaptureGate, MicrophoneSource, PcmPacket, SAMPLE_RATE, SourceEvent,
+    SystemAudioSource,
     fake::{FixtureSource, ManualClock},
 };
 use tempfile::tempdir;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use super::*;
 
+const OWNER: &str = "owner-a";
+const OTHER_OWNER: &str = "owner-b";
 const PACKET_FRAMES: usize = 1_600;
+const ID_1: &str = "10000000-0000-4000-8000-000000000001";
+const ID_2: &str = "20000000-0000-4000-8000-000000000002";
 
 /// A packet run of 0.1 second packets. Each worker poll admits up to 32
 /// packets, so a 96 packet run keeps elapsed time growing across three polls.
@@ -25,27 +38,166 @@ fn packets(count: usize) -> Vec<SourceEvent> {
         .collect()
 }
 
+fn sessions_dir(app_data: &Path) -> PathBuf {
+    app_data
+        .join("recordings")
+        .join("owners")
+        .join(OWNER)
+        .join("sessions")
+}
+
+fn manifest_for(owner: &str) -> String {
+    format!("{{\"formatVersion\":1,\"owner\":\"{owner}\"}}")
+}
+
+/// Seeds the owner's sessions tree with private directory modes, as the
+/// service itself would create it.
+fn seed_tree(app_data: &Path, owner: &str) -> PathBuf {
+    let mut path = app_data.to_path_buf();
+    for component in ["recordings", "owners", owner, "sessions"] {
+        path.push(component);
+        match std::fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("Could not seed {path:?}: {error}"),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    path
+}
+
+fn seed_session(app_data: &Path, owner: &str, session_id: &str) -> PathBuf {
+    let directory = seed_tree(app_data, owner).join(session_id);
+    std::fs::create_dir(&directory).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(directory.join("session.json"), manifest_for(owner)).unwrap();
+    directory
+}
+
+/// Seeds a crashed session that really holds audio, without a completion marker.
+fn seed_crashed_audio(app_data: &Path, owner: &str, session_id: &str) {
+    use arca_audio::Recording as AudioRecording;
+    let directory = seed_session(app_data, owner, session_id);
+    let mut recording = AudioRecording::new(
+        Box::new(FixtureSource::new([packets(32)])),
+        None,
+        Box::new(ManualClock::default()),
+    );
+    recording.start(&directory).unwrap();
+    recording.poll().unwrap();
+    drop(recording);
+}
+
+/// Counts device prepare calls, so tests can assert devices never opened.
+#[derive(Clone, Default)]
+struct CountingFixture {
+    opens: Arc<AtomicUsize>,
+}
+
+impl AudioSource for CountingFixture {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        Ok(None)
+    }
+    fn stop(&mut self) {}
+}
+
+impl MicrophoneSource for CountingFixture {}
+impl SystemAudioSource for CountingFixture {}
+
+/// A permission prompt the test answers explicitly; unanswered prompts park
+/// the start exactly like a pending TCC dialog.
+#[derive(Clone, Default)]
+struct PermissionHook {
+    answer: Arc<Mutex<Option<Result<(), RecordingError>>>>,
+    release: Arc<Notify>,
+}
+
+impl PermissionHook {
+    fn answer_with(&self, result: Result<(), RecordingError>) {
+        *self.answer.lock().unwrap() = Some(result);
+        self.release.notify_one();
+    }
+
+    fn check(&self) -> PermissionCheck {
+        let hook = self.clone();
+        Arc::new(move || {
+            let hook = hook.clone();
+            Box::pin(async move {
+                if hook.answer.lock().unwrap().is_none() {
+                    hook.release.notified().await;
+                }
+                hook.answer
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .expect("The permission answer is set")
+            }) as PermissionFuture
+        })
+    }
+}
+
+fn fixed_permission(permitted: bool) -> PermissionCheck {
+    Arc::new(move || {
+        let permitted = permitted;
+        Box::pin(async move {
+            if permitted {
+                Ok(())
+            } else {
+                Err(RecordingError::MicrophoneDenied)
+            }
+        }) as PermissionFuture
+    })
+}
+
+/// The linked owner, switchable mid-test to model sign-out and switching.
+#[derive(Clone, Default)]
+struct GateCell(Arc<Mutex<Option<OwnerLease>>>);
+
+impl GateCell {
+    fn link(&self, owner: &str) {
+        *self.0.lock().unwrap() = Some(OwnerLease {
+            owner: owner.to_owned(),
+            generation: 11,
+        });
+    }
+
+    fn unlink(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    fn gate(&self) -> OwnerGate {
+        let cell = Arc::clone(&self.0);
+        Arc::new(move || cell.lock().unwrap().clone())
+    }
+}
+
 fn factories(
     microphone: impl Fn() -> Box<dyn MicrophoneSource> + Send + Sync + 'static,
     system_audio: impl Fn() -> Box<dyn SystemAudioSource> + Send + Sync + 'static,
     clock: &ManualClock,
-    permitted: bool,
+    permission: PermissionCheck,
 ) -> SourceFactories {
     let cloned_clock = clock.clone();
     SourceFactories {
         microphone: Arc::new(microphone),
         system_audio: Arc::new(system_audio),
         clock: Arc::new(move || Box::new(cloned_clock.clone())),
-        microphone_permission: Arc::new(move || {
-            let allowed = permitted;
-            Box::pin(async move {
-                if allowed {
-                    Ok(())
-                } else {
-                    Err(RecordingError::MicrophoneDenied)
-                }
-            }) as PermissionFuture
-        }),
+        microphone_permission: permission,
     }
 }
 
@@ -59,28 +211,25 @@ fn speech_clock_and_factories(
         move || Box::new(FixtureSource::new(speech.as_ref().clone())),
         || Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0])),
         &clock,
-        permitted,
+        fixed_permission(permitted),
     );
     (clock, factories)
 }
 
 fn service(
-    root: &Path,
+    app_data: &Path,
     factories: SourceFactories,
-    linked: bool,
-    crashed: Option<String>,
+    gate: &GateCell,
 ) -> (
     Arc<RecordingService>,
     mpsc::UnboundedReceiver<RecordingStateChanged>,
 ) {
     let (events, receiver) = mpsc::unbounded_channel();
-    let gate: LinkedGate = Arc::new(move || linked);
     (
         Arc::new(RecordingService::new(
-            root.to_path_buf(),
+            app_data.to_path_buf(),
             factories,
-            gate,
-            crashed,
+            gate.gate(),
             events,
         )),
         receiver,
@@ -97,28 +246,23 @@ fn drain_events(
     received
 }
 
-struct BrokenSystemAudio;
-
-impl AudioSource for BrokenSystemAudio {
-    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
-        Err(io::Error::other("Synthetic tap failure"))
+/// Waits until a spawned start has reserved its session.
+async fn until_starting(service: &RecordingService) {
+    for _ in 0..200 {
+        if service.status().phase == RecordingPhase::Starting {
+            return;
+        }
+        tokio::task::yield_now().await;
     }
-    fn start(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
-        Ok(None)
-    }
-    fn stop(&mut self) {}
+    panic!("The start never reserved its session");
 }
-
-impl SystemAudioSource for BrokenSystemAudio {}
-
 #[tokio::test]
 async fn start_publishes_events_with_increasing_elapsed() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(96)]);
-    let (service, mut events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, mut events) = service(root.path(), factories, &gate);
     let started = service.start(false).await.unwrap();
     assert_eq!(started.phase, RecordingPhase::Starting);
     let session = started.session_id.expect("A started session has an id");
@@ -152,7 +296,9 @@ async fn start_publishes_events_with_increasing_elapsed() {
 async fn pause_freezes_elapsed_and_resume_keeps_counting() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(32), packets(16)]);
-    let (service, mut events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, mut events) = service(root.path(), factories, &gate);
     service.start(false).await.unwrap();
     clock.advance(Duration::from_millis(100));
     service.poll_tick().await;
@@ -187,19 +333,22 @@ async fn pause_freezes_elapsed_and_resume_keeps_counting() {
 async fn stop_returns_the_session_and_writes_the_finished_marker() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
-    let (service, mut events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, mut events) = service(root.path(), factories, &gate);
     let started = service.start(false).await.unwrap();
     clock.advance(Duration::from_millis(100));
     service.poll_tick().await;
 
     let session = service.stop().await.unwrap();
     assert_eq!(session, started.session_id.unwrap());
-    let directory = root.path().join(&session);
+    let directory = sessions_dir(root.path()).join(&session);
     assert!(directory.join("finished").is_file());
     let status = service.status();
     assert_eq!(status.phase, RecordingPhase::Finished);
     assert_eq!(status.elapsed_ms, 3_200);
     assert_eq!(status.session_id.as_deref(), Some(session.as_str()));
+    assert!(!status.recoverable);
     // The worker publishes the finished state on its next step.
     service.poll_tick().await;
     assert_eq!(
@@ -216,7 +365,9 @@ async fn stop_returns_the_session_and_writes_the_finished_marker() {
 async fn second_start_while_a_recording_is_active_is_refused() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(32), packets(32)]);
-    let (service, _events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
     let started = service.start(false).await.unwrap();
     assert!(service.start(true).await.unwrap_err() == RecordingError::AlreadyRecording);
     clock.advance(Duration::from_millis(100));
@@ -224,7 +375,9 @@ async fn second_start_while_a_recording_is_active_is_refused() {
     let status = service.status();
     assert_eq!(status.session_id, started.session_id);
     assert_eq!(status.elapsed_ms, 3_200);
-    let session_directories = std::fs::read_dir(root.path()).unwrap().count();
+    let session_directories = std::fs::read_dir(sessions_dir(root.path()))
+        .unwrap()
+        .count();
     assert_eq!(session_directories, 1);
 }
 
@@ -232,9 +385,11 @@ async fn second_start_while_a_recording_is_active_is_refused() {
 async fn start_requires_the_linked_sign_in() {
     let root = tempdir().unwrap();
     let (_clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
-    let (service, _events) = service(root.path(), factories, false, None);
+    let gate = GateCell::default();
+    let (service, _events) = service(root.path(), factories, &gate);
     assert!(service.start(false).await.unwrap_err() == RecordingError::NotLinked);
     assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert!(!service.status().recoverable);
     assert!(service.recover().await.unwrap_err() == RecordingError::NotLinked);
     assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
 }
@@ -243,7 +398,9 @@ async fn start_requires_the_linked_sign_in() {
 async fn denied_microphone_permission_is_reported_before_capture() {
     let root = tempdir().unwrap();
     let (_clock, factories) = speech_clock_and_factories(false, vec![packets(32)]);
-    let (service, _events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
     assert!(service.start(false).await.unwrap_err() == RecordingError::MicrophoneDenied);
     assert_eq!(service.status().phase, RecordingPhase::Idle);
     assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
@@ -258,9 +415,11 @@ async fn system_audio_failure_keeps_the_microphone_recording() {
         move || Box::new(FixtureSource::new(speech.as_ref().clone())),
         || Box::new(BrokenSystemAudio),
         &clock,
-        true,
+        fixed_permission(true),
     );
-    let (service, _events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
     let attempted = service.start(true).await.unwrap_err();
     assert!(attempted == RecordingError::SystemAudioUnavailable);
 
@@ -271,46 +430,529 @@ async fn system_audio_failure_keeps_the_microphone_recording() {
     assert_eq!(status.phase, RecordingPhase::Recording);
     assert_eq!(status.elapsed_ms, 3_200);
     let session = status.session_id.expect("The microphone session is active");
-    let directory = root.path().join(&session);
+    let directory = sessions_dir(root.path()).join(&session);
     assert!(directory.join("microphone.caf").is_file());
     assert!(!directory.join("systemAudio.caf").exists());
-    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_dir(sessions_dir(root.path()))
+            .unwrap()
+            .count(),
+        1
+    );
 }
 
+struct BrokenSystemAudio;
+
+impl AudioSource for BrokenSystemAudio {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        Err(io::Error::other("Synthetic tap failure"))
+    }
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        Ok(None)
+    }
+    fn stop(&mut self) {}
+}
+
+impl SystemAudioSource for BrokenSystemAudio {}
 #[tokio::test]
 async fn recover_finalizes_a_crashed_session() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
-    let (captured, _events) = service(root.path(), factories, true, None);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (captured, _events) = service(root.path(), factories, &gate);
     captured.start(false).await.unwrap();
     clock.advance(Duration::from_millis(100));
     captured.poll_tick().await;
-    // Simulate a process kill: the active recording is dropped without stop.
+    // Simulate a process kill: the active recording is dropped without stop,
+    // leaving the manifest and audio in the owner's sessions directory.
     let session = captured.status().session_id.expect("The session is active");
     drop(captured);
-    let directory = root.path().join(&session);
+    let directory = sessions_dir(root.path()).join(&session);
     assert!(!directory.join("finished").exists());
+    assert!(directory.join("session.json").is_file());
 
     let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
-    let (recovery, mut events) = service(root.path(), factories, true, Some(session.clone()));
+    let (recovery, mut events) = service(root.path(), factories, &gate);
+    assert!(recovery.status().recoverable);
     assert_eq!(recovery.recover().await.unwrap(), session);
     assert!(directory.join("finished").is_file());
     let status = recovery.status();
     assert_eq!(status.phase, RecordingPhase::Finished);
     assert_eq!(status.session_id.as_deref(), Some(session.as_str()));
     assert_eq!(status.elapsed_ms, 3_200);
+    assert!(!status.recoverable);
     assert!(recovery.recover().await.unwrap_err() == RecordingError::NothingToRecover);
     assert_eq!(drain_events(&mut events), Vec::new());
 }
 
 #[tokio::test]
-async fn recover_removes_a_crashed_session_without_audio() {
+async fn a_directory_without_a_manifest_is_not_a_session() {
     let root = tempdir().unwrap();
-    // A session directory left by a killed start: created, never armed.
-    let crashed = root.path().join("crashed-session");
-    std::fs::create_dir_all(crashed.join("part-1")).unwrap();
+    let stray = seed_tree(root.path(), OWNER).join("crashed-session");
+    std::fs::create_dir(&stray).unwrap();
+    std::fs::create_dir(stray.join("part-1")).unwrap();
     let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
-    let (recovery, _events) = service(root.path(), factories, true, Some("crashed-session".into()));
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (recovery, _events) = service(root.path(), factories, &gate);
+    assert!(!recovery.status().recoverable);
     assert!(recovery.recover().await.unwrap_err() == RecordingError::NothingToRecover);
-    assert!(!crashed.exists());
+    assert!(stray.join("part-1").is_dir());
+}
+
+#[tokio::test]
+async fn first_start_creates_the_private_owner_sessions_tree() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let started = service.start(false).await.unwrap();
+    let session = started.session_id.expect("The start succeeded");
+    let mut path = root.path().to_path_buf();
+    let reference = std::fs::metadata(root.path()).unwrap();
+    for component in ["recordings", "owners", OWNER, "sessions", session.as_str()] {
+        path.push(component);
+        let metadata = std::fs::metadata(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            assert_eq!(metadata.mode() & 0o777, 0o700, "mode of {path:?}");
+            assert_eq!(metadata.uid(), reference.uid(), "owner of {path:?}");
+        }
+    }
+    let manifest = std::fs::read_to_string(
+        sessions_dir(root.path())
+            .join(&session)
+            .join("session.json"),
+    )
+    .unwrap();
+    assert_eq!(manifest, manifest_for(OWNER));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn substituted_recording_directories_are_refused() {
+    let root = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("recordings")).unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let started = service.start(false).await;
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "a substituted recordings tree must refuse to start: {started:?}"
+    );
+    assert!(service.recover().await.is_err());
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_substituted_sessions_directory_is_refused() {
+    let root = tempdir().unwrap();
+    let owner_tree = root.path().join("recordings").join("owners").join(OWNER);
+    std::fs::create_dir_all(&owner_tree).unwrap();
+    let outside = tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), owner_tree.join("sessions")).unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let started = service.start(false).await;
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "a substituted sessions directory must refuse to start: {started:?}"
+    );
+    let recovered = service.recover().await;
+    assert!(
+        matches!(recovered, Err(RecordingError::OperationFailed)),
+        "a substituted sessions directory must refuse recovery: {recovered:?}"
+    );
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn unrelated_files_in_a_candidate_directory_survive_recovery() {
+    let root = tempdir().unwrap();
+    let directory = seed_session(root.path(), OWNER, ID_1);
+    std::fs::write(directory.join("microphone.caf"), b"").unwrap();
+    std::fs::write(directory.join("notes.txt"), "unrelated evidence").unwrap();
+
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    assert!(service.status().recoverable);
+    let outcome = service.recover().await;
+    assert!(
+        matches!(outcome, Err(RecordingError::OperationFailed)),
+        "recovery of unrelated contents must fail, not clean: {outcome:?}"
+    );
+    assert!(
+        directory.join("notes.txt").is_file(),
+        "unrelated contents were deleted"
+    );
+    assert!(
+        directory.join("session.json").is_file(),
+        "the session was deregistered"
+    );
+    // The failed candidate is hidden for the rest of this app run; the audio
+    // candidate of the remaining tests stays reachable behind it.
+    assert!(!service.status().recoverable);
+}
+
+#[tokio::test]
+async fn a_corrupt_track_beside_a_valid_track_recovers_the_valid_track() {
+    let root = tempdir().unwrap();
+    seed_crashed_audio(root.path(), OWNER, ID_1);
+    let directory = sessions_dir(root.path()).join(ID_1);
+    let corrupt = vec![0x2a; 96];
+    std::fs::write(directory.join("systemAudio.caf"), &corrupt).unwrap();
+
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    assert_eq!(service.recover().await.unwrap(), ID_1);
+    assert!(directory.join("finished").is_file());
+    assert_eq!(service.status().elapsed_ms, 3_200);
+    // The damaged track is kept beside its old name, never deleted.
+    assert!(!directory.join("systemAudio.caf").exists());
+    assert_eq!(
+        std::fs::read(directory.join("systemAudio.caf.damaged")).unwrap(),
+        corrupt
+    );
+    assert!(directory.join("microphone.caf").is_file());
+}
+#[tokio::test]
+async fn sign_out_during_a_pending_permission_answer_aborts() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let hook = PermissionHook::default();
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        hook.check(),
+    );
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let starter = Arc::clone(&service);
+    let pending = tokio::spawn(async move { starter.start(false).await });
+    until_starting(&service).await;
+
+    gate.unlink();
+    hook.answer_with(Ok(()));
+    let started = pending.await.unwrap();
+    assert!(
+        matches!(started, Err(RecordingError::NotLinked)),
+        "a start that outlived its owner must be refused: {started:?}"
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no device may open");
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn two_overlapping_starts_open_devices_once() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let hook = PermissionHook::default();
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        hook.check(),
+    );
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let starter = Arc::clone(&service);
+    let first = tokio::spawn(async move { starter.start(false).await });
+    until_starting(&service).await;
+
+    let second = service.start(false).await;
+    assert!(
+        matches!(second, Err(RecordingError::AlreadyRecording)),
+        "a second pending start must be refused: {second:?}"
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no device may open yet");
+
+    hook.answer_with(Ok(()));
+    let started = first.await.unwrap().unwrap();
+    assert_eq!(opens.load(Ordering::SeqCst), 1, "devices opened once");
+    assert_eq!(started.phase, RecordingPhase::Starting);
+    assert!(
+        service.status().session_id.is_some(),
+        "the session is armed"
+    );
+}
+
+#[tokio::test]
+async fn a_second_owner_sees_none_of_the_first_owners_sessions() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let first_gate = GateCell::default();
+    first_gate.link(OWNER);
+    let (first, _events) = service(root.path(), factories, &first_gate);
+    first.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    first.poll_tick().await;
+    drop(first);
+
+    // A restart, signed in as a different owner: nothing of the first owner.
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let second_gate = GateCell::default();
+    second_gate.link(OTHER_OWNER);
+    let (second, _events) = service(root.path(), factories, &second_gate);
+    assert!(!second.status().recoverable);
+    assert!(
+        second.recover().await.unwrap_err() == RecordingError::NothingToRecover,
+        "another owner must not recover a foreign session"
+    );
+    assert_eq!(
+        std::fs::read_dir(sessions_dir(root.path()))
+            .unwrap()
+            .count(),
+        1,
+        "the first owner's audio stays in place"
+    );
+
+    // The first owner, back after a restart, can still recover it.
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let again_gate = GateCell::default();
+    again_gate.link(OWNER);
+    let (again, _events) = service(root.path(), factories, &again_gate);
+    assert!(again.status().recoverable);
+    assert_eq!(
+        again.recover().await.unwrap(),
+        first_session_id(root.path())
+    );
+}
+
+fn first_session_id(root: &Path) -> String {
+    let mut entries: Vec<_> = std::fs::read_dir(sessions_dir(root))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    entries.remove(0)
+}
+
+#[tokio::test]
+async fn status_while_unlinked_shows_no_session_ids() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert!(service.status().session_id.is_some());
+
+    gate.unlink();
+    let status = service.status();
+    assert_eq!(status.phase, RecordingPhase::Recording);
+    assert_eq!(status.elapsed_ms, 3_200);
+    assert_eq!(status.session_id, None);
+    assert!(!status.recoverable);
+
+    service.stop().await.unwrap();
+    let finished = service.status();
+    assert_eq!(finished.phase, RecordingPhase::Finished);
+    assert_eq!(finished.session_id, None);
+    gate.link(OWNER);
+    assert!(service.status().session_id.is_some());
+}
+
+#[tokio::test]
+async fn resume_requires_the_current_owner() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+
+    gate.unlink();
+    // Pause and stop are safety operations that work without a linked owner.
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+    assert!(
+        service.resume().await.unwrap_err() == RecordingError::NotLinked,
+        "resume is for the current owner only"
+    );
+    clock.advance(Duration::from_millis(100));
+    assert!(service.stop().await.is_ok());
+}
+#[tokio::test]
+async fn recovery_picks_one_candidate_per_action() {
+    let root = tempdir().unwrap();
+    seed_crashed_audio(root.path(), OWNER, ID_1);
+    seed_crashed_audio(root.path(), OWNER, ID_2);
+
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    assert!(service.status().recoverable);
+
+    let first = service.recover().await.unwrap();
+    // Oldest manifest creation time first, ties by session id.
+    let expected_first = older_candidate(root.path(), ID_1, ID_2);
+    assert_eq!(first, expected_first);
+    assert!(
+        sessions_dir(root.path())
+            .join(first)
+            .join("finished")
+            .is_file()
+    );
+    assert!(service.status().recoverable, "the second candidate remains");
+
+    let second = service.recover().await.unwrap();
+    assert_eq!(second, if expected_first == ID_1 { ID_2 } else { ID_1 });
+    assert!(
+        sessions_dir(root.path())
+            .join(second)
+            .join("finished")
+            .is_file()
+    );
+    assert!(!service.status().recoverable);
+    assert!(service.recover().await.unwrap_err() == RecordingError::NothingToRecover);
+}
+
+fn older_candidate(app_data: &Path, first: &str, second: &str) -> String {
+    let created = |session_id: &str| {
+        let manifest = sessions_dir(app_data).join(session_id).join("session.json");
+        let metadata = std::fs::metadata(&manifest).unwrap();
+        metadata
+            .created()
+            .unwrap_or_else(|_| metadata.modified().unwrap())
+    };
+    let (first_time, second_time) = (created(first), created(second));
+    if first_time < second_time || (first_time == second_time && first < second) {
+        first.to_owned()
+    } else {
+        second.to_owned()
+    }
+}
+
+#[tokio::test]
+async fn a_failed_recovery_keeps_the_remaining_audio() {
+    let root = tempdir().unwrap();
+    // An unreadable candidate that can never recover, seeded first so its
+    // manifest is the oldest.
+    let stuck = seed_session(root.path(), OWNER, ID_1);
+    std::fs::write(stuck.join("notes.txt"), "unrelated evidence").unwrap();
+    seed_crashed_audio(root.path(), OWNER, ID_2);
+
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    assert_eq!(older_candidate(root.path(), ID_1, ID_2), ID_1);
+
+    let failed = service.recover().await;
+    assert!(
+        matches!(failed, Err(RecordingError::OperationFailed)),
+        "the stuck candidate must fail without data loss: {failed:?}"
+    );
+    assert!(
+        stuck.join("notes.txt").is_file(),
+        "the stuck session survives"
+    );
+    assert!(service.status().recoverable, "the audio candidate remains");
+
+    // The failed candidate is skipped, so the audio still recovers.
+    let recovered = service.recover().await.unwrap();
+    assert_eq!(recovered, ID_2);
+    assert!(
+        sessions_dir(root.path())
+            .join(ID_2)
+            .join("finished")
+            .is_file()
+    );
+    assert_eq!(
+        std::fs::read(stuck.join("notes.txt")).unwrap(),
+        b"unrelated evidence"
+    );
+}
+
+#[tokio::test]
+async fn shutdown_while_active_drains_and_writes_the_marker() {
+    let root = tempdir().unwrap();
+    let (clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, mut events) = service(root.path(), factories, &gate);
+    let session = service.start(false).await.unwrap().session_id.unwrap();
+    // Frames are pending in the source but not polled yet.
+    clock.advance(Duration::from_millis(100));
+
+    Arc::clone(&service).shutdown().await;
+    let directory = sessions_dir(root.path()).join(&session);
+    assert!(
+        directory.join("finished").is_file(),
+        "the final drain is saved"
+    );
+    let status = service.status();
+    assert_eq!(status.phase, RecordingPhase::Finished);
+    assert_eq!(status.elapsed_ms, 3_200);
+    assert_eq!(status.session_id.as_deref(), Some(session.as_str()));
+
+    // Nothing is emitted after shutdown, and the worker step stops.
+    clock.advance(Duration::from_secs(60));
+    assert!(service.poll_tick().await.is_none());
+    assert_eq!(drain_events(&mut events), Vec::new());
+}
+
+#[tokio::test]
+async fn shutdown_while_idle_returns_promptly_with_no_events() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, mut events) = service(root.path(), factories, &gate);
+
+    let started = std::time::Instant::now();
+    Arc::clone(&service).shutdown().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "an idle shutdown must return promptly, took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert!(service.poll_tick().await.is_none());
+    assert_eq!(drain_events(&mut events), Vec::new());
+}
+
+#[tokio::test]
+async fn a_start_is_refused_once_shutdown_begins() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, vec![packets(32)]);
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    Arc::clone(&service).shutdown().await;
+    let started = service.start(false).await;
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "no new start after shutdown: {started:?}"
+    );
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
 }

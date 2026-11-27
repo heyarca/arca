@@ -13,6 +13,7 @@ export interface RecordingData {
   pause(): Promise<RecordingStatus>;
   resume(): Promise<RecordingStatus>;
   stop(): Promise<string>;
+  recover(): Promise<string>;
   subscribe(onChange: (state: RecordingStatus) => void): Promise<() => void>;
 }
 
@@ -28,6 +29,7 @@ export const recordingData: RecordingData = {
   pause: () => unwrap(commands.recordingPause()),
   resume: () => unwrap(commands.recordingResume()),
   stop: () => unwrap(commands.recordingStop()),
+  recover: () => unwrap(commands.recordingRecover()),
   subscribe: async (onChange) => events.recordingStateChanged(getCurrentWebviewWindow()).listen(({ payload }) => onChange(payload)),
 };
 
@@ -46,7 +48,7 @@ export function recordingIssue(error: unknown): StringKey | null {
 }
 
 export function useRecording(data: RecordingData = recordingData) {
-  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null });
+  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false });
   const [issue, setIssue] = useState<StringKey | null>(null);
   const [busy, setBusy] = useState(false);
   const command = useRef(0);
@@ -98,5 +100,6 @@ export function useRecording(data: RecordingData = recordingData) {
     pause: () => run(data.pause),
     resume: () => run(data.resume),
     stop: () => run(data.stop),
+    recover: () => run(data.recover),
   };
 }

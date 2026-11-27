@@ -266,12 +266,14 @@ export type RecordingStateChanged_Deserialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId?: string | null,
+	recoverable: boolean,
 };
 
 export type RecordingStateChanged_Serialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId: string | null,
+	recoverable: boolean,
 };
 
 export type RecordingStatus = RecordingStatus_Serialize | RecordingStatus_Deserialize;
@@ -280,12 +282,14 @@ export type RecordingStatus_Deserialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId?: string | null,
+	recoverable: boolean,
 };
 
 export type RecordingStatus_Serialize = {
 	phase: RecordingPhase,
 	elapsedMs: number,
 	sessionId: string | null,
+	recoverable: boolean,
 };
 
 export type RelayConnection = {

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 mod browser;
 mod commands;
@@ -63,6 +63,14 @@ fn main() {
     };
 
     builder
-        .run(context)
-        .expect("The desktop application failed to run");
+        .build(context)
+        .expect("The desktop application failed to build")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event
+                && let Some(service) =
+                    app.try_state::<std::sync::Arc<recording::RecordingService>>()
+            {
+                recording::shutdown_bounded(&std::sync::Arc::clone(&*service));
+            }
+        });
 }
