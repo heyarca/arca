@@ -538,7 +538,7 @@ impl HarnessCore {
                     RunOutcome::Refused(mutation) => {
                         self.broadcast(&mutation);
                         return Err(HarnessError::Internal(format!(
-                            "turn start refused; the run is held ({:?})",
+                            "update refused; the run is held ({:?})",
                             mutation.run.state
                         )));
                     }
@@ -566,7 +566,7 @@ impl HarnessCore {
                     RunOutcome::Refused(mutation) => {
                         self.broadcast(&mutation);
                         return Err(HarnessError::Internal(format!(
-                            "turn start refused; the run is held ({:?})",
+                            "update refused; the run is held ({:?})",
                             mutation.run.state
                         )));
                     }
@@ -599,7 +599,7 @@ impl HarnessCore {
                     RunOutcome::Refused(mutation) => {
                         self.broadcast(&mutation);
                         return Err(HarnessError::Internal(format!(
-                            "turn start refused; the run is held ({:?})",
+                            "update refused; the run is held ({:?})",
                             mutation.run.state
                         )));
                     }
@@ -630,7 +630,7 @@ impl HarnessCore {
                         // then surface the refusal to the caller.
                         self.broadcast(&mutation);
                         return Err(HarnessError::Internal(format!(
-                            "turn start refused; the run is held ({:?})",
+                            "update refused; the run is held ({:?})",
                             mutation.run.state
                         )));
                     }
@@ -650,7 +650,7 @@ impl HarnessCore {
                     RunOutcome::Refused(mutation) => {
                         self.broadcast(&mutation);
                         return Err(HarnessError::Internal(format!(
-                            "turn start refused; the run is held ({:?})",
+                            "update refused; the run is held ({:?})",
                             mutation.run.state
                         )));
                     }
@@ -681,10 +681,10 @@ impl HarnessCore {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
             RunOutcome::Refused(mutation) => {
                 self.broadcast(&mutation);
-                return Err(HarnessError::InvalidTransition {
-                    from: mutation.run.state,
-                    to: RunState::Running,
-                });
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
             }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
@@ -744,10 +744,10 @@ impl HarnessCore {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
             RunOutcome::Refused(mutation) => {
                 self.broadcast(&mutation);
-                return Err(HarnessError::InvalidTransition {
-                    from: mutation.run.state,
-                    to: RunState::Running,
-                });
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
             }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
@@ -772,10 +772,10 @@ impl HarnessCore {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
             RunOutcome::Refused(mutation) => {
                 self.broadcast(&mutation);
-                return Err(HarnessError::InvalidTransition {
-                    from: mutation.run.state,
-                    to: RunState::Running,
-                });
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
             }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
