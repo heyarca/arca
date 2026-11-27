@@ -740,16 +740,19 @@ async fn m5_terminal_first_snapshot_reconciles_a_queued_run() {
     // completed: the snapshot is replacement state.
     serve_subscription(
         &ctx.connection,
-        vec![snapshot_frame(
-            9,
-            serde_json::json!({
-                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
-                "runs": [
-                    {"id": "run-synthetic-1", "ordinal": 1, "status": "completed", "userMessageId": "msg-b1"}
-                ],
-                "runtimeRequests": []
-            }),
-        )],
+        vec![
+            stream_event(8, "run.updated", serde_json::json!({"id": "run-synthetic-1", "status": "running"})),
+            snapshot_frame(
+                9,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [
+                        {"id": "run-synthetic-1", "ordinal": 1, "status": "completed", "userMessageId": "msg-b1"}
+                    ],
+                    "runtimeRequests": []
+                }),
+            ),
+        ],
     )
     .await;
     // The core applies snapshots atomically: a terminal snapshot over a
@@ -1487,6 +1490,34 @@ async fn r4_stop_wins_stale_target_races() {
         "active run is running",
     )
     .await;
+    // A follow-up message is admitted so run-b's own turn has an admitted
+    // message row: the core binds every started turn to one.
+    let posting_adapter = Arc::clone(&ctx.adapter);
+    let posting = tokio::spawn(async move {
+        posting_adapter
+            .post_message(
+                "r4-followup",
+                &ThreadId(SYNTHETIC_THREAD.to_owned()),
+                "one more thing",
+            )
+            .await
+    });
+    let dispatch = ctx
+        .connection
+        .next_request_within(Duration::from_secs(30))
+        .await
+        .expect("the follow-up command reaches T3");
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 100}),
+        )
+        .await;
+    posting
+        .await
+        .expect("post task joins")
+        .expect("follow-up admitted");
     ctx.core
         .stop_run(
             &user(),
@@ -1497,11 +1528,12 @@ async fn r4_stop_wins_stale_target_races() {
         )
         .await
         .expect("stop intent stored");
-    // The stop races the thread stream: if the interrupt lands while run-a
-    // is still the freshest active run, the adapter refuses to consume the
-    // intent (typed failure) and a fresh stop targets run-b. Either
-    // ordering must end with the fresh-target interrupt and a still-running
-    // run (no terminal proof arrived).
+    // The stop races the thread stream: the interrupt targets run-a (the
+    // freshest active run at send time) while run-b becomes active; the
+    // adapter re-reads the fresh target and refuses the intent typed (it
+    // stays pending), and a fresh stop then targets run-b. Turn lineage is
+    // modelled faithfully: run-a is cancelled before run-b starts, and
+    // run-b's start binds the admitted follow-up message's turn.
     let connection = ctx.connection;
     let mut fresh_target_seen = false;
     for attempt in 0..4u32 {
@@ -1517,20 +1549,29 @@ async fn r4_stop_wins_stale_target_races() {
             .as_str()
             .expect("run id")
             .to_owned();
-        // While the first stop is in flight, run-b becomes active; the
-        // ledger status is waited for BEFORE the receipt is answered so the
-        // adapter's post-send re-read is deterministic.
+        // While the first stop is in flight, run-a is cancelled and run-b
+        // starts; the ledger status is waited for BEFORE the receipt is
+        // answered so the adapter's post-send re-read is deterministic.
         if attempt == 0 {
             connection
                 .send_chunk(
                     &subscription,
-                    vec![stream_event_on(
-                        7,
-                        SYNTHETIC_THREAD,
-                        "run-b",
-                        "run.updated",
-                        serde_json::json!({"id": "run-b", "status": "running"}),
-                    )],
+                    vec![
+                        stream_event_on(
+                            7,
+                            SYNTHETIC_THREAD,
+                            "run-a",
+                            "run.updated",
+                            serde_json::json!({"id": "run-a", "status": "cancelled"}),
+                        ),
+                        stream_event_on(
+                            8,
+                            SYNTHETIC_THREAD,
+                            "run-b",
+                            "run.updated",
+                            serde_json::json!({"id": "run-b", "status": "running"}),
+                        ),
+                    ],
                 )
                 .await;
             until(
@@ -1578,8 +1619,20 @@ async fn r4_stop_wins_stale_target_races() {
         fresh_target_seen,
         "the fresh active run must eventually be the stop target"
     );
-    let state = ctx.core.get_run(&user(), &run_id).await.expect("run").state;
-    assert_eq!(state, RunState::Running, "no terminal proof arrived");
+    // The fresh-target stop was delivered and acknowledged: the confirmed
+    // stop is itself the terminal authority, no stream proof required.
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Stopped)
+                .map(|_| ())
+        },
+        "the confirmed stop stops the run",
+    )
+    .await;
 }
 
 /// Re-review 5: a terminal snapshot over a queued run flags the mapping for
@@ -1591,14 +1644,20 @@ async fn r5_terminal_snapshot_reconciles_atomically() {
     let run_id = create_and_deliver(&ctx, "r5", SYNTHETIC_THREAD).await;
     serve_subscription(
         &ctx.connection,
-        vec![snapshot_frame(
-            9,
-            serde_json::json!({
-                "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
-                "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
-                "runtimeRequests": []
-            }),
-        )],
+        vec![
+            // The backend names the run running first so TurnStarted binds
+            // the intake turn to its backend id; the terminal snapshot then
+            // names that id to finish it.
+            stream_event(8, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            snapshot_frame(
+                9,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}],
+                    "runtimeRequests": []
+                }),
+            ),
+        ],
     )
     .await;
     // The core applies snapshots atomically: a terminal snapshot over a
@@ -2234,6 +2293,34 @@ async fn rr2_retargeted_stop_uses_a_fresh_command_id() {
         "active run is running",
     )
     .await;
+    // A follow-up message is admitted so run-b's own turn has an admitted
+    // message row (the core binds every started turn to one).
+    let posting_adapter = Arc::clone(&ctx.adapter);
+    let posting = tokio::spawn(async move {
+        posting_adapter
+            .post_message(
+                "rr2-followup",
+                &ThreadId(SYNTHETIC_THREAD.to_owned()),
+                "one more thing",
+            )
+            .await
+    });
+    let dispatch = ctx
+        .connection
+        .next_request_within(Duration::from_secs(30))
+        .await
+        .expect("the follow-up command reaches T3");
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 100}),
+        )
+        .await;
+    posting
+        .await
+        .expect("post task joins")
+        .expect("follow-up admitted");
     ctx.core
         .stop_run(
             &user(),
@@ -2247,18 +2334,29 @@ async fn rr2_retargeted_stop_uses_a_fresh_command_id() {
     let delivering = deliver_async(&ctx);
     let interrupt = ctx.connection.next_request().await;
     assert_eq!(interrupt["payload"]["runId"], "run-a");
-    // While the first stop is in flight, run-b becomes the active run; the
-    // ledger status is waited for before the receipt is answered.
+    // While the first stop is in flight, run-a is cancelled and run-b
+    // becomes the active run (one turn at a time; run-b binds the admitted
+    // follow-up message's turn); the ledger status is waited for before the
+    // receipt is answered.
     ctx.connection
         .send_chunk(
             &subscription,
-            vec![stream_event_on(
-                7,
-                SYNTHETIC_THREAD,
-                "run-b",
-                "run.updated",
-                serde_json::json!({"id": "run-b", "status": "running"}),
-            )],
+            vec![
+                stream_event_on(
+                    7,
+                    SYNTHETIC_THREAD,
+                    "run-a",
+                    "run.updated",
+                    serde_json::json!({"id": "run-a", "status": "cancelled"}),
+                ),
+                stream_event_on(
+                    8,
+                    SYNTHETIC_THREAD,
+                    "run-b",
+                    "run.updated",
+                    serde_json::json!({"id": "run-b", "status": "running"}),
+                ),
+            ],
         )
         .await;
     until(
@@ -2612,26 +2710,33 @@ async fn rr12_authoritative_absence_settles_without_resend() {
     let respond1 = ctx.connection.next_request().await;
     assert_eq!(respond1["payload"]["requestId"], "req-gone");
     ctx.connection.abort().await;
-    let reconnect = ctx._server.next_connection().await;
-    loop {
-        let request = reconnect.next_request().await;
+    // The response retry and the follow loop reconnect in either order, and
+    // a refreshed-but-never-used client can leave a silent connection in the
+    // accept queue (m8's shape). Respond-only connections are dropped
+    // unanswered so the answer stays unconfirmed; the subscribe connection
+    // is the one the authoritative snapshot is served on.
+    let mut reconnect = None;
+    let mut subscribe_id = None;
+    for _ in 0..40 {
+        let attempt = tokio::time::timeout(Duration::from_secs(30), async {
+            let connection = ctx._server.next_connection().await;
+            let request = connection.next_request().await;
+            (connection, request)
+        })
+        .await;
+        let Ok((connection, request)) = attempt else {
+            continue;
+        };
         if request["tag"] == "orchestration.subscribeThread" {
+            reconnect = Some(connection);
+            subscribe_id = Some(request["id"].as_str().expect("request id").to_owned());
             break;
         }
-        // A retried respond racing onto this connection is answered (the
-        // retry DID deliver); the test then waits for the authoritative
-        // settle semantics on the subscribed stream.
         assert_eq!(request["payload"]["type"], "runtime-request.respond");
-        reconnect
-            .send_exit(
-                request["id"].as_str().expect("request id"),
-                serde_json::json!({"sequence": 8}),
-            )
-            .await;
+        connection.abort().await;
     }
-    let request = reconnect.next_request().await;
-    assert_eq!(request["tag"], "orchestration.subscribeThread");
-    let subscribe_id = request["id"].as_str().expect("request id").to_owned();
+    let reconnect = reconnect.expect("the follow loop re-subscribes");
+    let subscribe_id = subscribe_id.expect("the subscribe carries a request id");
     reconnect
         .send_chunk(
             &subscribe_id,
@@ -2646,8 +2751,21 @@ async fn rr12_authoritative_absence_settles_without_resend() {
         )
         .await;
     // An authoritative snapshot with an EMPTY live set settles the intent
-    // by absence: nothing is replayed for it.
-    let replayed = reconnect.next_request_within(Duration::from_secs(10)).await;
+    // by absence: nothing is replayed for it. Follow-up traffic on this
+    // connection may only be a re-subscription (the bounded worker's own),
+    // never a replayed respond.
+    let mut replayed = None;
+    for _ in 0..3 {
+        let request = reconnect.next_request_within(Duration::from_secs(10)).await;
+        match request {
+            None => break,
+            Some(request) if request["tag"] == "orchestration.subscribeThread" => continue,
+            Some(request) => {
+                replayed = Some(request);
+                break;
+            }
+        }
+    }
     assert!(
         replayed.is_none(),
         "an authoritative absence must settle the intent without a replay: {replayed:?}"
