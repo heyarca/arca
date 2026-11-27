@@ -63,7 +63,9 @@ function Workspace({ data, signIn, place, openProfile, relay }: WorkspaceProps &
   switch (place) {
     case "chat": return <Chat data={data} openProfile={relay ? undefined : openProfile} />;
     case "library": return <Library data={data} relay={relay} openProfile={openProfile} />;
-    case "actions": return <Actions desktop={data} />;
+    // The actions view is keyed by the authoritative owner generation so a change
+    // retires its list, selection and detail like a fresh mount.
+    case "actions": return <Actions key={signIn.ownerGeneration} desktop={data} />;
     case "profile": return <Profile signIn={signIn} relay={relay} />;
   }
 }

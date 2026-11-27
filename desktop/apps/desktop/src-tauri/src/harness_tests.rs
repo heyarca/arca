@@ -685,7 +685,9 @@ async fn an_in_flight_operation_completes_before_sign_out_advances() {
         |session| async move { list_runs(&session).await },
     ));
     // The request is written and parked on the server; sign-out begins and must wait for
-    // it instead of advancing the generation underneath the operation.
+    // it instead of advancing the generation underneath the operation. Both the identity
+    // and the run-list arrivals are consumed first.
+    arrived.notified().await;
     arrived.notified().await;
     let sign_out = tokio::spawn(async move {
         let _write = admission.write().await;
@@ -741,18 +743,24 @@ async fn sign_out_blocks_a_new_operation_until_it_has_advanced() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_decides_staleness_after_the_probe() {
     let (_directory, socket) = harness_dir("status");
-    let (arrived, released, _runs) = spawn_gated_runs_server(&socket, true, false).await;
+    let (arrived, released, runs) = spawn_gated_runs_server(&socket, true, false).await;
     let client = local_client(&socket);
+    let admission = Arc::new(tokio::sync::RwLock::new(()));
     let (generation_tx, changes) = watch::channel(1u64);
     let guard = OwnerGuard {
         generation: 1,
         changes,
     };
-    let task = tokio::spawn(status_probe(guard, client));
-    // The fence flips while the probe is in flight; the decision happens after it
-    // settles, and the probe itself still ran.
+    let task = tokio::spawn(status_probe(guard, admission.clone(), client));
+    // The handshake parks on the gate with no admission side held: the queued sign-out
+    // wins and advances, the probe drops the former owner's run list, and staleness is
+    // decided after the probe settles.
     arrived.notified().await;
+    let write = timeout(Duration::from_secs(1), admission.write())
+        .await
+        .expect("the queued sign-out could not start while the handshake held the read side");
     generation_tx.send_replace(2);
+    drop(write);
     released.notify_one();
     let status = timeout(Duration::from_secs(5), task)
         .await
@@ -760,6 +768,7 @@ async fn status_decides_staleness_after_the_probe() {
         .unwrap();
     assert!(!status.configured);
     assert!(!status.reachable);
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -267,6 +267,39 @@ describe("Run detail", () => {
     expect(within(article).queryByRole("list", { name: labels.activity })).toBeNull();
   });
 
+  it("retires the actions view when the owner generation changes", async () => {
+    // The App keys the actions subtree by the authoritative owner generation; this test
+    // re-renders with a new key exactly like that change does.
+    const runsRow: RunListItem = { run: summary(), title };
+    let finishStop: ((value: RunSummary) => void) | null = null;
+    const listRuns = vi.fn<HarnessData["listRuns"]>()
+      .mockResolvedValueOnce([runsRow])
+      .mockResolvedValue([]);
+    const stopRun = vi.fn<HarnessData["stopRun"]>(() => new Promise<RunSummary>((resolve) => { finishStop = resolve; }));
+    const fx = harnessFixture({ runs: [runsRow], listRuns, stopRun });
+    const view = render(
+      <OwnerGenerationContext.Provider value={1}>
+        <LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>
+      </OwnerGenerationContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    fireEvent.click(within(article).getByRole("button", { name: labels.stopRun }));
+
+    // The authoritative generation moves to 2: the whole subtree is retired and
+    // remounts fresh, so the parked stop reply from generation 1 never applies.
+    view.rerender(
+      <OwnerGenerationContext.Provider value={2}>
+        <LanguageProvider><Actions key={2} harness={fx.data} desktop={desktop} /></LanguageProvider>
+      </OwnerGenerationContext.Provider>,
+    );
+    expect(await screen.findByText(labels.emptyRuns)).toBeTruthy();
+    finishStop!(summary("stopped"));
+    expect(screen.queryByText(labels.stateStopped)).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(listRuns).toHaveBeenCalledTimes(2);
+  });
+
   it("drops pages enqueued by a superseded owner generation", async () => {
     let deliver: ((page: EventsPage) => void) | null = null;
     const fx = harnessFixture({
