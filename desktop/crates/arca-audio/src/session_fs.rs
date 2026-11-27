@@ -24,7 +24,7 @@ impl SessionDir {
         &self.path
     }
 
-    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+    pub fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             path: self.path.clone(),
             parent: self.parent.try_clone()?,
