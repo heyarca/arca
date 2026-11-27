@@ -1491,17 +1491,21 @@ impl Store {
                 1
             };
             if held_completed && unresolved == 0 {
-                let any_failed: bool = tx
+                // Same rule as the live seal: the outcome of the LAST finished turn.
+                let last_outcome: Option<String> = tx
                     .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM turns WHERE run_id = ?1 AND outcome = 'failed')",
+                        "SELECT outcome FROM turns
+                         WHERE run_id = ?1 AND finished_at IS NOT NULL
+                         ORDER BY finished_at DESC, rowid DESC LIMIT 1",
                         params![run.run_id.0],
                         |row| row.get(0),
                     )
-                    .map_err(db)?;
-                let to = if any_failed {
-                    RunState::Failed
-                } else {
-                    RunState::Succeeded
+                    .optional()
+                    .map_err(db)?
+                    .flatten();
+                let to = match last_outcome.as_deref() {
+                    Some("failed") => RunState::Failed,
+                    _ => RunState::Succeeded,
                 };
                 run.state = to;
                 events.push(append_event_tx(
@@ -3181,8 +3185,10 @@ impl Store {
     }
 
     /// THE seal decision for live runs: the run seals only when every admitted message is
-    /// resolved and no turn is open; the outcome rolls up any recorded turn failure. The
-    /// hold is authoritative and blocks sealing. Returns true when it sealed.
+    /// resolved and no turn is open; the final state is the outcome of the LAST finished
+    /// turn (turns run in order), so an earlier failure stays visible as its diagnostic
+    /// while a later successful follow-up seals the run Succeeded. The hold is
+    /// authoritative and blocks sealing. Returns true when it sealed.
     fn seal_if_resolved_tx(
         tx: &Transaction<'_>,
         run: &mut RunRow,
@@ -3220,17 +3226,20 @@ impl Store {
         if open_turns != 0 {
             return Ok(false);
         }
-        let any_failed: bool = tx
+        let last_outcome: Option<String> = tx
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM turns WHERE run_id = ?1 AND outcome = 'failed')",
+                "SELECT outcome FROM turns
+                 WHERE run_id = ?1 AND finished_at IS NOT NULL
+                 ORDER BY finished_at DESC, rowid DESC LIMIT 1",
                 params![run.run_id.0],
                 |row| row.get(0),
             )
-            .map_err(db)?;
-        let to = if any_failed {
-            RunState::Failed
-        } else {
-            RunState::Succeeded
+            .optional()
+            .map_err(db)?
+            .flatten();
+        let to = match last_outcome.as_deref() {
+            Some("failed") => RunState::Failed,
+            _ => RunState::Succeeded,
         };
         run.state = to;
         run.updated_at = now.to_owned();
@@ -3447,7 +3456,7 @@ impl Store {
         run.updated_at = now.to_owned();
         // The hold is authoritative: a held run records the outcome for its lift instead
         // of sealing, even when every turn is finished. Otherwise the shared seal
-        // decision rolls up every recorded turn outcome.
+        // decision applies the outcome of the last finished turn.
         if run.reconciliation_hold {
             run.held_outcome = Some(outcome.to_owned());
         } else {
@@ -3713,8 +3722,8 @@ impl Store {
                             let from = run.state;
                             edge(&mut run, from, RunState::Running, &mut events)?;
                         }
-                        // Shared seal decision: the hold is authoritative and any
-                        // recorded turn failure rolls up to Failed.
+                        // Shared seal decision: the hold is authoritative and the
+                        // last finished turn decides the final state.
                         Self::seal_if_resolved_tx(&tx, &mut run, &mut events, now)?;
                     }
                 }
@@ -3813,8 +3822,8 @@ impl Store {
                             let from = run.state;
                             edge(&mut run, from, RunState::Running, &mut events)?;
                         }
-                        // Shared seal decision: the hold is authoritative and any
-                        // recorded turn failure rolls up to Failed.
+                        // Shared seal decision: the hold is authoritative and the
+                        // last finished turn decides the final state.
                         Self::seal_if_resolved_tx(&tx, &mut run, &mut events, now)?;
                     }
                 }

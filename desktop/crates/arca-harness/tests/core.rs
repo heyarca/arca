@@ -4989,8 +4989,8 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
         })
         .count();
     assert_eq!(diagnostics, 1);
-    // B completes and the run seals with the rolled-up outcome: a recorded turn failure
-    // makes the run Failed even though the final receipt succeeded.
+    // B completes and the run seals with the outcome of the LAST finished turn: the
+    // successful follow-up seals Succeeded; A's failure stays visible as its diagnostic.
     apply(
         &ctx.core,
         &user_a(),
@@ -5002,7 +5002,173 @@ async fn failed_nonfinal_turn_records_diagnostic_once() {
     )
     .await;
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+    let page = ctx
+        .core
+        .events_after(&user_a(), &run_id, None)
+        .await
+        .unwrap();
+    let events = match page {
+        EventsPage::Events { events } => events,
+        EventsPage::Snapshot { events, .. } => events,
+    };
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        RunEventKind::Error { code, .. } if code == "turnExploded"
+    )));
+}
+
+/// The run's final state is the outcome of its LAST finished turn: A succeeds then B
+/// fails -> Failed; A fails then B succeeds -> Succeeded.
+#[tokio::test]
+async fn last_turn_outcome_decides_final_state() {
+    // A succeeds then B fails -> Failed.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-lo-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-lo-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-lo-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-lo-b"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "the follow-up failed".into(),
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Failed);
+
+    // A fails then B succeeds -> Succeeded.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "first".into(),
+                idempotency_key: IdempotencyKey("key-lf-a".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "second".into(),
+                idempotency_key: IdempotencyKey("key-lf-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_a = command_id("message", &["user-a", &run_id.0, "key-lf-a"]);
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-lf-b"]);
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_a,
+            backend_turn_id: "bt-a".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Failed {
+            code: "turnExploded".into(),
+            message: "the first attempt failed".into(),
+            backend_turn_id: Some("bt-a".into()),
+        },
+    )
+    .await;
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
 }
 
 /// A conflicting start commits its hold exactly once; replaying it adds no events.
