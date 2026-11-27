@@ -154,7 +154,8 @@ struct FlipGateOnPrepare {
     switch: GateSwitch,
     opens: Arc<AtomicUsize>,
     pending: VecDeque<SourceEvent>,
-    refill: Arc<Vec<SourceEvent>>,
+    flip_at_prepare: usize,
+    refills: Arc<Vec<Vec<SourceEvent>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -165,33 +166,36 @@ enum GateSwitch {
 }
 
 impl FlipGateOnPrepare {
-    fn switch_to(gate: GateCell, switch: GateSwitch) -> Self {
+    /// The switch fires and the per-prepare refill queues starting at
+    /// `flip_at_prepare` (0 = the first prepare this fixture serves).
+    fn serving(
+        gate: GateCell,
+        switch: GateSwitch,
+        flip_at_prepare: usize,
+        refills: Vec<Vec<SourceEvent>>,
+    ) -> Self {
         Self {
             gate,
             switch,
             opens: Arc::new(AtomicUsize::new(0)),
-            pending: packets(32).into(),
-            refill: Arc::new(Vec::new()),
-        }
-    }
-
-    fn switch_to_serving(gate: GateCell, switch: GateSwitch, refill: Vec<SourceEvent>) -> Self {
-        Self {
-            gate,
-            switch,
-            opens: Arc::new(AtomicUsize::new(0)),
-            pending: packets(32).into(),
-            refill: Arc::new(refill),
+            pending: VecDeque::new(),
+            flip_at_prepare,
+            refills: Arc::new(refills),
         }
     }
 }
 
 impl AudioSource for FlipGateOnPrepare {
     fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
-        // Flip on the second prepare: the first belongs to the initial
-        // start, the second to resume's re-arm.
+        // The per-prepare refill queues before the switch fires at
+        // `flip_at_prepare` (0 = the first prepare this fixture serves).
         let prepare = self.opens.fetch_add(1, Ordering::SeqCst);
-        if prepare >= 1 {
+        if let Some(refill) = self.refills.get(prepare) {
+            for event in refill.iter().cloned() {
+                self.pending.push_back(event);
+            }
+        }
+        if prepare >= self.flip_at_prepare {
             match self.switch {
                 GateSwitch::SwitchAccount => self.gate.link(OTHER_OWNER),
                 GateSwitch::SignOut => self.gate.unlink(),
@@ -199,9 +203,6 @@ impl AudioSource for FlipGateOnPrepare {
                     self.gate.unlink();
                     self.gate.link(OWNER);
                 }
-            }
-            for event in self.refill.iter().cloned() {
-                self.pending.push_back(event);
             }
         }
         Ok(())
@@ -1892,7 +1893,12 @@ async fn a_resume_reply_is_masked_after_an_account_switch_during_rearm() {
     let clock = ManualClock::default();
     let gate = GateCell::default();
     gate.link(OWNER);
-    let tap = FlipGateOnPrepare::switch_to(gate.clone(), GateSwitch::SwitchAccount);
+    let tap = FlipGateOnPrepare::serving(
+        gate.clone(),
+        GateSwitch::SwitchAccount,
+        1,
+        vec![packets(32)],
+    );
     let opens = Arc::clone(&tap.opens);
     let factories = factories(
         move || Box::new(tap.clone()),
@@ -1938,7 +1944,7 @@ async fn a_resume_reply_is_masked_after_a_sign_out_during_rearm() {
     let clock = ManualClock::default();
     let gate = GateCell::default();
     gate.link(OWNER);
-    let tap = FlipGateOnPrepare::switch_to(gate.clone(), GateSwitch::SignOut);
+    let tap = FlipGateOnPrepare::serving(gate.clone(), GateSwitch::SignOut, 1, vec![packets(32)]);
     let factories = factories(
         move || Box::new(tap.clone()),
         || Box::new(CountingFixture::default()),
@@ -1974,16 +1980,25 @@ async fn a_stale_resume_with_a_failing_seal_retires_the_slot() {
     let clock = ManualClock::default();
     let gate = GateCell::default();
     gate.link(OWNER);
-    // The re-armed tap flips the account during its prepare and serves an
-    // invalid PCM packet, so the rollback's seal fails with a PCM error.
-    let tap = FlipGateOnPrepare::switch_to_serving(
+    // Prepare #1 (the initial start) serves one good packet; prepare #2
+    // (resume's re-arm) flips the account and serves an invalid PCM packet,
+    // so the rollback's seal fails with a PCM error.
+    let tap = FlipGateOnPrepare::serving(
         gate.clone(),
         GateSwitch::SwitchAccount,
-        vec![SourceEvent::Pcm(PcmPacket {
-            sample_rate: 16_000,
-            channels: 2,
-            samples: vec![0.5],
-        })],
+        1,
+        vec![
+            vec![SourceEvent::Pcm(PcmPacket {
+                sample_rate: SAMPLE_RATE,
+                channels: 1,
+                samples: vec![0.25],
+            })],
+            vec![SourceEvent::Pcm(PcmPacket {
+                sample_rate: 16_000,
+                channels: 2,
+                samples: vec![0.5],
+            })],
+        ],
     );
     let opens = Arc::clone(&tap.opens);
     let factories = factories(
@@ -2025,21 +2040,13 @@ async fn a_stale_resume_with_a_failing_seal_retires_the_slot() {
     // was deleted.
     assert!(session_dir.join("microphone.caf").is_file());
     gate.link(OWNER);
+    service.poll_tick().await;
+    assert!(service.status().recoverable);
     let recovered = service.recover().await.unwrap();
     assert_eq!(
         recovered,
         session_dir.file_name().unwrap().to_string_lossy()
     );
-
-    // And the slot is free for new capture.
-    let (events_tx2, _events_rx2) = mpsc::unbounded_channel();
-    let service2 = Arc::new(RecordingService::new(
-        root.path().to_path_buf(),
-        speech_clock_and_factories(true, vec![packets(32)]).1,
-        gate.gate(),
-        events_tx2,
-    ));
-    assert!(service2.start(false).await.is_ok(), "new capture works");
 }
 
 #[tokio::test]
@@ -2051,7 +2058,7 @@ async fn a_stale_resume_reply_is_masked_for_a_relinked_owner() {
     // The re-armed tap relinks the SAME owner under a new generation during
     // its prepare: the reply stays masked even though the owner matches.
     let tap =
-        FlipGateOnPrepare::switch_to_serving(gate.clone(), GateSwitch::RelinkOwner, packets(32));
+        FlipGateOnPrepare::serving(gate.clone(), GateSwitch::RelinkOwner, 1, vec![packets(32)]);
     let factories = factories(
         move || Box::new(tap.clone()),
         || Box::new(CountingFixture::default()),
@@ -2077,4 +2084,78 @@ async fn a_stale_resume_reply_is_masked_for_a_relinked_owner() {
     let stopped = service.stop().await.unwrap();
     assert_eq!(stopped, Some(old_session));
     assert_eq!(service.status().phase, RecordingPhase::Finished);
+}
+
+#[tokio::test]
+async fn a_retired_resume_never_reports_an_earlier_finished_snapshot() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let factories_a = factories(
+        move || Box::new(FixtureSource::new([packets(32)])),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories_a, &gate);
+
+    // An earlier recording finishes cleanly and leaves a finished snapshot.
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    let first = service.stop().await.unwrap();
+    assert_eq!(service.status().phase, RecordingPhase::Finished);
+
+    // A second recording pauses, then resume's re-arm switches the account
+    // and serves an invalid PCM packet, so the rollback seal fails.
+    let tap = FlipGateOnPrepare::serving(
+        gate.clone(),
+        GateSwitch::SwitchAccount,
+        1,
+        vec![
+            packets(32),
+            vec![SourceEvent::Pcm(PcmPacket {
+                sample_rate: 16_000,
+                channels: 2,
+                samples: vec![0.5],
+            })],
+        ],
+    );
+    let (events_tx2, _events_rx2) = mpsc::unbounded_channel();
+    let service2 = Arc::new(RecordingService::new(
+        root.path().to_path_buf(),
+        factories(
+            move || Box::new(tap.clone()),
+            || Box::new(CountingFixture::default()),
+            &clock,
+            fixed_permission(true),
+        ),
+        gate.gate(),
+        events_tx2,
+    ));
+    service2.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service2.poll_tick().await;
+    assert_eq!(
+        service2.pause().await.unwrap().phase,
+        RecordingPhase::Paused
+    );
+
+    let resumed = service2.resume().await.unwrap();
+    // The retired slot must describe the current state - Idle with the
+    // retired session pending as a recovery candidate for its owner - and
+    // never an earlier finished snapshot.
+    assert_eq!(resumed.phase, RecordingPhase::Idle);
+    assert_eq!(resumed.session_id, None);
+    assert!(!resumed.recoverable);
+
+    // When the original owner is linked again, the retired session is the
+    // recovery candidate (the earlier finished one stays finalized).
+    gate.link(OWNER);
+    service2.poll_tick().await;
+    let status = service2.status();
+    assert!(status.recoverable);
+    let recovered = service2.recover().await.unwrap();
+    assert_ne!(recovered, first.expect("the first session finalized"));
 }

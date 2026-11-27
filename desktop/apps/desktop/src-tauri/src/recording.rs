@@ -737,9 +737,12 @@ impl RecordingService {
                 if let Err(error) = active.recording.pause() {
                     // The seal failed: retire the active slot without
                     // deleting any audio, so the session stays a recovery
-                    // candidate and new capture is not blocked.
+                    // candidate and new capture is not blocked. An earlier
+                    // finished snapshot must not describe the retired
+                    // recording.
                     eprintln!("Recording resume rollback failed: {error}");
                     state.active = None;
+                    state.finished = None;
                 }
                 state.recoverable_dirty = true;
                 let mut status = Self::status_of(&state, &current);
