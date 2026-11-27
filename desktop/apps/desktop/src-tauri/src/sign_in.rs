@@ -278,6 +278,22 @@ impl ProfileSignIn {
         })
     }
 
+    /// The owner fence and the current owner generation, both read under one
+    /// live-lock acquisition: a lease can never be paired with a generation
+    /// from a different point in the sign-in timeline.
+    pub(crate) fn owner_snapshot(&self) -> (Option<OwnerFence>, u64) {
+        let live = match self.live.lock() {
+            Ok(live) => live,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let fence = live.fenced_owner.as_ref().map(|(issuer, user)| OwnerFence {
+            generation: live.owner_generation,
+            issuer: issuer.clone(),
+            user: user.clone(),
+        });
+        (fence, live.owner_generation)
+    }
+
     /// Owner generation changes, for tasks that must stop when the owner changes.
     pub(crate) fn owner_changes(&self) -> watch::Receiver<u64> {
         self.owner_generations.subscribe()
@@ -554,5 +570,36 @@ mod owner_fence_tests {
         assert!(manager.owner_fence().is_none());
         let changes = manager.owner_changes();
         assert!(*changes.borrow() > generation);
+    }
+
+    #[tokio::test]
+    async fn owner_snapshot_pairs_the_lease_with_one_generation() {
+        let vault = Arc::new(InspectableSecrets::default());
+        let manager = linked_manager("fence-snapshot", &vault).await;
+        let (fence, generation) = manager.owner_snapshot();
+        let fence = fence.expect("linked");
+        assert_eq!(fence.user, "a");
+        assert_eq!(fence.issuer, ARCA_A);
+        // One atomic read: the lease and the generation come from the same
+        // live-lock acquisition and can never disagree.
+        assert_eq!(fence.generation, generation);
+        let original_generation = generation;
+
+        // The snapshot advances with the fence across suspension, so masks
+        // built while unlinked stay comparable for consumers.
+        let signing_out = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move { manager.drive(Operation::SignOut).await }
+        });
+        while manager.owner_snapshot().0.is_some() {
+            tokio::task::yield_now().await;
+        }
+        let (fence, generation) = manager.owner_snapshot();
+        assert!(fence.is_none());
+        assert!(generation > original_generation);
+        signing_out.await.unwrap().unwrap();
+        let (fence, generation) = manager.owner_snapshot();
+        assert!(fence.is_none());
+        assert!(generation > original_generation);
     }
 }

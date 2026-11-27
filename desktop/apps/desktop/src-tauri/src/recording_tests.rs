@@ -145,6 +145,59 @@ impl AudioSource for FailingStartSystemAudio {
 
 impl SystemAudioSource for FailingStartSystemAudio {}
 
+/// The tap flips the account during its prepare (so the flip lands inside
+/// whatever device-open is running at that moment) and serves one packet run
+/// so the recording keeps real audio.
+#[derive(Clone)]
+struct FlipGateOnPrepare {
+    gate: GateCell,
+    switch: GateSwitch,
+    opens: Arc<AtomicUsize>,
+    pending: VecDeque<SourceEvent>,
+}
+
+#[derive(Clone, Copy)]
+enum GateSwitch {
+    SwitchAccount,
+    SignOut,
+}
+
+impl FlipGateOnPrepare {
+    fn switch_to(gate: GateCell, switch: GateSwitch) -> Self {
+        Self {
+            gate,
+            switch,
+            opens: Arc::new(AtomicUsize::new(0)),
+            pending: packets(32).into(),
+        }
+    }
+}
+
+impl AudioSource for FlipGateOnPrepare {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        // Flip on the second prepare: the first belongs to the initial
+        // start, the second to resume's re-arm.
+        let prepare = self.opens.fetch_add(1, Ordering::SeqCst);
+        if prepare >= 1 {
+            match self.switch {
+                GateSwitch::SwitchAccount => self.gate.link(OTHER_OWNER),
+                GateSwitch::SignOut => self.gate.unlink(),
+            }
+        }
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        Ok(self.pending.pop_front())
+    }
+    fn stop(&mut self) {}
+}
+
+impl MicrophoneSource for FlipGateOnPrepare {}
+impl SystemAudioSource for FlipGateOnPrepare {}
+
 /// Serves its packets, then flips the account on the first empty read, so the
 /// account changes while the stop's finalization runs.
 #[derive(Clone)]
@@ -1811,4 +1864,86 @@ async fn the_bounded_drain_entry_is_async_and_claims_one_coordinator() {
         "the second coordinator returns at once: {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn a_resume_reply_is_masked_after_an_account_switch_during_rearm() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let tap = FlipGateOnPrepare::switch_to(gate.clone(), GateSwitch::SwitchAccount);
+    let opens = Arc::clone(&tap.opens);
+    let factories = factories(
+        move || Box::new(tap.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+    let session = service.status().session_id.expect("paused under A");
+
+    // The account switches while resume's device prepare runs; the reply is
+    // masked and carries no id, and the re-armed devices are closed.
+    let resumed = service.resume().await.unwrap();
+    assert_eq!(resumed.phase, RecordingPhase::Paused);
+    assert_eq!(resumed.session_id, None, "no id for the new account");
+    assert_eq!(resumed.generation, 12);
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        2,
+        "prepare ran twice (start + resume)"
+    );
+
+    // The audio stays in the original session, stoppable anonymously.
+    let stopped = service.stop().await.unwrap();
+    assert_eq!(stopped, None);
+    let session_dir = std::fs::read_dir(sessions_dir(root.path()))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(session_dir.join("finished").is_file());
+    drop(session);
+}
+
+#[tokio::test]
+async fn a_resume_reply_is_masked_after_a_sign_out_during_rearm() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let tap = FlipGateOnPrepare::switch_to(gate.clone(), GateSwitch::SignOut);
+    let factories = factories(
+        move || Box::new(tap.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+    clock.advance(Duration::from_millis(100));
+    service.poll_tick().await;
+    assert_eq!(service.pause().await.unwrap().phase, RecordingPhase::Paused);
+
+    let resumed = service.resume().await.unwrap();
+    assert_eq!(resumed.phase, RecordingPhase::Paused);
+    assert_eq!(resumed.session_id, None, "no id once signed out");
+    assert_eq!(resumed.generation, 12);
+    assert!(!resumed.recoverable);
+
+    let stopped = service.stop().await.unwrap();
+    assert_eq!(stopped, None);
+    let session_dir = std::fs::read_dir(sessions_dir(root.path()))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(session_dir.join("finished").is_file());
 }

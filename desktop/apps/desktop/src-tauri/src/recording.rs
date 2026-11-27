@@ -725,6 +725,18 @@ impl RecordingService {
                 .recording
                 .resume()
                 .map_err(|error| capture_failed("resume", error))?;
+            // Post-rearm revalidation: the lease may have changed while the
+            // devices opened. Stop what was armed (seal the part, close the
+            // sources) and reply masked, without the session id; the audio
+            // stays preserved in the original owner's session.
+            let current = (service.owner_gate)();
+            let held = current.lease.as_ref().is_some_and(|lease| {
+                lease.owner == active.owner && lease.generation == active.generation
+            });
+            if !held {
+                let _ = active.recording.pause();
+                state.recoverable_dirty = true;
+            }
             Ok(Self::status_of(&state, &current))
         })
         .await
@@ -900,12 +912,16 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
         let handle = app.clone();
         Arc::new(move || match handle.try_state::<sign_in::ProfileSignIn>() {
             Some(sign_in) => {
-                let generation = *sign_in.owner_changes().borrow();
-                let lease = sign_in.owner_fence().map(|fence| OwnerLease {
-                    owner: owner_key(&fence),
-                    generation: fence.generation,
-                });
-                GateView { lease, generation }
+                // One atomic snapshot: the lease and the generation always
+                // come from the same live-lock read.
+                let (fence, generation) = sign_in.owner_snapshot();
+                GateView {
+                    lease: fence.map(|fence| OwnerLease {
+                        owner: owner_key(&fence),
+                        generation: fence.generation,
+                    }),
+                    generation,
+                }
             }
             None => GateView {
                 lease: None,
