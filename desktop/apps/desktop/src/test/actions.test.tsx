@@ -366,6 +366,61 @@ describe("Run detail", () => {
     expect(within(article).getByText(labels.errForbidden)).toBeTruthy();
     await waitFor(() => expect(fx.subscriberCount(runId)).toBe(0));
   });
+
+  it("ignores a delayed getRun reply older than the applied stream state", async () => {
+    let finish!: (value: RunSummary) => void;
+    let deliver: ((page: EventsPage) => void) | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("running"), title }],
+      getRun: async () => new Promise<RunSummary>((resolve) => { finish = resolve; }),
+      subscribe: (id, _lastEventId, onItem) => {
+        deliver = onItem;
+        onItem({ type: "snapshot", run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() });
+        return Promise.resolve(() => {});
+      },
+    });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    await act(async () => {
+      deliver?.({ type: "events", events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    await act(async () => { finish({ ...summary("running"), lastEventSequence: 3 }); });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("ignores a delayed postMessage reply older than the applied stream state", async () => {
+    let finishSend!: (value: RunSummary) => void;
+    let deliver: ((page: EventsPage) => void) | null = null;
+    const fx = harnessFixture({
+      runs: [{ run: summary("running"), title }],
+      events: baseEvents(),
+      postMessage: async () => new Promise<RunSummary>((resolve) => { finishSend = resolve; }),
+      subscribe: (id, _lastEventId, onItem) => {
+        deliver = onItem;
+        onItem({ type: "snapshot", run: { ...summary("running", id), lastEventSequence: 3 }, events: baseEvents() });
+        return Promise.resolve(() => {});
+      },
+    });
+    renderActions(fx);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
+    const article = await screen.findByRole("article");
+    const field = within(article).getByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field, { target: { value: "Please also update the docs" } });
+    fireEvent.click(within(article).getByRole("button", { name: labels.send }));
+    await act(async () => {
+      deliver?.({ type: "events", events: [event(4, { type: "stateChanged", from: "running", to: "succeeded" })] });
+    });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    await act(async () => { finishSend({ ...summary("running"), lastEventSequence: 3 }); });
+    expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
+    expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
+    expect(field.closest("fieldset")?.hasAttribute("disabled")).toBe(true);
+  });
 });
 
 describe("Workflow graph", () => {
@@ -484,7 +539,7 @@ describe("Approval card", () => {
 
 describe("Stop and follow-up messages", () => {
   it("stops a run through stopRun and hides the button once terminal", async () => {
-    const stopRun = vi.fn<HarnessData["stopRun"]>(async () => summary("stopped"));
+    const stopRun = vi.fn<HarnessData["stopRun"]>(async () => ({ ...summary("stopped"), lastEventSequence: 4 }));
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents(), stopRun });
     const article = await openRun(fx);
     fireEvent.click(within(article).getByRole("button", { name: labels.stopRun }));
@@ -494,7 +549,12 @@ describe("Stop and follow-up messages", () => {
   });
 
   it("has no stop button and a locked composer for a terminal run", async () => {
-    const fx = harnessFixture({ runs: [{ run: summary("succeeded"), title }], events: baseEvents(), runState: "succeeded" });
+    const terminalEvents = [
+      event(1, { type: "userMessage", text: title }),
+      event(2, { type: "stateChanged", from: "queued", to: "running" }),
+      event(3, { type: "stateChanged", from: "running", to: "succeeded" }),
+    ];
+    const fx = harnessFixture({ runs: [{ run: summary("succeeded"), title }], events: terminalEvents, runState: "succeeded" });
     const article = await openRun(fx);
     expect(within(article).queryByRole("button", { name: labels.stopRun })).toBeNull();
     const field = within(article).getByRole("textbox", { name: labels.talkToArca }) as HTMLTextAreaElement;
@@ -502,7 +562,7 @@ describe("Stop and follow-up messages", () => {
   });
 
   it("sends a follow-up message through postMessage", async () => {
-    const postMessage = vi.fn<HarnessData["postMessage"]>(async () => summary("running"));
+    const postMessage = vi.fn<HarnessData["postMessage"]>(async () => ({ ...summary("running"), lastEventSequence: 4 }));
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: baseEvents(), postMessage });
     const article = await openRun(fx);
     const field = within(article).getByRole("textbox", { name: labels.talkToArca });

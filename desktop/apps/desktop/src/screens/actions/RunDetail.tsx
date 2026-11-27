@@ -3,7 +3,7 @@ import { Composer } from "../../components/Composer";
 import { Icon } from "../../components/Icon";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
-import { asErrorBody, isTerminal, mergeEvents, newIdempotencyKey, newerSummary } from "../../data/harness";
+import { asErrorBody, isTerminal, mergeEvents, newIdempotencyKey } from "../../data/harness";
 import type {
   ApprovalDecision, ApprovalState, ApprovalSummary, DiffFile, ErrorBody, EventsPage, HarnessData,
   LiveRun, RunEvent, RunSummary, StepStatus, WorkflowStep,
@@ -70,7 +70,7 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
       return applyEvents({
         ...state,
         events: action.page.events,
-        run: { summary: action.page.run, state: action.page.run.state, sequence: action.page.run.lastEventSequence },
+        run: { summary: action.page.run, state: action.page.run.state },
         sequence: action.page.run.lastEventSequence,
         error: null,
       });
@@ -81,17 +81,24 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
       return { ...emptyRunView(), error: action.cause };
     case "retry":
       return { ...emptyRunView(), error: state.error };
-    case "runReply":
+    case "runReply": {
+      if (action.summary.lastEventSequence < state.sequence) {
+        return { ...state, error: null };
+      }
       return {
         ...state,
         error: null,
         sequence: Math.max(state.sequence, action.summary.lastEventSequence),
-        run: newerSummary(state.run, action.summary),
+        run: { summary: action.summary, state: action.summary.state },
       };
+    }
     case "actionReply": {
-      if (state.run === null) return state;
-      const run = newerSummary(state.run, action.summary);
-      return { ...state, sequence: Math.max(state.sequence, run.sequence), run };
+      if (state.run === null || action.summary.lastEventSequence < state.sequence) return state;
+      return {
+        ...state,
+        sequence: Math.max(state.sequence, action.summary.lastEventSequence),
+        run: { summary: action.summary, state: action.summary.state },
+      };
     }
     case "notice":
       return { ...state, notice: action.notice };
