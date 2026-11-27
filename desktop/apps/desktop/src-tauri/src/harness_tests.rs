@@ -577,10 +577,11 @@ async fn spawn_gated_server(socket: &Path) -> (Arc<Notify>, Arc<Notify>, Arc<Ato
     let released = Arc::new(Notify::new());
     let runs = Arc::new(AtomicU64::new(0));
     let state = (arrived.clone(), released.clone(), runs.clone());
+    type NotifyGateState = (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>);
     let app = Router::new()
         .route(
             "/v3/identity",
-            get(|State(state): State<GateState>| async move {
+            get(|State(state): State<NotifyGateState>| async move {
                 state.0.notify_one();
                 state.1.notified().await;
                 Json(server_identity())
@@ -588,7 +589,7 @@ async fn spawn_gated_server(socket: &Path) -> (Arc<Notify>, Arc<Notify>, Arc<Ato
         )
         .route(
             "/v3/runs",
-            get(|State(state): State<GateState>| async move {
+            get(|State(state): State<NotifyGateState>| async move {
                 state.2.fetch_add(1, Ordering::SeqCst);
                 Json(serde_json::json!({ "runs": [] }))
             }),
@@ -599,7 +600,7 @@ async fn spawn_gated_server(socket: &Path) -> (Arc<Notify>, Arc<Notify>, Arc<Ato
     (arrived, released, runs)
 }
 
-type GateState = (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>);
+type GateState = (mpsc::UnboundedSender<()>, Arc<Notify>, Arc<AtomicU64>);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_operation_admitted_before_the_handshake_is_refused_after_it() {
@@ -633,26 +634,27 @@ async fn an_operation_admitted_before_the_handshake_is_refused_after_it() {
 }
 
 /// An identity handshake plus a counted run list. `gate_identity` parks the handshake and
-/// `gate_runs` parks the business route, each until the test releases it; both routes
-/// signal `arrived` when their request is written and count themselves in `runs`.
+/// `gate_runs` parks the business route, each until the test releases it; both routes push
+/// one arrival message per written request onto a channel (never coalescing) and count
+/// themselves in `runs`.
 async fn spawn_gated_runs_server(
     socket: &Path,
     gate_identity: bool,
     gate_runs: bool,
-) -> (Arc<Notify>, Arc<Notify>, Arc<AtomicU64>) {
-    let arrived = Arc::new(Notify::new());
+) -> (mpsc::UnboundedReceiver<()>, Arc<Notify>, Arc<AtomicU64>) {
+    let (arrivals_tx, arrivals_rx) = mpsc::unbounded_channel();
     let released = Arc::new(Notify::new());
     let runs = Arc::new(AtomicU64::new(0));
-    let state = (arrived.clone(), released.clone(), runs.clone());
+    let state = (arrivals_tx, released.clone(), runs.clone());
     let identity = move |State(state): State<GateState>| async move {
-        state.0.notify_one();
+        let _ = state.0.send(());
         if gate_identity {
             state.1.notified().await;
         }
         Json(server_identity())
     };
     let runs_route = move |State(state): State<GateState>| async move {
-        state.0.notify_one();
+        let _ = state.0.send(());
         if gate_runs {
             state.1.notified().await;
         }
@@ -665,12 +667,20 @@ async fn spawn_gated_runs_server(
         .with_state(state);
     let listener = UnixListener::bind(socket).unwrap();
     tokio::spawn(serve_unix(listener, app));
-    (arrived, released, runs)
+    (arrivals_rx, released, runs)
+}
+
+/// Bounded wait for one arrival message, so a regression fails instead of hanging.
+async fn next_arrival(arrivals: &mut mpsc::UnboundedReceiver<()>) {
+    timeout(Duration::from_secs(5), arrivals.recv())
+        .await
+        .expect("the expected request arrival never appeared")
+        .expect("the arrival channel closed");
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn an_in_flight_operation_completes_before_sign_out_advances() {
     let (_directory, socket) = harness_dir("drain");
-    let (arrived, released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let (mut arrivals, released, runs) = spawn_gated_runs_server(&socket, false, true).await;
     let client = local_client(&socket);
     let admission = Arc::new(tokio::sync::RwLock::new(()));
     let (generation_tx, changes) = watch::channel(1u64);
@@ -686,9 +696,10 @@ async fn an_in_flight_operation_completes_before_sign_out_advances() {
     ));
     // The request is written and parked on the server; sign-out begins and must wait for
     // it instead of advancing the generation underneath the operation. Both the identity
-    // and the run-list arrivals are consumed first.
-    arrived.notified().await;
-    arrived.notified().await;
+    // and the run-list arrivals are consumed separately, so a coalesced notification
+    // cannot hide one of them.
+    next_arrival(&mut arrivals).await;
+    next_arrival(&mut arrivals).await;
     let sign_out = tokio::spawn(async move {
         let _write = admission.write().await;
         generation_tx.send_replace(2);
@@ -711,7 +722,7 @@ async fn an_in_flight_operation_completes_before_sign_out_advances() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sign_out_blocks_a_new_operation_until_it_has_advanced() {
     let (_directory, socket) = harness_dir("block");
-    let (_arrived, _released, runs) = spawn_gated_runs_server(&socket, false, true).await;
+    let (_arrivals, _released, runs) = spawn_gated_runs_server(&socket, false, true).await;
     let client = local_client(&socket);
     let admission = Arc::new(tokio::sync::RwLock::new(()));
     let (generation_tx, changes) = watch::channel(1u64);
@@ -743,7 +754,7 @@ async fn sign_out_blocks_a_new_operation_until_it_has_advanced() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_decides_staleness_after_the_probe() {
     let (_directory, socket) = harness_dir("status");
-    let (arrived, released, runs) = spawn_gated_runs_server(&socket, true, false).await;
+    let (mut arrivals, released, runs) = spawn_gated_runs_server(&socket, true, false).await;
     let client = local_client(&socket);
     let admission = Arc::new(tokio::sync::RwLock::new(()));
     let (generation_tx, changes) = watch::channel(1u64);
@@ -755,7 +766,7 @@ async fn status_decides_staleness_after_the_probe() {
     // The handshake parks on the gate with no admission side held: the queued sign-out
     // wins and advances, the probe drops the former owner's run list, and staleness is
     // decided after the probe settles.
-    arrived.notified().await;
+    next_arrival(&mut arrivals).await;
     let write = timeout(Duration::from_secs(1), admission.write())
         .await
         .expect("the queued sign-out could not start while the handshake held the read side");
