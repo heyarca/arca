@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -53,6 +54,7 @@ export function checkInfoPlist(plist) {
 export const entitlementExpectations = {
   release: { "com.apple.security.device.audio-input": true },
   e2e: { "com.apple.security.device.audio-input": true },
+  distribution: { "com.apple.security.device.audio-input": true },
 };
 
 export function checkEntitlements(entitlements, mode = "release") {
@@ -72,7 +74,9 @@ export function checkEntitlements(entitlements, mode = "release") {
 // entitlements.plist and the hardened runtime. A distribution build replaces
 // the identity with Developer ID and keeps the same entitlement set.
 export function expectedSignature(mode) {
-  return mode === "distribution" ? "developer-id" : "adhoc";
+  if (mode === "distribution") return "developer-id";
+  if (mode !== "release" && mode !== "e2e") throw new Error(`Unknown signing mode: ${mode}`);
+  return "adhoc";
 }
 
 export function parseCodesignDisplay(output) {
@@ -83,7 +87,10 @@ export function parseCodesignDisplay(output) {
       .find((entry) => entry.startsWith(prefix));
   const flags = line("CodeDirectory")?.match(/flags=0x[0-9a-fA-F]+\(([^)]*)\)/)?.[1] ?? "";
   const names = flags.split(",").map((name) => name.trim());
-  const infoPlist = (line("Info.plist=") ?? "").slice("Info.plist=".length);
+  // A bound Info.plist reads "Info.plist entries=N"; an unbound one reads
+  // "Info.plist=not bound". Sealed resources read "Sealed Resources version=2
+  // rules=13 files=680" or "Sealed Resources=none".
+  const infoPlist = line("Info.plist") ?? "";
   // codesign writes "Sealed Resources version=2 ..." or "Sealed Resources=none".
   const sealed = (line("Sealed Resources") ?? "")
     .slice("Sealed Resources".length)
@@ -92,11 +99,17 @@ export function parseCodesignDisplay(output) {
   return {
     adhoc: names.includes("adhoc"),
     linkerSigned: names.includes("linker-signed"),
-    infoPlistBound: infoPlist !== "" && infoPlist !== "not bound",
-    sealedResources: sealed !== "" && sealed !== "none",
+    infoPlistBound: /^Info\.plist entries=\d+/.test(infoPlist),
+    sealedResources: sealed !== "" && sealed !== "none" && sealed.includes("version="),
     developerId: (line("Authority=") ?? "").includes("Developer ID Application"),
     teamIdentifier: (line("TeamIdentifier=") ?? "").slice("TeamIdentifier=".length).trim(),
   };
+}
+
+// The entitlements payload follows an "Executable=..." line on stdout.
+export function xmlEntitlements(raw) {
+  const at = typeof raw === "string" ? raw.indexOf("<?xml") : -1;
+  return at === -1 ? "" : raw.slice(at);
 }
 
 export function checkBundleSignature(signature, expected = "adhoc") {
@@ -162,13 +175,13 @@ export async function runReleaseChecks({
   return executable;
 }
 
-function run(executable, args, { requireSilent = false } = {}) {
+function run(executable, args, { requireSilent = false, stream = "stdout" } = {}) {
   const result = spawnSync(executable, args, { cwd: desktop, encoding: "utf8" });
   if (result.error) throw result.error;
   if (result.status !== 0 || (requireSilent && result.stderr.trim())) {
     throw new Error(`${executable} failed (${result.status ?? result.signal}): ${result.stderr.trim()}`);
   }
-  return result.stdout;
+  return stream === "stderr" ? result.stderr : result.stdout;
 }
 
 function checkDependencies(e2e) {
@@ -329,21 +342,41 @@ function checkBinary() {
   return path;
 }
 
-function checkSignedBundle(appPath, mode) {
-  const info = JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(bundle, "Info.plist")]));
+// Checks the built bundle at `appBundle` (the .app directory). Exported so
+// the fixture test runs the real codesign invocations on a tiny signed app.
+export function checkSignedBundle(executablePath, mode) {
+  // codesign verifies and reports the bundle, not the nested executable:
+  // <app>.app/Contents/MacOS/<executable>.
+  const appBundle = dirname(dirname(dirname(executablePath)));
+  const info = JSON.parse(run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(appBundle, "Contents", "Info.plist")]));
   try {
     checkInfoPlist(info);
   } catch (error) {
     throw new Finding(error.message);
   }
-  const display = run("/usr/bin/codesign", ["-dvv", appPath]);
+  let display;
+  try {
+    // codesign -dvv writes its metadata to stderr.
+    display = run("/usr/bin/codesign", ["-dvv", appBundle], { stream: "stderr" });
+  } catch (error) {
+    throw new Finding(
+      `signature: codesign could not read a signature; set bundle.macOS.signingIdentity (${error.message})`,
+    );
+  }
   try {
     checkBundleSignature(parseCodesignDisplay(display), expectedSignature(mode));
   } catch (error) {
     throw new Finding(error.message);
   }
-  const xml = run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", appPath]);
-  const directory = mkdtempSync(join(desktop, "target/release-entitlements-"));
+  try {
+    // Independent verification: never trust display fields alone.
+    run("/usr/bin/codesign", ["--verify", "--strict", appBundle]);
+  } catch (error) {
+    throw new Finding(`signature: codesign --verify --strict failed (${error.message})`);
+  }
+  const raw = run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", appBundle]);
+  const xml = xmlEntitlements(raw);
+  const directory = mkdtempSync(join(tmpdir(), "arca-release-entitlements-"));
   try {
     checkRawEntitlements(xml);
     const plistPath = join(directory, "entitlements.plist");
@@ -393,8 +426,12 @@ async function main() {
   try {
     const { values } = parseArgs({ options: {
       e2e: { type: "boolean" },
+      distribution: { type: "boolean" },
       "config-dir": { type: "string" },
     } });
+    if ((values.e2e ? 1 : 0) + (values.distribution ? 1 : 0) > 1) {
+      throw new Error("Choose exactly one signing mode");
+    }
     if (values.e2e && values["config-dir"] !== undefined) {
       throw new Error("Negative controls must run independently");
     }
@@ -402,7 +439,7 @@ async function main() {
       throw new Error("Run the macOS release check without a TAURI_CONFIG override");
     }
     await runReleaseChecks({
-      mode: values.e2e ? "e2e" : "release",
+      mode: values.e2e ? "e2e" : values.distribution ? "distribution" : "release",
       checkDependencies: (e2e) => checkDependencies(e2e),
       checkConfiguration: () => checkConfiguration(resolve(values["config-dir"] ?? join(desktop, "apps/desktop/src-tauri"))),
       checkFrontend,
