@@ -210,6 +210,12 @@ pub fn synchronized(request_id: &str) -> Value {
     )
 }
 
+/// The `synchronized` marker as one stream ITEM value, to place inside a
+/// `Chunk` the test builds itself.
+pub fn synchronized_item() -> Value {
+    serde_json::json!({"kind": "synchronized"})
+}
+
 /// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch.
 pub fn launch_result(thread_id: &str) -> Value {
     serde_json::json!({

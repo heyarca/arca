@@ -485,6 +485,32 @@ impl Ledger {
         })
     }
 
+    /// Retires the outstanding follow-up whose message command the finished
+    /// run named (`run.userMessageId`): a run can finish without ever
+    /// starting on the wire (queued straight to completed), so the command
+    /// lineage retires it even without a backend binding.
+    /// Returns whether an entry was retired.
+    pub fn retire_followup_by_command(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<bool, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return false;
+            };
+            let Some(position) = entry
+                .outstanding_followups
+                .iter()
+                .position(|f| f.message_command_id == message_command_id)
+            else {
+                return false;
+            };
+            entry.outstanding_followups.remove(position);
+            true
+        })
+    }
+
     /// Retires the outstanding follow-up whose OWN backend turn finished
     /// (exact backend id match); other follow-ups keep their observers.
     /// Returns whether an entry was retired.

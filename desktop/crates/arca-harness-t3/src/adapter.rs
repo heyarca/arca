@@ -129,6 +129,10 @@ pub struct T3Orchestrator {
     followers: Mutex<HashMap<HarnessRunId, ()>>,
     /// Request ids with an outstanding spawned send; one worker per intent.
     in_flight_responses: Mutex<std::collections::HashSet<String>>,
+    /// Spawned response workers still running, including their final ledger
+    /// write: a clean shutdown waits for them, so no writer survives the
+    /// wait against the registry.
+    response_tasks: Mutex<u64>,
     /// Set at the end of `connect`; lets `&self` methods spawn followers
     /// that own an `Arc` handle.
     self_ref: Mutex<Weak<T3Orchestrator>>,
@@ -205,6 +209,7 @@ impl T3Orchestrator {
             core: Mutex::new(Weak::new()),
             followers: Mutex::new(HashMap::new()),
             in_flight_responses: Mutex::new(std::collections::HashSet::new()),
+            response_tasks: Mutex::new(0),
             self_ref: Mutex::new(Weak::new()),
             reauth_required: AtomicBool::new(false),
         });
@@ -244,6 +249,7 @@ impl T3Orchestrator {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .is_empty()
+                && self.response_tasks_running() == 0
             {
                 return true;
             }
@@ -259,12 +265,22 @@ impl T3Orchestrator {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .is_empty()
+                && self.response_tasks_running() == 0
             {
                 return true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    /// Response workers still running, counted from spawn until their last
+    /// ledger write finished.
+    fn response_tasks_running(&self) -> u64 {
+        *self
+            .response_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Whether the websocket credential was refused by the server (an
@@ -779,6 +795,25 @@ impl T3Orchestrator {
         {
             log::warn!(
                 "the turn binding for run {} could not be recorded durably: {error}",
+                run_id.0
+            );
+            return Flow::Reconcile;
+        }
+        // A finished run retires the follow-up its userMessageId names, even
+        // when the run never reported running (queued straight to
+        // completed) and so never bound a backend id.
+        if flow == Flow::Continue
+            && matches!(t3_run_status.as_deref(), Some("completed") | Some("failed"))
+            && let Some(user_message_id) = events::run_user_message_id(&event)
+            && let Some(message_command_id) = lineage
+                .as_ref()
+                .and_then(|lineage| lineage.turn_command_for(&user_message_id))
+            && let Err(error) = self
+                .ledger
+                .retire_followup_by_command(&run_id.0, &message_command_id)
+        {
+            log::warn!(
+                "the follow-up retirement for run {} could not be recorded durably: {error}",
                 run_id.0
             );
             return Flow::Reconcile;
@@ -1333,6 +1368,10 @@ impl T3Orchestrator {
         };
         let run_id = run_id.clone();
         let request_id = request_id.to_owned();
+        *adapter
+            .response_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
         tokio::spawn(async move {
             let outcome = adapter
                 .run_rpc(|client| {
@@ -1343,11 +1382,9 @@ impl T3Orchestrator {
                     )
                 })
                 .await;
-            adapter
-                .in_flight_responses
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove(&request_id);
+            // The in-flight slot outlives the RPC AND the receipt write: a
+            // clean shutdown waits for the task, so its last ledger write
+            // never races a new ledger owner.
             match outcome {
                 Ok(_) => {
                     if adapter
@@ -1368,6 +1405,15 @@ impl T3Orchestrator {
                     );
                 }
             }
+            adapter
+                .in_flight_responses
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&request_id);
+            *adapter
+                .response_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) -= 1;
         });
     }
 
