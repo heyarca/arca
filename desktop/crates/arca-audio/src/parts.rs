@@ -227,7 +227,11 @@ impl OwnerSessions {
                 "Recording sessions are named by canonical UUIDs",
             ));
         }
-        let dir = session_fs::ensure_private_dir(&self.dir, session_id)?;
+        // The session leaf is created exclusively: a pre-existing directory is
+        // never adopted and stamped with a manifest. Existing sessions are
+        // opened deliberately through `open_prepared`.
+        session_fs::create_dir(&self.dir, Path::new(session_id))?;
+        let dir = session_fs::open_private_dir(&self.dir, session_id)?;
         let mut file = session_fs::create_file(&dir, MANIFEST)?;
         file.write_all(self.manifest.as_bytes())?;
         file.sync_all()?;
@@ -298,7 +302,9 @@ impl OwnerSessions {
             let Some(session_id) = name.to_str().filter(|name| is_canonical_uuid(name)) else {
                 continue;
             };
-            let Ok(dir) = session_fs::open_dir(&self.dir, Path::new(session_id)) else {
+            // Discovery applies the same validation as opening: a candidate
+            // that would refuse `open_prepared` is skipped without modification.
+            let Ok(dir) = session_fs::open_private_dir(&self.dir, session_id) else {
                 continue;
             };
             let Some(created_at) = self.manifest_time(&dir) else {
@@ -934,6 +940,75 @@ mod tests {
             .err()
             .expect("Finished artifacts refuse capture");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn creating_a_session_never_adopts_a_preexisting_directory() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        let session_id = "00000000-0000-4000-8000-000000000001";
+        // A pre-existing private UUID directory without a manifest, as an
+        // interrupted run or another process might leave behind.
+        let dir = sessions.path().join(session_id);
+        fs::create_dir(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("A pre-existing directory is never adopted and stamped");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(
+            !dir.join("session.json").exists(),
+            "no manifest is stamped onto the adopted directory"
+        );
+
+        // Creating the same session again stays refused, and no manifest
+        // appears either way.
+        let error = sessions
+            .create(session_id)
+            .err()
+            .expect("An existing session leaf is never adopted");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(!dir.join("session.json").exists());
+    }
+
+    #[test]
+    fn discovery_applies_the_same_validation_as_opening() {
+        let parent = tempdir().unwrap();
+        let sessions = OwnerSessions::open(parent.path(), "tests").unwrap();
+        // The oldest candidate is not private, so opening it would refuse:
+        // discovery must skip it without modifying anything.
+        let foreign = sessions.path().join("00000000-0000-4000-8000-000000000001");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("session.json"), manifest_for("tests")).unwrap();
+        sessions
+            .create("00000000-0000-4000-8000-000000000002")
+            .unwrap();
+
+        let candidates = sessions.candidates().unwrap();
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.session_id.as_str())
+                .collect::<Vec<_>>(),
+            ["00000000-0000-4000-8000-000000000002"]
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let mode = fs::metadata(&foreign).unwrap().mode() & 0o777;
+            assert_eq!(mode, 0o755, "the skipped candidate stays untouched");
+        }
+        assert!(foreign.join("session.json").is_file());
+        assert!(
+            sessions
+                .open_prepared("00000000-0000-4000-8000-000000000001")
+                .is_err()
+        );
     }
 
     #[test]

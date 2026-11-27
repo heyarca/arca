@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -99,10 +100,12 @@ fn seed_crashed_audio(app_data: &Path, owner: &str, session_id: &str) {
     drop(recording);
 }
 
-/// Counts device prepare calls, so tests can assert devices never opened.
+/// Counts device prepare and start calls, so tests can assert devices never
+/// opened.
 #[derive(Clone, Default)]
 struct CountingFixture {
     opens: Arc<AtomicUsize>,
+    starts: Arc<AtomicUsize>,
 }
 
 impl AudioSource for CountingFixture {
@@ -111,6 +114,7 @@ impl AudioSource for CountingFixture {
         Ok(())
     }
     fn start(&mut self) -> io::Result<()> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
@@ -121,6 +125,91 @@ impl AudioSource for CountingFixture {
 
 impl MicrophoneSource for CountingFixture {}
 impl SystemAudioSource for CountingFixture {}
+
+/// The tap prepares but refuses to start, so the first attempt fails after
+/// the session directory was created.
+struct FailingStartSystemAudio;
+
+impl AudioSource for FailingStartSystemAudio {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        Ok(None)
+    }
+    fn stop(&mut self) {}
+}
+
+impl SystemAudioSource for FailingStartSystemAudio {}
+
+/// Serves its packets, then flips the account on the first empty read, so the
+/// account changes while the stop's finalization runs.
+#[derive(Clone)]
+struct FlipThenSilence {
+    gate: GateCell,
+    pending: VecDeque<SourceEvent>,
+}
+
+impl FlipThenSilence {
+    fn new(gate: GateCell, packets: Vec<SourceEvent>) -> Self {
+        Self {
+            gate,
+            pending: packets.into(),
+        }
+    }
+}
+
+impl AudioSource for FlipThenSilence {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        if let Some(event) = self.pending.pop_front() {
+            return Ok(Some(event));
+        }
+        self.gate.link(OTHER_OWNER);
+        Ok(None)
+    }
+    fn stop(&mut self) {}
+}
+
+impl MicrophoneSource for FlipThenSilence {}
+
+/// The microphone prepare blocks until the test releases it, so a test can
+/// hold device admission open across a shutdown.
+#[derive(Clone, Default)]
+struct BlockingPrepareFixture {
+    opens: Arc<AtomicUsize>,
+    starts: Arc<AtomicUsize>,
+    release: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
+}
+
+impl AudioSource for BlockingPrepareFixture {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        if let Some(receiver) = self.release.lock().unwrap().take() {
+            let _ = receiver.recv();
+        }
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        Ok(None)
+    }
+    fn stop(&mut self) {}
+}
+
+impl MicrophoneSource for BlockingPrepareFixture {}
+impl SystemAudioSource for BlockingPrepareFixture {}
 
 /// A permission prompt the test answers explicitly; unanswered prompts park
 /// the start exactly like a pending TCC dialog.
@@ -1095,8 +1184,8 @@ async fn an_account_change_during_the_fallback_refuses_the_retry() {
     );
     assert_eq!(
         opens.load(Ordering::SeqCst),
-        1,
-        "only the first attempt opened the microphone"
+        0,
+        "no device opens once the account changed before admission"
     );
     assert_eq!(service.status().phase, RecordingPhase::Idle);
 }
@@ -1105,7 +1194,7 @@ async fn an_account_change_during_the_fallback_refuses_the_retry() {
 async fn an_account_change_during_event_delivery_drops_stale_events() {
     let root = tempdir().unwrap();
     let (clock, factories) = speech_clock_and_factories(true, vec![packets(96)]);
-    let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 7);
+    let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 8);
     let (service, mut events) = service_with_gate(root.path(), factories, gate);
     let started = service.start(false).await.unwrap();
     assert_eq!(
@@ -1261,4 +1350,248 @@ async fn a_second_shutdown_signal_returns_at_once() {
         "the second signal returns at once"
     );
     assert!(started.elapsed() < Duration::from_millis(50));
+}
+
+#[tokio::test]
+async fn a_fallback_reuses_one_session_under_one_lease() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    // The account changes between the failed first attempt and the retry:
+    // the pre-fix code re-authorizes by taking a new lease at the second
+    // reservation and captures under the new account.
+    let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 6);
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(FailingStartSystemAudio),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service_with_gate(root.path(), factories, gate);
+    let started = service.start(true).await;
+    assert!(
+        matches!(started, Err(RecordingError::NotLinked)),
+        "the retry must not re-authorize under a new lease: {started:?}"
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        1,
+        "the retry prepared no second microphone under the new account"
+    );
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert_eq!(
+        std::fs::read_dir(sessions_dir(root.path()))
+            .unwrap()
+            .count(),
+        1,
+        "one session directory covers both attempts"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_reply_is_scoped_after_finalization() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = FlipThenSilence::new(gate.clone(), packets(32));
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0])),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.start(false).await.unwrap();
+
+    // The account flips inside the stop's finalization; the reply must be
+    // scoped afterwards and carry no id for the new account.
+    let stopped = service.stop().await.unwrap();
+    assert_eq!(stopped, None, "the reply is scoped after finalization");
+    assert_eq!(service.status().session_id, None);
+    let session_dir = std::fs::read_dir(sessions_dir(root.path()))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        session_dir.join("finished").is_file(),
+        "the audio stays final"
+    );
+}
+
+#[tokio::test]
+async fn the_publisher_fence_drops_stale_deliveries() {
+    let root = tempdir().unwrap();
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let current = RecordingStateChanged {
+        phase: RecordingPhase::Idle,
+        elapsed_ms: 0,
+        session_id: None,
+        recoverable: false,
+        generation: 11,
+    };
+    assert!(
+        service.event_is_current(&current),
+        "the current generation delivers"
+    );
+    gate.unlink();
+    assert!(
+        !service.event_is_current(&current),
+        "a stale generation is dropped at delivery"
+    );
+    let masked = RecordingStateChanged {
+        phase: RecordingPhase::Idle,
+        elapsed_ms: 0,
+        session_id: None,
+        recoverable: false,
+        generation: 0,
+    };
+    assert!(
+        service.event_is_current(&masked),
+        "the unlinked mask delivers"
+    );
+}
+
+#[tokio::test]
+async fn no_device_prepare_happens_after_shutdown_begins() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let holder: Arc<Mutex<Option<Arc<RecordingService>>>> = Arc::new(Mutex::new(None));
+    let cell = Arc::clone(&holder);
+    let factories = factories(
+        move || {
+            // begin_shutdown runs while the factories are built, before the
+            // admission gate would allow any prepare.
+            if let Some(service) = cell.lock().unwrap().as_ref() {
+                service.begin_shutdown();
+            }
+            Box::new(mic.clone())
+        },
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    *holder.lock().unwrap() = Some(Arc::clone(&service));
+
+    let started = service.start(true).await;
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "shutdown refuses the start: {started:?}"
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        0,
+        "no device prepare may run after shutdown begins"
+    );
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+}
+
+#[tokio::test]
+async fn shutdown_joins_an_admitted_arm_within_its_budget() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let mic = BlockingPrepareFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let starts = Arc::clone(&mic.starts);
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    *mic.release.lock().unwrap() = Some(release_rx);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        fixed_permission(true),
+    );
+    let (service, _events) = service(root.path(), factories, &gate);
+    let starter = Arc::clone(&service);
+    let pending = tokio::spawn(async move { starter.start(false).await });
+    let admitted = async {
+        for _ in 0..200 {
+            if opens.load(Ordering::SeqCst) == 1 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("prepare never entered");
+    };
+    admitted.await;
+
+    // The admitted arm holds device admission; the drain waits for it inside
+    // the budget instead of finalizing behind its back.
+    let started = std::time::Instant::now();
+    let outcome =
+        tokio::time::timeout(Duration::from_millis(200), Arc::clone(&service).shutdown()).await;
+    assert!(outcome.is_err(), "the drain waits for the admitted arm");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the budget held"
+    );
+
+    release_tx.send(()).unwrap();
+    let finished =
+        tokio::time::timeout(Duration::from_secs(2), Arc::clone(&service).shutdown()).await;
+    assert!(
+        finished.is_ok(),
+        "the drain completes once admission is free"
+    );
+    let started = pending.await.unwrap();
+    assert!(
+        matches!(started, Err(RecordingError::StartFailed)),
+        "the admitted arm is refused at its admission re-check: {started:?}"
+    );
+    // The admitted arm was joined: it completed the device open it was
+    // already running when shutdown began, and the commit refused it.
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_discovery_blocked_candidate_does_not_block_recovery() {
+    let root = tempdir().unwrap();
+    // The oldest candidate has the right manifest but is not private:
+    // discovery skips it exactly like opening would.
+    let stuck = seed_tree(root.path(), OWNER).join(ID_1);
+    std::fs::create_dir(&stuck).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(stuck.join("session.json"), manifest_for(OWNER)).unwrap();
+    seed_crashed_audio(root.path(), OWNER, ID_2);
+
+    let (_clock, factories) = speech_clock_and_factories(true, Vec::new());
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    service.poll_tick().await;
+    assert!(service.status().recoverable);
+
+    let recovered = service.recover().await.unwrap();
+    assert_eq!(recovered, ID_2, "the healthy candidate recovers first");
+    service.poll_tick().await;
+    assert!(!service.status().recoverable);
+    // The skipped candidate stays untouched.
+    assert!(stuck.join("session.json").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(
+            std::fs::metadata(&stuck).unwrap().mode() & 0o777,
+            0o755,
+            "the blocked candidate was never modified"
+        );
+    }
 }

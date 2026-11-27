@@ -13,7 +13,7 @@ use std::{
 
 use arca_audio::{
     Clock, MicrophoneSource, MonotonicClock, OwnerSessions, Phase, Recording, SessionCandidate,
-    SystemAudioSource,
+    SessionDir, SystemAudioSource,
     macos::{CoreAudioSystemAudio, CpalMicrophone},
 };
 use serde::Serialize;
@@ -238,6 +238,10 @@ pub(crate) struct RecordingService {
     shutdown: AtomicBool,
     /// Guards the bounded shutdown so a second call returns at once.
     shutdown_started: AtomicBool,
+    /// Admission for device open: an arm holds it across prepare and start,
+    /// so no device prepare runs after shutdown begins and the drain joins
+    /// any admitted arm before finalizing.
+    device_gate: tokio::sync::Mutex<()>,
 }
 
 impl RecordingService {
@@ -264,6 +268,7 @@ impl RecordingService {
             worker: Mutex::new(None),
             shutdown: AtomicBool::new(false),
             shutdown_started: AtomicBool::new(false),
+            device_gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -353,6 +358,12 @@ impl RecordingService {
             || (String::new(), 0),
             |lease| (lease.owner.clone(), lease.generation),
         )
+    }
+
+    /// Whether an event queued under its own generation may still be
+    /// delivered to the webview.
+    fn event_is_current(&self, event: &RecordingStateChanged) -> bool {
+        (self.owner_gate)().map_or(0, |lease| lease.generation) == event.generation
     }
 
     pub(crate) fn status(&self) -> RecordingStatus {
@@ -511,11 +522,19 @@ impl RecordingService {
         self: &Arc<Self>,
         include_system_audio: bool,
     ) -> Result<RecordingStatus, RecordingError> {
+        // One reservation and one session directory cover every attempt: the
+        // microphone-only retry reuses the same immutable lease and the same
+        // held session, and is rejected if the lease no longer holds. It is
+        // never authorized by taking a new lease.
+        let reservation = self.reserve()?;
         let mut include_system_audio = include_system_audio;
         let mut fell_back = false;
+        let mut session: Option<SessionDir> = None;
         loop {
-            let reservation = self.reserve()?;
-            match self.arm(&reservation, include_system_audio).await {
+            match self
+                .arm(&reservation, &mut session, include_system_audio)
+                .await
+            {
                 Ok(_) if fell_back => return Err(RecordingError::SystemAudioUnavailable),
                 Ok(status) => return Ok(status),
                 Err(ArmError::SignedOut) => {
@@ -531,25 +550,15 @@ impl RecordingService {
                     return Err(error);
                 }
                 Err(ArmError::Capture(error)) => {
-                    self.abandon(&reservation);
                     eprintln!("Recording start failed: {error}");
                     // The system audio tap has no consent preflight and may
                     // fail on first use. Retrying without it attributes the
                     // failure: if the microphone also fails, starting is
                     // broken; otherwise the session continues with the
-                    // microphone only, for the same owner.
+                    // microphone only, under the same lease.
                     if !include_system_audio {
+                        self.abandon(&reservation);
                         return Err(RecordingError::StartFailed);
-                    }
-                    // One immutable lease covers both capture attempts: the
-                    // retry is authorized only under the reservation's own
-                    // owner and generation.
-                    let lease = OwnerLease {
-                        owner: reservation.owner.clone(),
-                        generation: reservation.generation,
-                    };
-                    if (self.owner_gate)().as_ref() != Some(&lease) {
-                        return Err(RecordingError::NotLinked);
                     }
                     include_system_audio = false;
                     fell_back = true;
@@ -561,6 +570,7 @@ impl RecordingService {
     async fn arm(
         &self,
         reservation: &Reservation,
+        session: &mut Option<SessionDir>,
         include_system_audio: bool,
     ) -> Result<RecordingStatus, ArmError> {
         if self.shutdown.load(Ordering::SeqCst) {
@@ -577,11 +587,18 @@ impl RecordingService {
         }
         let sessions =
             OwnerSessions::open(&self.app_data, &reservation.owner).map_err(ArmError::capture)?;
-        // The session directory is created and held open through verified
-        // descriptors; capture never re-opens it by path.
-        let directory = sessions
-            .create(&reservation.session_id)
-            .map_err(ArmError::capture)?;
+        // The session leaf is created exclusively on the first attempt and
+        // held open through verified descriptors for every retry; capture
+        // never re-opens it by path.
+        let held = match session {
+            Some(held) => held,
+            None => {
+                let created = sessions
+                    .create(&reservation.session_id)
+                    .map_err(ArmError::capture)?;
+                session.insert(created)
+            }
+        };
         // The reservation is cancelled here, before any device opens.
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(ArmError::Shutdown);
@@ -590,9 +607,20 @@ impl RecordingService {
             return Err(ArmError::SignedOut);
         }
         let recording = self.build_recording(include_system_audio);
+        // Admission for device open: held across prepare and start, so no
+        // device prepare runs after shutdown begins. The drain takes the same
+        // admission, joining any admitted arm within its budget.
+        let admission = self.device_gate.lock().await;
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(ArmError::Shutdown);
+        }
+        if !self.lease_holds(reservation) {
+            return Err(ArmError::SignedOut);
+        }
+        let task_directory = held.try_clone().map_err(ArmError::capture)?;
         let armed = tokio::task::spawn_blocking(move || {
             let mut recording = recording;
-            let result = recording.start(&directory);
+            let result = recording.start(&task_directory);
             (recording, result)
         })
         .await;
@@ -601,6 +629,9 @@ impl RecordingService {
         result.map_err(ArmError::Capture)?;
         let mut state = self.state.lock().map_err(|_| ArmError::Shutdown)?;
         if self.shutdown.load(Ordering::SeqCst) {
+            drop(admission);
+            drop(state);
+            drop(recording);
             return Err(ArmError::Shutdown);
         }
         // The final authorization happens under the lock: the reservation is
@@ -608,6 +639,7 @@ impl RecordingService {
         // now, so a stale lease stops them and keeps whatever was captured
         // recoverable inside the owner's own sessions directory.
         if !self.lease_holds(reservation) {
+            drop(admission);
             drop(state);
             drop(recording);
             return Err(ArmError::SignedOut);
@@ -619,6 +651,7 @@ impl RecordingService {
             generation: reservation.generation,
             recording,
         });
+        drop(admission);
         Ok(Self::status_of(&state, (self.owner_gate)().as_ref()))
     }
 }
@@ -683,17 +716,18 @@ impl RecordingService {
             };
             let session_id = active.session_id.clone();
             let owner = active.owner.clone();
-            let lease = (service.owner_gate)();
-            let visible = lease.is_some_and(|lease| lease.owner == owner);
             match active.recording.stop() {
                 Ok(artifacts) => {
                     state.active = None;
                     state.finished = Some(FinishedRecording {
                         session_id: session_id.clone(),
-                        owner,
+                        owner: owner.clone(),
                         elapsed_ms: elapsed_ms(artifacts.elapsed()),
                     });
                     state.recoverable_dirty = true;
+                    // The reply is scoped after finalization: the account may
+                    // have changed during the stop's IO.
+                    let visible = (service.owner_gate)().is_some_and(|lease| lease.owner == owner);
                     Ok(visible.then_some(session_id))
                 }
                 Err(error) => {
@@ -755,10 +789,16 @@ impl RecordingService {
             return Err(RecordingError::NothingToRecover);
         };
         // Recovery opens the prepared session through the owner's held parent
-        // and writes through its verified descriptors.
+        // and writes through its verified descriptors. A candidate that fails
+        // to open is quarantined without modification and skipped for the
+        // rest of this app run, so it never blocks a healthy session.
         let directory = match sessions.open_prepared(&candidate.session_id) {
             Ok(directory) => directory,
-            Err(error) => return Err(capture_failed_scan(error)),
+            Err(error) => {
+                state.failed.insert(candidate.session_id);
+                state.recoverable_dirty = true;
+                return Err(capture_failed_scan(error));
+            }
         };
         let mut recording = self.build_recording(false);
         let finished = recording
@@ -844,8 +884,14 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
     ));
     app.manage(Arc::clone(&service));
     let publisher = app.clone();
+    let gate = Arc::clone(&service);
     tauri::async_runtime::spawn(async move {
         while let Some(event) = event_rx.recv().await {
+            // Delivery itself is fenced: an event queued under an older
+            // generation is dropped here instead of reaching the webview.
+            if !gate.event_is_current(&event) {
+                continue;
+            }
             if event
                 .emit_to(&publisher, EventTarget::webview_window("main"))
                 .is_err()
@@ -900,6 +946,9 @@ impl RecordingService {
 
     pub(crate) async fn shutdown(self: Arc<Self>) {
         self.shutdown.store(true, Ordering::SeqCst);
+        // Join any admitted device open before draining: the arm releases the
+        // admission when its prepared devices have opened or it was refused.
+        let _admission = self.device_gate.lock().await;
         let worker = self.worker.lock().ok().and_then(|mut slot| slot.take());
         if let Some(worker) = worker {
             let _ = worker.await;
