@@ -185,28 +185,55 @@ enum ConnectFailure {
     Fatal(HarnessClientError),
 }
 
-#[async_trait::async_trait]
-trait HarnessTransport: Send + Sync {
-    /// A secret-free description for debug output.
-    fn describe(&self) -> String;
-    /// Sends one API call and returns the status with the bounded body.
-    async fn call(&self, call: ApiCall) -> Result<(StatusCode, Vec<u8>), HarnessClientError>;
-    /// Opens the events connection, or reports how the connect failed.
+/// Which transport a client or session uses.
+#[derive(Clone)]
+enum ClientTransport {
+    Loopback(LoopbackTransport),
+    #[cfg(unix)]
+    Local(Arc<LocalTransport>),
+}
+
+impl ClientTransport {
+    fn describe(&self) -> String {
+        match self {
+            Self::Loopback(transport) => transport.describe(),
+            #[cfg(unix)]
+            Self::Local(transport) => transport.describe(),
+        }
+    }
+
+    async fn call(&self, call: ApiCall) -> Result<(StatusCode, Vec<u8>), HarnessClientError> {
+        match self {
+            Self::Loopback(transport) => transport.call(call).await,
+            #[cfg(unix)]
+            Self::Local(transport) => transport.call(call).await,
+        }
+    }
+
+    /// Opens the events connection. For the local transport every connection, including
+    /// every reconnect, verifies the peer uid and the service identity first.
     async fn open_events(
         &self,
         run_id: &RunId,
         cursor: Option<u64>,
-    ) -> Result<ByteStream, ConnectFailure>;
+    ) -> Result<ByteStream, ConnectFailure> {
+        match self {
+            Self::Loopback(transport) => transport.open_events(run_id, cursor).await,
+            #[cfg(unix)]
+            Self::Local(transport) => transport.open_events(run_id, cursor).await,
+        }
+    }
 }
 
+/// The loopback HTTPS or HTTP transport: a bearer token authenticates every request.
+#[derive(Clone)]
 struct LoopbackTransport {
     base: Url,
     auth: HeaderValue,
     http: reqwest::Client,
 }
 
-#[async_trait::async_trait]
-impl HarnessTransport for LoopbackTransport {
+impl LoopbackTransport {
     fn describe(&self) -> String {
         format!("loopback {} bearer [redacted]", self.base)
     }
@@ -320,15 +347,25 @@ fn validate_socket_path(path: &Path) -> Result<(), HarnessClientError> {
 
 /// Local transport over the per-user Unix socket: no bearer, a same-uid peer check on every
 /// connection, and the service identity verified before the first API call.
+/// Local transport over the per-user Unix socket: no bearer, a same-uid peer check on
+/// every connection, and the service identity verified on that connection before any
+/// operation is issued on it. Nothing is cached across connections.
 #[cfg(unix)]
 struct LocalTransport {
     socket_path: PathBuf,
     expected: ServiceIdentity,
-    identity_checked: tokio::sync::OnceCell<()>,
 }
 
 #[cfg(unix)]
 impl LocalTransport {
+    fn describe(&self) -> String {
+        format!(
+            "local socket {} expected {:?}",
+            self.socket_path.display(),
+            self.expected
+        )
+    }
+
     async fn connect_socket(&self) -> Result<TokioIo<UnixStream>, HarnessClientError> {
         let stream = UnixStream::connect(&self.socket_path)
             .await
@@ -342,80 +379,58 @@ impl LocalTransport {
         Ok(TokioIo::new(stream))
     }
 
-    async fn raw_call(&self, call: ApiCall) -> Result<(StatusCode, Vec<u8>), HarnessClientError> {
+    /// Opens one connection: a uid-checked socket, the HTTP/1.1 handshake, and the service
+    /// identity verified on that same connection. The caller issues its operations on the
+    /// returned connection.
+    async fn open_verified_connection(
+        &self,
+    ) -> Result<
+        hyper::client::conn::http1::SendRequest<http_body_util::Full<Bytes>>,
+        HarnessClientError,
+    > {
         let io = self.connect_socket().await?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
             .await
             .map_err(|_| HarnessClientError::Transport)?;
         tokio::spawn(connection);
-        let request = hyper_request(&call)?;
-        tokio::time::timeout(REQUEST_TIMEOUT, async {
-            let response = sender
-                .send_request(request)
-                .await
-                .map_err(|_| HarnessClientError::Transport)?;
-            let status = response.status();
-            let body = read_incoming_bounded(response.into_body()).await?;
-            Ok::<_, HarnessClientError>((status, body))
-        })
-        .await
-        .map_err(|_| HarnessClientError::Transport)?
+        let identity_call = ApiCall {
+            method: Method::GET,
+            path: "/v3/identity".to_owned(),
+            body: None,
+        };
+        let (status, body) = call_over_connection(&mut sender, &identity_call).await?;
+        if status != StatusCode::OK {
+            return Err(error_from_body(status, &body));
+        }
+        let identity: ServiceIdentity =
+            serde_json::from_slice(&body).map_err(|_| HarnessClientError::Decode)?;
+        if identity != self.expected {
+            return Err(HarnessClientError::IdentityMismatch);
+        }
+        Ok(sender)
     }
 
-    /// Fetches `GET /v3/identity` once and refuses a service provisioned for another
-    /// issuer or user. A failure is not cached: the check repeats on the next call.
-    async fn ensure_identity(&self) -> Result<(), HarnessClientError> {
-        self.identity_checked
-            .get_or_try_init(|| async {
-                let (status, body) = self
-                    .raw_call(ApiCall {
-                        method: Method::GET,
-                        path: "/v3/identity".to_owned(),
-                        body: None,
-                    })
-                    .await?;
-                if status != StatusCode::OK {
-                    return Err(error_from_body(status, &body));
-                }
-                let identity: ServiceIdentity =
-                    serde_json::from_slice(&body).map_err(|_| HarnessClientError::Decode)?;
-                if identity != self.expected {
-                    return Err(HarnessClientError::IdentityMismatch);
-                }
-                Ok(())
-            })
-            .await
-            .copied()
+    async fn call(&self, call: ApiCall) -> Result<(StatusCode, Vec<u8>), HarnessClientError> {
+        let mut sender = self.open_verified_connection().await?;
+        call_over_connection(&mut sender, &call).await
     }
 
-    async fn open_events_stream(
+    async fn open_events(
         &self,
         run_id: &RunId,
         cursor: Option<u64>,
     ) -> Result<ByteStream, ConnectFailure> {
-        self.ensure_identity()
-            .await
-            .map_err(ConnectFailure::Fatal)?;
-        let io = match self.connect_socket().await {
-            Ok(io) => io,
-            Err(HarnessClientError::UnsafeSocket) => {
-                return Err(ConnectFailure::Fatal(HarnessClientError::UnsafeSocket));
-            }
-            Err(_) => return Err(ConnectFailure::Transient),
+        let mut sender = match self.open_verified_connection().await {
+            Ok(sender) => sender,
+            Err(HarnessClientError::Transport) => return Err(ConnectFailure::Transient),
+            Err(error) => return Err(ConnectFailure::Fatal(error)),
         };
-        let (mut sender, connection) = match hyper::client::conn::http1::handshake(io).await {
-            Ok(handshake) => handshake,
-            Err(_) => return Err(ConnectFailure::Transient),
-        };
-        tokio::spawn(connection);
-        let mut request = match hyper_request(&ApiCall {
+        let events_call = ApiCall {
             method: Method::GET,
             path: format!("/v3/runs/{}/events", run_id.0),
             body: None,
-        }) {
-            Ok(request) => request,
-            Err(_) => return Err(ConnectFailure::Fatal(HarnessClientError::Transport)),
         };
+        let mut request = hyper_request(&events_call).map_err(ConnectFailure::Fatal)?;
         request.headers_mut().insert(
             reqwest::header::ACCEPT,
             HeaderValue::from_static("text/event-stream"),
@@ -443,6 +458,29 @@ impl LocalTransport {
     }
 }
 
+/// Sends one API call over an open HTTP/1.1 connection and reads the bounded body.
+#[cfg(unix)]
+async fn call_over_connection(
+    sender: &mut hyper::client::conn::http1::SendRequest<http_body_util::Full<Bytes>>,
+    call: &ApiCall,
+) -> Result<(StatusCode, Vec<u8>), HarnessClientError> {
+    let request = hyper_request(call)?;
+    tokio::time::timeout(REQUEST_TIMEOUT, async {
+        sender
+            .ready()
+            .await
+            .map_err(|_| HarnessClientError::Transport)?;
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|_| HarnessClientError::Transport)?;
+        let status = response.status();
+        let body = read_incoming_bounded(response.into_body()).await?;
+        Ok::<_, HarnessClientError>((status, body))
+    })
+    .await
+    .map_err(|_| HarnessClientError::Transport)?
+}
 #[cfg(unix)]
 fn hyper_request(
     call: &ApiCall,
@@ -497,36 +535,11 @@ fn incoming_events(body: hyper::body::Incoming) -> ByteStream {
     }))
 }
 
-#[async_trait::async_trait]
-#[cfg(unix)]
-impl HarnessTransport for LocalTransport {
-    fn describe(&self) -> String {
-        format!(
-            "local socket {} expected {:?}",
-            self.socket_path.display(),
-            self.expected
-        )
-    }
-
-    async fn call(&self, call: ApiCall) -> Result<(StatusCode, Vec<u8>), HarnessClientError> {
-        self.ensure_identity().await?;
-        self.raw_call(call).await
-    }
-
-    async fn open_events(
-        &self,
-        run_id: &RunId,
-        cursor: Option<u64>,
-    ) -> Result<ByteStream, ConnectFailure> {
-        self.open_events_stream(run_id, cursor).await
-    }
-}
-
 /// The client for the Harness v3 API. `new` reaches the loopback HTTPS or HTTP service with
 /// a bearer token; `local` reaches the per-user Unix socket without one.
 #[derive(Clone)]
 pub struct HarnessClient {
-    transport: Arc<dyn HarnessTransport>,
+    transport: ClientTransport,
 }
 
 impl fmt::Debug for HarnessClient {
@@ -552,14 +565,14 @@ impl HarnessClient {
             .build()
             .map_err(|_| HarnessClientError::Transport)?;
         Ok(Self {
-            transport: Arc::new(LoopbackTransport { base, auth, http }),
+            transport: ClientTransport::Loopback(LoopbackTransport { base, auth, http }),
         })
     }
 
     /// Connects through the per-user Unix socket without a bearer token. The socket's
     /// parent directory must belong to the current user with mode 0700 and no path
     /// component may be a symlink; every connection verifies that the peer runs under the
-    /// same user id, and the first call refuses a service provisioned for another account.
+    /// same user id, and nothing is cached across connections.
     #[cfg(unix)]
     pub fn local(
         socket_path: PathBuf,
@@ -567,24 +580,42 @@ impl HarnessClient {
     ) -> Result<Self, HarnessClientError> {
         validate_socket_path(&socket_path)?;
         Ok(Self {
-            transport: Arc::new(LocalTransport {
+            transport: ClientTransport::Local(Arc::new(LocalTransport {
                 socket_path,
                 expected,
-                identity_checked: tokio::sync::OnceCell::new(),
-            }),
+            })),
         })
+    }
+
+    /// Opens one connection to the daemon: the local transport checks the peer uid and
+    /// verifies `GET /v3/identity` on that connection, and every operation of the session
+    /// then runs over it. Nothing is cached across connections, so a later `connect`
+    /// verifies again and refuses a replaced daemon.
+    pub async fn connect(&self) -> Result<HarnessSession, HarnessClientError> {
+        match &self.transport {
+            ClientTransport::Loopback(_) => Ok(HarnessSession {
+                transport: self.transport.clone(),
+                #[cfg(unix)]
+                sender: None,
+            }),
+            #[cfg(unix)]
+            ClientTransport::Local(transport) => {
+                let sender = transport.open_verified_connection().await?;
+                Ok(HarnessSession {
+                    transport: self.transport.clone(),
+                    #[cfg(unix)]
+                    sender: Some(Arc::new(tokio::sync::Mutex::new(sender))),
+                })
+            }
+        }
     }
 
     async fn execute<T: DeserializeOwned>(
         &self,
         call: ApiCall,
     ) -> Result<(StatusCode, T), HarnessClientError> {
-        let (status, body) = self.transport.call(call).await?;
-        if !status.is_success() {
-            return Err(error_from_body(status, &body));
-        }
-        let parsed = serde_json::from_slice(&body).map_err(|_| HarnessClientError::Decode)?;
-        Ok((status, parsed))
+        let session = self.connect().await?;
+        session.execute(call).await
     }
 
     /// Starts a run. The server answers 201 for a new run and 200 for the same run replayed
@@ -644,6 +675,133 @@ impl HarnessClient {
         let (status, approval) = self.execute(call).await?;
         expect_status(status, &[StatusCode::OK])?;
         Ok(approval)
+    }
+
+    /// Streams the events of a run. Every connection the stream opens, including every
+    /// reconnect, verifies the peer uid and the service identity first; nothing is cached.
+    pub fn events(
+        &self,
+        run_id: RunId,
+        last_event_id: Option<u64>,
+    ) -> impl Stream<Item = Result<StreamItem, HarnessClientError>> + use<> {
+        event_stream(self.transport.clone(), run_id, last_event_id)
+    }
+}
+
+/// One verified connection to the Harness: every operation of the session runs over it.
+/// For the local transport it is a single uid-checked Unix socket whose `/v3/identity`
+/// answer was verified when the session was created. The events stream is the exception:
+/// it opens its own connections and verifies each one, because a long stream would hold
+/// the session connection open.
+pub struct HarnessSession {
+    transport: ClientTransport,
+    #[cfg(unix)]
+    sender: Option<
+        std::sync::Arc<
+            tokio::sync::Mutex<
+                hyper::client::conn::http1::SendRequest<http_body_util::Full<Bytes>>,
+            >,
+        >,
+    >,
+}
+
+impl fmt::Debug for HarnessSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HarnessSession")
+            .field("transport", &self.transport.describe())
+            .finish()
+    }
+}
+
+impl HarnessSession {
+    async fn execute<T: DeserializeOwned>(
+        &self,
+        call: ApiCall,
+    ) -> Result<(StatusCode, T), HarnessClientError> {
+        #[cfg(unix)]
+        let (status, body) = match &self.sender {
+            Some(sender) => {
+                let mut connection = sender.lock().await;
+                call_over_connection(&mut connection, &call).await?
+            }
+            None => self.transport.call(call).await?,
+        };
+        #[cfg(not(unix))]
+        let (status, body) = self.transport.call(call).await?;
+        if !status.is_success() {
+            return Err(error_from_body(status, &body));
+        }
+        let parsed = serde_json::from_slice(&body).map_err(|_| HarnessClientError::Decode)?;
+        Ok((status, parsed))
+    }
+
+    /// Starts a run over the session connection.
+    pub async fn create_run(
+        &self,
+        request: CreateRunRequest,
+    ) -> Result<RunSummary, HarnessClientError> {
+        let (status, run) = self.execute(ApiCall::post("/v3/runs", &request)?).await?;
+        expect_status(status, &[StatusCode::OK, StatusCode::CREATED])?;
+        Ok(run)
+    }
+
+    /// Lists the runs of the caller over the session connection.
+    pub async fn list_runs(&self) -> Result<RunList, HarnessClientError> {
+        let (status, list) = self.execute(ApiCall::get("/v3/runs")).await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(list)
+    }
+
+    pub async fn get_run(&self, run_id: &RunId) -> Result<RunSummary, HarnessClientError> {
+        let (status, run) = self
+            .execute(ApiCall::get(format!("/v3/runs/{}", run_id.0)))
+            .await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(run)
+    }
+
+    pub async fn post_message(
+        &self,
+        run_id: &RunId,
+        request: PostMessageRequest,
+    ) -> Result<RunSummary, HarnessClientError> {
+        let call = ApiCall::post(format!("/v3/runs/{}/messages", run_id.0), &request)?;
+        let (status, run) = self.execute(call).await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(run)
+    }
+
+    pub async fn stop_run(
+        &self,
+        run_id: &RunId,
+        request: StopRunRequest,
+    ) -> Result<RunSummary, HarnessClientError> {
+        let call = ApiCall::post(format!("/v3/runs/{}/stop", run_id.0), &request)?;
+        let (status, run) = self.execute(call).await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(run)
+    }
+
+    pub async fn respond_approval(
+        &self,
+        approval_id: &ApprovalId,
+        request: ApprovalRespondRequest,
+    ) -> Result<ApprovalSummary, HarnessClientError> {
+        let call = ApiCall::post(format!("/v3/approvals/{}/respond", approval_id.0), &request)?;
+        let (status, approval) = self.execute(call).await?;
+        expect_status(status, &[StatusCode::OK])?;
+        Ok(approval)
+    }
+
+    /// Streams the events of a run. Every connection the stream opens, including every
+    /// reconnect, verifies the peer uid and the service identity first; nothing is cached.
+    pub fn events(
+        &self,
+        run_id: RunId,
+        last_event_id: Option<u64>,
+    ) -> impl Stream<Item = Result<StreamItem, HarnessClientError>> + use<> {
+        event_stream(self.transport.clone(), run_id, last_event_id)
     }
 }
 
@@ -758,7 +916,7 @@ impl SseParser {
 }
 
 struct EventStreamState {
-    transport: Arc<dyn HarnessTransport>,
+    transport: ClientTransport,
     run_id: RunId,
     cursor: Option<u64>,
     backoff: Duration,
@@ -826,105 +984,103 @@ impl EventStreamState {
     }
 }
 
-impl HarnessClient {
-    /// Streams the events of a run in order. A dropped connection reconnects after a backoff
-    /// with `Last-Event-ID` set to the last delivered sequence, a pruned cursor recovers
-    /// through a snapshot item, a forward gap drops the connection and buffered frames and
-    /// resumes from the last contiguous sequence, and the stream ends only on the final
-    /// `end` event whose `lastEventSequence` the delivered cursor has reached; a close
-    /// without `end`, or an `end` ahead of the delivered cursor, is a gap.
-    pub fn events(
-        &self,
-        run_id: RunId,
-        last_event_id: Option<u64>,
-    ) -> impl Stream<Item = Result<StreamItem, HarnessClientError>> + use<> {
-        Box::pin(unfold(
-            EventStreamState {
-                transport: self.transport.clone(),
-                run_id,
-                cursor: last_event_id,
-                backoff: RECONNECT_BACKOFF_START,
-                finished: false,
-                connection: None,
-                pending: std::collections::VecDeque::new(),
-            },
-            |mut state: EventStreamState| async move {
-                if state.finished {
-                    return None;
+/// Streams the events of a run in order. A dropped connection reconnects after a backoff
+/// with `Last-Event-ID` set to the last delivered sequence, a pruned cursor recovers
+/// through a snapshot item, a forward gap drops the connection and buffered frames and
+/// resumes from the last contiguous sequence, and the stream ends only on the final
+/// `end` event whose `lastEventSequence` the delivered cursor has reached; a close
+/// without `end`, or an `end` ahead of the delivered cursor, is a gap.
+fn event_stream(
+    transport: ClientTransport,
+    run_id: RunId,
+    last_event_id: Option<u64>,
+) -> impl Stream<Item = Result<StreamItem, HarnessClientError>> + use<> {
+    Box::pin(unfold(
+        EventStreamState {
+            transport,
+            run_id,
+            cursor: last_event_id,
+            backoff: RECONNECT_BACKOFF_START,
+            finished: false,
+            connection: None,
+            pending: std::collections::VecDeque::new(),
+        },
+        |mut state: EventStreamState| async move {
+            if state.finished {
+                return None;
+            }
+            loop {
+                match step_from_pending(&mut state) {
+                    Some(PendingStep::Yield(item)) => return Some((Ok(*item), state)),
+                    Some(PendingStep::YieldError(error)) => {
+                        state.finished = true;
+                        return Some((Err(error), state));
+                    }
+                    Some(PendingStep::End) => return None,
+                    Some(PendingStep::Resume) => {
+                        tokio::time::sleep(state.backoff).await;
+                        state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
+                        continue;
+                    }
+                    None => {}
                 }
-                loop {
-                    match step_from_pending(&mut state) {
-                        Some(PendingStep::Yield(item)) => return Some((Ok(*item), state)),
-                        Some(PendingStep::YieldError(error)) => {
-                            state.finished = true;
-                            return Some((Err(error), state));
-                        }
-                        Some(PendingStep::End) => return None,
-                        Some(PendingStep::Resume) => {
+                let (mut events, mut parser) = match state.connection.take() {
+                    Some(connection) => connection,
+                    None => match state
+                        .transport
+                        .open_events(&state.run_id, state.cursor)
+                        .await
+                    {
+                        Ok(events) => (events, SseParser::default()),
+                        Err(ConnectFailure::Transient) => {
                             tokio::time::sleep(state.backoff).await;
                             state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
                             continue;
                         }
-                        None => {}
+                        Err(ConnectFailure::Fatal(error)) => {
+                            state.finished = true;
+                            return Some((Err(error), state));
+                        }
+                    },
+                };
+                // A desync, a clean end, and a read error all leave the loop with the
+                // connection dropped; all three resume after a backoff.
+                'read: while let Some(chunk) = events.next().await {
+                    let bytes = match chunk {
+                        Ok(bytes) => bytes,
+                        Err(()) => break 'read,
+                    };
+                    match parser.feed(&bytes) {
+                        Ok(frames) => state.pending.extend(frames),
+                        Err(()) => {
+                            state.finished = true;
+                            return Some((Err(HarnessClientError::Decode), state));
+                        }
                     }
-                    let (mut events, mut parser) = match state.connection.take() {
-                        Some(connection) => connection,
-                        None => match state
-                            .transport
-                            .open_events(&state.run_id, state.cursor)
-                            .await
-                        {
-                            Ok(events) => (events, SseParser::default()),
-                            Err(ConnectFailure::Transient) => {
-                                tokio::time::sleep(state.backoff).await;
-                                state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
-                                continue;
+                    while let Some(frame) = state.pending.pop_front() {
+                        match state.handle_frame(frame) {
+                            Step::Ignored => {}
+                            Step::Desync => {
+                                state.pending.clear();
+                                break 'read;
                             }
-                            Err(ConnectFailure::Fatal(error)) => {
+                            Step::Fatal(error) => {
                                 state.finished = true;
                                 return Some((Err(error), state));
                             }
-                        },
-                    };
-                    // A desync, a clean end, and a read error all leave the loop with the
-                    // connection dropped; all three resume after a backoff.
-                    'read: while let Some(chunk) = events.next().await {
-                        let bytes = match chunk {
-                            Ok(bytes) => bytes,
-                            Err(()) => break 'read,
-                        };
-                        match parser.feed(&bytes) {
-                            Ok(frames) => state.pending.extend(frames),
-                            Err(()) => {
-                                state.finished = true;
-                                return Some((Err(HarnessClientError::Decode), state));
-                            }
-                        }
-                        while let Some(frame) = state.pending.pop_front() {
-                            match state.handle_frame(frame) {
-                                Step::Ignored => {}
-                                Step::Desync => {
-                                    state.pending.clear();
-                                    break 'read;
-                                }
-                                Step::Fatal(error) => {
-                                    state.finished = true;
-                                    return Some((Err(error), state));
-                                }
-                                Step::Finished => return None,
-                                Step::Item(item) => {
-                                    state.connection = Some((events, parser));
-                                    return Some((Ok(*item), state));
-                                }
+                            Step::Finished => return None,
+                            Step::Item(item) => {
+                                state.connection = Some((events, parser));
+                                return Some((Ok(*item), state));
                             }
                         }
                     }
-                    tokio::time::sleep(state.backoff).await;
-                    state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
                 }
-            },
-        ))
-    }
+                tokio::time::sleep(state.backoff).await;
+                state.backoff = (state.backoff * 2).min(RECONNECT_BACKOFF_MAX);
+            }
+        },
+    ))
 }
 
 enum PendingStep {
