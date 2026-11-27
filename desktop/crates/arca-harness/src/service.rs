@@ -431,6 +431,9 @@ impl HarnessCore {
             RunOutcome::Duplicate => Err(HarnessError::Internal(
                 "unexpected duplicate outcome while lifting a hold".into(),
             )),
+            RunOutcome::Refused(_) => Err(HarnessError::Internal(
+                "unexpected refused outcome while lifting a hold".into(),
+            )),
         }
     }
 
@@ -532,33 +535,77 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Duplicate | RunOutcome::Missing => {}
                 }
             }
             // Outcomes are mapped as observed; only cancellation or interruption evidence
             // proves a stop.
-            OrchestratorUpdate::Completed => {
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Succeeded,
-                    None,
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+            OrchestratorUpdate::Completed { backend_turn_id } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            "succeeded",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
-            OrchestratorUpdate::Failed { code, message } => {
+            OrchestratorUpdate::Failed {
+                code,
+                message,
+                backend_turn_id,
+            } => {
+                let store_run_id = run_id.clone();
+                let store_source = source.clone();
                 let error = RunEventKind::Error { code, message };
-                self.transition(
-                    run_id,
-                    RunState::Running,
-                    RunState::Failed,
-                    Some(error),
-                    Some(source.clone()),
-                    now,
-                )
-                .await?;
+                match self
+                    .store_call(move |store| {
+                        store.turn_finished_with_error(
+                            &store_run_id,
+                            &store_source,
+                            backend_turn_id,
+                            error,
+                            "failed",
+                            &now,
+                        )
+                    })
+                    .await?
+                {
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
+                }
             }
             OrchestratorUpdate::TurnStarted {
                 message_command_id,
@@ -569,6 +616,7 @@ impl HarnessCore {
                     .store_call(move |store| {
                         store.turn_started(
                             &store_run_id,
+                            &source,
                             &message_command_id,
                             &backend_turn_id,
                             &now,
@@ -576,8 +624,18 @@ impl HarnessCore {
                     })
                     .await?
                 {
-                    Some(mutation) => self.broadcast(&mutation),
-                    None => return Err(HarnessError::NotFound),
+                    RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        // The refusal committed (hold + audit + watermark): publish it once,
+                        // then surface the refusal to the caller.
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
+                    RunOutcome::Missing => return Err(HarnessError::NotFound),
+                    RunOutcome::Duplicate => {}
                 }
             }
             OrchestratorUpdate::Stopped => {
@@ -589,6 +647,13 @@ impl HarnessCore {
                     .await?
                 {
                     RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+                    RunOutcome::Refused(mutation) => {
+                        self.broadcast(&mutation);
+                        return Err(HarnessError::Internal(format!(
+                            "update refused; the run is held ({:?})",
+                            mutation.run.state
+                        )));
+                    }
                     RunOutcome::Missing => return Err(HarnessError::NotFound),
                     RunOutcome::Duplicate => {}
                 }
@@ -614,6 +679,13 @@ impl HarnessCore {
             .await?
         {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
@@ -670,6 +742,13 @@ impl HarnessCore {
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }
@@ -691,6 +770,13 @@ impl HarnessCore {
             .await?;
         match outcome {
             RunOutcome::Applied(mutation) => self.broadcast(&mutation),
+            RunOutcome::Refused(mutation) => {
+                self.broadcast(&mutation);
+                return Err(HarnessError::Internal(format!(
+                    "update refused; the run is held ({:?})",
+                    mutation.run.state
+                )));
+            }
             RunOutcome::Missing => return Err(HarnessError::NotFound),
             RunOutcome::Duplicate => {}
         }

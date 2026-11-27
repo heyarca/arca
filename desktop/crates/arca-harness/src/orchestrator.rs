@@ -86,11 +86,6 @@ pub enum OrchestratorUpdate {
     ApprovalNeeded {
         action: ApprovalAction,
     },
-    Completed,
-    Failed {
-        code: String,
-        message: String,
-    },
     /// Terminal evidence that the orchestrator cancelled or interrupted the thread.
     Stopped,
     /// A backend turn started for a previously admitted message. The stable Arca message
@@ -98,6 +93,20 @@ pub enum OrchestratorUpdate {
     TurnStarted {
         message_command_id: String,
         backend_turn_id: String,
+    },
+    /// The backend finished a turn. `backend_turn_id` names the turn it finished; `None`
+    /// means the current/latest turn. A run seals only when its last admitted turn is
+    /// finished - a completion for turn A while turn B is queued finishes A only.
+    Completed {
+        backend_turn_id: Option<String>,
+    },
+    /// The backend finished a turn with a failure. `backend_turn_id` names the turn it
+    /// finished; `None` means the current/latest turn. Sealing follows the same
+    /// last-admitted-turn rule as `Completed`.
+    Failed {
+        code: String,
+        message: String,
+        backend_turn_id: Option<String>,
     },
 }
 
@@ -117,10 +126,13 @@ pub enum OrchestratorSnapshotState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrchestratorSnapshot {
     pub state: OrchestratorSnapshotState,
+    /// The backend turn this snapshot describes; `None` means the current/latest turn.
+    pub backend_turn_id: Option<String>,
     /// Replacement assistant text, when the snapshot carries one.
     pub agent_message: Option<String>,
-    /// Replacement diff summary (supersedes any earlier diff for the run).
-    pub diff: Vec<DiffFile>,
+    /// Replacement diff summary. `Some(empty)` CLEARS the previous diff; `None` carries no
+    /// diff information.
+    pub diff: Option<Vec<DiffFile>>,
     /// Replacement test summary (passed, failed, summary text).
     pub test_result: Option<(u32, u32, String)>,
     /// Failure code and message when `state` is `Failed`.
