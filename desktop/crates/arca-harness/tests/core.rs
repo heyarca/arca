@@ -6971,3 +6971,359 @@ async fn lift_recomputes_from_turns_on_every_hold_path() {
     let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
     assert_eq!(run.state, RunState::Running);
 }
+
+// ---- Re-review 6 probe regressions -------------------------------------------------
+
+/// Probe (blocker): a backend stop on a held run seals it AND retires the hold; a lift on
+/// the sealed run is refused, mutates nothing, and the run stays Stopped.
+#[tokio::test]
+async fn lift_never_reopens_a_sealed_stopped_run() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    // The backend stop seals the run while the hold is live.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        2,
+        OrchestratorUpdate::Stopped,
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+    let held: i64 = conn
+        .query_row(
+            "SELECT reconciliation_hold FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 0, "a confirmed stop retires the live hold");
+    let sealed_at = run.last_event_sequence;
+    // The lift is refused and mutates nothing: no journal event, state stays Stopped.
+    let error = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HarnessError::Forbidden));
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    assert_eq!(run.last_event_sequence, sealed_at);
+    // The same protection for the snapshot path.
+    // The same protection for the snapshot stop path.
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 2).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Stopped,
+                backend_turn_id: None,
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Stopped);
+    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+    let held: i64 = conn
+        .query_row(
+            "SELECT reconciliation_hold FROM runs WHERE run_id = ?1",
+            [&run_id.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 0);
+}
+
+/// Probe: the backend id of an already-started turn arriving late must KEEP the
+/// recorded start ordinal — an unnamed completion finishes the earliest-started open
+/// turn (the late-bound one), never the wrong turn.
+#[tokio::test]
+async fn late_first_binding_keeps_the_start_ordinal() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    // running_run's Started allocated the initial turn's start ordinal (1).
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "follow-up".into(),
+                idempotency_key: IdempotencyKey("key-lf2-b".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let turn_b = command_id("message", &["user-a", &run_id.0, "key-lf2-b"]);
+    // B starts second: ordinal 2.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: turn_b,
+            backend_turn_id: "bt-b".into(),
+        },
+    )
+    .await;
+    // The initial turn's backend id arrives LATE: binding keeps its ordinal (1).
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id.is_empty())
+        .expect("the initial turn is unbound")
+        .message_command_id
+        .clone();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        5,
+        OrchestratorUpdate::TurnStarted {
+            message_command_id: initial_command,
+            backend_turn_id: "bt-late".into(),
+        },
+    )
+    .await;
+    // The unnamed completion finishes the earliest-started open turn (the late-bound
+    // initial), NOT the second-started follow-up.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        6,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "bt-late")
+        .unwrap();
+    assert_eq!(initial.outcome.as_deref(), Some("succeeded"));
+    let b = turns
+        .iter()
+        .find(|turn| turn.backend_turn_id == "bt-b")
+        .unwrap();
+    assert_eq!(b.outcome, None);
+    // B's own completion seals the run.
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        7,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: Some("bt-b".into()),
+        },
+    )
+    .await;
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Probe (lift queued work + pins): the initial turn finished under hold while a valid
+/// unsent follow-up intent is pending — lift resumes Running (delivery unblocked); a
+/// threadless accepted resume never replaces an existing intake commit.
+#[tokio::test]
+async fn lift_resumes_queued_work_and_preserves_pins() {
+    let ctx = setup().await;
+    let run_id = running_run(&ctx).await;
+    ctx.core
+        .post_message(
+            &user_a(),
+            &run_id,
+            PostMessageRequest {
+                text: "queued follow-up".into(),
+                idempotency_key: IdempotencyKey("key-qw".into()),
+            },
+        )
+        .await
+        .unwrap();
+    ctx.core
+        .hold_for_reconciliation(&run_id, "adapter drain")
+        .await
+        .unwrap();
+    apply(
+        &ctx.core,
+        &user_a(),
+        &run_id,
+        4,
+        OrchestratorUpdate::Completed {
+            backend_turn_id: None,
+        },
+    )
+    .await;
+    // The run has an unfinished admitted row (the queued follow-up) and a mapped thread.
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Running);
+    // Delivery of the queued message works again after the lift.
+    ctx.core.wait_for_outbox().await.unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+
+    // Pin preservation: a threadless accepted resume reauthorizes access but fills ONLY
+    // bindings that were absent — an existing intake commit (pin and base ref) is never
+    // replaced, even when the authorization's branch has moved.
+    let (pinned, _) = ctx
+        .core
+        .create_run(&user_a(), run_request("pinned intake", "key-pinned"))
+        .await
+        .unwrap();
+    ctx.core
+        .hold_for_reconciliation(&pinned.run_id, "drain")
+        .await
+        .unwrap();
+    // An existing intake commit: the authorized repository, an older base ref.
+    {
+        let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+        conn.execute(
+            "UPDATE runs SET base_ref = 'v1' WHERE run_id = ?1",
+            [&pinned.run_id.0],
+        )
+        .unwrap();
+    }
+    let lifted = ctx
+        .core
+        .lift_reconciliation_hold(&user_a(), &pinned.run_id, "verified")
+        .await
+        .unwrap();
+    assert_eq!(lifted.state, RunState::Accepted);
+    let run = ctx.core.get_run(&user_a(), &pinned.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Accepted);
+    let conn = rusqlite::Connection::open(&ctx.db_path).unwrap();
+    let (repo, base): (String, Option<String>) = conn
+        .query_row(
+            "SELECT repo_path, base_ref FROM runs WHERE run_id = ?1",
+            [&pinned.run_id.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(repo, "/tmp/synthetic-repo");
+    assert_eq!(base.as_deref(), Some("v1"), "an existing base ref is kept");
+}
+
+/// Probe (approval): a named snapshot finishes the last turn while an approval is pending
+/// (sealing suppressed); resolving the approval runs the common seal decision.
+#[tokio::test]
+async fn approval_resolution_runs_the_seal_decision() {
+    let ctx = setup().await;
+    let approval = pending_approval(&ctx, "seal").await;
+    let run_id = approval.run_id.clone();
+    // The authoritative snapshot finishes the last (initial) turn by backend id while
+    // the approval is pending: sealing is suppressed by the approval barrier.
+    // Bind the initial turn (its action is the approval's subject) so the snapshot can
+    // name it.
+    let turns = ctx.core.turns(&user_a(), &run_id).await.unwrap();
+    let initial_command = turns[0].message_command_id.clone();
+    let bind_source = source_for(&ctx.core, &user_a(), &run_id, 3).await;
+    ctx.core
+        .apply_update(
+            &run_id,
+            bind_source,
+            OrchestratorUpdate::TurnStarted {
+                message_command_id: initial_command,
+                backend_turn_id: "bt-action".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let source = source_for(&ctx.core, &user_a(), &run_id, 4).await;
+    ctx.core
+        .apply_snapshot(
+            &run_id,
+            source,
+            OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::Completed,
+                backend_turn_id: Some("bt-action".into()),
+                agent_message: Some("all done".into()),
+                diff: None,
+                test_result: None,
+                failure: None,
+            },
+        )
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::AwaitingApproval);
+    // Rejecting the pending approval lifts the barrier and runs the seal decision.
+    ctx.core
+        .respond_approval(&user_a(), &approval.approval_id, reject_request("seal"))
+        .await
+        .unwrap();
+    let run = ctx.core.get_run(&user_a(), &run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Succeeded);
+}
+
+/// Final 6: a service-owned mutation task stays tracked until its final transaction
+/// commits, even when the caller disappears; `wait_for_tasks` resolves only after the
+/// commit, never while the task still holds the tracker.
+#[tokio::test]
+async fn wait_for_tasks_covers_spawned_mutation_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("harness.db");
+    let orchestrator = Arc::new(FakeOrchestrator::new());
+    let executor = Arc::new(GatedExecutor::new(1));
+    let clock = Arc::new(TestClock::new(
+        OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap(),
+    ));
+    let core = HarnessCore::open(
+        &db_path,
+        orchestrator.clone(),
+        executor.clone(),
+        clock.clone(),
+        Arc::new(AllowAllPolicy),
+    )
+    .await
+    .unwrap();
+    let approval = pending_approval_on(&core, "tracker").await;
+    // Start the approval; the spawned mutation task claims and pauses inside the
+    // gated executor. The caller future is then dropped.
+    let caller = {
+        let core = Arc::clone(&core);
+        let approval_id = approval.approval_id.clone();
+        tokio::spawn(async move {
+            core.respond_approval(&user_a(), &approval_id, approve_request("key-tracker"))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    caller.abort();
+    // While the mutation task is parked in the executor, the tracker is open.
+    let bounded =
+        tokio::time::timeout(std::time::Duration::from_millis(100), core.wait_for_tasks()).await;
+    assert!(
+        bounded.is_err(),
+        "wait_for_tasks must not resolve while a mutation task is in flight"
+    );
+    // Release the executor: the task finishes its final transaction and the tracker
+    // closes; wait_for_tasks resolves and the commit is visible.
+    executor.release();
+    core.wait_for_tasks().await;
+    let run = core.get_run(&user_a(), &approval.run_id).await.unwrap();
+    assert_eq!(run.state, RunState::Running);
+    assert_eq!(executor.calls(), 1);
+}

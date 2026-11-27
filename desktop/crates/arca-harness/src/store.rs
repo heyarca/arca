@@ -113,7 +113,6 @@ CREATE TABLE IF NOT EXISTS admitted_messages (
     run_id TEXT NOT NULL REFERENCES runs(run_id),
     message_command_id TEXT NOT NULL,
     admitted_at TEXT NOT NULL,
-    outcome TEXT,
     PRIMARY KEY (run_id, message_command_id)
 );
 
@@ -1429,6 +1428,25 @@ impl Store {
         if &run.user_id != user {
             return Err(HarnessError::NotFound);
         }
+        // Terminality first: a lift NEVER mutates a terminal run. A later disposition
+        // (for example a stop that raced the hold) is sealed history; new evidence goes
+        // to the audit table, never the sealed journal.
+        if run.state.is_terminal() {
+            tx.execute(
+                "INSERT INTO approval_audit (audit_id, approval_id, run_id, state, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    format!("lift-{}", uuid::Uuid::new_v4()),
+                    run.run_id.0,
+                    "liftRefused",
+                    now,
+                ],
+            )
+            .map_err(db)?;
+            tx.commit().map_err(db)?;
+            return Err(HarnessError::Forbidden);
+        }
         if !run.reconciliation_hold && run.state != RunState::NeedsReconciliation {
             return Err(HarnessError::InvalidTransition {
                 from: run.state,
@@ -1497,14 +1515,6 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(db)?;
-        let started_unfinished: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM turns
-                 WHERE run_id = ?1 AND start_seq IS NOT NULL AND finish_seq IS NULL",
-                params![run.run_id.0],
-                |row| row.get(0),
-            )
-            .map_err(db)?;
         run.reconciliation_hold = false;
         run.hold_kind = None;
         run.updated_at = now.to_owned();
@@ -1552,8 +1562,9 @@ impl Store {
                 TurnOutcome::Succeeded => RunState::Succeeded,
                 TurnOutcome::Failed | TurnOutcome::Rejected => RunState::Failed,
             }
-        } else if started_unfinished > 0 && mapped {
-            // A started, unfinished turn with a mapped thread resumes running.
+        } else if unfinished_rows > 0 && mapped {
+            // Unfinished turns or intents on a mapped, reauthorized thread resume
+            // running — started or merely admitted (queued delivery still happens).
             RunState::Running
         } else {
             // The initial row unstarted with a verified pending dispatch intent resumes
@@ -1595,8 +1606,14 @@ impl Store {
                 tx.commit().map_err(db)?;
                 return Err(HarnessError::Forbidden);
             }
-            run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
-            run.base_ref = authorized.base_ref.clone();
+            // Reauthorize access, but fill ONLY bindings that were absent: an existing
+            // intake commit (repo pin, base ref) is never replaced.
+            if run.repo_path.is_empty() {
+                run.repo_path = authorized.repo_path.to_string_lossy().into_owned();
+            }
+            if run.base_ref.is_none() {
+                run.base_ref = authorized.base_ref.clone();
+            }
             RunState::Accepted
         };
         let from = run.state;
@@ -1896,6 +1913,10 @@ impl Store {
             | RunState::NeedsReconciliation => {
                 let from = run.state;
                 run.state = RunState::Stopped;
+                // A confirmed stop retires any live hold in the same transaction: a
+                // sealed run must never carry a hold a lift could reopen.
+                run.reconciliation_hold = false;
+                run.hold_kind = None;
                 run.updated_at = now.to_owned();
                 let event = append_event_tx(
                     &tx,
@@ -2555,6 +2576,11 @@ impl Store {
                 },
                 now,
             )?);
+            // Releasing the last approval barrier runs the common seal decision: if the
+            // snapshot that requested the approval already finished the last turn, no
+            // further T3 finish is required.
+            Self::ensure_start_evidence_tx(tx, &run.run_id)?;
+            Self::seal_if_resolved_tx(tx, run, &mut events, now)?;
         }
         write_run_tx(tx, run)?;
         Ok(events)
@@ -3064,9 +3090,15 @@ impl Store {
                         ),
                     );
                 }
+                // The start ordinal and start time are allocated ONCE: binding a turn
+                // that already started (its ordinal was recorded earlier) keeps them.
                 tx.execute(
-                    "UPDATE turns SET backend_turn_id = ?3, started_at = ?4,
-                     start_seq = (SELECT COALESCE(MAX(start_seq), 0) + 1 FROM turns WHERE run_id = ?1)
+                    "UPDATE turns SET backend_turn_id = ?3,
+                     started_at = COALESCE(started_at, ?4),
+                     start_seq = COALESCE(
+                         start_seq,
+                         (SELECT COALESCE(MAX(start_seq), 0) + 1 FROM turns WHERE run_id = ?1)
+                     )
                      WHERE run_id = ?1 AND message_command_id = ?2",
                     params![run.run_id.0, message_command_id, backend_turn_id, now],
                 )
@@ -3249,6 +3281,34 @@ impl Store {
             }
         }
         Ok((agent, diff, tests))
+    }
+
+    /// Start-evidence reconciliation: a run that just became Running must have a started
+    /// row. When no row carries a start ordinal (a snapshot-only start), the initial
+    /// row receives the ordinal in the same transaction as the visible state.
+    fn ensure_start_evidence_tx(tx: &Transaction<'_>, run_id: &RunId) -> Result<(), HarnessError> {
+        let started_rows: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM turns WHERE run_id = ?1 AND start_seq IS NOT NULL",
+                params![run_id.0],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        if started_rows > 0 {
+            return Ok(());
+        }
+        tx.execute(
+            "UPDATE turns SET start_seq = (SELECT COALESCE(MAX(start_seq), 0) + 1 FROM turns WHERE run_id = ?1)
+             WHERE run_id = ?1 AND start_seq IS NULL AND finish_seq IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM admitted_messages m
+                 WHERE m.run_id = turns.run_id
+                   AND m.message_command_id = turns.message_command_id
+               )",
+            params![run_id.0],
+        )
+        .map_err(db)?;
+        Ok(())
     }
 
     /// THE seal decision (rule 5), run after every finish or rejection: the run seals
@@ -3750,11 +3810,14 @@ impl Store {
                     if !blocked_from_flipping {
                         edge(&mut run, RunState::Accepted, RunState::Queued, &mut events)?;
                         edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                        // A snapshot-only start still records start evidence.
+                        Self::ensure_start_evidence_tx(&tx, run_id)?;
                     }
                 }
                 RunState::Queued => {
                     if !blocked_from_flipping {
                         edge(&mut run, RunState::Queued, RunState::Running, &mut events)?;
+                        Self::ensure_start_evidence_tx(&tx, run_id)?;
                     }
                 }
                 RunState::Running => {}
@@ -3797,6 +3860,7 @@ impl Store {
                             {
                                 let from = run.state;
                                 edge(&mut run, from, RunState::Running, &mut events)?;
+                                Self::ensure_start_evidence_tx(&tx, run_id)?;
                             }
                             // Shared seal decision: the hold is authoritative and the
                             // last finished turn decides the final state.
@@ -3886,6 +3950,7 @@ impl Store {
                             {
                                 let from = run.state;
                                 edge(&mut run, from, RunState::Running, &mut events)?;
+                                Self::ensure_start_evidence_tx(&tx, run_id)?;
                             }
                             // Shared seal decision: the hold is authoritative and the
                             // last finished turn decides the final state.
@@ -3908,6 +3973,9 @@ impl Store {
                 | RunState::NeedsReconciliation => {
                     let from = run.state;
                     edge(&mut run, from, RunState::Stopped, &mut events)?;
+                    // A confirmed stop retires any live hold with the seal.
+                    run.reconciliation_hold = false;
+                    run.hold_kind = None;
                 }
                 other => {
                     return Err(HarnessError::InvalidTransition {
