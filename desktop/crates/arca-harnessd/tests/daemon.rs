@@ -3553,12 +3553,7 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
 #[tokio::test]
 async fn shutdown_reports_the_deadline_when_the_drained_worker_is_never_released() {
     let dir = tempfile::tempdir().unwrap();
-    // The same reasoning as the released sibling: the deadline only bounds the wedged
-    // stop, and the drain of 252 messages needs 250 productive passes that take seconds
-    // under a loaded runner. The 20 second deadline of earlier revisions raced that
-    // drain: expiring mid-drain stops every delivery pass, the 250th dispatch never
-    // happens, and this test waited forever for it. The scenario under test is the
-    // never released worker after the drain error, not the timing.
+    // 120s instead of 20s per REVIEW.md rule 2: the drain of 252 messages needs 250 productive passes that can take tens of seconds under load, so the deadline must expire during the parked join, not mid-drain; the released sibling uses the same budget.
     let race = drain_error_shutdown(&dir, Duration::from_secs(120)).await;
     support::wait_for_signal(
         race.drain_done_rx,
