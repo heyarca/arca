@@ -70,6 +70,10 @@ struct ArcaCloudProofTransportTests {
         defaults.set("first", forKey: AccountStore.currentAccountIdKey)
         #expect(!ArcaCloud.acceptEnrollmentCode(newGrant, accountId: "first", previousGrant: nil, proof: Self.proof, currentProof: Self.proof, defaults: defaults))
         #expect(!ArcaCloud.acceptEnrollmentCode(newGrant, accountId: "first", previousGrant: firstGrant, proof: Self.proof, currentProof: nil, defaults: defaults))
+        let replacementProof = "d1.replacement.synthetic-signature"
+        #expect(!ArcaCloud.acceptEnrollmentCode(newGrant, accountId: "first", previousGrant: firstGrant,
+                                                proof: Self.proof, currentProof: replacementProof, defaults: defaults))
+        #expect(defaults.string(forKey: firstPath) == firstGrant)
         #expect(ArcaCloud.acceptEnrollmentCode(newGrant, accountId: "first", previousGrant: firstGrant, proof: Self.proof, currentProof: Self.proof, defaults: defaults))
         #expect(!ArcaCloud.acceptEnrollmentCode(firstGrant, accountId: "first", previousGrant: firstGrant,
                                                 proof: Self.proof, currentProof: Self.proof, defaults: defaults))
