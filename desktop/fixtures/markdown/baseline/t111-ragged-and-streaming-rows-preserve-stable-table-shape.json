@@ -1,0 +1,66 @@
+{
+  "blocks" : [
+    {
+      "alignments" : [
+        "leading"
+      ],
+      "header" : [
+        "메모"
+      ],
+      "headerInline" : [
+        {
+          "runs" : [
+            {
+              "text" : "메모"
+            }
+          ],
+          "text" : "메모"
+        }
+      ],
+      "kind" : "table",
+      "rows" : [
+        [
+          "확인"
+        ]
+      ],
+      "rowsInline" : [
+        [
+          {
+            "runs" : [
+              {
+                "text" : "확인"
+              }
+            ],
+            "text" : "확인"
+          }
+        ]
+      ]
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "메모 확인"
+      }
+    ],
+    "text" : "메모 확인"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "메모 확인"
+      }
+    ],
+    "text" : "메모 확인"
+  },
+  "id" : "t111-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "| 메모 |\n| --- |\n| 확인 |"
+      }
+    ],
+    "text" : "| 메모 |\n| --- |\n| 확인 |"
+  },
+  "searchText" : "메모 확인"
+}

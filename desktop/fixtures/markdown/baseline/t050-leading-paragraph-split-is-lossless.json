@@ -1,0 +1,55 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Heading"
+          }
+        ],
+        "text" : "Heading"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Heading"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "body"
+          }
+        ],
+        "text" : "body"
+      },
+      "kind" : "paragraph",
+      "text" : "body"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Heading body"
+      }
+    ],
+    "text" : "Heading body"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Heading body"
+      }
+    ],
+    "text" : "Heading body"
+  },
+  "id" : "t050-leading-paragraph-split-is-lossless",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "# Heading\nbody"
+      }
+    ],
+    "text" : "# Heading\nbody"
+  },
+  "searchText" : "Heading body"
+}

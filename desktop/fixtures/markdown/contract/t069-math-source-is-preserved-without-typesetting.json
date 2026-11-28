@@ -1,0 +1,11 @@
+{
+  "inputId": "t069-math-source-is-preserved-without-typesetting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "math", "run": {"text": "\\(a_b * c\\)"}}]}
+    ],
+    "compact": "\\(a_b * c\\)",
+    "search": "\\(a_b * c\\)"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "inputId": "t098-other-blocks-and-compact-previews-are-unchanged",
+  "difference": "accepted difference",
+  "reason": "Compact folds authored quote line breaks to spaces. Full views keep the line breaks.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Intro\nsecond"}}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "item"}}]}]}]},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "quote\nmore"}}]}]},
+      {"kind": "code", "info": null, "run": {"text": "code"}, "copyText": "code"},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Heading"}}]}
+    ],
+    "compact": "Intro second • item quote more code Heading",
+    "search": "Intro second item quote more code Heading"
+  }
+}

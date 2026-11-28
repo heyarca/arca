@@ -1,0 +1,11 @@
+{
+  "inputId": "t027-display-math-bypasses-block-grammar",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "literal", "run": {"text": "\\[a\n* b\n\\]"}}
+    ],
+    "compact": "\\[a\n* b\n\\]",
+    "search": "\\[a * b \\]"
+  }
+}

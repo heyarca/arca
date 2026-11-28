@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**"
+          }
+        ],
+        "text" : "**"
+      },
+      "kind" : "paragraph",
+      "text" : "**"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**"
+      }
+    ],
+    "text" : "**"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**"
+      }
+    ],
+    "text" : "**"
+  },
+  "id" : "t132-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**"
+      }
+    ],
+    "text" : "**"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**",
+    "remainder" : ""
+  },
+  "searchText" : "**"
+}

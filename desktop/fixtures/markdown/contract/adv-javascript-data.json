@@ -1,0 +1,11 @@
+{
+  "inputId": "adv-javascript-data",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "js"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "data"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "encoded"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "local"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "external", "url": "https://example.test"}, "children": [{"kind": "text", "run": {"text": "http"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "imageAlt", "run": {"text": "image"}}]}
+    ],
+    "compact": "js data encoded local http image",
+    "search": "js data encoded local http image"
+  }
+}

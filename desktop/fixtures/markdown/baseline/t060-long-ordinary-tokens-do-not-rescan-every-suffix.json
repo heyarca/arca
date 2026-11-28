@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "예시."
+          },
+          {
+            "text" : "은 warmup"
+          }
+        ],
+        "text" : "예시.은 warmup"
+      },
+      "kind" : "paragraph",
+      "text" : "**예시.**은 warmup"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은 warmup"
+      }
+    ],
+    "text" : "예시.은 warmup"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은 warmup"
+      }
+    ],
+    "text" : "예시.은 warmup"
+  },
+  "id" : "t060-long-ordinary-tokens-do-not-rescan-every-suffix",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은 warmup"
+      }
+    ],
+    "text" : "예시.은 warmup"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**예시.**은 warmup",
+    "remainder" : ""
+  },
+  "searchText" : "예시.은 warmup"
+}

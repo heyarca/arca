@@ -1,0 +1,11 @@
+{
+  "inputId": "t107-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "항목"}}]}, {"children": [{"kind": "text", "run": {"text": "안내"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "산책"}}]}, {"children": []}]]}
+    ],
+    "compact": "항목 안내 산책",
+    "search": "항목 안내 산책"
+  }
+}

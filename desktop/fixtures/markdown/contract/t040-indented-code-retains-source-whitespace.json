@@ -1,0 +1,11 @@
+{
+  "inputId": "t040-indented-code-retains-source-whitespace",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": null, "run": {"text": "    **예시.**은\n\tprint(1)"}, "copyText": "    **예시.**은\n\tprint(1)"}
+    ],
+    "compact": "    **예시.**은\n\tprint(1)",
+    "search": "**예시.**은 print(1)"
+  }
+}

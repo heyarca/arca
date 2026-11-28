@@ -1,0 +1,1 @@
+[relative](//example.test) [tabs](java&#x09;script:alert) [case](JaVaScRiPt:alert) [doc](arca://wiki/synthetic)

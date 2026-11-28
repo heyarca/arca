@@ -1,0 +1,58 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached."
+          }
+        ],
+        "text" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached."
+      },
+      "kind" : "paragraph",
+      "text" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached."
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Best,\nAvery"
+          }
+        ],
+        "text" : "Best,\nAvery"
+      },
+      "kind" : "paragraph",
+      "text" : "Best,\nAvery"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+      }
+    ],
+    "text" : "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+      }
+    ],
+    "text" : "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+  },
+  "id" : "t101-paragraphs-keep-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\n\nBest,\nAvery"
+      }
+    ],
+    "text" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.\n\nBest,\nAvery"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached.",
+    "remainder" : "\nBest,\nAvery"
+  },
+  "searchText" : "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+}

@@ -1,0 +1,77 @@
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { commands, events } from "../bindings";
+import type { DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+
+export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
+export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
+export type { RelayError_Serialize as RelayError } from "../bindings";
+export type MeetingList = MeetingList_Serialize;
+export type MeetingRead = MeetingRead_Serialize;
+export type Repository = RelayRepository;
+
+export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
+export type SignInState = SignInState_Serialize;
+export type SignInSnapshot = SignInStateChanged_Serialize;
+
+export type AttachState =
+  | { status: "needsAuthorization" }
+  | { status: "authorizing"; authorization: DeviceAuthorization }
+  | { status: "listing"; account: RelayConnection["account"] }
+  | { status: "choose"; account: RelayConnection["account"]; repositories: Repository[] }
+  | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
+  | { status: "attached"; connection: RelayConnection };
+
+export type ChatMessage = { id: string; role: "user" | "assistant"; markdown: string; createdAt: string };
+export type ChatThread = { id: string; title: string; messages: ChatMessage[] };
+
+export interface DesktopData {
+  signInState(): Promise<SignInSnapshot>;
+  subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
+  startSignIn(): Promise<SignInState>;
+  checkSignIn(): Promise<SignInState>;
+  cancelSignIn(): Promise<SignInState>;
+  signOut(): Promise<SignInState>;
+  restoreRelay(generation: number): Promise<Scoped<RelayConnection | null>>;
+  startRelayAuthorization(generation: number): Promise<Scoped<DeviceAuthorization>>;
+  pollRelayAuthorization(generation: number): Promise<Scoped<DevicePoll>>;
+  cancelRelayAuthorization(generation: number): Promise<Scoped<null>>;
+  listRepositories(): Promise<Scoped<Repository[]>>;
+  confirmRepository(generation: number, expectedLogin: string, fullName: string): Promise<Scoped<RelayConnection>>;
+  disconnectRelay(generation: number): Promise<Scoped<null>>;
+  listMeetings(): Promise<Scoped<MeetingList>>;
+  readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
+  listChatThreads(): Promise<ChatThread[]>;
+  copyMarkdownCode(code: string): Promise<void>;
+  openMarkdownLink(url: string): Promise<void>;
+}
+
+async function unwrap<T, E>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: E }>): Promise<T> {
+  const result = await promise;
+  if (result.status === "error") throw result.error;
+  return result.data;
+}
+
+export const desktopData: DesktopData = {
+  signInState: () => commands.signInState(),
+  subscribeSignIn: async (onState) => events.signInStateChanged(getCurrentWebviewWindow()).listen(({ payload }) => onState(payload)),
+  startSignIn: () => unwrap(commands.startSignIn()),
+  checkSignIn: () => unwrap(commands.checkAgain()),
+  cancelSignIn: () => commands.cancelSignIn(),
+  signOut: () => unwrap(commands.signOut()),
+  restoreRelay: (generation) => unwrap(commands.relayRestoreConnection(generation)),
+  startRelayAuthorization: (generation) => unwrap(commands.relayStartDeviceFlow(generation)),
+  pollRelayAuthorization: (generation) => unwrap(commands.relayPollDeviceFlow(generation)),
+  cancelRelayAuthorization: (generation) => unwrap(commands.relayCancelDeviceFlow(generation)),
+  listRepositories: () => unwrap(commands.relayRepositories()),
+  confirmRepository: (generation, expectedLogin, fullName) => unwrap(commands.relayConfirmRepository(generation, expectedLogin, fullName)),
+  disconnectRelay: (generation) => unwrap(commands.relayDisconnect(generation)),
+  listMeetings: () => unwrap(commands.relayListMeetings()),
+  readMeeting: (uid) => unwrap(commands.relayReadMeeting(uid)),
+  listChatThreads: () => Promise.resolve([]),
+  copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
+  openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
+};
+
+export function errorKind(error: unknown) {
+  return typeof error === "object" && error && "kind" in error ? error.kind : null;
+}

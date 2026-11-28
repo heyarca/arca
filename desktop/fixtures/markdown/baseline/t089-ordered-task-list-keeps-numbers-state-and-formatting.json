@@ -1,0 +1,62 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "\\[x] literal"
+                  }
+                ],
+                "text" : "\\[x] literal"
+              },
+              "kind" : "paragraph",
+              "text" : "\\[x] literal"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "\\[x] literal"
+              }
+            ],
+            "text" : "\\[x] literal"
+          },
+          "number" : 1,
+          "text" : "\\[x] literal"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 1
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "1. \\[x] literal"
+      }
+    ],
+    "text" : "1. \\[x] literal"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "1. \\[x] literal"
+      }
+    ],
+    "text" : "1. \\[x] literal"
+  },
+  "id" : "t089-ordered-task-list-keeps-numbers-state-and-formatting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "1) \\[x] literal"
+      }
+    ],
+    "text" : "1) \\[x] literal"
+  },
+  "searchText" : "1. \\[x] literal"
+}

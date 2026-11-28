@@ -1,0 +1,174 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Title"
+          }
+        ],
+        "text" : "Title"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Title"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "intentRawValue" : 2,
+                    "intents" : [
+                      "stronglyEmphasized"
+                    ],
+                    "text" : "중요."
+                  },
+                  {
+                    "text" : "은"
+                  }
+                ],
+                "text" : "중요.은"
+              },
+              "kind" : "paragraph",
+              "text" : "**중요.**은"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "중요."
+              },
+              {
+                "text" : "은"
+              }
+            ],
+            "text" : "중요.은"
+          },
+          "text" : "**중요.**은"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "unsafe"
+                  }
+                ],
+                "text" : "unsafe"
+              },
+              "kind" : "paragraph",
+              "text" : "[unsafe](javascript:alert)"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "unsafe"
+              }
+            ],
+            "text" : "unsafe"
+          },
+          "text" : "[unsafe](javascript:alert)"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "fourth"
+                  }
+                ],
+                "text" : "fourth"
+              },
+              "kind" : "paragraph",
+              "text" : "fourth"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "fourth"
+              }
+            ],
+            "text" : "fourth"
+          },
+          "number" : 4,
+          "text" : "fourth"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 4
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Title • "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요."
+      },
+      {
+        "text" : "은 • unsafe 4. fourth"
+      }
+    ],
+    "text" : "Title • 중요.은 • unsafe 4. fourth"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Title • "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요."
+      },
+      {
+        "text" : "은 • unsafe 4. fourth"
+      }
+    ],
+    "text" : "Title • 중요.은 • unsafe 4. fourth"
+  },
+  "id" : "t020-compact-preview-uses-the-same-safe-grammar",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "# Title\n\n- "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "중요."
+      },
+      {
+        "text" : "은\n- unsafe\n\n4. fourth"
+      }
+    ],
+    "text" : "# Title\n\n- 중요.은\n- unsafe\n\n4. fourth"
+  },
+  "searchText" : "Title • 중요.은 • unsafe 4. fourth"
+}

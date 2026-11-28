@@ -1,0 +1,86 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "  "
+          },
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "예시."
+          },
+          {
+            "text" : "은  "
+          }
+        ],
+        "text" : "  예시.은  "
+      },
+      "kind" : "paragraph",
+      "text" : "&#x2009; **예시.**은  "
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "  "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은  "
+      }
+    ],
+    "text" : "  예시.은  "
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "  "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은  "
+      }
+    ],
+    "text" : "  예시.은  "
+  },
+  "id" : "t015-authored-whitespace-is-preserved-and-inserted-boundary-never-leaks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "  "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "예시."
+      },
+      {
+        "text" : "은  "
+      }
+    ],
+    "text" : "  예시.은  "
+  },
+  "leadingParagraph" : {
+    "paragraph" : "&#x2009; **예시.**은  ",
+    "remainder" : ""
+  },
+  "searchText" : "  예시.은  "
+}

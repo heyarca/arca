@@ -1,0 +1,47 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "before \\(a_b\\) after"
+          }
+        ],
+        "text" : "before \\(a_b\\) after"
+      },
+      "kind" : "heading",
+      "level" : 3,
+      "text" : "before \\(a_b\\) after"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "before \\(a_b\\) after"
+      }
+    ],
+    "text" : "before \\(a_b\\) after"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "before \\(a_b\\) after"
+      }
+    ],
+    "text" : "before \\(a_b\\) after"
+  },
+  "id" : "t067-math-preserves-surrounding-emphasis-and-link-context",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "before \\(a_b\\) after"
+      }
+    ],
+    "text" : "before \\(a_b\\) after"
+  },
+  "searchText" : "before \\(a_b\\) after"
+}

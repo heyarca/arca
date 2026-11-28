@@ -1,0 +1,154 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] Parent"
+                  }
+                ],
+                "text" : "[x] Parent"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] Parent"
+            },
+            {
+              "items" : [
+                {
+                  "blocks" : [
+                    {
+                      "inline" : {
+                        "runs" : [
+                          {
+                            "text" : "Child"
+                          }
+                        ],
+                        "text" : "Child"
+                      },
+                      "kind" : "paragraph",
+                      "text" : "Child"
+                    },
+                    {
+                      "code" : "- [x] is code",
+                      "kind" : "code",
+                      "language" : "js"
+                    }
+                  ],
+                  "inline" : {
+                    "runs" : [
+                      {
+                        "text" : "Child"
+                      }
+                    ],
+                    "text" : "Child"
+                  },
+                  "text" : "Child"
+                }
+              ],
+              "kind" : "structuredList"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Parent"
+              }
+            ],
+            "text" : "Parent"
+          },
+          "text" : "Parent"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Next"
+                  }
+                ],
+                "text" : "Next"
+              },
+              "kind" : "paragraph",
+              "text" : "Next"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Next"
+              }
+            ],
+            "text" : "Next"
+          },
+          "text" : "Next"
+        }
+      ],
+      "kind" : "structuredList"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outside"
+          }
+        ],
+        "text" : "Outside"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Outside"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "☑ Parent • Child "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] is code"
+      },
+      {
+        "text" : " • Next Outside"
+      }
+    ],
+    "text" : "☑ Parent • Child - [x] is code • Next Outside"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "☑ Parent • Child "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] is code"
+      },
+      {
+        "text" : " • Next Outside"
+      }
+    ],
+    "text" : "☑ Parent • Child - [x] is code • Next Outside"
+  },
+  "id" : "adv-nested-fences",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- [x] Parent\n  - Child\n\n    ~~~js\n    - [x] is code\n    ~~~\n- Next\n\n# Outside"
+      }
+    ],
+    "text" : "- [x] Parent\n  - Child\n\n    ~~~js\n    - [x] is code\n    ~~~\n- Next\n\n# Outside"
+  },
+  "searchText" : "☑ Parent • Child - [x] is code • Next Outside"
+}

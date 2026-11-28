@@ -1,0 +1,1 @@
+\(a_b * c &amp; [x] \text{y}\)

@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Plan"
+          }
+        ],
+        "text" : "Plan"
+      },
+      "kind" : "paragraph",
+      "text" : "Plan"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Plan"
+      }
+    ],
+    "text" : "Plan"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Plan"
+      }
+    ],
+    "text" : "Plan"
+  },
+  "id" : "t112-search-drops-deleted-and-closed-search-projections",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Plan"
+      }
+    ],
+    "text" : "Plan"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Plan",
+    "remainder" : ""
+  },
+  "searchText" : "Plan"
+}

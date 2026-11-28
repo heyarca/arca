@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+          }
+        ],
+        "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+      },
+      "kind" : "paragraph",
+      "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+      }
+    ],
+    "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+      }
+    ],
+    "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+  },
+  "id" : "t011-adjacent-math-code-and-literal-source-remain-intact",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+      }
+    ],
+    "text" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "\\(a_b * c &amp; [x] \\text{y}\\)",
+    "remainder" : ""
+  },
+  "searchText" : "\\(a_b * c &amp; [x] \\text{y}\\)"
+}

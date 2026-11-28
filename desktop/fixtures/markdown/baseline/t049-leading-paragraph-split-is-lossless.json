@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Only title\nwrapped"
+          }
+        ],
+        "text" : "Only title\nwrapped"
+      },
+      "kind" : "paragraph",
+      "text" : "Only title\nwrapped"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Only title wrapped"
+      }
+    ],
+    "text" : "Only title wrapped"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Only title wrapped"
+      }
+    ],
+    "text" : "Only title wrapped"
+  },
+  "id" : "t049-leading-paragraph-split-is-lossless",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Only title\nwrapped"
+      }
+    ],
+    "text" : "Only title\nwrapped"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Only title\nwrapped",
+    "remainder" : ""
+  },
+  "searchText" : "Only title wrapped"
+}

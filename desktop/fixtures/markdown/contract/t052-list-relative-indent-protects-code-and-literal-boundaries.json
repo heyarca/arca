@@ -1,0 +1,13 @@
+{
+  "inputId": "t052-list-relative-indent-protects-code-and-literal-boundaries",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Parent"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Child"}}]}]}]}, {"kind": "code", "info": "swift", "run": {"text": "- [x] fenced"}, "copyText": "- [x] fenced"}, {"kind": "code", "info": null, "run": {"text": "    - [x] indented"}, "copyText": "    - [x] indented"}, {"kind": "literal", "run": {"text": "$$\n- [x] math\n$$"}}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Next"}}]}]}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Unindented paragraph"}}]},
+      {"kind": "code", "info": "txt", "run": {"text": " [ ] outside"}, "copyText": " [ ] outside"}
+    ],
+    "compact": "• Parent • Child - [x] fenced     - [x] indented $$\n- [x] math\n$$ • Next Unindented paragraph  [ ] outside",
+    "search": "Parent Child - [x] fenced - [x] indented $$ - [x] math $$ Next Unindented paragraph [ ] outside"
+  }
+}

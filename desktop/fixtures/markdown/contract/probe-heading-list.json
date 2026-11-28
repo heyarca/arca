@@ -1,0 +1,12 @@
+{
+  "inputId": "probe-heading-list",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "H"}}]},
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "a"}}]}]}]}
+    ],
+    "compact": "H • a",
+    "search": "H a"
+  }
+}

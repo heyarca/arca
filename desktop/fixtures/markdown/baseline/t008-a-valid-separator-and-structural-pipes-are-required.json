@@ -1,0 +1,42 @@
+{
+  "blocks" : [
+    {
+      "code" : "    | A | B |\n    | --- | --- |\n    | x | y |",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+      }
+    ],
+    "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+      }
+    ],
+    "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+  },
+  "id" : "t008-a-valid-separator-and-structural-pipes-are-required",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+      }
+    ],
+    "text" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+  },
+  "searchText" : "    | A | B |\n    | --- | --- |\n    | x | y |"
+}

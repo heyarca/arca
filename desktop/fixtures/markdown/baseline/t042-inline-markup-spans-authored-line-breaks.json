@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "확인한 내용."
+          },
+          {
+            "text" : "은\n다음 줄이에요."
+          }
+        ],
+        "text" : "확인한 내용.은\n다음 줄이에요."
+      },
+      "kind" : "paragraph",
+      "text" : "**확인한 내용.**은\n다음 줄이에요."
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "확인한 내용."
+      },
+      {
+        "text" : "은 다음 줄이에요."
+      }
+    ],
+    "text" : "확인한 내용.은 다음 줄이에요."
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "확인한 내용."
+      },
+      {
+        "text" : "은 다음 줄이에요."
+      }
+    ],
+    "text" : "확인한 내용.은 다음 줄이에요."
+  },
+  "id" : "t042-inline-markup-spans-authored-line-breaks",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "확인한 내용."
+      },
+      {
+        "text" : "은\n다음 줄이에요."
+      }
+    ],
+    "text" : "확인한 내용.은\n다음 줄이에요."
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**확인한 내용.**은\n다음 줄이에요.",
+    "remainder" : ""
+  },
+  "searchText" : "확인한 내용.은 다음 줄이에요."
+}

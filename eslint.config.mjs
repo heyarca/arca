@@ -20,6 +20,7 @@ export default defineConfig([
     ".next/**",
     "node_modules/**",
     "apps/**",
+    "desktop/**",
     "deck/**",
     "examples/**",
     "external/**",

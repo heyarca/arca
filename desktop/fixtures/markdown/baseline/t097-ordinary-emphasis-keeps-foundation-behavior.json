@@ -1,0 +1,60 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 1,
+            "intents" : [
+              "emphasized"
+            ],
+            "text" : "nested"
+          }
+        ],
+        "text" : "nested"
+      },
+      "kind" : "heading",
+      "level" : 3,
+      "text" : "*nested*"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "nested"
+      }
+    ],
+    "text" : "nested"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "nested"
+      }
+    ],
+    "text" : "nested"
+  },
+  "id" : "t097-ordinary-emphasis-keeps-foundation-behavior",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 3,
+        "intents" : [
+          "emphasized",
+          "stronglyEmphasized"
+        ],
+        "text" : "nested"
+      }
+    ],
+    "text" : "nested"
+  },
+  "searchText" : "nested"
+}

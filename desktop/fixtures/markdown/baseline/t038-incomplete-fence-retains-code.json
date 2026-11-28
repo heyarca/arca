@@ -1,0 +1,43 @@
+{
+  "blocks" : [
+    {
+      "code" : "let value = **unfinished",
+      "kind" : "code",
+      "language" : "swift"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "let value = **unfinished"
+      }
+    ],
+    "text" : "let value = **unfinished"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "let value = **unfinished"
+      }
+    ],
+    "text" : "let value = **unfinished"
+  },
+  "id" : "t038-incomplete-fence-retains-code",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "```swift\nlet value = **unfinished"
+      }
+    ],
+    "text" : "```swift\nlet value = **unfinished"
+  },
+  "searchText" : "let value = **unfinished"
+}

@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "Café"
+          },
+          {
+            "text" : " agenda"
+          }
+        ],
+        "text" : "Café agenda"
+      },
+      "kind" : "paragraph",
+      "text" : "**Café** agenda"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Café"
+      },
+      {
+        "text" : " agenda"
+      }
+    ],
+    "text" : "Café agenda"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Café"
+      },
+      {
+        "text" : " agenda"
+      }
+    ],
+    "text" : "Café agenda"
+  },
+  "id" : "t114-search-matches-rendered-markdown-in-input-order",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Café"
+      },
+      {
+        "text" : " agenda"
+      }
+    ],
+    "text" : "Café agenda"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**Café** agenda",
+    "remainder" : ""
+  },
+  "searchText" : "Café agenda"
+}

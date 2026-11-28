@@ -1,0 +1,249 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[x] "
+                  },
+                  {
+                    "intentRawValue" : 2,
+                    "intents" : [
+                      "stronglyEmphasized"
+                    ],
+                    "text" : "Plan"
+                  },
+                  {
+                    "text" : "\nFirst continuation"
+                  }
+                ],
+                "text" : "[x] Plan\nFirst continuation"
+              },
+              "kind" : "paragraph",
+              "text" : "[x] **Plan**\nFirst continuation"
+            },
+            {
+              "items" : [
+                {
+                  "blocks" : [
+                    {
+                      "inline" : {
+                        "runs" : [
+                          {
+                            "text" : "[ ] "
+                          },
+                          {
+                            "link" : "https://example.test/hidden-target",
+                            "text" : "Review"
+                          },
+                          {
+                            "text" : "\nChild detail"
+                          }
+                        ],
+                        "text" : "[ ] Review\nChild detail"
+                      },
+                      "kind" : "paragraph",
+                      "text" : "[ ] [Review](https://example.test/hidden-target)\nChild detail"
+                    },
+                    {
+                      "items" : [
+                        {
+                          "blocks" : [
+                            {
+                              "inline" : {
+                                "runs" : [
+                                  {
+                                    "text" : "[x] Confirm"
+                                  }
+                                ],
+                                "text" : "[x] Confirm"
+                              },
+                              "kind" : "paragraph",
+                              "text" : "[x] Confirm"
+                            }
+                          ],
+                          "checked" : true,
+                          "inline" : {
+                            "runs" : [
+                              {
+                                "text" : "Confirm"
+                              }
+                            ],
+                            "text" : "Confirm"
+                          },
+                          "number" : 4,
+                          "text" : "Confirm"
+                        }
+                      ],
+                      "kind" : "numbered",
+                      "start" : 4
+                    }
+                  ],
+                  "checked" : false,
+                  "inline" : {
+                    "runs" : [
+                      {
+                        "link" : "https://example.test/hidden-target",
+                        "text" : "Review"
+                      },
+                      {
+                        "text" : "\nChild detail"
+                      }
+                    ],
+                    "text" : "Review\nChild detail"
+                  },
+                  "text" : "[Review](https://example.test/hidden-target)\nChild detail"
+                }
+              ],
+              "kind" : "structuredList"
+            },
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Parent tail"
+                  }
+                ],
+                "text" : "Parent tail"
+              },
+              "kind" : "paragraph",
+              "text" : "Parent tail"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "intentRawValue" : 2,
+                "intents" : [
+                  "stronglyEmphasized"
+                ],
+                "text" : "Plan"
+              },
+              {
+                "text" : "\nFirst continuation"
+              }
+            ],
+            "text" : "Plan\nFirst continuation"
+          },
+          "number" : 10,
+          "text" : "**Plan**\nFirst continuation"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Finish"
+                  }
+                ],
+                "text" : "Finish"
+              },
+              "kind" : "paragraph",
+              "text" : "Finish"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Finish"
+              }
+            ],
+            "text" : "Finish"
+          },
+          "number" : 11,
+          "text" : "Finish"
+        }
+      ],
+      "kind" : "structuredList",
+      "start" : 10
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Separate paragraph"
+          }
+        ],
+        "text" : "Separate paragraph"
+      },
+      "kind" : "paragraph",
+      "text" : "Separate paragraph"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "10. ☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Plan"
+      },
+      {
+        "text" : " First continuation ☐ "
+      },
+      {
+        "link" : "https://example.test/hidden-target",
+        "text" : "Review"
+      },
+      {
+        "text" : " Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph"
+      }
+    ],
+    "text" : "10. ☑ Plan First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "10. ☑ "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Plan"
+      },
+      {
+        "text" : " First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph"
+      }
+    ],
+    "text" : "10. ☑ Plan First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph"
+  },
+  "id" : "t079-nested-lists-and-indented-continuation-keep-reading-order",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "10. [x] "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Plan"
+      },
+      {
+        "text" : "\n    First continuation\n    - [ ] "
+      },
+      {
+        "link" : "https://example.test/hidden-target",
+        "text" : "Review"
+      },
+      {
+        "text" : "\n      Child detail\n      4) [x] Confirm\n    Parent tail\n11. Finish\n\nSeparate paragraph"
+      }
+    ],
+    "text" : "10. [x] Plan\n    First continuation\n    - [ ] Review\n      Child detail\n      4) [x] Confirm\n    Parent tail\n11. Finish\n\nSeparate paragraph"
+  },
+  "searchText" : "10. ☑ Plan First continuation ☐ Review Child detail 4. ☑ Confirm Parent tail 11. Finish Separate paragraph"
+}

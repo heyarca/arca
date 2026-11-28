@@ -21,6 +21,7 @@ tmp/
 nohup.out
 result.json
 apps/**/.build/
+/desktop/target/
 
 # Local agent/session state
 .agents/

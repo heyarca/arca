@@ -1,0 +1,11 @@
+{
+  "inputId": "t038-incomplete-fence-retains-code",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": "swift", "run": {"text": "let value = **unfinished"}, "copyText": "let value = **unfinished"}
+    ],
+    "compact": "let value = **unfinished",
+    "search": "let value = **unfinished"
+  }
+}

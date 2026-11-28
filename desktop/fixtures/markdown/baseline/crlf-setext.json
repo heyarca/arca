@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "uno\n---\n"
+          }
+        ],
+        "text" : "uno\n---\n"
+      },
+      "kind" : "paragraph",
+      "text" : "uno\r\n---\r"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "uno\n ---\n"
+      }
+    ],
+    "text" : "uno\n ---\n"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "uno\n ---\n"
+      }
+    ],
+    "text" : "uno\n ---\n"
+  },
+  "id" : "crlf-setext",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "uno\n---\n"
+      }
+    ],
+    "text" : "uno\n---\n"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "uno\r\n---\r",
+    "remainder" : ""
+  },
+  "searchText" : "uno\n ---\n"
+}

@@ -1,0 +1,102 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after"
+          },
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "**code.**은"
+          },
+          {
+            "text" : "$2*x*$"
+          }
+        ],
+        "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+      },
+      "kind" : "paragraph",
+      "text" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**code.**은"
+      },
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**code.**은"
+      },
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+  },
+  "id" : "t010-adjacent-math-code-and-literal-source-remain-intact",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "**code.**은"
+      },
+      {
+        "text" : "$2*x*$"
+      }
+    ],
+    "text" : "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**before \\(a_b * c &amp; [x] \\text{y}\\) after**`**code.**은`$2*x*$",
+    "remainder" : ""
+  },
+  "searchText" : "before \\(a_b * c &amp; [x] \\text{y}\\) after**code.**은$2*x*$"
+}

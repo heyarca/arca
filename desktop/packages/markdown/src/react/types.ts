@@ -1,0 +1,36 @@
+import type { RefObject } from "react";
+import type { CanonicalMapping, ExternalMarkdownLink, ProjectionKey } from "../core/index.js";
+
+declare const selectionOwner: unique symbol;
+
+/** A captured selection from one mounted Markdown revision. */
+export type MarkdownSelection = { readonly [selectionOwner]: true };
+
+export interface RenderLabels {
+  readonly copy: string;
+  readonly table: string;
+  readonly code: string;
+  readonly checkedTask: string;
+  readonly uncheckedTask: string;
+}
+
+export interface StoredHighlight {
+  readonly start: number;
+  readonly end: number;
+  readonly quote: string;
+}
+
+export interface RenderHooks {
+  readonly labels: RenderLabels;
+  readonly lang?: string;
+  readonly onCopyCode?: (payload: string) => void | Promise<void>;
+  readonly onOpenLink?: (url: string, kind: ExternalMarkdownLink["kind"]) => void | Promise<void>;
+  readonly rootRef?: RefObject<HTMLDivElement | null>;
+  /** Supply a bound mapping only for the displayed committed revision. */
+  readonly mapping?: CanonicalMapping;
+  readonly highlights?: {
+    readonly key: ProjectionKey;
+    readonly items: readonly StoredHighlight[];
+    readonly label: (count: number) => string;
+  };
+}

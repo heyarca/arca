@@ -1,0 +1,12 @@
+{
+  "inputId": "t090-ordered-task-list-keeps-numbers-state-and-formatting",
+  "difference": "Swift bug corrected",
+  "reason": "A backslash-escaped task-like opener remains prose and is not an unterminated display math block.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "[x] literal"}}]}
+    ],
+    "compact": "[x] literal",
+    "search": "[x] literal"
+  }
+}

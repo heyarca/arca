@@ -1,0 +1,67 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "js data encoded local "
+          },
+          {
+            "link" : "https://example.test",
+            "text" : "http"
+          },
+          {
+            "text" : " image"
+          }
+        ],
+        "text" : "js data encoded local http image"
+      },
+      "kind" : "paragraph",
+      "text" : "[js](javascript:alert) [data](data:text/plain,hello) [encoded](jav&#x61;script:alert) [local](file:///tmp/noop) [http](https://example.test) ![image](https://example.test/image.png)"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "js data encoded local "
+      },
+      {
+        "link" : "https://example.test",
+        "text" : "http"
+      },
+      {
+        "text" : " image"
+      }
+    ],
+    "text" : "js data encoded local http image"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "js data encoded local http image"
+      }
+    ],
+    "text" : "js data encoded local http image"
+  },
+  "id" : "adv-javascript-data",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "js data encoded local "
+      },
+      {
+        "link" : "https://example.test",
+        "text" : "http"
+      },
+      {
+        "text" : " image"
+      }
+    ],
+    "text" : "js data encoded local http image"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "[js](javascript:alert) [data](data:text/plain,hello) [encoded](jav&#x61;script:alert) [local](file:///tmp/noop) [http](https://example.test) ![image](https://example.test/image.png)",
+    "remainder" : ""
+  },
+  "searchText" : "js data encoded local http image"
+}

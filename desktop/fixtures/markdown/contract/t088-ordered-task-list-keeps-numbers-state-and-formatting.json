@@ -1,0 +1,11 @@
+{
+  "inputId": "t088-ordered-task-list-keeps-numbers-state-and-formatting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": true, "start": 4, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "Reviewed"}}]}]}]}, {"checked": false, "blocks": [{"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/draft"}, "children": [{"kind": "text", "run": {"text": "Draft"}}]}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Ordinary"}}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "inlineCode", "run": {"text": "[x] code"}}]}]}]}
+    ],
+    "compact": "4. ☑ Reviewed 5. ☐ Draft 6. Ordinary 7. [x] code",
+    "search": "Reviewed Draft Ordinary [x] code"
+  }
+}

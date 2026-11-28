@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : " | 항목 | 안내 |\n| --- |"
+          }
+        ],
+        "text" : " | 항목 | 안내 |\n| --- |"
+      },
+      "kind" : "paragraph",
+      "text" : " | 항목 | 안내 |\r\n| --- |"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : " | 항목 | 안내 |\n | --- |"
+      }
+    ],
+    "text" : " | 항목 | 안내 |\n | --- |"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : " | 항목 | 안내 |\n | --- |"
+      }
+    ],
+    "text" : " | 항목 | 안내 |\n | --- |"
+  },
+  "id" : "t104-ragged-and-streaming-rows-preserve-stable-table-shape",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : " | 항목 | 안내 |\n | --- |"
+      }
+    ],
+    "text" : " | 항목 | 안내 |\n | --- |"
+  },
+  "leadingParagraph" : {
+    "paragraph" : " | 항목 | 안내 |\r\n| --- |",
+    "remainder" : ""
+  },
+  "searchText" : " | 항목 | 안내 |\n | --- |"
+}

@@ -1,0 +1,14 @@
+{
+  "inputId": "t121-setext-headings-keep-inline-and-multiline-text",
+  "difference": "accepted difference",
+  "reason": "Compact folds an authored Setext title line break to a space. Full views keep the title line break.",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "Outline"}}]}]},
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "Second line\nwrapped text"}}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Next"}}]}
+    ],
+    "compact": "Outline Second line wrapped text Next",
+    "search": "Outline Second line wrapped text Next"
+  }
+}

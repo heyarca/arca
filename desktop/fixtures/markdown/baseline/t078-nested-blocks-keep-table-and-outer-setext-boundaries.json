@@ -1,0 +1,153 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Materials"
+                  }
+                ],
+                "text" : "Materials"
+              },
+              "kind" : "paragraph",
+              "text" : "Materials"
+            },
+            {
+              "alignments" : [
+                "leading",
+                "trailing"
+              ],
+              "header" : [
+                "Item",
+                "Count"
+              ],
+              "headerInline" : [
+                {
+                  "runs" : [
+                    {
+                      "text" : "Item"
+                    }
+                  ],
+                  "text" : "Item"
+                },
+                {
+                  "runs" : [
+                    {
+                      "text" : "Count"
+                    }
+                  ],
+                  "text" : "Count"
+                }
+              ],
+              "kind" : "table",
+              "rows" : [
+                [
+                  "Tape",
+                  "2"
+                ]
+              ],
+              "rowsInline" : [
+                [
+                  {
+                    "runs" : [
+                      {
+                        "text" : "Tape"
+                      }
+                    ],
+                    "text" : "Tape"
+                  },
+                  {
+                    "runs" : [
+                      {
+                        "text" : "2"
+                      }
+                    ],
+                    "text" : "2"
+                  }
+                ]
+              ]
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Materials"
+              }
+            ],
+            "text" : "Materials"
+          },
+          "text" : "Materials"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Next"
+                  }
+                ],
+                "text" : "Next"
+              },
+              "kind" : "paragraph",
+              "text" : "Next"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Next"
+              }
+            ],
+            "text" : "Next"
+          },
+          "text" : "Next"
+        }
+      ],
+      "kind" : "structuredList"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Outside"
+          }
+        ],
+        "text" : "Outside"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Outside"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "• Materials Item Count Tape 2 • Next Outside"
+      }
+    ],
+    "text" : "• Materials Item Count Tape 2 • Next Outside"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "• Materials Item Count Tape 2 • Next Outside"
+      }
+    ],
+    "text" : "• Materials Item Count Tape 2 • Next Outside"
+  },
+  "id" : "t078-nested-blocks-keep-table-and-outer-setext-boundaries",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- Materials\n\n  | Item | Count |\n  | --- | ---: |\n  | Tape | 2 |\n- Next\nOutside\n======="
+      }
+    ],
+    "text" : "- Materials\n\n  | Item | Count |\n  | --- | ---: |\n  | Tape | 2 |\n- Next\nOutside\n======="
+  },
+  "searchText" : "• Materials Item Count Tape 2 • Next Outside"
+}

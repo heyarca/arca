@@ -1,0 +1,74 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "*"
+          },
+          {
+            "intentRawValue" : 1,
+            "intents" : [
+              "emphasized"
+            ],
+            "text" : "\"가상 기록\""
+          }
+        ],
+        "text" : "*\"가상 기록\""
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상 기록\"*"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "*"
+      },
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "\"가상 기록\""
+      }
+    ],
+    "text" : "*\"가상 기록\""
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "*"
+      },
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "\"가상 기록\""
+      }
+    ],
+    "text" : "*\"가상 기록\""
+  },
+  "id" : "t140-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "*"
+      },
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "\"가상 기록\""
+      }
+    ],
+    "text" : "*\"가상 기록\""
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상 기록\"*",
+    "remainder" : ""
+  },
+  "searchText" : "*\"가상 기록\""
+}

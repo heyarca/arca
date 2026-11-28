@@ -1,0 +1,12 @@
+{
+  "inputId": "t030-fence-length-and-code-payload",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "code", "info": "swift", "run": {"text": "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n"}, "copyText": "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n"},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "After"}}]}
+    ],
+    "compact": "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n After",
+    "search": "**예시.**은 ``` let x = \"\\(raw\\)\" After"
+  }
+}

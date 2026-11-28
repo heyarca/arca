@@ -1,0 +1,12 @@
+{
+  "inputId": "adv-unfinished-table-row",
+  "difference": "kept Arca behavior",
+  "reason": "A confirmed table keeps its width as a ragged row grows. An incomplete code span remains literal text.",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "항목"}}]}, {"children": [{"kind": "text", "run": {"text": "안내"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "확인"}}]}, {"children": [{"kind": "text", "run": {"text": "`진"}}]}]]}
+    ],
+    "compact": "항목 안내 확인 `진",
+    "search": "항목 안내 확인 `진"
+  }
+}

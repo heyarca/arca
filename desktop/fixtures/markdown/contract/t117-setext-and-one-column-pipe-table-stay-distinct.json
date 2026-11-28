@@ -1,0 +1,13 @@
+{
+  "inputId": "t117-setext-and-one-column-pipe-table-stay-distinct",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Outline"}}]},
+      {"kind": "table", "align": [null], "header": [{"children": [{"kind": "text", "run": {"text": "Option"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "Draft"}}]}]]},
+      {"kind": "heading", "level": 2, "legacy": false, "children": [{"kind": "text", "run": {"text": "Next"}}]}
+    ],
+    "compact": "Outline Option Draft Next",
+    "search": "Outline Option Draft Next"
+  }
+}

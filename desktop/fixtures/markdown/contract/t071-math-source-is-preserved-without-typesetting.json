@@ -1,0 +1,11 @@
+{
+  "inputId": "t071-math-source-is-preserved-without-typesetting",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "literal", "run": {"text": "$$a_b * c$$"}}
+    ],
+    "compact": "$$a_b * c$$",
+    "search": "$$a_b * c$$"
+  }
+}

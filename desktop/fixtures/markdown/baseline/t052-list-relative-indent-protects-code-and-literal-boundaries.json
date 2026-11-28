@@ -1,0 +1,216 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Parent"
+                  }
+                ],
+                "text" : "Parent"
+              },
+              "kind" : "paragraph",
+              "text" : "Parent"
+            },
+            {
+              "items" : [
+                {
+                  "blocks" : [
+                    {
+                      "inline" : {
+                        "runs" : [
+                          {
+                            "text" : "Child"
+                          }
+                        ],
+                        "text" : "Child"
+                      },
+                      "kind" : "paragraph",
+                      "text" : "Child"
+                    }
+                  ],
+                  "inline" : {
+                    "runs" : [
+                      {
+                        "text" : "Child"
+                      }
+                    ],
+                    "text" : "Child"
+                  },
+                  "text" : "Child"
+                }
+              ],
+              "kind" : "bullets"
+            },
+            {
+              "code" : "- [x] fenced",
+              "kind" : "code",
+              "language" : "swift"
+            },
+            {
+              "code" : "    - [x] indented",
+              "kind" : "code"
+            },
+            {
+              "kind" : "literal",
+              "text" : "$$\n- [x] math\n$$"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Parent"
+              }
+            ],
+            "text" : "Parent"
+          },
+          "text" : "Parent"
+        },
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "Next"
+                  }
+                ],
+                "text" : "Next"
+              },
+              "kind" : "paragraph",
+              "text" : "Next"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Next"
+              }
+            ],
+            "text" : "Next"
+          },
+          "text" : "Next"
+        }
+      ],
+      "kind" : "structuredList"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Unindented paragraph"
+          }
+        ],
+        "text" : "Unindented paragraph"
+      },
+      "kind" : "paragraph",
+      "text" : "Unindented paragraph"
+    },
+    {
+      "code" : " [ ] outside",
+      "kind" : "code",
+      "language" : "txt"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "• Parent • Child "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] fenced"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    - [x] indented"
+      },
+      {
+        "text" : " $$\n- [x] math\n$$ • Next Unindented paragraph "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : " [ ] outside"
+      }
+    ],
+    "text" : "• Parent • Child - [x] fenced     - [x] indented $$\n- [x] math\n$$ • Next Unindented paragraph  [ ] outside"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "• Parent • Child "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "- [x] fenced"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    - [x] indented"
+      },
+      {
+        "text" : " $$\n- [x] math\n$$ • Next Unindented paragraph "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : " [ ] outside"
+      }
+    ],
+    "text" : "• Parent • Child - [x] fenced     - [x] indented $$\n- [x] math\n$$ • Next Unindented paragraph  [ ] outside"
+  },
+  "id" : "t052-list-relative-indent-protects-code-and-literal-boundaries",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "- Parent\n  - Child\n\n  "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "swift   - [x] fenced   "
+      },
+      {
+        "text" : "\n\n      - [x] indented\n\n  $$\n  - [x] math\n  $$\n- Next\nUnindented paragraph\n"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "txt  [ ] outside "
+      }
+    ],
+    "text" : "- Parent\n  - Child\n\n  swift   - [x] fenced   \n\n      - [x] indented\n\n  $$\n  - [x] math\n  $$\n- Next\nUnindented paragraph\ntxt  [ ] outside "
+  },
+  "searchText" : "• Parent • Child - [x] fenced     - [x] indented $$\n- [x] math\n$$ • Next Unindented paragraph  [ ] outside"
+}

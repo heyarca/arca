@@ -1,0 +1,11 @@
+{
+  "inputId": "t067-math-preserves-surrounding-emphasis-and-link-context",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "heading", "level": 3, "legacy": true, "children": [{"kind": "text", "run": {"text": "before "}}, {"kind": "math", "run": {"text": "\\(a_b\\)"}}, {"kind": "text", "run": {"text": " after"}}]}
+    ],
+    "compact": "before \\(a_b\\) after",
+    "search": "before \\(a_b\\) after"
+  }
+}

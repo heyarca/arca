@@ -1,0 +1,12 @@
+{
+  "inputId": "t152-streaming-prefixes-have-no-inserted-tokens",
+  "difference": "accepted difference",
+  "reason": "An unmatched backtick is text, rather than protecting the rest of the paragraph as if it were a completed code span.",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strong", "children": [{"kind": "text", "run": {"text": "\"가상 기록\""}}]}, {"kind": "text", "run": {"text": "는 `"}}, {"kind": "strong", "children": [{"kind": "text", "run": {"text": "코드."}}]}, {"kind": "text", "run": {"text": "은"}}]}
+    ],
+    "compact": "\"가상 기록\"는 `코드.은",
+    "search": "\"가상 기록\"는 `코드.은"
+  }
+}

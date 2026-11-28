@@ -1,0 +1,78 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Read this:"
+          }
+        ],
+        "text" : "Read this:"
+      },
+      "kind" : "paragraph",
+      "text" : "Read this:"
+    },
+    {
+      "code" : "    [literal](https://example.test) *not emphasis*",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Read this: "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    [literal](https://example.test) *not emphasis*"
+      }
+    ],
+    "text" : "Read this:     [literal](https://example.test) *not emphasis*"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Read this: "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    [literal](https://example.test) *not emphasis*"
+      }
+    ],
+    "text" : "Read this:     [literal](https://example.test) *not emphasis*"
+  },
+  "id" : "adv-indented-code-interrupts-prose",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Read this:\n    "
+      },
+      {
+        "link" : "https://example.test",
+        "text" : "literal"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "intentRawValue" : 1,
+        "intents" : [
+          "emphasized"
+        ],
+        "text" : "not emphasis"
+      }
+    ],
+    "text" : "Read this:\n    literal not emphasis"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Read this:",
+    "remainder" : "    [literal](https://example.test) *not emphasis*"
+  },
+  "searchText" : "Read this:     [literal](https://example.test) *not emphasis*"
+}

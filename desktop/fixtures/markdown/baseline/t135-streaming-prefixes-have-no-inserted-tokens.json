@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "**\"가상"
+          }
+        ],
+        "text" : "**\"가상"
+      },
+      "kind" : "paragraph",
+      "text" : "**\"가상"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "**\"가상"
+      }
+    ],
+    "text" : "**\"가상"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "**\"가상"
+      }
+    ],
+    "text" : "**\"가상"
+  },
+  "id" : "t135-streaming-prefixes-have-no-inserted-tokens",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "**\"가상"
+      }
+    ],
+    "text" : "**\"가상"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**\"가상",
+    "remainder" : ""
+  },
+  "searchText" : "**\"가상"
+}

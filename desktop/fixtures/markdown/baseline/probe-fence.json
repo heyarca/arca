@@ -1,0 +1,50 @@
+{
+  "blocks" : [
+    {
+      "code" : "a",
+      "kind" : "code",
+      "language" : "swift"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a"
+      }
+    ],
+    "text" : "a"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "a"
+      }
+    ],
+    "text" : "a"
+  },
+  "id" : "probe-fence",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "swift a "
+      },
+      {
+        "text" : "\n"
+      }
+    ],
+    "text" : "swift a \n"
+  },
+  "searchText" : "a"
+}

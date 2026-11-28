@@ -1,0 +1,64 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Intro"
+          }
+        ],
+        "text" : "Intro"
+      },
+      "kind" : "paragraph",
+      "text" : "Intro"
+    },
+    {
+      "code" : "    ---\n\t===",
+      "kind" : "code"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Intro "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    ---\n\t==="
+      }
+    ],
+    "text" : "Intro     ---\n\t==="
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Intro "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "    ---\n\t==="
+      }
+    ],
+    "text" : "Intro     ---\n\t==="
+  },
+  "id" : "t125-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Intro\n    ---\n\t==="
+      }
+    ],
+    "text" : "Intro\n    ---\n\t==="
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Intro",
+    "remainder" : "    ---\n\t==="
+  },
+  "searchText" : "Intro     ---\n\t==="
+}

@@ -1,0 +1,12 @@
+{
+  "inputId": "t023-deep-lists-keep-overflow-source-literal",
+  "difference": "accepted difference",
+  "reason": "After six list levels, overflow keeps the original indentation and line breaks instead of reflowing it. No overflow source is discarded.",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 0"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 1"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 2"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 3"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 4"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Level 5"}}]}, {"kind": "literal", "run": {"text": "- Level 6\n              - Level 7\n                - Level 8\n                  - Level 9"}}]}]}]}]}]}]}]}]}]}]}]}]}
+    ],
+    "compact": "• Level 0 • Level 1 • Level 2 • Level 3 • Level 4 • Level 5 - Level 6\n              - Level 7\n                - Level 8\n                  - Level 9",
+    "search": "Level 0 Level 1 Level 2 Level 3 Level 4 Level 5 - Level 6 - Level 7 - Level 8 - Level 9"
+  }
+}

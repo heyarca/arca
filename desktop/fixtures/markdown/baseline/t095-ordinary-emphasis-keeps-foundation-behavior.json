@@ -1,0 +1,62 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 32,
+            "intents" : [
+              "strikethrough"
+            ],
+            "text" : "removed"
+          }
+        ],
+        "text" : "removed"
+      },
+      "kind" : "paragraph",
+      "text" : "~~removed~~"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 32,
+        "intents" : [
+          "strikethrough"
+        ],
+        "text" : "removed"
+      }
+    ],
+    "text" : "removed"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 32,
+        "intents" : [
+          "strikethrough"
+        ],
+        "text" : "removed"
+      }
+    ],
+    "text" : "removed"
+  },
+  "id" : "t095-ordinary-emphasis-keeps-foundation-behavior",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 32,
+        "intents" : [
+          "strikethrough"
+        ],
+        "text" : "removed"
+      }
+    ],
+    "text" : "removed"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "~~removed~~",
+    "remainder" : ""
+  },
+  "searchText" : "removed"
+}

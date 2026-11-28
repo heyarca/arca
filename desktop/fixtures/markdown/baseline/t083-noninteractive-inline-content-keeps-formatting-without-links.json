@@ -1,0 +1,123 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "Ready"
+          },
+          {
+            "text" : " "
+          },
+          {
+            "link" : "https://example.test/draft",
+            "text" : "document"
+          },
+          {
+            "text" : " and "
+          },
+          {
+            "intentRawValue" : 4,
+            "intents" : [
+              "code"
+            ],
+            "text" : "draft_v2"
+          }
+        ],
+        "text" : "Ready document and draft_v2"
+      },
+      "kind" : "paragraph",
+      "text" : "**Ready** [document](https://example.test/draft) and `draft_v2`"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Ready"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "link" : "https://example.test/draft",
+        "text" : "document"
+      },
+      {
+        "text" : " and "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "draft_v2"
+      }
+    ],
+    "text" : "Ready document and draft_v2"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Ready"
+      },
+      {
+        "text" : " document and "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "draft_v2"
+      }
+    ],
+    "text" : "Ready document and draft_v2"
+  },
+  "id" : "t083-noninteractive-inline-content-keeps-formatting-without-links",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Ready"
+      },
+      {
+        "text" : " "
+      },
+      {
+        "link" : "https://example.test/draft",
+        "text" : "document"
+      },
+      {
+        "text" : " and "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "draft_v2"
+      }
+    ],
+    "text" : "Ready document and draft_v2"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "**Ready** [document](https://example.test/draft) and `draft_v2`",
+    "remainder" : ""
+  },
+  "searchText" : "Ready document and draft_v2"
+}

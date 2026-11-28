@@ -1,0 +1,12 @@
+{
+  "inputId": "adv-nested-fences",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": true, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Parent"}}]}, {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Child"}}]}, {"kind": "code", "info": "js", "run": {"text": "- [x] is code"}, "copyText": "- [x] is code"}]}]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Next"}}]}]}]},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Outside"}}]}
+    ],
+    "compact": "☑ Parent • Child - [x] is code • Next Outside",
+    "search": "Parent Child - [x] is code Next Outside"
+  }
+}

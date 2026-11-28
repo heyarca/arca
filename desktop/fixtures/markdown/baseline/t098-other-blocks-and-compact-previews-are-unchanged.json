@@ -1,0 +1,135 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Intro\nsecond"
+          }
+        ],
+        "text" : "Intro\nsecond"
+      },
+      "kind" : "paragraph",
+      "text" : "Intro\nsecond"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "item"
+                  }
+                ],
+                "text" : "item"
+              },
+              "kind" : "paragraph",
+              "text" : "item"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "item"
+              }
+            ],
+            "text" : "item"
+          },
+          "text" : "item"
+        }
+      ],
+      "kind" : "bullets"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "quote\nmore"
+          }
+        ],
+        "text" : "quote\nmore"
+      },
+      "kind" : "quote",
+      "text" : "quote\nmore"
+    },
+    {
+      "code" : "code",
+      "kind" : "code"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Heading"
+          }
+        ],
+        "text" : "Heading"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "Heading"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "Intro second • item quote\nmore "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code"
+      },
+      {
+        "text" : " Heading"
+      }
+    ],
+    "text" : "Intro second • item quote\nmore code Heading"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "Intro second • item quote\nmore "
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code"
+      },
+      {
+        "text" : " Heading"
+      }
+    ],
+    "text" : "Intro second • item quote\nmore code Heading"
+  },
+  "id" : "t098-other-blocks-and-compact-previews-are-unchanged",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "Intro\nsecond\n- item\n> quote\n> more\n"
+      },
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "code"
+      },
+      {
+        "text" : "\n# Heading"
+      }
+    ],
+    "text" : "Intro\nsecond\n- item\n> quote\n> more\ncode\n# Heading"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "Intro\nsecond",
+    "remainder" : "- item\n> quote\n> more\n```\ncode\n```\n# Heading"
+  },
+  "searchText" : "Intro second • item quote\nmore code Heading"
+}

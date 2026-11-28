@@ -1,0 +1,85 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "H\n"
+          }
+        ],
+        "text" : "H\n"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "H\r"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "\n"
+          }
+        ],
+        "text" : "\n"
+      },
+      "kind" : "paragraph",
+      "text" : "\r"
+    },
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "a\n"
+                  }
+                ],
+                "text" : "a\n"
+              },
+              "kind" : "paragraph",
+              "text" : "a\r"
+            }
+          ],
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "a\n"
+              }
+            ],
+            "text" : "a\n"
+          },
+          "text" : "a\r"
+        }
+      ],
+      "kind" : "bullets"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "H\n \n • a\n"
+      }
+    ],
+    "text" : "H\n \n • a\n"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "H\n \n • a\n"
+      }
+    ],
+    "text" : "H\n \n • a\n"
+  },
+  "id" : "crlf-heading-list",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "# H\n\n- a\n"
+      }
+    ],
+    "text" : "# H\n\n- a\n"
+  },
+  "searchText" : "H\n \n • a\n"
+}

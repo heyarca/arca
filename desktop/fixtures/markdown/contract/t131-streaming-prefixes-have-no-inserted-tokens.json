@@ -1,0 +1,11 @@
+{
+  "inputId": "t131-streaming-prefixes-have-no-inserted-tokens",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "*"}}]}
+    ],
+    "compact": "*",
+    "search": "*"
+  }
+}

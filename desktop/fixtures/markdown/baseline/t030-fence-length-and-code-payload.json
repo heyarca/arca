@@ -1,0 +1,68 @@
+{
+  "blocks" : [
+    {
+      "code" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n",
+      "kind" : "code",
+      "language" : "swift"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "After"
+          }
+        ],
+        "text" : "After"
+      },
+      "kind" : "paragraph",
+      "text" : "After"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n"
+      },
+      {
+        "text" : " After"
+      }
+    ],
+    "text" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n After"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n"
+      },
+      {
+        "text" : " After"
+      }
+    ],
+    "text" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n After"
+  },
+  "id" : "t030-fence-length-and-code-payload",
+  "inline" : {
+    "runs" : [
+      {
+        "intentRawValue" : 4,
+        "intents" : [
+          "code"
+        ],
+        "text" : "swift   **예시.**은 ``` let x = \"\\(raw\\)\"  "
+      },
+      {
+        "text" : "\nAfter"
+      }
+    ],
+    "text" : "swift   **예시.**은 ``` let x = \"\\(raw\\)\"  \nAfter"
+  },
+  "searchText" : "  **예시.**은\n```\nlet x = \"\\(raw\\)\"\n After"
+}

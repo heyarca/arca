@@ -1,0 +1,11 @@
+{
+  "inputId": "t095-ordinary-emphasis-keeps-foundation-behavior",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "strike", "children": [{"kind": "text", "run": {"text": "removed"}}]}]}
+    ],
+    "compact": "removed",
+    "search": "removed"
+  }
+}

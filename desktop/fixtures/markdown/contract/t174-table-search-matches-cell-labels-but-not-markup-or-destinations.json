@@ -1,0 +1,11 @@
+{
+  "inputId": "t174-table-search-matches-cell-labels-but-not-markup-or-destinations",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "table", "align": [null, null], "header": [{"children": [{"kind": "text", "run": {"text": "지역"}}]}, {"children": [{"kind": "text", "run": {"text": "추천"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "풀밭"}}]}, {"children": [{"kind": "link", "target": {"kind": "external", "url": "https://example.test/internal-target"}, "children": [{"kind": "text", "run": {"text": "산책길"}}]}]}]]}
+    ],
+    "compact": "지역 추천 풀밭 산책길",
+    "search": "지역 추천 풀밭 산책길"
+  }
+}

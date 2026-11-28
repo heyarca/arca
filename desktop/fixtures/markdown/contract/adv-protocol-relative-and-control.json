@@ -1,0 +1,11 @@
+{
+  "inputId": "adv-protocol-relative-and-control",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "relative"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "tabs"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "case"}}]}, {"kind": "text", "run": {"text": " "}}, {"kind": "link", "target": {"kind": "rejected"}, "children": [{"kind": "text", "run": {"text": "doc"}}]}]}
+    ],
+    "compact": "relative tabs case doc",
+    "search": "relative tabs case doc"
+  }
+}

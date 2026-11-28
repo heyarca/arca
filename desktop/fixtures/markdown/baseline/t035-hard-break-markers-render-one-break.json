@@ -1,0 +1,46 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "a\nb"
+          }
+        ],
+        "text" : "a\nb"
+      },
+      "kind" : "paragraph",
+      "text" : "a\nb"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "a b"
+      }
+    ],
+    "text" : "a b"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "a b"
+      }
+    ],
+    "text" : "a b"
+  },
+  "id" : "t035-hard-break-markers-render-one-break",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "a\nb"
+      }
+    ],
+    "text" : "a\nb"
+  },
+  "leadingParagraph" : {
+    "paragraph" : "a\nb",
+    "remainder" : ""
+  },
+  "searchText" : "a b"
+}

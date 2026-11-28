@@ -1,0 +1,12 @@
+{
+  "inputId": "t101-paragraphs-keep-authored-line-breaks",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Hi Rowan,\nThanks for the planning call.\nThe revised outline is attached."}}]},
+      {"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Best,\nAvery"}}]}
+    ],
+    "compact": "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery",
+    "search": "Hi Rowan, Thanks for the planning call. The revised outline is attached. Best, Avery"
+  }
+}

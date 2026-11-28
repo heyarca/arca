@@ -1,0 +1,30 @@
+{
+  "inputId": "t125-setext-underline-needs-an-adjacent-paragraph-outside-verbatim-blocks",
+  "difference": "kept Arca behavior",
+  "reason": "An indented code block interrupts prose and keeps literal indentation. Its lines cannot form a Setext underline.",
+  "expected": {
+    "blocks": [
+      {
+        "kind": "paragraph",
+        "children": [
+          {
+            "kind": "text",
+            "run": {
+              "text": "Intro"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "code",
+        "info": null,
+        "run": {
+          "text": "    ---\n\t==="
+        },
+        "copyText": "    ---\n\t==="
+      }
+    ],
+    "compact": "Intro     ---\n\t===",
+    "search": "Intro --- ==="
+  }
+}

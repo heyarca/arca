@@ -1,0 +1,96 @@
+{
+  "blocks" : [
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "intentRawValue" : 2,
+            "intents" : [
+              "stronglyEmphasized"
+            ],
+            "text" : "Outline"
+          }
+        ],
+        "text" : "Outline"
+      },
+      "kind" : "heading",
+      "level" : 1,
+      "text" : "**Outline**"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Second line\nwrapped text"
+          }
+        ],
+        "text" : "Second line\nwrapped text"
+      },
+      "kind" : "heading",
+      "level" : 2,
+      "text" : "Second line\nwrapped text"
+    },
+    {
+      "inline" : {
+        "runs" : [
+          {
+            "text" : "Next"
+          }
+        ],
+        "text" : "Next"
+      },
+      "kind" : "paragraph",
+      "text" : "Next"
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : " Second line\nwrapped text Next"
+      }
+    ],
+    "text" : "Outline Second line\nwrapped text Next"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : " Second line\nwrapped text Next"
+      }
+    ],
+    "text" : "Outline Second line\nwrapped text Next"
+  },
+  "id" : "t121-setext-headings-keep-inline-and-multiline-text",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "  "
+      },
+      {
+        "intentRawValue" : 2,
+        "intents" : [
+          "stronglyEmphasized"
+        ],
+        "text" : "Outline"
+      },
+      {
+        "text" : "  \n   ===\t\n\nSecond line\nwrapped text\n-\nNext"
+      }
+    ],
+    "text" : "  Outline  \n   ===\t\n\nSecond line\nwrapped text\n-\nNext"
+  },
+  "searchText" : "Outline Second line\nwrapped text Next"
+}

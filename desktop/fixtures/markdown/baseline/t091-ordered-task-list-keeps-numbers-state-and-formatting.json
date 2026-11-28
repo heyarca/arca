@@ -1,0 +1,63 @@
+{
+  "blocks" : [
+    {
+      "items" : [
+        {
+          "blocks" : [
+            {
+              "inline" : {
+                "runs" : [
+                  {
+                    "text" : "[X] Done"
+                  }
+                ],
+                "text" : "[X] Done"
+              },
+              "kind" : "paragraph",
+              "text" : "[X] Done"
+            }
+          ],
+          "checked" : true,
+          "inline" : {
+            "runs" : [
+              {
+                "text" : "Done"
+              }
+            ],
+            "text" : "Done"
+          },
+          "number" : 2,
+          "text" : "Done"
+        }
+      ],
+      "kind" : "numbered",
+      "start" : 2
+    }
+  ],
+  "compact" : {
+    "runs" : [
+      {
+        "text" : "2. ☑ Done"
+      }
+    ],
+    "text" : "2. ☑ Done"
+  },
+  "compactWithoutLinks" : {
+    "runs" : [
+      {
+        "text" : "2. ☑ Done"
+      }
+    ],
+    "text" : "2. ☑ Done"
+  },
+  "id" : "t091-ordered-task-list-keeps-numbers-state-and-formatting",
+  "inline" : {
+    "runs" : [
+      {
+        "text" : "2) [X] Done"
+      }
+    ],
+    "text" : "2) [X] Done"
+  },
+  "searchText" : "2. ☑ Done"
+}

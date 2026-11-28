@@ -1,0 +1,12 @@
+{
+  "inputId": "t078-nested-blocks-keep-table-and-outer-setext-boundaries",
+  "difference": "kept Arca behavior",
+  "expected": {
+    "blocks": [
+      {"kind": "list", "ordered": false, "start": null, "items": [{"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Materials"}}]}, {"kind": "table", "align": [null, "right"], "header": [{"children": [{"kind": "text", "run": {"text": "Item"}}]}, {"children": [{"kind": "text", "run": {"text": "Count"}}]}], "rows": [[{"children": [{"kind": "text", "run": {"text": "Tape"}}]}, {"children": [{"kind": "text", "run": {"text": "2"}}]}]]}]}, {"checked": null, "blocks": [{"kind": "paragraph", "children": [{"kind": "text", "run": {"text": "Next"}}]}]}]},
+      {"kind": "heading", "level": 1, "legacy": false, "children": [{"kind": "text", "run": {"text": "Outside"}}]}
+    ],
+    "compact": "• Materials Item Count Tape 2 • Next Outside",
+    "search": "Materials Item Count Tape 2 Next Outside"
+  }
+}
