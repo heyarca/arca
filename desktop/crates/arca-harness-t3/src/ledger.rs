@@ -11,6 +11,7 @@
 //! with `source_watermark`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::io::Write;
@@ -151,6 +152,11 @@ struct LedgerFile {
 pub struct Ledger {
     path: PathBuf,
     state: Mutex<LedgerFile>,
+    /// Identity refusals latched in memory BEFORE any fallible I/O: a
+    /// quarantine whose persistence failed still blocks every effect and
+    /// every resume path for this process, and a restart re-derives the
+    /// refusal from the identity checks themselves.
+    refused: Mutex<HashSet<String>>,
     /// Keeps the exclusive lock file alive for the ledger's lifetime.
     _lock: Mutex<Option<File>>,
 }
@@ -201,8 +207,34 @@ impl Ledger {
         Ok(Self {
             path,
             state: Mutex::new(parsed.unwrap_or_default()),
+            refused: Mutex::new(HashSet::new()),
             _lock: Mutex::new(Some(lock)),
         })
+    }
+
+    /// Latches a run's identity refusal in memory. Unfallible: it holds even
+    /// when the durable quarantine write fails.
+    fn latch_refused(&self, run_id: &str) {
+        self.refused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(run_id.to_owned());
+    }
+
+    fn is_refused(&self, run_id: &str) -> bool {
+        self.refused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(run_id)
+    }
+
+    /// The entry as it may be used: a latched refusal reads as quarantined
+    /// even when the durable flag is missing.
+    fn usable(&self, run_id: &str, mut entry: FollowEntry) -> FollowEntry {
+        if self.is_refused(run_id) {
+            entry.quarantined = true;
+        }
+        entry
     }
 
     /// Persists the file atomically: a private temp file, fsync, rename, then
@@ -272,6 +304,7 @@ impl Ledger {
 
     pub fn get(&self, run_id: &str) -> Option<FollowEntry> {
         self.read(|state| state.runs.get(run_id).cloned())
+            .map(|entry| self.usable(run_id, entry))
     }
 
     pub fn thread_for(&self, run_id: &str) -> Option<String> {
@@ -286,17 +319,24 @@ impl Ledger {
                 .find(|(_, entry)| entry.thread_id == thread_id)
                 .map(|(run_id, entry)| (run_id.clone(), entry.clone()))
         })
+        .map(|(run_id, entry)| (run_id.clone(), self.usable(&run_id, entry)))
     }
 
     /// Runs with outstanding follow-ups, regardless of their terminal
     /// state: their observer must survive until the follow-up's own run
-    /// settles.
-    pub fn with_outstanding_followups(&self) -> Vec<String> {
+    /// settles. Only entries of `backend_instance` are reported: a foreign
+    /// instance is never a resume target.
+    pub fn with_outstanding_followups(&self, backend_instance: &str) -> Vec<String> {
         self.read(|state| {
             state
                 .runs
                 .iter()
-                .filter(|(_, entry)| !entry.outstanding_followups.is_empty() && !entry.quarantined)
+                .filter(|(run_id, entry)| {
+                    !entry.outstanding_followups.is_empty()
+                        && !entry.quarantined
+                        && entry.backend_instance == backend_instance
+                        && !self.is_refused(run_id)
+                })
                 .map(|(run_id, _)| run_id.clone())
                 .collect()
         })
@@ -309,11 +349,12 @@ impl Ledger {
             state
                 .runs
                 .iter()
-                .filter(|(_, entry)| {
+                .filter(|(run_id, entry)| {
                     !entry.terminal
                         && !entry.quarantined
                         && !entry.launching
                         && entry.backend_instance == backend_instance
+                        && !self.is_refused(run_id)
                 })
                 .map(|(run_id, entry)| (run_id.clone(), entry.clone()))
                 .collect()
@@ -534,8 +575,11 @@ impl Ledger {
 
     /// Quarantines a mapping: the thread identity or backend is no longer
     /// trustworthy, so nothing may be sent to or read from it until a human
-    /// reconciles. Quarantine is never lifted automatically.
+    /// reconciles. The refusal is latched in memory before the fallible
+    /// write, so a failed persistence still blocks every effect and every
+    /// resume path. Quarantine is never lifted automatically.
     pub fn quarantine(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.latch_refused(run_id);
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
                 entry.quarantined = true;
@@ -544,14 +588,24 @@ impl Ledger {
     }
 
     /// Quarantines every entry launched by a different backend instance.
+    /// Each refusal is latched before the fallible write.
     pub fn quarantine_foreign(&self, backend_instance: &str) -> usize {
-        let count = self.read(|state| {
+        let foreign = self.read(|state| {
             state
                 .runs
-                .values()
-                .filter(|entry| !entry.quarantined && entry.backend_instance != backend_instance)
-                .count()
+                .keys()
+                .filter(|run_id| {
+                    state.runs.get(*run_id).is_some_and(|entry| {
+                        !entry.quarantined && entry.backend_instance != backend_instance
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>()
         });
+        for run_id in &foreign {
+            self.latch_refused(run_id);
+        }
+        let count = foreign.len();
         if count > 0
             && let Err(error) = self.update(|state| {
                 for entry in state.runs.values_mut() {
@@ -561,8 +615,8 @@ impl Ledger {
                 }
             })
         {
-            // The in-memory quarantine still holds for this process; only
-            // the durable record failed and reconciliation needs it.
+            // The in-memory latch still holds for this process; only the
+            // durable record failed and reconciliation needs it.
             log::warn!("quarantining foreign ledger entries did not persist: {error}");
         }
         count

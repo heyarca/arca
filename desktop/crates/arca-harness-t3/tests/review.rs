@@ -3678,3 +3678,164 @@ async fn rr22_wait_idle_times_out_when_a_receipt_never_arrives() {
     );
     let _ = respond;
 }
+
+/// Re-review 5 blocker 1: a quarantine whose persistence failed must still
+/// block every effect and every resume path. The refusal is latched in
+/// memory before any fallible I/O, and the backend instance is checked on
+/// every resume path. (Fails before: the ignored quarantine error left the
+/// rejected mapping usable for messages, and the outstanding-followup scan
+/// and follower reservation ignored the backend instance.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr23_a_failed_quarantine_write_still_blocks_effects_and_resume() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr23", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![stream_event(
+            5,
+            "run.updated",
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr23")}),
+        )],
+    )
+    .await;
+    // An admitted follow-up gives the outstanding-followup resume path work.
+    ctx.core
+        .post_message(
+            &user(),
+            &run_id,
+            PostMessageRequest {
+                text: "queued behind".to_owned(),
+                idempotency_key: IdempotencyKey("rr23-msg".to_owned()),
+            },
+        )
+        .await
+        .expect("message admitted");
+    let delivering = deliver_async(&ctx);
+    let dispatch = ctx.connection.next_request().await;
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 12}),
+        )
+        .await;
+    delivering.await.expect("delivery task joins");
+    until(
+        async || {
+            ctx.adapter
+                .run_entry(&run_id.0)
+                .map(|entry| {
+                    entry
+                        .outstanding_followups
+                        .iter()
+                        .any(|followup| followup.backend_turn_id.is_none())
+                })
+                .unwrap_or(false)
+                .then_some(())
+        },
+        "the follow-up is admitted and unbound",
+    )
+    .await;
+
+    // Make every ledger persist fail, then force an identity refusal: the
+    // event header names another thread.
+    let state_dir = ctx._dir.path().join("t3-state");
+    let mut permissions = std::fs::metadata(&state_dir)
+        .expect("state dir")
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&state_dir, permissions).expect("chmod readonly");
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![stream_event_on(
+                13,
+                "thread-foreign",
+                "run-foreign",
+                "run.updated",
+                serde_json::json!({"id": "run-foreign", "status": "running"}),
+            )],
+        )
+        .await;
+    until(
+        async || ctx.adapter.wait_idle_fast().await.then_some(()),
+        "the follower exits on the identity refusal",
+    )
+    .await;
+    let mut permissions = std::fs::metadata(&state_dir)
+        .expect("state dir")
+        .permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&state_dir, permissions).expect("chmod restore");
+
+    // The mapping must be latched quarantined even though nothing persisted.
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    assert!(
+        entry.quarantined,
+        "an identity refusal latches in memory before any fallible I/O"
+    );
+    let refused = tokio::time::timeout(
+        Duration::from_secs(30),
+        ctx.adapter
+            .post_message("rr23-dup", &ThreadId(SYNTHETIC_THREAD.to_owned()), "again"),
+    )
+    .await
+    .expect("post_message returns without dispatching")
+    .expect_err("a latched quarantine refuses effects");
+    assert!(refused.to_string().contains("quarantined"), "{refused}");
+    let nothing = ctx
+        .connection
+        .next_request_within(Duration::from_secs(2))
+        .await;
+    assert!(
+        nothing.is_none(),
+        "no dispatch may reach the wire for a latched quarantine: {nothing:?}"
+    );
+
+    // Resume path: a fresh adapter of another backend instance on the same
+    // durable state (the quarantine never persisted) must not follow the
+    // foreign mapping even while the refusal cannot be persisted.
+    let mut permissions = std::fs::metadata(&state_dir)
+        .expect("state dir")
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&state_dir, permissions).expect("chmod readonly");
+    drop(ctx.core);
+    drop(ctx.adapter);
+    let adapter2 = T3Orchestrator::connect(
+        ctx._server.url.parse().expect("url"),
+        T3Auth::Bearer("synthetic-token".to_owned()),
+        "t3-synthetic-OTHER".to_owned(),
+        project_map(RuntimeMode::ApprovalRequired),
+        state_dir.clone(),
+    )
+    .await
+    .expect("the second adapter opens the same state");
+    let connection2 = ctx._server.next_connection().await;
+    let core2 = open_core(
+        &ctx._dir,
+        &adapter2,
+        Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
+    )
+    .await;
+    adapter2.attach(core2.clone());
+    let nothing = connection2
+        .next_request_within(Duration::from_secs(5))
+        .await;
+    assert!(
+        nothing.is_none(),
+        "a foreign instance with an unpersistable refusal must not be followed: {nothing:?}"
+    );
+    let entry = adapter2.run_entry(&run_id.0).expect("ledger entry");
+    assert!(
+        entry.quarantined,
+        "the resume path latches the foreign instance in memory"
+    );
+    let mut permissions = std::fs::metadata(&state_dir)
+        .expect("state dir")
+        .permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&state_dir, permissions).expect("chmod restore");
+    drop(core2);
+    drop(adapter2);
+}

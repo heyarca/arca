@@ -232,8 +232,12 @@ impl T3Orchestrator {
         let _ = self.ledger.quarantine_foreign(&self.backend_instance);
         self.spawn_followers();
         // Runs with outstanding follow-ups keep their observer even though
-        // they are terminal.
-        for run_id in self.ledger.with_outstanding_followups() {
+        // they are terminal. The scan is instance-scoped: a foreign mapping
+        // is never a resume target.
+        for run_id in self
+            .ledger
+            .with_outstanding_followups(&self.backend_instance)
+        {
             self.spawn_follower(HarnessRunId(run_id), true);
         }
     }
@@ -314,6 +318,18 @@ impl T3Orchestrator {
         let Some(entry) = entry else {
             return;
         };
+        // Every resume path re-checks the launching instance: a mapping
+        // another instance owns is quarantined, never followed.
+        if entry.backend_instance != adapter.backend_instance {
+            log::error!(
+                "run {} was launched by backend instance {} while {} is pinned; refusing to follow",
+                run_id.0,
+                entry.backend_instance,
+                adapter.backend_instance
+            );
+            let _ = adapter.ledger.quarantine(&run_id.0);
+            return;
+        }
         if entry.quarantined || (entry.terminal && !allow_terminal) {
             return;
         }
