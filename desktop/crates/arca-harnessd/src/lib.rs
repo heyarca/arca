@@ -1,9 +1,10 @@
 //! arca-harnessd: the per-user Harness v3 service (docs/architecture/v3/ARCHITECTURE.md
 //! section 1). One process per macOS user or host, loopback only, with its own SQLite WAL
-//! database. The binary reads a JSON config file, authenticates local callers with a
-//! Keychain-backed bearer secret, and serves the arca-harness-http router until SIGTERM or
-//! SIGINT.
+//! database. The binary reads a JSON config file and serves the arca-harness-http router
+//! on the peer-filtered Unix socket and, when configured, on the authenticated loopback
+//! TCP endpoint, until SIGTERM or SIGINT.
 
+pub mod auth;
 pub mod config;
 pub mod executor;
 pub mod lock;
@@ -11,15 +12,17 @@ pub mod policy;
 pub mod secret;
 pub mod server;
 pub mod socket;
+pub mod tcp;
 
+pub use auth::CallerAuthenticator;
 pub use config::DaemonConfig;
 pub use executor::DisabledExecutor;
 pub use lock::DatabaseLock;
 pub use policy::ConfigProjectPolicy;
-pub use secret::CallerSecret;
+pub use secret::{CallerSecret, load_caller_secret};
 pub use server::{
-    AdmissionGate, DeliveryWorker, ShutdownSignal, WORKER_DEADLINE, build_project_map,
-    serve_core_on_socket, serve_t3_with, shutdown_signal, spawn_delivery_worker, stop_delivery,
+    AdmissionGate, DeliveryWorker, ShutdownSignal, TcpEndpoint, WORKER_DEADLINE, build_project_map,
+    serve_core, serve_t3_with, shutdown_signal, spawn_delivery_worker, stop_delivery,
 };
 pub use socket::prepare_socket_path;
 
@@ -32,6 +35,11 @@ pub enum Error {
     SecretSource(String),
     #[error("the per-user socket location is not safe: {0}")]
     Socket(String),
+    #[error("cannot bind the tcp endpoint on {addr}: {source}")]
+    TcpBind {
+        addr: std::net::SocketAddr,
+        source: std::io::Error,
+    },
     #[error("the database is already in use: {0}")]
     Lock(String),
     #[error(

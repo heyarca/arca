@@ -27,7 +27,7 @@ use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
 use arca_harnessd::server::{AdmissionGate, spawn_delivery_worker, stop_delivery};
 use arca_harnessd::{
-    DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core_on_socket, serve_t3_with,
+    DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core, serve_t3_with,
 };
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
@@ -490,9 +490,10 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     let socket_path = config.socket_path.clone();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -1289,9 +1290,10 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
     .unwrap();
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -1664,9 +1666,10 @@ async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -1774,9 +1777,10 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
 
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -1953,9 +1957,10 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -2072,9 +2077,10 @@ async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadlin
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -2676,10 +2682,11 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
 
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         Some(adapter.clone()),
+        None,
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2887,9 +2894,10 @@ async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> Dr
     prepare_socket_path(&config.socket_path).unwrap();
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {
@@ -3114,9 +3122,10 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
+        None,
         None,
         database_lock,
         Box::pin(async move {

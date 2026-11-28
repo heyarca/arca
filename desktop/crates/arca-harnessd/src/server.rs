@@ -15,20 +15,23 @@ use std::future::Future;
 use std::pin::Pin;
 
 use arca_harness_api::{
-    ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest, EventCommitted,
-    EventsPage, HarnessError, HarnessService, PostMessageRequest, ProjectId, RunId, RunList,
-    RunSummary, ServiceIdentity, StopRunRequest, UserId,
+    ApprovalId, ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest,
+    EventCommitted, EventsPage, HarnessError, HarnessService, PostMessageRequest, ProjectId, RunId,
+    RunList, RunSummary, ServiceIdentity, StopRunRequest, UserId,
 };
 use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
-use tokio::net::UnixListener;
+use tokio::net::{TcpListener, UnixListener};
 
 use crate::Error;
+use crate::auth::CallerAuthenticator;
 use crate::config::{DaemonConfig, ModelConfig};
 use crate::lock::DatabaseLock;
 use crate::policy::ConfigProjectPolicy;
+use crate::secret::load_caller_secret;
 use crate::socket::prepare_socket_path;
+use crate::tcp::tcp_router;
 
 /// Resolves when the daemon must stop accepting and shut down. Production wires
 /// [`shutdown_signal`]; tests inject a oneshot.
@@ -70,6 +73,12 @@ pub fn shutdown_signal() -> impl Future<Output = ()> {
     }
 }
 
+/// One bound loopback TCP endpoint and the authenticator of its callers.
+pub struct TcpEndpoint {
+    pub listener: TcpListener,
+    pub authenticator: Arc<dyn Authenticator>,
+}
+
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
 /// attach the adapter to the core, prepare the per-user Unix socket location, and serve
 /// until shutdown.
@@ -83,6 +92,9 @@ pub async fn serve_t3_with(
     // A duplicate start must refuse before it opens and recovers the database, so the
     // socket location check runs first: a live harness on the same path stops us here.
     prepare_socket_path(&config.socket_path)?;
+    // The tcp endpoint binds before the database lock, so a port another process holds
+    // stops the start before anything on disk is opened or recovered.
+    let tcp = bind_tcp_endpoint(&config).await?;
     // The single-writer lock is the authoritative guard: even if the socket check races,
     // a second process cannot open the database for writing.
     let database_lock = DatabaseLock::acquire(&config.database_path)?;
@@ -113,15 +125,46 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(
+    serve_core(
         config,
         core,
         Some(orchestrator),
+        tcp,
         database_lock,
         shutdown,
         deadline,
     )
     .await
+}
+
+/// Binds the configured loopback tcp endpoint and its caller authenticator. The listen
+/// address was validated as loopback with the config; a bind failure means another
+/// process owns the port, and the error names the address.
+async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>, Error> {
+    let Some(tcp) = &config.tcp else {
+        return Ok(None);
+    };
+    let secret = load_caller_secret(
+        config
+            .auth
+            .as_ref()
+            .and_then(|auth| auth.caller_secret_file.as_deref()),
+        &config.user_id,
+    )?;
+    let authenticator = Arc::new(CallerAuthenticator::new(
+        UserId(config.user_id.clone()),
+        secret,
+    ));
+    let listener = TcpListener::bind(tcp.listen)
+        .await
+        .map_err(|error| Error::TcpBind {
+            addr: tcp.listen,
+            source: error,
+        })?;
+    Ok(Some(TcpEndpoint {
+        listener,
+        authenticator,
+    }))
 }
 
 /// The daemon's own delivery worker, so shutdown can stop and join it cooperatively: the
@@ -401,16 +444,19 @@ impl HarnessService for AdmissionGate {
     }
 }
 
-/// Binds the per-user socket, starts the delivery worker, and serves the local router
-/// with the service identity until the shutdown signal resolves. The serving future owns
-/// the shutdown path and the database lock: it is awaited to completion, never dropped.
-/// When the signal fires, the socket stops accepting, the outbox is drained, the adapter
-/// followers are awaited, and the delivery worker is terminated while the lock is still
-/// held; the lock guard drops only when this function returns.
-pub async fn serve_core_on_socket(
+/// Binds the per-user socket, starts the delivery worker, and serves the local router on
+/// the socket and, when configured, the bearer-authenticated tcp router on the already
+/// bound loopback listener, until the shutdown signal resolves. Both listeners share one
+/// admission gate over the core. The serving future owns the shutdown path and the
+/// database lock: it is awaited to completion, never dropped. When the signal fires,
+/// both listeners stop accepting, the outbox is drained, the adapter followers are
+/// awaited, and the delivery worker is terminated while the lock is still held; the
+/// lock guard drops only when this function returns.
+pub async fn serve_core(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
     adapter: Option<Arc<T3Orchestrator>>,
+    tcp: Option<TcpEndpoint>,
     // Held for the daemon's lifetime; released when this function returns.
     database_lock: DatabaseLock,
     shutdown: ShutdownSignal,
@@ -423,6 +469,9 @@ pub async fn serve_core_on_socket(
         "arca-harnessd listening on {}",
         config.socket_path.display()
     );
+    if let Some(tcp_config) = &config.tcp {
+        eprintln!("arca-harnessd tcp listening on {}", tcp_config.listen);
+    }
     // The router sees the admission gate, not the raw core: reads pass through, and a
     // mutation admitted before the gate closed is waited for at shutdown.
     let gate = Arc::new(AdmissionGate {
@@ -436,26 +485,39 @@ pub async fn serve_core_on_socket(
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
-    // The serving future owns the accept loop; aborting it at shutdown stops accepting
-    // and drops the listener. The per-connection tasks die with the process on the
-    // fail-closed path, and close on their own once their runs go terminal otherwise.
-    let mut server =
-        tokio::spawn(async move { serve_unix(listener, local_router(service, identity)).await });
+    // The serving futures own the accept loops; aborting them at shutdown stops
+    // accepting and drops the listeners. The per-connection tasks die with the process
+    // on the fail-closed path, and close on their own once their runs go terminal
+    // otherwise.
+    let mut unix_server = tokio::spawn({
+        let service = Arc::clone(&service);
+        let identity = identity.clone();
+        async move { serve_unix(listener, local_router(service, identity)).await }
+    });
+    let mut tcp_server = tcp.map(|endpoint| {
+        let router = tcp_router(
+            Arc::clone(&service),
+            endpoint.authenticator,
+            identity.clone(),
+        );
+        tokio::spawn(arca_harness_http::serve(endpoint.listener, router))
+    });
 
     let serve_result = tokio::select! {
-        served = &mut server => {
-            // The accept loop failed on its own; shut down and report the error. A
-            // cancelled accept loop is not an error.
-            match served {
-                Ok(result) => result.map_err(Error::from),
-                Err(join_error) if join_error.is_cancelled() => Ok(()),
-                Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
-            }
+        served = &mut unix_server => {
+            stop_accept_loop(&mut tcp_server).await;
+            accept_loop_outcome(served)
+        }
+        served = accept_loop(&mut tcp_server) => {
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            accept_loop_outcome(served)
         }
         _ = shutdown => {
             eprintln!("arca-harnessd shutdown signal received; no longer accepting");
-            server.abort();
-            let _ = (&mut server).await;
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            stop_accept_loop(&mut tcp_server).await;
             Ok(())
         }
     };
@@ -474,6 +536,39 @@ pub async fn serve_core_on_socket(
             eprintln!("arca-harnessd: {error}");
             Err(error)
         }
+    }
+}
+
+/// The spawned tcp accept loop, absent when the tcp endpoint is not configured.
+type AcceptLoop = Option<tokio::task::JoinHandle<std::io::Result<()>>>;
+
+/// Polls the tcp accept loop while it exists; pending forever when there is none.
+async fn accept_loop(
+    server: &mut AcceptLoop,
+) -> Result<std::io::Result<()>, tokio::task::JoinError> {
+    match server {
+        Some(handle) => handle.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Aborts the tcp accept loop and waits for it to finish, so nothing is accepted after
+/// this returns.
+async fn stop_accept_loop(server: &mut AcceptLoop) {
+    if let Some(handle) = server.as_mut() {
+        handle.abort();
+        let _ = handle.await;
+    }
+}
+
+/// An accept loop that ended on its own is an error; a cancelled loop is a shutdown.
+fn accept_loop_outcome(
+    served: Result<std::io::Result<()>, tokio::task::JoinError>,
+) -> Result<(), Error> {
+    match served {
+        Ok(result) => result.map_err(Error::from),
+        Err(join_error) if join_error.is_cancelled() => Ok(()),
+        Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
     }
 }
 
