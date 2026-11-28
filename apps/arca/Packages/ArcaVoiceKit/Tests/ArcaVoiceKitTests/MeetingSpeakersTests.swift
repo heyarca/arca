@@ -248,16 +248,17 @@ private struct FakeDiarizer: VoiceDiarizer {
 }
 
 @Suite struct SharedActionLinesTests {
-    @Test func groupedByPersonWithUnownedLastAndEvidenceTime() {
+    @Test func groupedByPersonWithUnownedLastAndEvidenceTime() throws {
         let lines = MeetingNoteMarkdown.actionLines([
             MeetingNotes.ActionItem(text: "디자인 시안", needsOwner: true),
             MeetingNotes.ActionItem(text: "견적서 보내기", assigneeName: "김하늘", dueText: "금요일", evidence: [63, 60]),
             MeetingNotes.ActionItem(text: "회의록 공유", assigneeName: "Min"),
         ])
         #expect(lines.first == "### 김하늘")
-        #expect(lines.contains("- [ ] 견적서 보내기 (마감 금요일 · 1:00)"))
-        let unowned = lines.firstIndex(of: "### 담당 확인 필요")!
-        #expect(unowned > lines.firstIndex(of: "### Min")!)
+        #expect(lines.contains(L("- [ ] 견적서 보내기 (마감 금요일 · 1:00)", "- [ ] 견적서 보내기 (due 금요일 · 1:00)")))
+        let unowned = try #require(lines.firstIndex(of: L("### 담당 확인 필요", "### Owner to confirm")))
+        let min = try #require(lines.firstIndex(of: "### Min"))
+        #expect(unowned > min)
     }
 }
 
@@ -278,7 +279,7 @@ private struct FakeDiarizer: VoiceDiarizer {
         for symbol in ["#", "**", "- [ ]", "`", "](", "_확정_"] { #expect(!plain.contains(symbol), "\(symbol)") }
         #expect(plain.contains("출시일을 정했어요"))
         #expect(plain.contains("문서 (https://example.com/doc)"))
-        #expect(plain.contains("• 릴리스 노트 쓰기 (마감 금요일)"))
+        #expect(plain.contains(L("• 릴리스 노트 쓰기 (마감 금요일)", "• 릴리스 노트 쓰기 (due 금요일)")))
         #expect(plain.hasPrefix("주간 제품 회의"))
     }
 
