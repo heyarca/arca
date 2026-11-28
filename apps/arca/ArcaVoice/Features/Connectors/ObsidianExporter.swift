@@ -42,13 +42,15 @@ enum ObsidianExporter {
     static func noteContent(for session: RecordingSession,
                             note: SessionNote,
                             summary: String) -> MeetingNoteMarkdown.Content {
-        MeetingNoteMarkdown.Content(
+        var content = MeetingNoteMarkdown.Content(
             title: session.title,
             date: session.createdAt,
             summary: summary,
             decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
             actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
             durationSeconds: session.duration)
+        content.actionItemDetails = MeetingNoteMarkdown.decodeActionItemDetails(from: note.actionItemsJSON)
+        return content
     }
 
     /// Writes a standalone ARCA-authored note into the vault's `ARCA/` folder —

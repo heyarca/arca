@@ -1,6 +1,15 @@
 {
-  "originHash" : "123f930f9fefae1dc3d4b7165ded87acaa60381594cb7b79b987e303462c1a90",
+  "originHash" : "b2cd4c325f38fa7c9dc7146f153e6b1d0e072996582d19f70799568e880daef8",
   "pins" : [
+    {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/FluidInference/FluidAudio.git",
+      "state" : {
+        "revision" : "c8b41f98eae668794dd0083bbe028fe7e6585051",
+        "version" : "0.18.3"
+      }
+    },
     {
       "identity" : "posthog-ios",
       "kind" : "remoteSourceControl",

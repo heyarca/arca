@@ -48,7 +48,7 @@ struct ActionItemsCard: View {
             ))
         }
         if !unassigned.isEmpty {
-            groups.append(ActionItemGroup(name: L("담당자 없음", "Unassigned"),
+            groups.append(ActionItemGroup(name: L("담당 확인 필요", "Owner to confirm"),
                                           kind: .unassigned, entries: unassigned))
         }
         return groups
@@ -121,7 +121,7 @@ struct ActionItemsCard: View {
     private func macItemRow(_ entry: ActionItemEntry) -> some View {
         let item = entry.item
         let name = isOwner(item.assigneeName)
-            ? ownerName : normalized(item.assigneeName) ?? L("담당자 없음", "Unassigned")
+            ? ownerName : normalized(item.assigneeName) ?? L("담당 확인 필요", "Owner to confirm")
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 10) {
                 SessionSpeakerAvatar(name: normalized(item.assigneeName) == nil ? "?" : name)
@@ -131,7 +131,9 @@ struct ActionItemsCard: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .textSelection(.enabled)
                         .frame(minHeight: 20)
-                    Text(item.due.map { name + " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? name)
+                    Text(([name] + [item.due.map { $0.formatted(date: .abbreviated, time: .omitted) },
+                                    item.evidence?.min().map(MeetingNoteMarkdown.clock)].compactMap { $0 })
+                            .joined(separator: " · "))
                         .arcaTypography(size: 13, lineHeight: 16)
                         .foregroundStyle(ArcaTheme.dim)
                         .frame(minHeight: 16)
@@ -234,7 +236,7 @@ struct ActionItemsCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "flag.fill")
                     .font(.caption)
-                    .foregroundStyle(color(for: item.assigneeName ?? L("담당자 없음", "Unassigned")))
+                    .foregroundStyle(color(for: item.assigneeName ?? L("담당 확인 필요", "Owner to confirm")))
                     .frame(width: 14)
                 MarkdownInlineText(item.text)
                     .font(.body)

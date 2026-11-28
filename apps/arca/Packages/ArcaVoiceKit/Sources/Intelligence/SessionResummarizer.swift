@@ -57,7 +57,8 @@ public enum SessionResummarizer {
         let rough = record.note?.roughMarkdown ?? ""
         let userNotes = rough.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rough
         let style: NoteStyle = userNotes == nil ? .meetingSummary : .enhancedNotes
-        let notes = try await summarizer.summarize(rebuilt, userNotes: userNotes, style: style)
+        var notes = try await summarizer.summarize(rebuilt, userNotes: userNotes, style: style)
+        notes.actionItems = ActionEvidence.check(notes.actionItems, transcript: rebuilt, ownerName: "")
 
         let note = record.note ?? SessionNote(roughMarkdown: rough)
         // Action items are rewritten wholesale, so anything the user had already

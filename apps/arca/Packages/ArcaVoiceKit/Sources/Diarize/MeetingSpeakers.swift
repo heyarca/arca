@@ -1,0 +1,289 @@
+import Foundation
+import ArcaVoiceCore
+import FluidAudio
+
+/// Who spoke when on one channel, from the voices alone.
+public struct VoiceSegment: Sendable, Equatable {
+    /// Cluster id local to this recording ("S1", "S2", …).
+    public var voice: String
+    public var start: TimeInterval
+    public var end: TimeInterval
+
+    public init(voice: String, start: TimeInterval, end: TimeInterval) {
+        self.voice = voice
+        self.start = start
+        self.end = end
+    }
+}
+
+public struct VoiceDiarization: Sendable {
+    public var segments: [VoiceSegment]
+    /// One voice print per cluster, L2-normalized.
+    public var prints: [String: [Float]]
+
+    public init(segments: [VoiceSegment], prints: [String: [Float]]) {
+        self.segments = segments
+        self.prints = prints
+    }
+}
+
+/// Splits a channel into voices and embeds clips of speech.
+public protocol VoiceDiarizer: Sendable {
+    func diarize(fileURL: URL) async throws -> VoiceDiarization
+    /// One normalized voice print for all of `spans` together.
+    func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float]
+}
+
+/// On-device diarization (FluidAudio's port of pyannote community-1, Core ML).
+/// Free, offline, and no cap on the number of voices. Models (~20 MB) are
+/// fetched once on first use.
+@available(macOS 14.0, iOS 17.0, *)
+public final class LocalVoiceDiarizer: VoiceDiarizer, @unchecked Sendable {
+    // The manager holds Core ML models that are only written while loading;
+    // calls are serialized through `gate`.
+    private let manager = OfflineDiarizerManager(config: OfflineDiarizerConfig())
+    private let gate = AsyncGate()
+
+    public init() {}
+
+    public func diarize(fileURL: URL) async throws -> VoiceDiarization {
+        try await gate.run {
+            let result = try await self.manager.process(fileURL)
+            let segments = result.segments.map {
+                VoiceSegment(voice: $0.speakerId, start: TimeInterval($0.startTimeSeconds),
+                             end: TimeInterval($0.endTimeSeconds))
+            }.sorted { $0.start < $1.start }
+            let prints = (result.speakerDatabase ?? [:]).mapValues(VoicePrint.normalized)
+            return VoiceDiarization(segments: segments, prints: prints)
+        }
+    }
+
+    public func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] {
+        guard !spans.isEmpty else { throw VoicePrintError.noSpeech }
+        return try await gate.run {
+            let (source, _) = try AudioSourceFactory().makeDiskBackedSource(from: fileURL, targetSampleRate: 16_000)
+            defer { source.cleanup() }
+            let duration = Double(source.sampleCount) / 16_000
+            let usable = spans.compactMap { span -> Range<TimeInterval>? in
+                let clipped = max(0, span.lowerBound)..<min(duration, span.upperBound)
+                return clipped.upperBound - clipped.lowerBound >= 0.5 ? clipped : nil
+            }
+            guard !usable.isEmpty else { throw VoicePrintError.noSpeech }
+            let vectors = try await self.manager.embedSpans(audioSource: source, spans: usable)
+            let weights = usable.map { $0.upperBound - $0.lowerBound }
+            return VoicePrint.weightedMean(vectors, weights: weights)
+        }
+    }
+}
+
+public enum VoicePrintError: Error, LocalizedError {
+    case noSpeech
+
+    public var errorDescription: String? {
+        L("목소리를 찾지 못했어요. 조용한 곳에서 다시 녹음해 주세요.",
+          "No voice was found. Try again somewhere quieter.")
+    }
+}
+
+/// Runs async work one call at a time.
+actor AsyncGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T: Sendable>(_ work: @Sendable () async throws -> T) async throws -> T {
+        while busy { await withCheckedContinuation { waiters.append($0) } }
+        busy = true
+        defer {
+            busy = false
+            if !waiters.isEmpty { waiters.removeFirst().resume() }
+        }
+        return try await work()
+    }
+}
+
+/// Voice-print arithmetic. Pure, so it is unit-tested without models.
+public enum VoicePrint {
+    /// Cosine similarity at or above which a voice is the enrolled owner.
+    /// Measured on an 80-minute five-person room recording: the owner's own
+    /// cluster scored 0.94–0.97 against an enrollment from another part of
+    /// the meeting; the closest other voice 0.59.
+    public static let ownerThreshold: Float = 0.75
+
+    public static func normalized(_ vector: [Float]) -> [Float] {
+        let norm = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        return norm > 0 ? vector.map { $0 / norm } : vector
+    }
+
+    public static func cosine(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 0 }
+        return zip(normalized(a), normalized(b)).reduce(0) { $0 + $1.0 * $1.1 }
+    }
+
+    public static func weightedMean(_ vectors: [[Float]], weights: [Double]) -> [Float] {
+        guard let first = vectors.first else { return [] }
+        var sum = [Float](repeating: 0, count: first.count)
+        for (vector, weight) in zip(vectors, weights) where vector.count == sum.count {
+            let unit = normalized(vector)
+            for index in sum.indices { sum[index] += unit[index] * Float(weight) }
+        }
+        return normalized(sum)
+    }
+
+    /// The cluster that is the owner: the best match at or over the threshold.
+    public static func ownerVoice(in prints: [String: [Float]], enrolled: [Float]?,
+                                  threshold: Float = ownerThreshold) -> String? {
+        guard let enrolled, !enrolled.isEmpty else { return nil }
+        let best = prints.map { ($0.key, cosine($0.value, enrolled)) }.max { $0.1 < $1.1 }
+        guard let best, best.1 >= threshold else { return nil }
+        return best.0
+    }
+}
+
+/// Puts voices onto transcript lines and names them.
+public enum SpeakerLabeler {
+    /// The voice that covers most of `start..<end`, if any covers it at all.
+    public static func voice(for start: TimeInterval, _ end: TimeInterval,
+                             in segments: [VoiceSegment]) -> String? {
+        var cover: [String: TimeInterval] = [:]
+        let end = max(end, start + 0.01)
+        for segment in segments where segment.start < end && start < segment.end {
+            cover[segment.voice, default: 0] += min(end, segment.end) - max(start, segment.start)
+        }
+        // Ties break on the id so the result does not depend on hash order.
+        return cover.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+    }
+
+    /// For a line no voice covers (a short filler the segmenter skipped):
+    /// the voice closest in time on either side. Carrying the previous voice
+    /// forward gave the owner every "네" that followed them.
+    static func nearestVoice(to start: TimeInterval, _ end: TimeInterval,
+                             in segments: [VoiceSegment]) -> String? {
+        segments.min { gap($0, start, end) < gap($1, start, end) }?.voice
+    }
+
+    private static func gap(_ segment: VoiceSegment, _ start: TimeInterval, _ end: TimeInterval) -> TimeInterval {
+        max(0, segment.start - end, start - segment.end)
+    }
+
+    /// One display name per voice: the owner's voice gets `ownerName`, the
+    /// rest "Speaker 2", "Speaker 3", … in order of first speaking. Without an
+    /// owner match the numbering starts at 1 — nobody is guessed to be "Me".
+    public static func names(voicesInOrder: [String], ownerVoice: String?, ownerName: String) -> [String: String] {
+        var names: [String: String] = [:]
+        var next = ownerVoice == nil ? 1 : 2
+        for voice in voicesInOrder where names[voice] == nil {
+            if voice == ownerVoice {
+                names[voice] = ownerName
+            } else {
+                names[voice] = "Speaker \(next)"
+                next += 1
+            }
+        }
+        if let ownerVoice, names[ownerVoice] == nil { names[ownerVoice] = ownerName }
+        return names
+    }
+
+    /// Splits a channel's turns by voice and names each one, returned in
+    /// start order. Turns no voice covers go to the nearest voice in time.
+    public static func label(_ turns: [SpeakerTurn], diarization: VoiceDiarization,
+                             ownerVoice: String?, ownerName: String) -> [SpeakerTurn] {
+        // Stable on equal starts, so callers can map results back by order.
+        let ordered = turns.enumerated()
+            .sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+            .map(\.element)
+        let assigned: [String?] = ordered.map {
+            voice(for: $0.start, $0.end, in: diarization.segments)
+                ?? nearestVoice(to: $0.start, $0.end, in: diarization.segments)
+        }
+        let names = Self.names(voicesInOrder: assigned.compactMap { $0 },
+                               ownerVoice: ownerVoice, ownerName: ownerName)
+        return zip(ordered, assigned).map { turn, voice in
+            var turn = turn
+            if let voice, let name = names[voice] {
+                turn.speakerKey = name
+                turn.voice = voice
+            }
+            return turn
+        }
+    }
+}
+
+/// The speaker step of a meeting: drop lines both channels heard, then split
+/// the microphone by voice. Shared by the final pass and "화자 다시 나누기",
+/// which runs it over a stored transcript without transcribing again.
+public struct MeetingSpeakerPass: Sendable {
+    public struct Result: Sendable {
+        /// One entry per input turn, in input order; nil where the turn was
+        /// the other channel's copy.
+        public var turns: [SpeakerTurn?]
+        public var droppedCopies: Int
+        /// Voices heard on the microphone (0 when diarization didn't run).
+        public var micVoices: Int
+        /// Whether one of them matched the enrolled owner.
+        public var ownerMatched: Bool
+        /// Channels whose turns were named by voice. The system channel is
+        /// among them when it turned out to be a copy of the room.
+        public var voicedChannels: Set<CaptureChannel> = []
+        public var diarizationError: String?
+
+        public var kept: [SpeakerTurn] { turns.compactMap { $0 } }
+    }
+
+    public var diarizer: (any VoiceDiarizer)?
+    /// The owner's enrolled voice print; nil until they enroll.
+    public var ownerPrint: [Float]?
+
+    public init(diarizer: (any VoiceDiarizer)?, ownerPrint: [Float]?) {
+        self.diarizer = diarizer
+        self.ownerPrint = ownerPrint
+    }
+
+    public func run(_ turns: [SpeakerTurn], micFile: URL?, ownerName: String) async -> Result {
+        // Dedup keeps order, so the survivors map back by walking both lists.
+        let (survivors, kept) = ChannelDedup.dedup(turns)
+        var output: [SpeakerTurn?] = []
+        var cursor = 0
+        for turn in turns {
+            if cursor < survivors.count, Self.same(survivors[cursor], turn) {
+                output.append(turn)
+                cursor += 1
+            } else {
+                output.append(nil)
+            }
+        }
+        var result = Result(turns: output, droppedCopies: turns.count - survivors.count,
+                            micVoices: 0, ownerMatched: false)
+
+        // A room copy's leftovers are room sound the mic transcript missed:
+        // they belong to whichever voice the mic heard then, not to "Other".
+        let channels: Set<CaptureChannel> = kept == .microphone ? [.microphone, .systemAudio] : [.microphone]
+        let micIndices = output.indices.filter { output[$0].map { channels.contains($0.channel) } ?? false }
+        guard let diarizer, let micFile, !micIndices.isEmpty else { return result }
+        let diarization: VoiceDiarization
+        do {
+            diarization = try await diarizer.diarize(fileURL: micFile)
+        } catch {
+            result.diarizationError = error.localizedDescription
+            return result
+        }
+        let voices = Set(diarization.segments.map(\.voice))
+        result.micVoices = voices.count
+        // One voice on the mic is the owner alone: the channel label is right.
+        guard voices.count >= 2 else { return result }
+        let owner = VoicePrint.ownerVoice(in: diarization.prints, enrolled: ownerPrint)
+        result.ownerMatched = owner != nil
+        let micTurns = micIndices.compactMap { output[$0] }
+        let labeled = SpeakerLabeler.label(micTurns, diarization: diarization,
+                                           ownerVoice: owner, ownerName: ownerName)
+        // `label` sorts by start; put the results back where they came from.
+        let order = micIndices.sorted { (output[$0]!.start, $0) < (output[$1]!.start, $1) }
+        for (index, turn) in zip(order, labeled) { output[index] = turn }
+        result.turns = output
+        result.voicedChannels = channels
+        return result
+    }
+
+    private static func same(_ a: SpeakerTurn, _ b: SpeakerTurn) -> Bool {
+        a.channel == b.channel && a.start == b.start && a.end == b.end && a.text == b.text
+    }
+}

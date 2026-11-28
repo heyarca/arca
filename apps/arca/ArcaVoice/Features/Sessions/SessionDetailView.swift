@@ -33,6 +33,8 @@ struct SessionDetailView: View {
     @State private var playback = SessionPlayback()
     @State private var isResummarizing = false
     @State private var resummarizeError: String?
+    @State private var isResplitting = false
+    @AppStorage("ownerName") private var ownerName = "Me"
     #if os(macOS)
     @State private var isSyncingNotion = false
     @State private var showingParticipants = false
@@ -327,8 +329,21 @@ struct SessionDetailView: View {
 
     private var macNoteMenu: some View {
         ArcaHeaderRoundMenu(label: L("노트 작업", "Note actions")) {
-            Button(L("회의록 복사", "Copy notes")) {
-                ArcaClipboard.copy(SessionClipboardText.markdown(for: session))
+            Menu(L("회의록 복사", "Copy notes")) {
+                Button(L("슬랙용", "For Slack")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .slack))
+                }
+                Button(L("일반 텍스트 (기호 없이)", "Plain text (no symbols)")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .plain))
+                }
+                Button(L("마크다운", "Markdown")) {
+                    ArcaClipboard.copy(SessionClipboardText.text(for: session, as: .markdown))
+                }
+            }
+            if let pdf = exportCache.pdf(for: session) {
+                ShareLink(item: pdf) {
+                    Label(L("PDF로 보내기", "Share as PDF"), systemImage: "doc.richtext")
+                }
             }
             Button(action: sendNow) {
                 Label(quickSendLabel, systemImage: "paperplane")
@@ -351,6 +366,9 @@ struct SessionDetailView: View {
                 .disabled(isResummarizing || session.segments.isEmpty)
                 .help(L("저장된 받아쓰기로 요약, 결정, 할 일을 다시 만들어요",
                         "Rebuild the summary, decisions, and to-dos from the saved transcript"))
+                resplitButton
+                    .help(L("목소리로 누가 말했는지 다시 나눠요. 다시 받아쓰지 않아요",
+                            "Work out who spoke from their voices again, without transcribing again"))
                 Menu {
                     Button {
                         copyTranscript()
@@ -403,7 +421,7 @@ struct SessionDetailView: View {
                 ArcaHeaderRoundButton(symbol: "bubble", label: L("이 회의로 대화하기", "Ask Arca about this"), desktop: true) {
                     showingMeetingChat = true
                 }
-                ShareLink(item: SessionClipboardText.markdown(for: session)) {
+                ShareLink(item: SessionClipboardText.text(for: session, as: .plain)) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16.5, weight: .medium))
                         .offset(y: -0.5)
@@ -701,6 +719,7 @@ struct SessionDetailView: View {
                         Label(L("다시 요약하기", "Summarize again"), systemImage: "arrow.clockwise.circle")
                     }
                     .disabled(isResummarizing || session.segments.isEmpty)
+                    resplitButton
                     Button { copyTranscript() } label: {
                         Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
@@ -830,7 +849,8 @@ struct SessionDetailView: View {
 
     #if os(iOS)
     @ViewBuilder private var actionChips: some View {
-            CopyButton(text: { SessionClipboardText.markdown(for: session) },
+            // Phones paste into messengers and mail, which show markdown symbols literally.
+            CopyButton(text: { SessionClipboardText.text(for: session, as: .plain) },
                        title: L("회의록 복사", "Copy notes"))
                 .actionChip()
             CopyButton(text: { SessionClipboardText.transcript(for: session) },
@@ -838,11 +858,17 @@ struct SessionDetailView: View {
                 .actionChip()
                 .disabled(session.segments.isEmpty)
 
-            ShareLink(item: SessionClipboardText.markdown(for: session)) {
+            ShareLink(item: SessionClipboardText.text(for: session, as: .plain)) {
                 Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
             }
             .actionChip()
             .disabled(meetingNotes == nil)
+            if let pdf = exportCache.pdf(for: session) {
+                ShareLink(item: pdf) {
+                    Label("PDF", systemImage: "doc.richtext")
+                }
+                .actionChip()
+            }
 
     }
 
@@ -1167,6 +1193,38 @@ struct SessionDetailView: View {
         segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
     }
 
+    private var resplitButton: some View {
+        Button { resplitSpeakers() } label: {
+            Label(isResplitting ? L("화자를 나누는 중이에요", "Splitting speakers")
+                                : L("화자 다시 나누기", "Redo speakers"),
+                  systemImage: "person.2.wave.2")
+        }
+        .disabled(isResplitting || isResummarizing || session.segments.isEmpty)
+    }
+
+    /// Reruns voice separation over the saved audio. The words stay; who
+    /// said them, and lines both channels heard, are redone.
+    private func resplitSpeakers() {
+        guard !isResplitting else { return }
+        isResplitting = true
+        Task { @MainActor in
+            defer { isResplitting = false }
+            do {
+                let outcome = try await FinalPassRunner.resplitSpeakers(
+                    session, ownerName: ownerName.isEmpty ? "Me" : ownerName)
+                #if os(macOS)
+                let owner = outcome.ownerMatched ? "" : L(" 설정에서 내 목소리를 등록하면 내 말만 '나'로 붙어요.",
+                                                          " Enroll your voice in Settings so only your lines are yours.")
+                AppServices.shared.notch.showNotice(
+                    L("화자 \(outcome.speakers)명으로 나눴어요.", "Split into \(outcome.speakers) speakers.") + owner,
+                    seconds: 6)
+                #endif
+            } catch {
+                resummarizeError = error.localizedDescription
+            }
+        }
+    }
+
     private func resummarize() {
         guard !isResummarizing else { return }
         guard let summarizer = EngineFactory.summarizer() else {
@@ -1300,6 +1358,18 @@ private final class TranscriptExportCache {
         key = currentKey
         cached = (markdown, plainText)
         return cached
+    }
+
+    private var pdfKey = ""
+    private var cachedPDF: URL?
+
+    /// The notes PDF, rebuilt only when the session changes — not on every render.
+    func pdf(for session: RecordingSession) -> URL? {
+        let currentKey = "\(session.title)|\(session.updatedAt.timeIntervalSince1970)|\(session.note?.summaryMarkdown?.count ?? 0)"
+        if currentKey == pdfKey { return cachedPDF }
+        pdfKey = currentKey
+        cachedPDF = SessionClipboardText.pdf(for: session)
+        return cachedPDF
     }
 }
 

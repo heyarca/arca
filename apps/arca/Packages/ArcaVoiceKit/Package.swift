@@ -10,6 +10,13 @@ let package = Package(
     products: [
         .library(name: "ArcaVoiceKit", targets: ["ArcaVoiceKit"]),
     ],
+    dependencies: [
+        // On-device speaker diarization and voice embeddings (Core ML,
+        // pyannote community-1). Only the diarizer is used: the trait list
+        // keeps its TTS and text-normalization binaries out of the build.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3",
+                 traits: ["Diarizer"]),
+    ],
     targets: [
         .target(name: "ArcaVoiceCore"),
         .target(name: "Capture", dependencies: ["ArcaVoiceCore"]),
@@ -17,7 +24,8 @@ let package = Package(
         // headphones on and without a notification tone. See docs/calling.md.
         .target(name: "Calling", dependencies: ["ArcaVoiceCore"]),
         .target(name: "Transcribe", dependencies: ["ArcaVoiceCore"]),
-        .target(name: "Diarize", dependencies: ["ArcaVoiceCore"]),
+        .target(name: "Diarize", dependencies: ["ArcaVoiceCore",
+                                                .product(name: "FluidAudio", package: "FluidAudio")]),
         .target(name: "Store", dependencies: ["ArcaVoiceCore"]),
         // Body + focus domain: pure scoring and profiling, no HealthKit, so it
         // compiles and unit-tests on the Mac where HealthKit doesn't exist.
@@ -32,6 +40,7 @@ let package = Package(
         // the public surface.
         .testTarget(name: "ArcaVoiceKitTests",
                     dependencies: ["ArcaVoiceKit", "ArcaVoiceCore", "Vitals", "Calling", "Intelligence",
-                                   "Capture", "Transcribe", "Store"]),
+                                   "Capture", "Transcribe", "Store", "Diarize"],
+                    resources: [.copy("Fixtures/NotesShare")]),
     ]
 )
