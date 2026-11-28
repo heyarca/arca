@@ -46,6 +46,7 @@ targets:
         SWIFT_VERSION: "6.0"
         PRODUCT_NAME: Arca Max
         PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.max
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: Q85V836Q45
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: true
@@ -333,6 +334,7 @@ targets:
         SWIFT_VERSION: "6.0"
         PRODUCT_NAME: CallLab
         PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.calllab
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: Q85V836Q45
         ENABLE_HARDENED_RUNTIME: true
