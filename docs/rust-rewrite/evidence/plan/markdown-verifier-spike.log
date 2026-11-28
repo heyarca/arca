@@ -1,0 +1,11 @@
+$ swiftc --version
+swift-driver version: 1.148.6 Apple Swift version 6.3.2
+$ swiftc -swift-version 6 -O apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift docs/rust-rewrite/evidence/plan/markdown-verifier-spike.swift -o "$OUT/markdown-golden-spike"
+real 3.19
+compile_exit=0
+$ "$OUT/markdown-golden-spike"
+blocks: 3
+heading(1, "Title")
+bullets(["[x] done", "[ ] todo"])
+table(main.MarkdownBlockParser.Table(header: ["a", "b"], alignments: [main.MarkdownBlockParser.Table.Alignment.leading,
+run_exit=0

@@ -1,0 +1,148 @@
+## catalogs
+apps/arca/ArcaMax/Support/InfoPlist.xcstrings
+apps/arca/ArcaVoice/Support/InfoPlist.xcstrings
+apps/arca/ArcaVoiceWatch/Support/InfoPlist.xcstrings
+## ArcaLocalization
+    25	/// language as the screen around them. Keeping the resolver here is what lets
+    26	/// `VitalsScoring.readinessLabel` be bilingual at all.
+    27	public enum ArcaLanguageChoice: String, CaseIterable, Identifiable, Sendable {
+    28	    case system, korean, english
+    29	    public var id: String { rawValue }
+    30
+    31	    public var label: String {
+    32	        switch self {
+    33	        case .system: return L("기기 설정 따르기", "Match device setting")
+    34	        case .korean: return "한국어"
+    35	        case .english: return "English"
+    36	        }
+    37	    }
+    38	}
+    39
+    40	/// The actual lookup. Free of actor isolation so `L(_:_:)` costs a `Bool` read.
+    41	public enum ArcaLanguageResolver {
+    42	    public static let defaultsKey = "appLanguage"
+    43
+    44	    /// Written only from the main actor when the user changes the setting; a
+    45	    /// `Bool` read cannot tear, so unsynchronised reads are safe.
+    46	    nonisolated(unsafe) private static var cachedIsKorean = resolve(stored())
+    47
+    48	    public static var isKorean: Bool { cachedIsKorean }
+    49
+    50	    /// Korean is ARCA's first language: with nothing stored, a fresh install
+    51	    /// speaks Korean even on an English-configured Mac. "Follow device" stays
+    52	    /// available as an explicit choice in Settings.
+    53	    public static func stored() -> ArcaLanguageChoice {
+    54	        let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? ""
+    55	        // "ko"/"en" are the two-letter spellings `ArcaLang` was written
+    56	        // against. Same key, so both have to be understood or a value written
+    57	        // by one side reads as "unset" to the other and silently flips to Korean.
+    58	        switch raw {
+    59	        case "ko": return .korean
+    60	        case "en": return .english
+    61	        // Unset follows the device: a Korean iPhone speaks Korean, an
+    62	        // English one English. Settings can still pin either.
+    63	        default: return ArcaLanguageChoice(rawValue: raw) ?? .system
+    64	        }
+    65	    }
+    66
+    67	    public static func apply(_ choice: ArcaLanguageChoice) {
+    68	        UserDefaults.standard.set(choice.rawValue, forKey: defaultsKey)
+    69	        // Widgets run in their own process and can't see this process's
+    70	        // defaults; the shared group is how they follow the same choice.
+    71	        UserDefaults(suiteName: SharedInbox.appGroupID)?.set(choice.rawValue, forKey: defaultsKey)
+    72	        cachedIsKorean = resolve(choice)
+    73	    }
+    74
+    75	    public static func resolve(_ choice: ArcaLanguageChoice) -> Bool {
+    76	        switch choice {
+    77	        case .korean: return true
+    78	        case .english: return false
+    79	        case .system:
+    80	            // `preferredLanguages` is the user's ordered list already filtered
+    81	            // against what the app claims to support, so the first entry is the
+    82	            // one the system actually wants us to use.
+    83	            return (Locale.preferredLanguages.first ?? "en").hasPrefix("ko")
+    84	        }
+    85	    }
+    86
+    87	    /// Locale to hand to date/number formatters so they agree with the copy.
+    88	    public static var formatterLocale: Locale {
+    89	        Locale(identifier: isKorean ? "ko_KR" : "en_US")
+    90	    }
+    91	}
+    92
+    93	/// The Korean string when ARCA is speaking Korean, otherwise the English one.
+    94	///
+    95	/// Deliberately terse and global: it appears hundreds of times, and a longer name
+    96	/// would make every view harder to read than the copy it wraps.
+    97	public func L(_ ko: String, _ en: String) -> String {
+    98	    ArcaLanguageResolver.isKorean ? ko : en
+    99	}
+## ArcaMarkdown a11y
+   112	        Text(MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: tint))
+   113	    }
+   114	}
+   115
+   116	struct MarkdownTaskCheckbox: View {
+   117	    let checked: Bool
+   118
+   119	    var body: some View {
+   120	        Image(systemName: checked ? "checkmark.square" : "square")
+   121	            .accessibilityLabel(checked ? L("완료한 항목", "Completed item") : L("미완료 항목", "Incomplete item"))
+   122	    }
+   123	}
+   182	/// Keeps a readable column width as the chat narrows or Dynamic Type grows.
+   183	/// The viewport stays inside the text bubble even when the grid is wider.
+   184	struct MarkdownTable: View {
+   185	    let table: MarkdownBlockParser.Table
+   186	    var tint: Color
+   187	    var headerSurface: Color = ArcaTheme.ink.opacity(0.055)
+   188	    var rule: Color = ArcaTheme.line
+   189	    @ScaledMetric(relativeTo: .body) private var minimumColumnWidth = 100.0
+   190	    private let ruleWidth = 1.0
+   191
+   192	    private var minimumWidth: CGFloat { minimumColumnWidth * CGFloat(table.header.count) }
+## ArcaFont 37-57
+    37	private struct ArcaTypography: ViewModifier {
+    38	    var size: CGFloat
+    39	    var lineHeight: CGFloat
+    40	    var weight: Font.Weight
+    41	    var tracking: CGFloat
+    42	    @ScaledMetric(relativeTo: .body) private var scale = 1.0
+    43
+    44	    func body(content: Content) -> some View {
+    45	        let extra = (lineHeight - ArcaFont.lineHeight(size, weight: weight)) * scale
+    46	        content.font(ArcaFont.font(size, weight: weight)).tracking(tracking * scale)
+    47	            .lineSpacing(max(0, extra))
+    48	            .padding(.vertical, extra / 2)
+    49	    }
+    50	}
+    51
+    52	extension View {
+    53	    /// Adjusts the bundled font's native line box, scaled with Dynamic Type.
+    54	    /// SwiftUI clamps negative line spacing; multiline text may exceed a tighter target.
+    55	    func arcaTypography(size: CGFloat, lineHeight: CGFloat, weight: Font.Weight = .regular,
+    56	                        tracking: CGFloat = 0) -> some View {
+    57	        modifier(ArcaTypography(size: size, lineHeight: lineHeight, weight: weight, tracking: tracking))
+## ArcaPet reduce motion
+553394c8:apps/arca/ArcaVoice/DesignSystem/ArcaPet.swift:584:    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+553394c8:apps/arca/ArcaVoice/DesignSystem/ArcaPet.swift:599:            if animated && !reduceMotion {
+553394c8:apps/arca/ArcaVoice/DesignSystem/ArcaPet.swift:630:        .onAppear { if animated && interactive && !reduceMotion { tilt.start() } }
+## REL-OS glyphs
+   101	### Highlight-to-Memory
+   102
+   103	데스크톱과 맥은 드래그, iPhone은 길게 눌러 선택한다. 선택 직후 손가락이나 포인터 가까이에 `📌 기억` · `✨ 취향` · `⚡ 실행`을 띄운다. 사용자와 ARCA의 대화 본문 모두에서 동작하며 메시지 한 개의 확정 리비전에 범위를 고정한다. 스트리밍 중이면 저장 가능한 확정 본문을 기다린다. 선택이 메시지 경계를 넘으면 메시지별로 다시 고를 수 있게 한다.
+   104
+   143	품질 관찰은 기존 `feedbackEvents`의 `quality`와 같은 의미다. Jobs가 민성님이 남긴 독립 관찰을 `TASTE.md`의 관찰 로그에 한 번씩 싣고 같은 계열 2건 이상에서만 규칙 승격을 검토한다. 확정 규칙은 Jobs가 검토한 뒤 Git 버전으로 적용한다. 다른 사람의 취향은 각자 소유한다. 한 답변의 여러 긍정 이모지를 독립 관찰 여러 건으로 세지 않는다. 단건의 디자인·모션은 필요하면 Inspiration에 남긴다. [TA
+   144
+   145	| ARCA 상태 이모지 | 남기는 시점 |
+   146	| --- | --- |
+   147	| `👀` 접수 | 사용자 발화나 제스처를 내구성 있게 접수했을 때. |
+   148	| `🧠` 기억 완료 | Brain 커밋이 성공하고 기억 영수증이 생겼을 때. |
+   149	| `⚡` 실행 착수 | T3가 실제로 실행 상태에 들어갔을 때. |
+   150	| `✅` 완료 | 해당 작업의 성공 영수증이 생겼을 때. 산출물 완료와 실제 약속 이행은 카드에서 각각 표시한다. |
+   151	| `✋` 승인 대기 | 현재 사용자에게 유효한 승인 요청이 만들어졌을 때. |
+   152
+   153	상태 이모지는 사용자 메시지에 최신 상태 하나를 남기고 순서 번호가 큰 변경만 적용한다. 실패와 취소는 카드와 접근성 라벨로 전한다. 이모지만 바꿀 수 있는 곳에서도 작업 카드의 실패·취소 상태가 실제 결과다. 사용자 반응의 원천 메시지가 ARCA 답변이면 상태는 연결된 사용자 기점 메시지에 남긴다. 기점 메시지가 사라졌으면 해당 작업 카드에서 확인할 수 있다.
+   154
+   155	### Telegram·iOS·Mac·Desktop 프로토콜

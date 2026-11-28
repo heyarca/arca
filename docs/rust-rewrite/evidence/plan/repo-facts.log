@@ -1,0 +1,191 @@
+--- grep ember / FF6000 / accent
+553394c85676abd7fabd488a95e0f331e7a8f40d:DESIGN.md:35:- Color: ARCA cinematic surfaces use `#000000`, warm off-white `#ffedd7`, copper/orange `#dc5000`/`#ff7a1a`, and small violet accents; operational surfaces inherit the same tokens at lower intensity
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:40:    static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:41:    static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:55:    static let pAccent   = Color(hex: 0xD9480F)   // darker ember: AA on paper
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:58:    static let idle = ember
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:66:        Color(hex: 0xFF6000), Color(hex: 0x3B6FD8), Color(hex: 0x2A9D6F), Color(hex: 0x8A5CD0),
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:107:    static let accent = ArcaTheme.ember
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:108:    static let onAccent = Color.black
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:222:            .tint(ArcaTheme.pAccent)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:240:            .background(LinearGradient(colors: [Color(hex: 0xFF8238), ArcaTheme.emberDeep],
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:315:/// The one-strong-line headline: plain part + ember part. "민에 대해 / ARCA가 쓴 책."
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:318:    let ember: String
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:321:        (Text(plain).foregroundStyle(ArcaTheme.ink) + Text(ember).foregroundStyle(ArcaTheme.ember))
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:328:/// Section rule: "결정 ────────". Small accent caps + hairline.
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:334:        self.title = MarkdownInlineText.attributed(markdown, tint: ArcaTheme.pAccent)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:339:            Text(title).font(.system(size: 12.5, weight: .bold)).tracking(0.75).foregroundStyle(ArcaTheme.pAccent)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:426:                        .overlay(alignment: .leading) { Rectangle().fill(ArcaTheme.pAccent).frame(width: 2) }
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:434:                    MarkdownTable(table: table, tint: ArcaTheme.pAccent,
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:447:        var s = MarkdownInlineText.styled(MarkdownInlineParser.parse(text), tint: ArcaTheme.pAccent)
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift:469:                    MarkdownInlineText(task?.text ?? item, tint: ArcaTheme.pAccent).arcaText(.document).foregroundStyle(ArcaTheme.pDim)
+--- DESIGN.md size
+      98
+--- 4733 / v3/runs
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ARCA.xcodeproj/project.pbxproj:111:		268AF5FF924733CF8B709ABB /* CrashNoteSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 914353E9DD58C9EB466CC22C /* CrashNoteSync.swift */; };
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ARCA.xcodeproj/project.pbxproj:364:		7CC4774607EB4733E5EF326C /* VitalsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AF49E49651BBE466E45012 /* VitalsEngine.swift */; };
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ARCA.xcodeproj/project.pbxproj:2646:				268AF5FF924733CF8B709ABB /* CrashNoteSync.swift in Sources */,
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/ARCA.xcodeproj/project.pbxproj:3008:				7CC4774607EB4733E5EF326C /* VitalsEngine.swift in Sources */,
+Binary file 553394c85676abd7fabd488a95e0f331e7a8f40d:deck/arca-zer01ne-fund3-deck-v0.5.pdf matches
+--- services
+services/arca-runner
+services/call-relay
+services/studio-stt
+--- log markdown
+0b667959 fix(markdown): read task states after list marker padding
+dd424d57 fix(markdown): keep nested list blocks with their items
+1c12ee9e test(markdown): distinguish pipe separators from Setext
+ae92843b fix(markdown): render Setext headings
+1b50b446 fix(markdown): render ordered checklist states
+7b540ec8 feat(chat): render Markdown pipe tables natively
+4c4b4cbd perf(ios): move Library summary search off the main actor
+359d18ee fix(markdown): keep authored line breaks inside paragraphs
+--- MarkdownTests files
+apps/arca/MarkdownTests/MarkdownParsingTests.swift
+--- bundle ids
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:3:  bundleIdPrefix: com.thezone.arca
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:48:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.max
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:123:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.sidebaruitests
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:198:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:249:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.beta
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:298:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.test
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:335:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.calllab
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:366:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.widgets
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:399:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.share
+553394c85676abd7fabd488a95e0f331e7a8f40d:apps/arca/project.yml:433:        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.watchkitapp
+--- eslint
+    15	      "react-hooks/set-state-in-effect": "warn",
+    16	      "react-hooks/refs": "warn",
+    17	    },
+    18	  },
+    19	  globalIgnores([
+    20	    ".next/**",
+    21	    "node_modules/**",
+    22	    "apps/**",
+    23	    "deck/**",
+    24	    "examples/**",
+    25	    "external/**",
+    26	    "hardware/**",
+    27	    "ir/**",
+    28	    "tmp/**",
+    29	  ]),
+    30	]);
+--- vercelignore
+     1	external
+     2	node_modules
+     3	tmp
+     4	apps
+     5	deck
+     6	ir
+     7	examples
+     8	/hardware
+     9	docs
+    10	data
+    11	.slack
+    12	result.json
+    13	*.pdf
+    14	.next
+    15	.build
+    16	tsconfig.tsbuildinfo
+    17	*.tsbuildinfo
+    18	.swiftpm
+    19	.omx
+    20	.agents
+    21	.codex
+    22	build
+    23	dist
+    24	*.app
+    25	*.dmg
+    26	*.xcarchive
+    27	*.xcworkspace
+    28	*.xcodeproj
+    29	*.log
+    30	/firmware
+    31	.serena
+--- gitignore
+     1	node_modules/
+     2	.next/
+     3	.omc/
+     4	out/
+     5	dist/
+     6	.env
+     7	.env.local
+     8	external/
+     9	uploads/
+    10	data/
+    11	*.log
+    12	.vercel
+    13	apps/arca/ArcaVoice/Support/BundledKeys.plist
+    14
+    15	# OS / editor noise
+    16	.DS_Store
+    17
+    18	# Build & tool artifacts
+    19	tsconfig.tsbuildinfo
+    20	tmp/
+    21	nohup.out
+    22	result.json
+    23	apps/**/.build/
+    24
+    25	# Local agent/session state
+    26	.agents/
+    27	.slack/
+    28	.omx/
+    29
+    30	# Regenerable exports (scripts/export-arcahyundai-pdf.mjs, deck router preview)
+    31	arcahyundai-pitch.pdf
+    32	ir/arca-pitch-router-preview.html
+    33
+    34	# Xcode user state
+    35	xcuserdata/
+    36	apps/arca/build/
+    37
+    38	# owner key backups must never be tracked
+    39	apps/arca/ArcaVoice/Support/BundledKeys.plist.*
+--- tsconfig
+    30	    ]
+    31	  },
+    32	  "include": [
+    33	    "next-env.d.ts",
+    34	    "**/*.ts",
+    35	    "**/*.tsx",
+    36	    ".next/types/**/*.ts",
+    37	    ".next/dev/types/**/*.ts"
+    38	  ],
+    39	  "exclude": [
+    40	    "node_modules",
+    41	    "external",
+    42	    "desktop"
+    43	  ]
+    44	}
+--- package.json scripts
+     1	{
+     2	  "name": "arca",
+     3	  "version": "0.1.0",
+     4	  "private": true,
+     5	  "scripts": {
+     6	    "dev": "next dev --port 4174",
+     7	    "build": "next build",
+     8	    "start": "next start --port 4174",
+     9	    "lint": "eslint .",
+    10	    "typecheck": "tsc --noEmit",
+    11	    "test:brain": "node --experimental-strip-types --test lib/brain/logic.test.ts lib/brain/metrics.test.ts",
+    12	    "slack-agent:smoke": "node scripts/slack-agent-smoke.mjs",
+    13	    "slack-agent:smoke:owner-mention": "SLACK_AGENT_SMOKE_SCENARIO=owner-mention node scripts/slack-agent-smoke.mjs",
+    14	    "test:cloud-limits": "node --experimental-strip-types --test lib/arca/cloud-limits.test.ts",
+    15	    "test:moments": "node --experimental-strip-types --test lib/moments/first-contact.test.ts",
+    16	    "test:apple": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/arca/apple.test.ts",
+    17	    "test:apple:integration": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/arca/apple.integration.ts",
+    18	    "test:max": "node --experimental-strip-types --test lib/max/*.test.ts",
+    19	    "test:max:integration": "node --experimental-strip-types --test lib/max/store.integration.ts",
+    20	    "test:beta": "node --experimental-strip-types --test lib/beta.test.ts",
+    21	    "test:private-cloud": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/arca/connectors.test.ts lib/arca/private-credentials.test.ts lib/brain/owner.test.ts",
+    22	    "test:transcription": "node --experimental-strip-types --test lib/transcription/scribe-segments.test.ts",
+    23	    "test:people": "node --experimental-strip-types --test lib/people/logic.test.ts && node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/people/store.test.ts",
+    24	    "test:connect": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/connect/proof.test.ts lib/connect/relay.test.ts lib/connect/sync.test.ts lib/connect/routes.test.ts",
+    25	    "check:people-bootstrap": "python3 scripts/people-bootstrap.py --check"
+    26	  },
+    27	  "dependencies": {
+    28	    "@anthropic-ai/sdk": "^0.104.1",
+    29	    "@neondatabase/serverless": "^1.1.0",
+    30	    "drizzle-orm": "^0.45.2",

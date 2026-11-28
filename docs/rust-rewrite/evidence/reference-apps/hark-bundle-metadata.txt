@@ -1,0 +1,10 @@
+53164	.
+51751376 Contents/MacOS/hark-desktop
+Contents/MacOS/hark-desktop: Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64]
+ls: Contents/Frameworks: No such file or directory
+  "CFBundleIdentifier" => "com.harklabs.hark.mac"
+  "CFBundleShortVersionString" => "0.1.24"
+  "LSMinimumSystemVersion" => "14.0"
+	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1.0.0, current version 623.1.14)
+	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1.0.0, current version 623.1.14)
+Notarization Ticket=stapled

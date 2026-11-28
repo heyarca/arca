@@ -1,0 +1,10 @@
+bundle	version	allocated_KiB	regular_files	ZIP_bytes	framework_marker
+Slack.app	4.53.292	279664	322	—	Electron Framework.framework (crash reporter executable)
+Notion.app	7.44.0	269456	156	—	Renderer helper and Squirrel updater executables
+Cursor.app	3.27.22	1529552	21257	—	Contents/Frameworks/Electron Framework.framework
+Claude.app	1.40609.1	842920	3276	—	Contents/Frameworks/Electron Framework.framework
+ChatGPT.app	26.1027.61615	1816380	4003	—	—
+ARCA.app	1.0 (33)	42924	27	—	—
+OpenPickle.app	1.0.0	17088	4	7117105	—
+ArcaResearch.app	0.1.0	9996	3	2986044	arm64
+ArcaResearchGPUI.app	1	5416	2	2112271	arm64

@@ -1,0 +1,32 @@
+[
+  {
+    "platform": "macos-arm",
+    "asset": "screenpipe_2.7.153_arm64.dmg",
+    "status": 206,
+    "bytes": 181018879
+  },
+  {
+    "platform": "macos-intel",
+    "asset": "screenpipe_2.7.153_x64.dmg",
+    "status": 206,
+    "bytes": 170144290
+  },
+  {
+    "platform": "windows",
+    "asset": "screenpipe_2.7.153_x64-setup.exe",
+    "status": 206,
+    "bytes": 239342768
+  },
+  {
+    "platform": "windows-arm",
+    "asset": "screenpipe_2.7.153_arm64-setup.exe",
+    "status": 206,
+    "bytes": 177788416
+  },
+  {
+    "platform": "linux",
+    "asset": "screenpipe_2.7.153_amd64.AppImage",
+    "status": 206,
+    "bytes": 186788344
+  }
+]

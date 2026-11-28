@@ -1,0 +1,2 @@
+repository.url = 'https://github.com/Effect-TS/effect.git'
+dist.integrity = 'sha512-xyR20KhQI0vg2gD8ILUSQRTTESEYJ0JKdP+QD8J37xbwPTqXRxFM/l0+vUVD9fuSvoYruoTqyt33C4FZv1s4TQ=='

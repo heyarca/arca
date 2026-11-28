@@ -1,0 +1,56 @@
+Revision: 553394c85676abd7fabd488a95e0f331e7a8f40d
+Kind	Name	Swift files	Non-blank Swift LOC
+Xcode test	ArcaSidebarUITests	1	354
+Xcode test	ArcaUITests	3	624
+Xcode test	AudioRelayTests	1	144
+Xcode test	GatewayUsageTests	1	128
+Xcode test	MarkdownTests	1	562
+app shell	App	22	4902
+app shell	DesignSystem	15	3514
+feature	Brain	6	2015
+feature	Browser	4	1314
+feature	Chat	23	5844
+feature	Connectors	7	2757
+feature	Context	2	608
+feature	DayLog	5	1233
+feature	Growth	3	672
+feature	Home	8	3169
+feature	Meeting	4	366
+feature	Notch	11	3582
+feature	Notices	1	275
+feature	Onboarding	10	2603
+feature	Ops	8	2632
+feature	Profile	12	3427
+feature	Record	7	2372
+feature	Sessions	18	5734
+feature	Settings	9	2400
+feature	Shared	10	1853
+feature	Sync	4	1937
+feature	Tasks	18	5432
+feature	Vitals	8	2761
+feature	Zone	4	549
+module	ArcaMaxKit/ArcaMaxKit	4	227
+module	ArcaVoiceKit/ArcaVoiceCore	59	7523
+module	ArcaVoiceKit/ArcaVoiceKit	2	316
+module	ArcaVoiceKit/Calling	13	1810
+module	ArcaVoiceKit/Capture	11	1816
+module	ArcaVoiceKit/Diarize	1	49
+module	ArcaVoiceKit/Intelligence	32	6636
+module	ArcaVoiceKit/Store	19	3209
+module	ArcaVoiceKit/Transcribe	11	1922
+module	ArcaVoiceKit/Vitals	8	1371
+other target	ArcaMax	6	1063
+other target	ArcaVoiceShare	1	142
+other target	ArcaVoiceWatch	12	1748
+other target	ArcaVoiceWidgets	8	1000
+other target	CallLab	2	314
+package test	ArcaMaxKit/ArcaMaxKitTests	2	92
+package test	ArcaVoiceKit/ArcaVoiceKitTests	72	10032
+
+Totals by kind
+Xcode test	7	1812
+app shell	37	8416
+feature	182	53535
+module	160	24879
+other target	29	4267
+package test	74	10124

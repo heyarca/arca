@@ -1,0 +1,3 @@
+tauri-2.12.1
+tauri-runtime-wry-2.12.1
+wry-0.57.0
