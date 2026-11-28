@@ -604,13 +604,33 @@ mod tests {
 
     #[test]
     fn run_statuses_map_to_lifecycle_updates() {
+        // A running run without a resolvable admitted command binds nothing:
+        // the start is never guessed, and the position replays once the
+        // lineage exists.
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "running"})),
             &[],
             None,
             None,
         );
-        assert_eq!(updates, vec![OrchestratorUpdate::Started]);
+        assert!(updates.is_empty());
+
+        let updates = map_event(
+            &event(
+                "run.updated",
+                json!({"id": "run-1", "status": "running", "userMessageId": "cmd-1-message"}),
+            ),
+            &[],
+            None,
+            Some(("cmd-1".to_owned(), "run-1".to_owned())),
+        );
+        assert_eq!(
+            updates,
+            vec![OrchestratorUpdate::TurnStarted {
+                message_command_id: "cmd-1".to_owned(),
+                backend_turn_id: "run-1".to_owned(),
+            }]
+        );
 
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "completed"})),
