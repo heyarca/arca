@@ -1,11 +1,13 @@
 //! The daemon configuration file: strict JSON, validated before the service binds. The T3
-//! auth secret is not part of the file; it is read from the macOS Keychain (see
-//! `crate::secret`).
+//! auth secret and the tcp caller secret are not part of the file; they are read from the
+//! macOS Keychain unless a secret file is configured (see `crate::secret`).
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use arca_harness_api::DEFAULT_SOCKET_PATH;
+use arca_harness_http::ensure_loopback;
 use arca_t3::RuntimeMode;
 use serde::Deserialize;
 use url::Url;
@@ -17,6 +19,11 @@ use crate::socket::refuse_symlink_components;
 fn default_socket_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     Path::new(&home).join(DEFAULT_SOCKET_PATH)
+}
+
+/// The loopback port of the Harness v3 API (docs/architecture/v3, PR #82).
+fn default_tcp_listen() -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4733)
 }
 
 /// How long shutdown waits for an in-flight delivery before the process exits without
@@ -40,9 +47,36 @@ pub struct DaemonConfig {
     #[serde(default = "default_worker_deadline_ms")]
     pub worker_deadline_ms: u64,
     pub user_id: String,
+    /// Caller authentication of the tcp endpoint. The socket needs no token; without the
+    /// tcp endpoint this section is unused.
+    #[serde(default)]
+    pub auth: Option<AuthConfig>,
+    /// The loopback TCP endpoint of docs/architecture/v3 (PR #82). Absent or null means
+    /// the daemon serves the Unix socket only.
+    #[serde(default)]
+    pub tcp: Option<TcpConfig>,
     #[serde(default)]
     pub t3: Option<T3Config>,
     pub projects: Vec<ProjectConfig>,
+}
+
+/// The loopback TCP endpoint serving the Harness v3 API to local clients.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TcpConfig {
+    /// Loopback address the v3 API serves on; `127.0.0.1:4733` by default.
+    #[serde(default = "default_tcp_listen")]
+    pub listen: SocketAddr,
+}
+
+/// Caller authentication of the tcp endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AuthConfig {
+    /// File holding the caller secret as an alternative to the Keychain item: absolute,
+    /// mode 0600, owned by the running user, no symlinks on the path.
+    #[serde(default)]
+    pub caller_secret_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -132,6 +166,18 @@ impl DaemonConfig {
                 self.socket_path.display()
             )));
         }
+        if let Some(tcp) = &self.tcp
+            && let Err(error) = ensure_loopback(tcp.listen)
+        {
+            return Err(Error::Config(error.to_string()));
+        }
+        if let Some(file) = self
+            .auth
+            .as_ref()
+            .and_then(|auth| auth.caller_secret_file.as_deref())
+        {
+            validate_secret_file(file, "the caller secret file")?;
+        }
         for project in &self.projects {
             if !project.repo_path.is_absolute() {
                 return Err(Error::Config(format!(
@@ -204,23 +250,19 @@ impl DaemonConfig {
                 .parse::<Url>()
                 .map_err(|error| Error::Config(format!("t3.url is not a valid URL: {error}")))?;
             if let Some(secret_file) = &t3.auth.secret_file {
-                validate_secret_file(secret_file)?;
+                validate_secret_file(secret_file, "the t3 secret file")?;
             }
         }
         Ok(())
     }
 }
 
-/// The t3 secret file is deployment-provisioned: it must exist, belong to the running
-/// user, be owner-only, and name no symlinks, so a provisioned token cannot be swapped
-/// or widened through the path.
-fn validate_secret_file(path: &Path) -> Result<(), Error> {
+/// A provisioned secret file must exist, belong to the running user, be owner-only, and
+/// name no symlinks, so the secret cannot be swapped or widened through the path.
+fn validate_secret_file(path: &Path, label: &str) -> Result<(), Error> {
     refuse_symlink_components(path).map_err(|error| Error::Config(error.to_string()))?;
     let meta = std::fs::symlink_metadata(path).map_err(|error| {
-        Error::Config(format!(
-            "cannot read the t3 secret file {}: {error}",
-            path.display()
-        ))
+        Error::Config(format!("cannot read {label} {}: {error}", path.display()))
     })?;
     if !meta.is_file() {
         return Err(Error::Config(format!(
@@ -239,7 +281,7 @@ fn validate_secret_file(path: &Path) -> Result<(), Error> {
     let mode = meta.permissions().mode() & 0o777;
     if mode != 0o600 {
         return Err(Error::Config(format!(
-            "{} has mode {:o}; the t3 secret file must have mode 600",
+            "{} has mode {:o}; {label} must have mode 600",
             path.display(),
             mode
         )));
