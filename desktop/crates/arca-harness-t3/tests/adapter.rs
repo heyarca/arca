@@ -42,6 +42,7 @@ use support::FakeT3Server;
 use support::SYNTHETIC_RUN;
 use support::SYNTHETIC_THREAD;
 use support::SYNTHETIC_WORKTREE;
+use support::intake_user_message_id;
 use support::launch_result;
 use support::runtime_request_event;
 use support::stream_event;
@@ -321,7 +322,7 @@ async fn scripted_events_drive_the_run_from_running_to_succeeded_in_order() {
     serve_subscription(
         &ctx,
         vec![
-            stream_event(6, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            stream_event(6, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("key-3")})),
             stream_event(
                 7,
                 "message.updated",
@@ -415,7 +416,7 @@ async fn a_dropped_connection_resumes_from_the_persisted_watermark_without_dupli
     serve_subscription(
         &ctx,
         vec![
-            stream_event(5, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            stream_event(5, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("key-4")})),
             stream_event(
                 6,
                 "message.updated",
@@ -536,7 +537,7 @@ async fn a_restart_with_the_same_state_does_not_reapply_finished_runs() {
                 stream_event(
                     5,
                     "run.updated",
-                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("key-5")}),
                 ),
                 stream_event(
                     6,
@@ -624,7 +625,7 @@ async fn runtime_requests_outside_the_worktree_are_denied_and_inside_allowed() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("key-6")}),
             ),
             runtime_request_event(6, "req-outside", "file-change", None, &["/etc/hosts"]),
             runtime_request_event(
@@ -751,7 +752,7 @@ async fn stop_interrupts_a_running_turn_and_cancels_a_queued_one() {
         vec![stream_event(
             5,
             "run.updated",
-            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("key-8")}),
         )],
     )
     .await;

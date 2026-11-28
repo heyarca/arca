@@ -229,6 +229,16 @@ pub fn launch_result(thread_id: &str) -> Value {
     })
 }
 
+/// The pinned intake run's `userMessageId`: the launch message id the
+/// adapter derives from the intake dispatch command id of the run keyed by
+/// `key`.
+pub fn intake_user_message_id(key: &str) -> String {
+    format!(
+        "{}-message",
+        arca_harness::orchestrator::command_id("dispatch", &["user-a", key])
+    )
+}
+
 /// An `event` stream item with the synthetic thread and run in the header,
 /// as the pinned `OrchestrationV2EventBase` defines it.
 pub fn stream_event(sequence: u64, event_type: &str, payload: Value) -> Value {

@@ -705,6 +705,25 @@ impl T3Orchestrator {
                 .await;
             return flow;
         }
+        // A run event whose header and payload disagree names two runs at
+        // one position: the backend identity cannot be trusted further.
+        if !events::run_ids_consistent(&event) {
+            log::error!(
+                "run event {} on thread {} names header run {:?} and payload run {:?}; quarantining run {}",
+                event.id.0,
+                thread_id.0,
+                event.run_id,
+                event.payload.get("id").and_then(Value::as_str),
+                run_id.0
+            );
+            if let Err(error) = self.ledger.quarantine(&run_id.0) {
+                log::error!(
+                    "the quarantine for run {} could not be persisted: {error}",
+                    run_id.0
+                );
+            }
+            return Flow::Stop;
+        }
         if let Some(worktree) = events::worktree_from_value(&event.payload)
             && (self.accept_worktree(&run_id.0, worktree).await).is_err()
         {
@@ -748,12 +767,13 @@ impl T3Orchestrator {
                 )
             })
             .unwrap_or_else(|| (Vec::new(), None, Some(events::TurnLineage::default())));
-        // Turn lineage comes from T3's userMessageId: the run names the
-        // message that started it, and TurnStarted names THAT message's
-        // command. The intake run of a fresh thread is its launch message's
-        // turn: with no userMessageId on the wire, the still-unbound intake
-        // command is derived deterministically, never FIFO-guessed into an
-        // admitted follow-up. Queued or repeated events bind nothing.
+        // Turn lineage comes from T3's userMessageId, which the pinned run
+        // contract mandates: the run names the message that started it, and
+        // TurnStarted names THAT message's command. A start without a
+        // resolvable lineage binds nothing and maps to no update, so the
+        // position is never consumed past an unbound turn start; the cursor
+        // replays it once the lineage exists. Queued or repeated events
+        // bind nothing.
         let user_message_id = events::run_user_message_id(&event);
         let turn_command: Option<String> = if t3_run_status.as_deref() == Some("running") {
             match user_message_id.as_deref() {
@@ -761,19 +781,12 @@ impl T3Orchestrator {
                     .as_ref()
                     .and_then(|lineage| lineage.turn_command_for(user_message_id)),
                 None => {
-                    let intake_unbound = entry
-                        .as_ref()
-                        .is_some_and(|entry| entry.intake_turn_id.is_none());
-                    let nothing_bound = entry
-                        .as_ref()
-                        .is_some_and(|entry| entry.bound_turn_backends.is_empty());
-                    if intake_unbound && nothing_bound {
-                        entry
-                            .as_ref()
-                            .and_then(|entry| entry.intake_command_id.clone())
-                    } else {
-                        None
-                    }
+                    log::warn!(
+                        "run event {} on thread {} carries no userMessageId; the pin mandates it and the start binds nothing",
+                        event.id.0,
+                        thread_id.0
+                    );
+                    None
                 }
             }
         } else {
@@ -1569,7 +1582,6 @@ impl T3Orchestrator {
             needs_reconciliation: false,
             outstanding_followups: Vec::new(),
             bound_turn_backends: Vec::new(),
-            message_command_id: None,
             pending_responses: Vec::new(),
         };
         self.ledger.stage_launch(run_id, entry)
@@ -1663,7 +1675,6 @@ impl OrchestratorPort for T3Orchestrator {
                 needs_reconciliation: false,
                 outstanding_followups: Vec::new(),
                 bound_turn_backends: Vec::new(),
-                message_command_id: None,
                 pending_responses: Vec::new(),
             };
             self.ledger.stage_launch(&run.run_id.0, staged).map_err(|error| {
@@ -1746,11 +1757,6 @@ impl OrchestratorPort for T3Orchestrator {
                     .to_owned(),
             ));
         }
-        // The intake message's stable command id binds the first backend
-        // turn to the run's turn lineage.
-        let _ = self
-            .ledger
-            .record_message_command_id(&run.run_id.0, command_id);
         self.spawn_follower(run.run_id.clone(), false);
         Ok(DispatchReceipt {
             thread_id: HarnessThreadId(thread_id.0),
@@ -1788,31 +1794,39 @@ impl OrchestratorPort for T3Orchestrator {
             created_by: Actor::User,
             creation_source: CreationSource::Server,
         };
-        self.run_rpc(|client| {
-            Box::pin(client.dispatch_command(DispatchCommand::MessageDispatch(dispatch.clone())))
-        })
-        .await
-        .map(|_| ())?;
-        // The message's stable command id binds its backend turn lineage.
-        self.ledger
-            .record_message_command_id(&run_id, command_id)
-            .map_err(|error| {
-                OrchestratorError::Unavailable(format!(
-                    "the message lineage for thread {} did not persist: {error}",
-                    thread_id.0
-                ))
-            })?;
-        // A delivered follow-up keeps its observer until its own run turns
-        // terminal, across restarts: the outstanding record persists and the
-        // caller fails the delivery when it cannot.
+        // The admitted command's lineage persists BEFORE the send: B's
+        // running event can arrive ahead of this reply, and it binds only
+        // through the durable lineage, never through arrival order. A retry
+        // records the same ids idempotently.
         self.ledger
             .record_outstanding_followup(&run_id, command_id)
             .map_err(|error| {
                 OrchestratorError::Unavailable(format!(
-                    "the follow-up observer record for thread {} did not persist: {error}",
+                    "the follow-up lineage for thread {} did not persist: {error}",
                     thread_id.0
                 ))
             })?;
+        let sent = self
+            .run_rpc(|client| {
+                Box::pin(
+                    client.dispatch_command(DispatchCommand::MessageDispatch(dispatch.clone())),
+                )
+            })
+            .await;
+        if let Err(OrchestratorError::Rejected(_)) = &sent {
+            // A rejected dispatch can never start a run: the observer
+            // obligation is withdrawn again.
+            if let Err(error) = self.ledger.retire_followup_by_command(&run_id, command_id) {
+                log::warn!(
+                    "the withdrawn follow-up for thread {} did not persist: {error}",
+                    thread_id.0
+                );
+            }
+        }
+        // A delivered follow-up keeps its observer until its own run turns
+        // terminal, across restarts: the record already persists, and the
+        // caller fails the delivery when it cannot.
+        sent.map(|_| ())?;
         self.spawn_follower(HarnessRunId(run_id), true);
         Ok(())
     }

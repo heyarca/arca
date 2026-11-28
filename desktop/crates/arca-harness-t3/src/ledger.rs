@@ -68,13 +68,6 @@ pub struct FollowEntry {
     /// stays while this is non-empty.
     #[serde(default)]
     pub outstanding_followups: Vec<OutstandingFollowup>,
-    /// The stable Arca message command id of the thread's latest admitted
-    /// message: TurnStarted lineage binds backend turns to it. At dispatch
-    /// this is the INTAKE dispatch command id; the intake turn is started
-    /// with `Started`, follow-up turns with `TurnStarted` once a follow-up
-    /// message re-records this id.
-    #[serde(default)]
-    pub message_command_id: Option<String>,
     /// The intake dispatch command id, recorded at launch staging: a
     /// TurnStarted naming THIS id is the intake's own turn.
     #[serde(default)]
@@ -402,20 +395,6 @@ impl Ledger {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
                 entry.terminal = true;
-            }
-        })
-    }
-
-    /// Records the stable Arca message command id of the latest admitted
-    /// message on the thread.
-    pub fn record_message_command_id(
-        &self,
-        run_id: &str,
-        message_command_id: &str,
-    ) -> Result<(), T3AdapterError> {
-        self.update(|state| {
-            if let Some(entry) = state.runs.get_mut(run_id) {
-                entry.message_command_id = Some(message_command_id.to_owned());
             }
         })
     }

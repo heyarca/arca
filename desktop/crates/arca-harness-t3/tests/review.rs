@@ -45,6 +45,7 @@ use support::SYNTHETIC_RUN;
 use support::SYNTHETIC_THREAD;
 use support::SYNTHETIC_WORKTREE;
 use support::chunk;
+use support::intake_user_message_id;
 use support::launch_result;
 use support::runtime_request_event;
 use support::runtime_request_payload;
@@ -312,7 +313,7 @@ async fn b1_request_without_readable_targets_is_declined() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("b1")}),
             ),
             // The pinned Codex adapter shape: id, kind, status, capability; no
             // paths, no command.
@@ -354,7 +355,7 @@ async fn b1_relative_malformed_and_permission_requests_are_denied() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("b1b")}),
             ),
             runtime_request_event(6, "req-relative", "file-change", None, &["src/relative.rs"]),
             runtime_request_payload(
@@ -540,7 +541,7 @@ async fn b3_changed_backend_quarantines_the_thread_mapping() {
             vec![stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("b3")}),
             )],
         )
         .await;
@@ -634,7 +635,7 @@ async fn b4_stop_delivers_or_fails_typed() {
         vec![stream_event(
             5,
             "run.updated",
-            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("b4")}),
         )],
     )
     .await;
@@ -744,7 +745,7 @@ async fn m5_terminal_first_snapshot_reconciles_a_queued_run() {
     serve_subscription(
         &ctx.connection,
         vec![
-            stream_event(8, "run.updated", serde_json::json!({"id": "run-synthetic-1", "status": "running"})),
+            stream_event(8, "run.updated", serde_json::json!({"id": "run-synthetic-1", "status": "running", "userMessageId": intake_user_message_id("m5")})),
             snapshot_frame(
                 9,
                 serde_json::json!({
@@ -852,7 +853,7 @@ async fn m7_stop_targets_the_active_run() {
                 SYNTHETIC_THREAD,
                 "run-a",
                 "run.updated",
-                serde_json::json!({"id": "run-a", "status": "running"}),
+                serde_json::json!({"id": "run-a", "status": "running", "userMessageId": intake_user_message_id("m7")}),
             ),
             stream_event_on(
                 6,
@@ -952,7 +953,7 @@ async fn m7b_followup_message_always_has_a_follower() {
                 stream_event(
                     5,
                     "run.updated",
-                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("m7b")}),
                 ),
                 stream_event(
                     6,
@@ -1043,7 +1044,7 @@ async fn m8_pending_response_survives_a_connection_drop() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("m8")}),
             ),
             runtime_request_event(
                 6,
@@ -1220,7 +1221,7 @@ async fn m11_multi_file_change_lists_every_changed_file() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("m11")}),
             ),
             stream_event(
                 6,
@@ -1362,7 +1363,7 @@ async fn r1_inside_worktree_grants_are_declined_on_this_pin() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r1")}),
             ),
             runtime_request_event(
                 6,
@@ -1473,7 +1474,7 @@ async fn r4_stop_wins_stale_target_races() {
                 SYNTHETIC_THREAD,
                 "run-a",
                 "run.updated",
-                serde_json::json!({"id": "run-a", "status": "running"}),
+                serde_json::json!({"id": "run-a", "status": "running", "userMessageId": intake_user_message_id("r4")}),
             ),
             stream_event_on(
                 6,
@@ -1666,7 +1667,7 @@ async fn r5_terminal_snapshot_reconciles_atomically() {
             // The backend names the run running first so TurnStarted binds
             // the intake turn to its backend id; the terminal snapshot then
             // names that id to finish it.
-            stream_event(8, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            stream_event(8, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r5")})),
             snapshot_frame(
                 9,
                 serde_json::json!({
@@ -1742,7 +1743,7 @@ async fn r6_idle_followers_release_the_core_and_ledger() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r6")}),
             ),
             stream_event(
                 6,
@@ -1803,7 +1804,7 @@ async fn w12_diff_paths_are_normalized_to_the_project_root() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("w12")}),
             ),
             stream_event(
                 6,
@@ -1859,7 +1860,7 @@ async fn r7_answers_survive_a_replay_backlog() {
         stream_event(
             5,
             "run.updated",
-            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r7")}),
         ),
         runtime_request_event(
             6,
@@ -1906,7 +1907,7 @@ async fn r8_settled_requests_are_never_replayed() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r8")}),
             ),
             runtime_request_event(
                 6,
@@ -1990,7 +1991,7 @@ async fn r9_worktree_absolute_paths_normalize_to_the_worktree() {
     serve_subscription(
         &ctx.connection,
         vec![
-            stream_event(5, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            stream_event(5, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("r9")})),
             stream_event(
                 6,
                 "turn-item.updated",
@@ -2294,7 +2295,7 @@ async fn rr2_retargeted_stop_uses_a_fresh_command_id() {
                 SYNTHETIC_THREAD,
                 "run-a",
                 "run.updated",
-                serde_json::json!({"id": "run-a", "status": "running"}),
+                serde_json::json!({"id": "run-a", "status": "running", "userMessageId": intake_user_message_id("rr2")}),
             ),
             stream_event_on(
                 6,
@@ -2486,7 +2487,7 @@ async fn rr4_delta_replay_keeps_the_retry_obligation() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr4")}),
             ),
             runtime_request_event(
                 6,
@@ -2605,7 +2606,7 @@ async fn rr6_outstanding_followups_keep_the_observer() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr6")}),
             ),
             stream_event_on(
                 6,
@@ -2823,7 +2824,7 @@ async fn rr12_authoritative_absence_settles_without_resend() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr12")}),
             ),
             runtime_request_event(
                 6,
@@ -2969,7 +2970,7 @@ async fn rr2b_same_run_cancel_then_interrupt_executes() {
                 SYNTHETIC_THREAD,
                 "run-a",
                 "run.updated",
-                serde_json::json!({"id": "run-a", "status": "running"}),
+                serde_json::json!({"id": "run-a", "status": "running", "userMessageId": intake_user_message_id("rr2b")}),
             )],
         )
         .await;
@@ -3030,7 +3031,7 @@ async fn rr13_populated_snapshot_content_reaches_the_core() {
         vec![
             // The backend names the run running first so TurnStarted binds
             // the intake turn; the terminal snapshot then names that id.
-            stream_event(39, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"})),
+            stream_event(39, "run.updated", serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr13")})),
             snapshot_frame(
                 40,
                 serde_json::json!({
@@ -3091,7 +3092,7 @@ async fn rr16_followup_turns_bind_by_user_message_lineage() {
         vec![stream_event(
             5,
             "run.updated",
-            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr16")}),
         )],
     )
     .await;
@@ -3275,7 +3276,7 @@ async fn rr17_snapshot_watermark_is_not_terminal_proof() {
                 stream_event(
                     31,
                     "run.updated",
-                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr17")}),
                 ),
                 stream_event(
                     32,
@@ -3312,7 +3313,7 @@ async fn rr18_rolled_back_snapshot_is_never_terminal() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr18")}),
             ),
             snapshot_frame(
                 6,
@@ -3463,7 +3464,7 @@ async fn rr20_decode_error_keeps_the_connection() {
         vec![stream_event(
             5,
             "run.updated",
-            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr20")}),
         )],
     )
     .await;
@@ -3543,7 +3544,7 @@ async fn rr21_wait_idle_covers_the_response_receipt_write() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr21")}),
             ),
             runtime_request_event(
                 6,
@@ -3632,7 +3633,7 @@ async fn rr22_wait_idle_times_out_when_a_receipt_never_arrives() {
             stream_event(
                 5,
                 "run.updated",
-                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running"}),
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr22")}),
             ),
             runtime_request_event(
                 6,

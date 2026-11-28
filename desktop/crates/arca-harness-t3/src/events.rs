@@ -64,6 +64,19 @@ pub fn normalized_display_path(root: &Path, raw: &Path) -> Option<String> {
     Some(relative.to_string_lossy().into_owned())
 }
 
+/// Whether a run event's header and payload name the same run. A mismatch
+/// means the backend's identity cannot be trusted for this mapping.
+pub fn run_ids_consistent(event: &DomainEvent) -> bool {
+    if !event.event_type.starts_with("run") {
+        return true;
+    }
+    let payload_id = event.payload.get("id").and_then(Value::as_str);
+    match (&event.run_id, payload_id) {
+        (Some(header), Some(payload)) => header == payload,
+        _ => true,
+    }
+}
+
 /// The T3 run id of a run event, from the header or the payload `id`. Non-run
 /// events name no run identity: their headers are display metadata and never
 /// retarget later decisions.
@@ -374,17 +387,20 @@ fn map_run_updated(
             .or_else(|| payload.get("id").and_then(Value::as_str).map(str::to_owned))
     };
     match payload.get("status").and_then(Value::as_str) {
-        Some("running") => vec![match turn {
-            // A started run names the admitted command whose turn it is:
-            // the intake dispatch command for the intake message, the
-            // follow-up command for its own. Without a resolvable command
-            // the start stays lifecycle-only (Started).
-            Some((message_command_id, backend_turn_id)) => OrchestratorUpdate::TurnStarted {
-                message_command_id,
-                backend_turn_id,
-            },
-            None => OrchestratorUpdate::Started,
-        }],
+        // A started run names the admitted command whose turn it is: the
+        // intake dispatch command for the intake message, the follow-up
+        // command for its own. Without a resolvable command the start maps
+        // to nothing, so the position is never consumed past an unbound
+        // turn start.
+        Some("running") => match turn {
+            Some((message_command_id, backend_turn_id)) => {
+                vec![OrchestratorUpdate::TurnStarted {
+                    message_command_id,
+                    backend_turn_id,
+                }]
+            }
+            None => Vec::new(),
+        },
         Some("completed") => vec![OrchestratorUpdate::Completed {
             backend_turn_id: run_ref(),
         }],
