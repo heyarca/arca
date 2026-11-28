@@ -6,6 +6,23 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The bound of every test signal wait. A wedged scenario must fail the test with a
+/// message naming the signal instead of hanging the whole suite.
+pub const SIGNAL_BOUND: Duration = Duration::from_secs(300);
+
+/// Waits for a test signal inside `bound`; a wait that outlives it panics with the
+/// signal name, so a slow machine fails one test instead of hanging the suite.
+pub async fn wait_for_signal<T>(
+    signal: impl std::future::Future<Output = T>,
+    bound: Duration,
+    what: &str,
+) -> T {
+    match tokio::time::timeout(bound, signal).await {
+        Ok(value) => value,
+        Err(_) => panic!("the test never saw {what} within {bound:?}"),
+    }
+}
+
 use futures_util::SinkExt;
 use futures_util::StreamExt;
 use serde_json::Value;

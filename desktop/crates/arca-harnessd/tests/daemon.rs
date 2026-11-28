@@ -759,7 +759,10 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     // Graceful shutdown: the signal stops accepting, the ordered stop drains and joins
     // the worker while the lock is held, and only then the lock guard drops.
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
     assert_eq!(core.deliver_pending().await.unwrap(), 0);
     DatabaseLock::acquire(&database_path).unwrap();
@@ -962,7 +965,10 @@ async fn the_tcp_endpoint_and_the_socket_share_one_router() {
     assert_eq!(seen_over_tcp.state, RunState::Accepted);
 
     shutdown_tx.send(()).unwrap();
-    server.await.unwrap().unwrap();
+    support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+        .await
+        .unwrap()
+        .unwrap();
     DatabaseLock::acquire(&database_path).unwrap();
 }
 
@@ -1043,7 +1049,10 @@ async fn the_tcp_endpoint_requires_the_caller_secret_on_every_request() {
     assert!(list.runs.is_empty(), "{:?}", list.runs);
 
     shutdown_tx.send(()).unwrap();
-    server.await.unwrap().unwrap();
+    support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1117,7 +1126,10 @@ async fn shutdown_stops_accepting_on_both_listeners_before_the_ordered_stop() {
     assert_eq!(created.state, RunState::Accepted);
 
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
 
     // The ordered stop runs after both accept loops are gone, so both listeners refuse
@@ -1286,7 +1298,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
 
     responder.abort();
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
 }
 
@@ -1749,7 +1764,10 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
     assert_eq!(created.state, RunState::Accepted);
     shutdown_tx.send(()).unwrap();
 
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
 
     // The ordered stop drained the in-flight delivery before the lock guard dropped.
@@ -1874,7 +1892,13 @@ async fn gated_dispatch(
         .await
         .unwrap();
     assert_eq!(created.state, RunState::Accepted);
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
     (
         db_path,
         GatedDispatch {
@@ -1896,7 +1920,13 @@ async fn shutdown_commits_an_in_flight_dispatch_receipt() {
     gated.shutdown_tx.send(()).unwrap();
     gated.release_tx.send(()).unwrap();
 
-    let result = gated.server.await.unwrap();
+    let result = support::wait_for_signal(
+        gated.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap();
     assert!(result.is_ok());
 
     // The receipt committed before the lock was released: reopen the database (its lock
@@ -1982,11 +2012,20 @@ async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
         })
         .await
         .unwrap();
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
     shutdown_tx.send(()).unwrap();
 
     let started = std::time::Instant::now();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     // The library caller receives the typed deadline error and must exit the process
     // without releasing the database lock.
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
@@ -2139,7 +2178,10 @@ async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
     // The client's HTTP response may be lost when the listener drops mid-shutdown;
     // the commit itself is guaranteed by the ordered stop.
     let _ = client_call.await;
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(serve_result.is_ok());
     DatabaseLock::acquire(&database_path).unwrap();
 
@@ -2254,7 +2296,10 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
     // The admitted mutation never completes: the deadline expires with the lock
     // still held.
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
     assert!(DatabaseLock::acquire(&database_path).is_err());
     client_call.abort();
@@ -2434,7 +2479,10 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
     );
 
     release.send_replace(true);
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(serve_result.is_ok());
     DatabaseLock::acquire(&database_path).unwrap();
 
@@ -2543,7 +2591,10 @@ async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadlin
     call.abort();
 
     shutdown_tx.send(()).unwrap();
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(serve_result, Err(Error::ShutdownDeadlineExceeded)));
     assert!(DatabaseLock::acquire(&database_path).is_err());
 }
@@ -2664,7 +2715,13 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         .await
         .unwrap();
     assert_eq!(created.state, RunState::Accepted);
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
 
     // While the daemon runs, it holds the database lock.
     let probe = DatabaseLock::acquire(&db_path);
@@ -2972,7 +3029,13 @@ async fn the_binary_exits_non_zero_when_a_follower_is_busy_at_sigterm() {
     eprintln!("TEST-PROGRESS: run accepted");
     assert_eq!(created.state, RunState::Accepted);
     eprintln!("TEST-PROGRESS: waiting for the gated follower to subscribe");
-    subscribed_rx.await.unwrap();
+    support::wait_for_signal(
+        subscribed_rx,
+        support::SIGNAL_BOUND,
+        "the gated follower to subscribe",
+    )
+    .await
+    .unwrap();
     eprintln!("TEST-PROGRESS: follower subscribed");
 
     // While the daemon runs, it holds the database lock.
@@ -3151,10 +3214,19 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(queued.is_some(), "the run never reached queued");
-    subscribed_rx.await.unwrap();
+    support::wait_for_signal(
+        subscribed_rx,
+        support::SIGNAL_BOUND,
+        "the gated follower to subscribe",
+    )
+    .await
+    .unwrap();
 
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
 
     // The lock guard was forgotten on the deadline path: the flock is still held.
@@ -3351,7 +3423,13 @@ async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> Dr
         .await
         .unwrap();
     assert_eq!(run_a.state, RunState::Accepted);
-    launch_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        launch_arrived_rx,
+        support::SIGNAL_BOUND,
+        "run A's held launch to arrive at the fake",
+    )
+    .await
+    .unwrap();
 
     // Run B dispatches immediately (the worker cannot claim it) and stays running;
     // then 252 messages queue behind its head-of-line intent, one delivered per drain
@@ -3410,7 +3488,13 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
 
     // The 250th message reply is out: the drain fails on this pass and the ordered
     // stop parks joining the worker, whose launch RPC is still held.
-    race.drain_done_rx.await.unwrap();
+    support::wait_for_signal(
+        race.drain_done_rx,
+        support::SIGNAL_BOUND,
+        "the drain error (the 250th dispatch)",
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !race.server.is_finished(),
@@ -3418,7 +3502,14 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
     );
 
     race.release_tx.send(()).unwrap();
-    let error = race.server.await.unwrap().unwrap_err();
+    let error = support::wait_for_signal(
+        race.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
     let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle"));
     assert!(is_drain_error, "{error}");
 
@@ -3469,14 +3560,26 @@ async fn shutdown_reports_the_deadline_when_the_drained_worker_is_never_released
     // happens, and this test waited forever for it. The scenario under test is the
     // never released worker after the drain error, not the timing.
     let race = drain_error_shutdown(&dir, Duration::from_secs(120)).await;
-    race.drain_done_rx.await.unwrap();
+    support::wait_for_signal(
+        race.drain_done_rx,
+        support::SIGNAL_BOUND,
+        "the drain error (the 250th dispatch)",
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !race.server.is_finished(),
         "serve returned while the delivery worker was still parked past the drain error"
     );
 
-    let result = race.server.await.unwrap();
+    let result = support::wait_for_signal(
+        race.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
 
     assert!(
@@ -3587,7 +3690,11 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
         .broken
         .store(true, std::sync::atomic::Ordering::Release);
     shutdown_tx.send(()).unwrap();
-    let error = server.await.unwrap().unwrap_err();
+    let error =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap()
+            .unwrap_err();
     let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("timestamp formatting failed"));
     assert!(is_drain_error, "{error}");
 
@@ -3670,7 +3777,14 @@ async fn the_admission_gate_reports_quiet_only_after_every_admitted_mutation_com
             .len();
         let mut admitted = 0;
         for handler in handlers {
-            match handler.await.unwrap() {
+            match support::wait_for_signal(
+                handler,
+                support::SIGNAL_BOUND,
+                "the admitted mutation to return",
+            )
+            .await
+            .unwrap()
+            {
                 Ok(_) => admitted += 1,
                 Err(HarnessError::Unavailable(_)) => {}
                 Err(other) => panic!("unexpected gate error: {other}"),

@@ -609,11 +609,34 @@ fn model_selection(model: &ModelConfig) -> ModelSelection {
 }
 
 #[cfg(test)]
+mod bounded_waits {
+    use std::time::Duration;
+
+    /// The bound of every unit-test signal wait: a wedged scenario must fail with a
+    /// message naming the signal instead of hanging the test binary.
+    pub(super) const SIGNAL_BOUND: Duration = Duration::from_secs(300);
+
+    /// Waits for a test signal inside `bound`; a wait that outlives it panics with the
+    /// signal name.
+    pub(super) async fn wait_for_signal<T>(
+        signal: impl std::future::Future<Output = T>,
+        bound: Duration,
+        what: &str,
+    ) -> T {
+        match tokio::time::timeout(bound, signal).await {
+            Ok(value) => value,
+            Err(_) => panic!("the test never saw {what} within {bound:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
 mod finish_stop_tests {
     use super::*;
 
     use std::task::{Context, Poll};
 
+    use bounded_waits::{SIGNAL_BOUND, wait_for_signal};
     use futures_util::future::FutureExt;
 
     /// A drain future that errors only when the test permits it, and signals the moment
@@ -673,7 +696,13 @@ mod finish_stop_tests {
         ));
 
         permit_tx.send(()).unwrap();
-        consumed_rx.await.unwrap();
+        wait_for_signal(
+            consumed_rx,
+            SIGNAL_BOUND,
+            "the controlled drain to hand over its error",
+        )
+        .await
+        .unwrap();
         // The held worker cannot finish until it is released, so the stop task is
         // necessarily still pending here.
         assert!(
@@ -682,7 +711,10 @@ mod finish_stop_tests {
         );
 
         release_tx.send(()).unwrap();
-        let error = stop.await.unwrap().unwrap_err();
+        let error = wait_for_signal(stop, SIGNAL_BOUND, "the stop to decide after the release")
+            .await
+            .unwrap()
+            .unwrap_err();
         assert!(
             matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle")),
             "{error}"
@@ -711,13 +743,21 @@ mod finish_stop_tests {
         ));
 
         permit_tx.send(()).unwrap();
-        consumed_rx.await.unwrap();
+        wait_for_signal(
+            consumed_rx,
+            SIGNAL_BOUND,
+            "the controlled drain to hand over its error",
+        )
+        .await
+        .unwrap();
         assert!(
             !stop.is_finished(),
             "the stop finished while the worker was still held past the drain error"
         );
 
-        let result = stop.await.unwrap();
+        let result = wait_for_signal(stop, SIGNAL_BOUND, "the deadline expiry")
+            .await
+            .unwrap();
         assert!(
             result.is_err(),
             "finish_stop finished without the held worker; expected the deadline expiry"
@@ -729,6 +769,7 @@ mod finish_stop_tests {
 mod admission_gate_tests {
     use super::*;
 
+    use crate::server::bounded_waits::{SIGNAL_BOUND, wait_for_signal};
     use arca_harness::clock::SystemClock;
     use arca_harness::orchestrator::FakeOrchestrator;
     use arca_harness_api::IdempotencyKey;
@@ -799,7 +840,14 @@ mod admission_gate_tests {
             "quiet was reported while an admitted mutation was parked"
         );
         pause_tx.send(()).unwrap();
-        handler.await.unwrap().unwrap();
+        wait_for_signal(
+            handler,
+            SIGNAL_BOUND,
+            "the parked mutation to return after the release",
+        )
+        .await
+        .unwrap()
+        .unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.wait_quiet())
             .await
             .expect("quiet never settled after the admitted mutation returned");
