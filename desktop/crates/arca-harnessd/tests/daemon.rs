@@ -804,7 +804,17 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
             .send_chunk(
                 &request_id,
                 vec![
-                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(
+                        1,
+                        "run.updated",
+                        json!({
+                            "status": "running",
+                            "userMessageId": format!(
+                                "{}-message",
+                                arca_harness::orchestrator::command_id("dispatch", &["user-1", "key-t3-1"])
+                            )
+                        }),
+                    ),
                     support::stream_event(
                         2,
                         "message.updated",

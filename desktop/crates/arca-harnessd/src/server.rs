@@ -189,10 +189,41 @@ pub async fn stop_delivery(
         // keep a core-tracked slot until their final commit; none of them may survive
         // the lock hand-over.
         core.wait_for_tasks().await;
-        let mut first_error: Option<Error> = None;
-        if let Err(error) = core.wait_for_outbox().await {
-            first_error = Some(error.into());
+        finish_stop(core.wait_for_outbox(), handle, adapter, deadline).await
+    };
+    match tokio::time::timeout(deadline, stop).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(error),
+        Err(_) => {
+            delivery_still_in_flight(&deadline);
+            Err(Error::ShutdownDeadlineExceeded)
         }
+    }
+}
+
+fn delivery_still_in_flight(deadline: &Duration) {
+    eprintln!(
+        "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
+    );
+}
+
+/// The post-drain half of [`stop_delivery`]: records the drain result, then joins the
+/// delivery worker, checks the adapter followers, and decides the result under one
+/// deadline - the drain error first, then a join failure, then unconfirmed followers,
+/// then the deadline. Every step runs even after an earlier step failed, so a drain
+/// error never returns before the worker is joined and the followers are checked.
+/// Private so tests can drive it with a controlled drain future and a held worker.
+async fn finish_stop(
+    drain: impl Future<Output = Result<(), HarnessError>>,
+    handle: tokio::task::JoinHandle<()>,
+    adapter: Option<&Arc<T3Orchestrator>>,
+    deadline: Duration,
+) -> Result<(), Error> {
+    let mut first_error: Option<Error> = None;
+    if let Err(error) = drain.await {
+        first_error = Some(error.into());
+    }
+    let stop = async {
         if let Err(join_error) = handle.await
             && first_error.is_none()
         {
@@ -214,9 +245,7 @@ pub async fn stop_delivery(
         Ok(None) => Ok(()),
         Ok(Some(error)) => Err(error),
         Err(_) => {
-            eprintln!(
-                "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
-            );
+            delivery_still_in_flight(&deadline);
             Err(Error::ShutdownDeadlineExceeded)
         }
     }
@@ -487,6 +516,117 @@ fn model_selection(model: &ModelConfig) -> ModelSelection {
         instance_id: ProviderInstanceId::new(model.instance_id.clone()),
         model: model.model.clone(),
         options: model.options.clone(),
+    }
+}
+
+#[cfg(test)]
+mod finish_stop_tests {
+    use super::*;
+
+    use std::task::{Context, Poll};
+
+    use futures_util::future::FutureExt;
+
+    /// A drain future that errors only when the test permits it, and signals the moment
+    /// its result is handed over: after the signal the stop decision runs on a consumed
+    /// drain error, with no timing dependence on the core's drain loop.
+    struct GatedDrain {
+        permit_rx: tokio::sync::oneshot::Receiver<()>,
+        consumed_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl Future for GatedDrain {
+        type Output = Result<(), HarnessError>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            match self.permit_rx.poll_unpin(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(_) => {
+                    if let Some(consumed) = self.consumed_tx.take() {
+                        let _ = consumed.send(());
+                    }
+                    Poll::Ready(Err(HarnessError::Internal(
+                        "outbox delivery did not settle".into(),
+                    )))
+                }
+            }
+        }
+    }
+
+    /// A worker-shaped task the test holds: its join resolves only when released.
+    fn held_worker() -> (
+        tokio::task::JoinHandle<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let _ = release_rx.await;
+        });
+        (handle, release_tx)
+    }
+
+    /// The stop stays pending past the consumed drain error while the worker is held,
+    /// and returns the drain error only after the worker's release let the join finish.
+    /// With the join removed, the stop finishes inside the drain consumption and the
+    /// pending probe fails.
+    #[tokio::test]
+    async fn finish_stop_joins_the_worker_past_the_consumed_drain_error() {
+        let (permit_tx, permit_rx) = tokio::sync::oneshot::channel();
+        let (consumed_tx, consumed_rx) = tokio::sync::oneshot::channel();
+        let (handle, release_tx) = held_worker();
+        let stop = tokio::spawn(finish_stop(
+            GatedDrain {
+                permit_rx,
+                consumed_tx: Some(consumed_tx),
+            },
+            handle,
+            None,
+            Duration::from_secs(30),
+        ));
+
+        permit_tx.send(()).unwrap();
+        consumed_rx.await.unwrap();
+        // The held worker cannot finish until it is released, so the stop task is
+        // necessarily still pending here.
+        assert!(
+            !stop.is_finished(),
+            "the stop finished while the worker was still held past the drain error"
+        );
+
+        release_tx.send(()).unwrap();
+        let error = stop.await.unwrap().unwrap_err();
+        assert!(
+            matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle")),
+            "{error}"
+        );
+    }
+
+    /// The held worker never released: the join runs out the deadline and the stop
+    /// reports the deadline, not the drain error and not success.
+    #[tokio::test]
+    async fn finish_stop_reports_the_deadline_when_the_worker_is_never_released() {
+        let (permit_tx, permit_rx) = tokio::sync::oneshot::channel();
+        let (consumed_tx, consumed_rx) = tokio::sync::oneshot::channel();
+        let (handle, _release_tx) = held_worker();
+        let stop = tokio::spawn(finish_stop(
+            GatedDrain {
+                permit_rx,
+                consumed_tx: Some(consumed_tx),
+            },
+            handle,
+            None,
+            Duration::from_millis(200),
+        ));
+
+        permit_tx.send(()).unwrap();
+        consumed_rx.await.unwrap();
+        assert!(
+            !stop.is_finished(),
+            "the stop finished while the worker was still held past the drain error"
+        );
+
+        let result = stop.await.unwrap().unwrap_err();
+        assert!(matches!(result, Error::ShutdownDeadlineExceeded));
     }
 }
 
