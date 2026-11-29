@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::policy::ProjectPolicy;
+use futures_util::future::FutureExt;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -24,7 +26,7 @@ use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::{TcpSocket, UnixListener};
 
 use crate::Error;
 use crate::auth::CallerAuthenticator;
@@ -76,12 +78,35 @@ pub fn shutdown_signal() -> impl Future<Output = ()> {
     }
 }
 
-/// One bound loopback TCP endpoint, the authenticator of its callers, and the caller
-/// secret that answers its challenge proofs.
+/// The listen backlog of the tcp endpoint.
+const ACCEPT_BACKLOG: u32 = 1024;
+
+/// One reserved loopback TCP endpoint, the authenticator of its callers, and the
+/// caller secret that answers its challenge proofs. The socket is bound and held but
+/// not listening: [`serve_core`] starts the listener, so a client never reaches a port
+/// that is not yet serving HTTP.
 pub struct TcpEndpoint {
-    pub listener: TcpListener,
+    pub socket: TcpSocket,
     pub authenticator: Arc<dyn Authenticator>,
     pub secret: CallerSecret,
+}
+
+/// A bound but not listening socket for one loopback address; a bind failure means
+/// another process owns the address, and the error names it.
+fn reserve_tcp_socket(addr: SocketAddr) -> Result<TcpSocket, Error> {
+    let socket = match addr {
+        SocketAddr::V4(_) => TcpSocket::new_v4(),
+        SocketAddr::V6(_) => TcpSocket::new_v6(),
+    }
+    .map_err(|error| Error::TcpBind {
+        addr,
+        source: error,
+    })?;
+    socket.bind(addr).map_err(|error| Error::TcpBind {
+        addr,
+        source: error,
+    })?;
+    Ok(socket)
 }
 
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
@@ -174,59 +199,42 @@ fn sibling_loopback(addr: SocketAddr) -> SocketAddr {
 /// Binds the configured loopback endpoint and the other loopback family on the same
 /// port, before the database is opened: a bind failure means another process owns the
 /// port, and the error names the address.
-async fn bind_tcp_listeners(config: &DaemonConfig) -> Result<Vec<TcpListener>, Error> {
+/// Reserves the configured loopback endpoint and the other loopback family on the same
+/// port, before the database is opened: a bind failure means another process owns the
+/// port, and the error names the address. The sockets listen only in [`serve_core`].
+async fn bind_tcp_listeners(config: &DaemonConfig) -> Result<Vec<TcpSocket>, Error> {
     let Some(tcp) = &config.tcp else {
         return Ok(Vec::new());
     };
-    let mut listeners =
-        vec![
-            TcpListener::bind(tcp.listen)
-                .await
-                .map_err(|error| Error::TcpBind {
-                    addr: tcp.listen,
-                    source: error,
-                })?,
-        ];
+    let mut sockets = vec![reserve_tcp_socket(tcp.listen)?];
     let sibling = sibling_loopback(tcp.listen);
-    match TcpListener::bind(sibling).await {
-        Ok(listener) => listeners.push(listener),
-        Err(error) if error.kind() == ErrorKind::AddrInUse => {
-            return Err(Error::TcpBind {
-                addr: sibling,
-                source: error,
-            });
+    match reserve_tcp_socket(sibling) {
+        Ok(socket) => sockets.push(socket),
+        Err(Error::TcpBind { addr, source }) if source.kind() == ErrorKind::AddrInUse => {
+            return Err(Error::TcpBind { addr, source });
         }
-        Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {
+        Err(Error::TcpBind { source, .. }) if source.kind() == ErrorKind::AddrNotAvailable => {
             eprintln!(
                 "arca-harnessd: the host has no {sibling} loopback; the tcp endpoint serves the configured family only"
             );
         }
-        Err(error) => {
-            return Err(Error::TcpBind {
-                addr: sibling,
-                source: error,
-            });
-        }
+        Err(error) => return Err(error),
     }
-    Ok(listeners)
+    Ok(sockets)
 }
 
 /// Attaches the caller secret and its authenticator to the bound listeners. The secret
 /// is loaded after the database lock, so two simultaneous first runs serialize on the
 /// lock and the Keychain item is created exactly once, never overwritten.
-fn tcp_endpoints(
-    listeners: Vec<TcpListener>,
-    secret: CallerSecret,
-    user_id: &str,
-) -> Vec<TcpEndpoint> {
+fn tcp_endpoints(sockets: Vec<TcpSocket>, secret: CallerSecret, user_id: &str) -> Vec<TcpEndpoint> {
     let authenticator: Arc<dyn Authenticator> = Arc::new(CallerAuthenticator::new(
         UserId(user_id.to_owned()),
         secret.clone(),
     ));
-    listeners
+    sockets
         .into_iter()
-        .map(|listener| TcpEndpoint {
-            listener,
+        .map(|socket| TcpEndpoint {
+            socket,
             authenticator: Arc::clone(&authenticator),
             secret: secret.clone(),
         })
@@ -545,43 +553,58 @@ pub async fn serve_core(
     // The serving futures own the accept loops; aborting them at shutdown stops
     // accepting and drops the listeners. The per-connection tasks die with the process
     // on the fail-closed path, and close on their own once their runs go terminal
-    // otherwise.
-    let mut servers: AcceptLoops = Some(vec![tokio::spawn({
+    // otherwise. Every branch aborts every loop, so no accept task can survive with a
+    // listener still open.
+    let mut unix_server = tokio::spawn({
         let service = Arc::clone(&service);
         let identity = identity.clone();
         async move { serve_unix(listener, local_router(service, identity)).await }
-    })]);
+    });
+    let mut tcp_server: Vec<tokio::task::JoinHandle<std::io::Result<()>>> = Vec::new();
     for endpoint in tcp {
-        match endpoint.listener.local_addr() {
-            Ok(address) => eprintln!("arca-harnessd tcp listening on {address}"),
-            Err(_) => eprintln!("arca-harnessd tcp listening"),
+        if let Ok(address) = endpoint.socket.local_addr() {
+            eprintln!("arca-harnessd tcp listening on {address}");
         }
+        // The port was held since startup; the listener opens here, so a client never
+        // reaches a port that is not yet serving HTTP.
+        let listener = endpoint.socket.listen(ACCEPT_BACKLOG)?;
         let router = tcp_router(
             Arc::clone(&service),
             endpoint.authenticator,
             identity.clone(),
             endpoint.secret,
         );
-        if let Some(handles) = servers.as_mut() {
-            handles.push(tokio::spawn(async move {
-                arca_harness_http::serve(endpoint.listener, router).await
-            }));
-        }
+        tcp_server.push(tokio::spawn(async move {
+            arca_harness_http::serve(listener, router).await
+        }));
     }
 
     let serve_result = tokio::select! {
-        served = async {
-            let handles = servers.take().unwrap_or_default();
-            let (outcome, _index, rest) = futures_util::future::select_all(handles).await;
-            for handle in rest {
+        served = &mut unix_server => {
+            for handle in tcp_server.drain(..) {
                 handle.abort();
                 let _ = handle.await;
             }
-            outcome
-        } => accept_loop_outcome(served),
+            accept_loop_outcome(served)
+        }
+        index = any_tcp_loop_ended(&mut tcp_server) => {
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            let ended = tcp_server.swap_remove(index);
+            for handle in tcp_server.drain(..) {
+                handle.abort();
+                let _ = handle.await;
+            }
+            accept_loop_outcome(ended.await)
+        }
         _ = shutdown => {
             eprintln!("arca-harnessd shutdown signal received; no longer accepting");
-            stop_accept_loops(&mut servers).await;
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            for handle in tcp_server.drain(..) {
+                handle.abort();
+                let _ = handle.await;
+            }
             Ok(())
         }
     };
@@ -603,20 +626,20 @@ pub async fn serve_core(
     }
 }
 
-/// The spawned accept loops: the Unix socket first, then one per tcp endpoint; None
-/// once the loops are handed to the shutdown decision.
-type AcceptLoops = Option<Vec<tokio::task::JoinHandle<std::io::Result<()>>>>;
-
-/// Aborts every accept loop and waits for it to finish, so nothing is accepted after
-/// this returns.
-async fn stop_accept_loops(servers: &mut AcceptLoops) {
-    let Some(handles) = servers.as_mut() else {
-        return;
-    };
-    for handle in handles.drain(..) {
-        handle.abort();
-        let _ = handle.await;
-    }
+/// Resolves with the index of the tcp accept loop that ended; the handle stays in
+/// place, so the caller can still await its outcome or abort every loop at shutdown.
+/// Polling never mutates the loops, so a lost select race cannot leave a handle
+/// detached with its listener still open.
+async fn any_tcp_loop_ended(loops: &mut [tokio::task::JoinHandle<std::io::Result<()>>]) -> usize {
+    std::future::poll_fn(|cx| {
+        for (index, handle) in loops.iter_mut().enumerate() {
+            if handle.poll_unpin(cx).is_ready() {
+                return Poll::Ready(index);
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// An accept loop that ended on its own is an error; a cancelled loop is a shutdown.

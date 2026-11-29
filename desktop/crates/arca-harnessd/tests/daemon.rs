@@ -905,16 +905,8 @@ async fn serve_on_both(
     )
     .await
     .unwrap();
-    let (listener, tcp_address) = free_tcp_listener().await;
+    let (endpoint, tcp_address) = reserved_endpoint().await;
     let secret = "tcp-caller-secret-0123456789abcdef";
-    let endpoint = TcpEndpoint {
-        listener,
-        authenticator: Arc::new(CallerAuthenticator::new(
-            UserId("user-1".into()),
-            CallerSecret::new(secret.into()),
-        )),
-        secret: CallerSecret::new(secret.into()),
-    };
     let database_path = config.database_path.clone();
     let socket_path = config.socket_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
@@ -1162,6 +1154,78 @@ async fn the_identity_challenge_proves_the_server_before_any_bearer() {
     server.await.unwrap().unwrap();
 }
 
+/// One held loopback endpoint and its address. While the daemon holds the port before
+/// serving, connections to it must be refused, not accepted into a backlog.
+async fn reserved_endpoint() -> (TcpEndpoint, SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = socket.local_addr().unwrap();
+    let secret = "tcp-caller-secret-0123456789abcdef";
+    (
+        TcpEndpoint {
+            socket,
+            authenticator: Arc::new(CallerAuthenticator::new(
+                UserId("user-1".into()),
+                CallerSecret::new(secret.into()),
+            )),
+            secret: CallerSecret::new(secret.into()),
+        },
+        address,
+    )
+}
+
+#[tokio::test]
+async fn a_reserved_tcp_endpoint_refuses_connections_until_it_serves() {
+    let (endpoint, address) = reserved_endpoint().await;
+    assert!(
+        tokio::net::TcpStream::connect(address).await.is_err(),
+        "the held port accepted a connection before serve_core listened"
+    );
+
+    // Serving the endpoint opens it for HTTP.
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let raw = tcp_config(dir.path(), &socket_path, "127.0.0.1:0");
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &config.database_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await
+    .unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core(
+        config,
+        core,
+        None,
+        vec![endpoint],
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(10),
+    ));
+    wait_for_tcp(address).await;
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    DatabaseLock::acquire(&database_path).unwrap();
+}
+
 #[tokio::test]
 async fn the_tcp_endpoint_holds_the_other_loopback_family() {
     let dir = tempfile::tempdir().unwrap();
@@ -1350,8 +1414,31 @@ async fn shutdown_stops_accepting_on_both_listeners_before_the_ordered_stop() {
             .unwrap();
     assert!(result.is_ok());
 
-    // The ordered stop runs after both accept loops are gone, so both listeners refuse
-    // new connections once the serving future returned.
+    // TEMP-DIAGNOSTIC: what does the refused connect actually return?
+    for attempt in 0..5 {
+        match tokio::net::TcpStream::connect(tcp_address).await {
+            Ok(stream) => {
+                let local = stream
+                    .local_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_default();
+                println!("TEMP-DIAG connect {attempt}: ok from {local}");
+            }
+            Err(error) => println!("TEMP-DIAG connect {attempt}: {error}"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let port_text = tcp_address.port().to_string();
+    let lsof = std::process::Command::new("lsof")
+        .args([
+            "-iTCP:".to_owned() + &port_text,
+            "-P".to_owned(),
+            "-n".to_owned(),
+        ])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+        .unwrap_or_default();
+    println!("TEMP-DIAG lsof after serve:\n{lsof}");
     assert!(
         tokio::net::TcpStream::connect(tcp_address).await.is_err(),
         "the tcp listener still accepts after shutdown"
