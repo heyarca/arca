@@ -32,7 +32,7 @@ export type WorkflowStep = "intake" | "worktree" | "edit" | "test" | "review" | 
 
 export type StepStatus = "pending" | "running" | "succeeded" | "failed" | "skipped";
 
-export type DiffFile = { path: string; additions: number; deletions: number; patch: string | null };
+export type DiffFile = { path: string; oldPath?: string | null; additions: number | null; deletions: number | null; patch: string | null };
 
 export type ApprovalAction =
   | { type: "gitPush"; remote: string; branch: string; commit: string }
