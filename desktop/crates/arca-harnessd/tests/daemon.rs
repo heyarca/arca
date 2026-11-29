@@ -860,6 +860,15 @@ async fn wait_for_tcp(address: SocketAddr) {
     panic!("the tcp endpoint did not accept connections");
 }
 
+/// The plain HTTP client of the tcp tests; bounded so a wedged daemon fails the test
+/// instead of hanging it.
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap()
+}
+
 fn tcp_client(address: SocketAddr, secret: &str) -> HarnessClient {
     HarnessClient::new(
         Url::parse(&format!("http://{address}")).unwrap(),
@@ -985,7 +994,7 @@ async fn the_tcp_endpoint_requires_the_caller_secret_on_every_request() {
     let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
         serve_on_both(dir.path()).await;
     let base = format!("http://{tcp_address}");
-    let plain = reqwest::Client::new();
+    let plain = http_client();
 
     // A missing header is refused before anything else happens.
     let response = plain
@@ -1071,7 +1080,7 @@ async fn the_identity_challenge_proves_the_server_before_any_bearer() {
     let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
         serve_on_both(dir.path()).await;
     let base = format!("http://{tcp_address}");
-    let plain = reqwest::Client::new();
+    let plain = http_client();
 
     // An unauthenticated proof request returns only the proof, never identity details.
     let nonce = "5bd6a85c95e25d7268374e7a9dcaa15e";
