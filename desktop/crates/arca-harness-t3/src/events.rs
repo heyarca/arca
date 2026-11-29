@@ -64,6 +64,19 @@ pub fn normalized_display_path(root: &Path, raw: &Path) -> Option<String> {
     Some(relative.to_string_lossy().into_owned())
 }
 
+/// Whether a run event's header and payload name the same run. A mismatch
+/// means the backend's identity cannot be trusted for this mapping.
+pub fn run_ids_consistent(event: &DomainEvent) -> bool {
+    if !event.event_type.starts_with("run") {
+        return true;
+    }
+    let payload_id = event.payload.get("id").and_then(Value::as_str);
+    match (&event.run_id, payload_id) {
+        (Some(header), Some(payload)) => header == payload,
+        _ => true,
+    }
+}
+
 /// The T3 run id of a run event, from the header or the payload `id`. Non-run
 /// events name no run identity: their headers are display metadata and never
 /// retarget later decisions.
@@ -91,6 +104,53 @@ pub fn t3_run_status(event: &DomainEvent) -> Option<String> {
         .get("status")
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// The T3 message id of the user message a run was started for
+/// (`run.userMessageId`), pinning the run to its admitted message lineage.
+pub fn run_user_message_id(event: &DomainEvent) -> Option<String> {
+    if !event.event_type.starts_with("run") {
+        return None;
+    }
+    event
+        .payload
+        .get("userMessageId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// The deterministic T3 message id for an admitted Arca message command:
+/// both the intake launch and follow-up dispatches derive it the same way.
+pub fn turn_message_id(message_command_id: &str) -> String {
+    format!("{message_command_id}-message")
+}
+
+/// The admitted-message lineage of one thread: which T3 message ids map to
+/// the intake turn and to which admitted follow-up commands.
+#[derive(Debug, Clone, Default)]
+pub struct TurnLineage {
+    /// The deterministic T3 message id of the intake message.
+    pub intake_message_id: Option<String>,
+    /// The stable Arca command id of the intake dispatch: it names the
+    /// intake turn row in the core.
+    pub intake_command_id: Option<String>,
+    /// The deterministic T3 message ids of admitted follow-up messages.
+    pub followup_message_ids: Vec<String>,
+}
+
+impl TurnLineage {
+    /// The command whose turn a run with this `user_message_id` started:
+    /// the intake command for the intake message, the admitted follow-up
+    /// command for its own message. An unknown lineage maps to nothing.
+    pub fn turn_command_for(&self, user_message_id: &str) -> Option<String> {
+        if self.intake_message_id.as_deref() == Some(user_message_id) {
+            return self.intake_command_id.clone();
+        }
+        self.followup_message_ids
+            .iter()
+            .find(|id| id.as_str() == user_message_id)
+            .map(|id| id.strip_suffix("-message").unwrap_or(id).to_owned())
+    }
 }
 
 /// The run worktree path carried by thread events (`worktreePath` on the
@@ -126,6 +186,23 @@ pub struct SnapshotReconciliation {
 /// always preceded by `Started` so a snapshot can reconcile a queued Arca
 /// run. Pending runtime requests survive the snapshot and are answered by
 /// the adapter with the same deduplicated command ids as live ones.
+/// The identity a snapshot claims, readable before any content extraction:
+/// the thread id, the project id and the thread worktree.
+pub fn snapshot_identity(projection: &Value) -> (Option<String>, Option<String>, Option<PathBuf>) {
+    let thread = projection.get("thread").unwrap_or(&Value::Null);
+    let thread_id = thread.get("id").and_then(Value::as_str).map(str::to_owned);
+    let project_id = thread
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let worktree = thread
+        .get("worktreePath")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    (thread_id, project_id, worktree)
+}
+
 pub fn reconcile_snapshot(
     projection: &Value,
     test_commands: &[String],
@@ -162,9 +239,17 @@ pub fn reconcile_snapshot(
             _ => None,
         };
         // Replacement content extracted with the same lineage rules as live
-        // events: the latest completed assistant message, the latest
-        // completed file-change turn item, and the latest finished test
-        // command. Unknown counts stay None (never zero).
+        // events, scoped to the REPORTED run: the latest completed assistant
+        // message of that run, the completed file-change turn items of that
+        // run, and that run's latest finished test command (a failed test is
+        // a finished result, never replaced by an earlier passing one).
+        // Unknown counts stay None (never zero).
+        let reported = run_id.clone();
+        let from_reported = |row: &Value| {
+            reported
+                .as_deref()
+                .is_some_and(|run| row.get("runId").and_then(Value::as_str) == Some(run))
+        };
         let agent_message = projection
             .get("messages")
             .and_then(Value::as_array)
@@ -175,6 +260,7 @@ pub fn reconcile_snapshot(
                         message.get("role").and_then(Value::as_str) == Some("assistant")
                             && message.get("streaming").and_then(Value::as_bool) == Some(false)
                     })
+                    .filter(|message| from_reported(message))
                     .filter_map(|message| message.get("text").and_then(Value::as_str))
                     .next_back()
                     .map(str::to_owned)
@@ -189,6 +275,7 @@ pub fn reconcile_snapshot(
                         item.get("type").and_then(Value::as_str) == Some("file_change")
                             && item.get("status").and_then(Value::as_str) == Some("completed")
                     })
+                    .filter(|item| from_reported(item))
                     .filter_map(|item| file_change_diff(item, worktree_root))
                     .flat_map(|update| match update {
                         OrchestratorUpdate::Diff { files } => files,
@@ -205,8 +292,12 @@ pub fn reconcile_snapshot(
                     .iter()
                     .filter(|item| {
                         item.get("type").and_then(Value::as_str) == Some("command_execution")
-                            && item.get("status").and_then(Value::as_str) == Some("completed")
+                            && matches!(
+                                item.get("status").and_then(Value::as_str),
+                                Some("completed") | Some("failed")
+                            )
                     })
+                    .filter(|item| from_reported(item))
                     .rev()
                     .find(|item| {
                         item.get("input")
@@ -215,10 +306,12 @@ pub fn reconcile_snapshot(
                             .unwrap_or(false)
                     })
                     .map(|item| {
-                        let succeeded = !item
-                            .get("exitCode")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|code| code != 0)
+                        let succeeded = item.get("status").and_then(Value::as_str)
+                            == Some("completed")
+                            && !item
+                                .get("exitCode")
+                                .and_then(Value::as_i64)
+                                .is_some_and(|code| code != 0)
                             && !(item.get("outputIndicatesFailure").and_then(Value::as_bool)
                                 == Some(true));
                         let (passed, failed) = if succeeded { (1, 0) } else { (0, 1) };
@@ -294,13 +387,20 @@ fn map_run_updated(
             .or_else(|| payload.get("id").and_then(Value::as_str).map(str::to_owned))
     };
     match payload.get("status").and_then(Value::as_str) {
-        Some("running") => vec![match turn {
-            Some((message_command_id, backend_turn_id)) => OrchestratorUpdate::TurnStarted {
-                message_command_id,
-                backend_turn_id,
-            },
-            None => OrchestratorUpdate::Started,
-        }],
+        // A started run names the admitted command whose turn it is: the
+        // intake dispatch command for the intake message, the follow-up
+        // command for its own. Without a resolvable command the start maps
+        // to nothing, so the position is never consumed past an unbound
+        // turn start.
+        Some("running") => match turn {
+            Some((message_command_id, backend_turn_id)) => {
+                vec![OrchestratorUpdate::TurnStarted {
+                    message_command_id,
+                    backend_turn_id,
+                }]
+            }
+            None => Vec::new(),
+        },
         Some("completed") => vec![OrchestratorUpdate::Completed {
             backend_turn_id: run_ref(),
         }],
@@ -504,13 +604,33 @@ mod tests {
 
     #[test]
     fn run_statuses_map_to_lifecycle_updates() {
+        // A running run without a resolvable admitted command binds nothing:
+        // the start is never guessed, and the position replays once the
+        // lineage exists.
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "running"})),
             &[],
             None,
             None,
         );
-        assert_eq!(updates, vec![OrchestratorUpdate::Started]);
+        assert!(updates.is_empty());
+
+        let updates = map_event(
+            &event(
+                "run.updated",
+                json!({"id": "run-1", "status": "running", "userMessageId": "cmd-1-message"}),
+            ),
+            &[],
+            None,
+            Some(("cmd-1".to_owned(), "run-1".to_owned())),
+        );
+        assert_eq!(
+            updates,
+            vec![OrchestratorUpdate::TurnStarted {
+                message_command_id: "cmd-1".to_owned(),
+                backend_turn_id: "run-1".to_owned(),
+            }]
+        );
 
         let updates = map_event(
             &event("run.updated", json!({"id": "run-1", "status": "completed"})),
@@ -644,15 +764,14 @@ mod tests {
     fn empty_diff_text_carries_no_patch() {
         let mapped = map_event(
             &event(
-                "t3.file_change.completed",
-                serde_json::json!({
-                    "runId": "run-1",
-                    "status": "completed",
-                    "changes": [{"path": "src/lib.rs", "diffStr": ""}]
+                "turn-item.updated",
+                json!({
+                    "type": "file_change", "status": "completed",
+                    "fileName": "src/lib.rs", "diffStr": ""
                 }),
             ),
             &[],
-            None,
+            Some(Path::new("/repo")),
             None,
         );
         let OrchestratorUpdate::Diff { files } = mapped.into_iter().next().expect("diff") else {

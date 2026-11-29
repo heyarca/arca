@@ -164,8 +164,11 @@ impl T3Client {
                 })?,
             );
         }
-        let (websocket, _response) = connect_async(request).await.map_err(|error| {
-            T3Error::Connection(format!("the T3 WebSocket upgrade failed: {error}"))
+        let (websocket, _response) = connect_async(request).await.map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response) => T3Error::UpgradeRefused {
+                status: response.status().as_u16(),
+            },
+            other => T3Error::Connection(format!("the T3 WebSocket upgrade failed: {other}")),
         })?;
         let (commands_tx, commands_rx) = mpsc::channel(64);
         let shared = Arc::new(ConnectionShared {

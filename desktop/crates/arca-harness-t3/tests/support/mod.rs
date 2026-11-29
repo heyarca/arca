@@ -74,6 +74,25 @@ impl FakeConnection {
         self.send(exit_success(request_id, value)).await;
     }
 
+    /// Completes a request with a server-side rejection (an Exit::Failure),
+    /// which is a refused RPC, not a transport failure.
+    pub async fn send_failed(&self, request_id: &str, message: &str) {
+        let frame = serde_json::json!({
+            "_tag": "Exit",
+            "requestId": request_id,
+            "exit": {
+                "_tag": "Failure",
+                "cause": [
+                    {
+                        "_tag": "Fail",
+                        "error": {"_tag": "Rejected", "message": message}
+                    }
+                ]
+            }
+        });
+        self.send(frame).await;
+    }
+
     pub async fn send_chunk(&self, request_id: &str, values: Vec<Value>) {
         self.send(chunk(request_id, values)).await;
     }
@@ -191,6 +210,12 @@ pub fn synchronized(request_id: &str) -> Value {
     )
 }
 
+/// The `synchronized` marker as one stream ITEM value, to place inside a
+/// `Chunk` the test builds itself.
+pub fn synchronized_item() -> Value {
+    serde_json::json!({"kind": "synchronized"})
+}
+
 /// The `OrchestrationV2ThreadLaunchResult` of a synthetic launch.
 pub fn launch_result(thread_id: &str) -> Value {
     serde_json::json!({
@@ -202,6 +227,16 @@ pub fn launch_result(thread_id: &str) -> Value {
         "resumed": false,
         "sequence": 5
     })
+}
+
+/// The pinned intake run's `userMessageId`: the launch message id the
+/// adapter derives from the intake dispatch command id of the run keyed by
+/// `key`.
+pub fn intake_user_message_id(key: &str) -> String {
+    format!(
+        "{}-message",
+        arca_harness::orchestrator::command_id("dispatch", &["user-a", key])
+    )
 }
 
 /// An `event` stream item with the synthetic thread and run in the header,
@@ -460,5 +495,95 @@ pub async fn start_handshake_drop_server() -> FakeT3Server {
     FakeT3Server {
         url: format!("ws://{address}"),
         connections: Mutex::new(mpsc::channel(1).1),
+    }
+}
+
+/// A server that upgrades the first connection and refuses every later
+/// upgrade with one explicit HTTP status, the way the pinned server rejects
+/// a socket before accepting it. The status lets tests pin the typed
+/// classification of an upgrade refusal (401/403 auth, others transient).
+#[allow(clippy::result_large_err)]
+pub async fn start_status_refusal_server(
+    status: tokio_tungstenite::tungstenite::http::StatusCode,
+) -> FakeT3Server {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback");
+    let address = listener.local_addr().expect("local addr");
+    let (connections_tx, connections_rx) = mpsc::channel::<FakeConnection>(8);
+    let connections_tx = Arc::new(connections_tx);
+    let first_connection = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    #[allow(clippy::result_large_err)]
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let authenticated = first_connection.swap(false, std::sync::atomic::Ordering::SeqCst);
+            if authenticated {
+                let queued_tx = Arc::clone(&connections_tx);
+                tokio::spawn(async move {
+                    let (incoming_tx, incoming_rx) = mpsc::channel::<String>(64);
+                    let (outgoing_tx, mut outgoing_rx) = mpsc::channel::<String>(64);
+                    let (control_tx, mut control_rx) = mpsc::channel::<()>(4);
+                    let upgraded =
+                        accept_hdr_async(socket, move |_request: &Request, response: Response| {
+                            Ok::<Response, ErrorResponse>(response)
+                        })
+                        .await;
+                    let Ok(websocket) = upgraded else {
+                        return;
+                    };
+                    let (mut sink, mut source) = websocket.split();
+                    let connection = FakeConnection {
+                        incoming: Mutex::new(incoming_rx),
+                        outgoing: outgoing_tx,
+                        control: control_tx,
+                    };
+                    if queued_tx.send(connection).await.is_err() {
+                        return;
+                    }
+                    loop {
+                        tokio::select! {
+                            outgoing = outgoing_rx.recv() => match outgoing {
+                                Some(text) => {
+                                    if sink.send(Message::Text(text.into())).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                None => return,
+                            },
+                            _control = control_rx.recv() => return,
+                            incoming = source.next() => match incoming {
+                                Some(Ok(Message::Text(text))) => {
+                                    if incoming_tx.send(text.to_string()).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                Some(Ok(_)) => continue,
+                                _ => return,
+                            },
+                        }
+                    }
+                });
+            } else {
+                let _ = accept_hdr_async(
+                    socket,
+                    move |request: &Request,
+                          _response: Response|
+                          -> Result<
+                        Response,
+                        tokio_tungstenite::tungstenite::http::Response<Option<String>>,
+                    > {
+                        let _ = request;
+                        let mut refused = tokio_tungstenite::tungstenite::http::Response::new(None);
+                        *refused.status_mut() = status;
+                        Err(refused)
+                    },
+                )
+                .await;
+            }
+        }
+    });
+    FakeT3Server {
+        url: format!("ws://{address}"),
+        connections: Mutex::new(connections_rx),
     }
 }
