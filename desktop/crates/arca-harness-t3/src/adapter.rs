@@ -389,29 +389,23 @@ impl T3Orchestrator {
         matches!(error, T3Error::Closed(_) | T3Error::Connection(_))
     }
 
-    /// An HTTP refusal on the upgrade is the server rejecting the
-    /// credential; connection-level failures stay transient.
+    /// An HTTP 401 or 403 on the upgrade is the server rejecting the
+    /// credential; every other refusal (a version mismatch renders as 426,
+    /// for example) and every connection-level failure stays transient.
+    /// The status is the typed handshake status exposed by arca-t3, never
+    /// error text.
     fn credential_refused(&self, error: &T3Error) -> bool {
-        if !matches!(self.auth, T3Auth::WsTicket(_)) {
+        Self::auth_refusal(&self.auth, error)
+    }
+
+    /// The classifier behind `credential_refused`: only a non-renewable
+    /// websocket ticket treats an upgrade refusal as fatal, and only a
+    /// typed 401 or 403 status classifies as one.
+    fn auth_refusal(auth: &T3Auth, error: &T3Error) -> bool {
+        if !matches!(auth, T3Auth::WsTicket(_)) {
             return false;
         }
-        let rendered = error.to_string().to_ascii_lowercase();
-        // A typed upgrade status is not exposed by arca-t3 yet; the HTTP
-        // refusal renders as "http error: <status> ..." while transport
-        // failures render without an HTTP marker. Requiring the marker
-        // keeps digit substrings of unrelated text (ports, ids) from
-        // looking like auth refusals.
-        let http_refusal = rendered.contains("http")
-            && ["401", "403"].iter().any(|marker| {
-                rendered.match_indices(marker).any(|(index, _)| {
-                    let before = rendered[..index].chars().next_back();
-                    let after = rendered[index + marker.len()..].chars().next();
-                    !before.is_some_and(|character| character.is_ascii_digit())
-                        && !after.is_some_and(|character| character.is_ascii_digit())
-                })
-            });
-        let textual = rendered.contains("unauthorized") || rendered.contains("forbidden");
-        http_refusal || textual
+        matches!(error, T3Error::UpgradeRefused { status: 401 | 403 })
     }
 
     /// Runs one client operation, reconnecting once on a transport failure.
@@ -2097,6 +2091,47 @@ fn orchestrator_error(error: T3Error) -> OrchestratorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Auth refusals are classified by the typed handshake status exposed
+    /// by arca-t3, 401 and 403 only, for the ticketed auth that cannot
+    /// renew. Error text never classifies (fails before: free-form
+    /// connection text containing "unauthorized", "forbidden" or a
+    /// digit-delimited "401" was treated as a credential refusal).
+    #[test]
+    fn credential_refusal_is_typed_and_status_scoped() {
+        let ticket = T3Auth::WsTicket("synthetic-ticket".into());
+        let bearer = T3Auth::Bearer("synthetic-token".into());
+        assert!(T3Orchestrator::auth_refusal(
+            &ticket,
+            &T3Error::UpgradeRefused { status: 401 }
+        ));
+        assert!(T3Orchestrator::auth_refusal(
+            &ticket,
+            &T3Error::UpgradeRefused { status: 403 }
+        ));
+        for status in [400, 426, 500, 503] {
+            assert!(
+                !T3Orchestrator::auth_refusal(&ticket, &T3Error::UpgradeRefused { status }),
+                "status {status} is a transient refusal"
+            );
+        }
+        let textual = [
+            T3Error::Connection("the ticket is unauthorized to upgrade".into()),
+            T3Error::Connection("the endpoint answered forbidden".into()),
+            T3Error::Connection("cannot reach port 14019".into()),
+            T3Error::protocol("dispatch", "the ticket is unauthorized for this scope"),
+        ];
+        for error in &textual {
+            assert!(
+                !T3Orchestrator::auth_refusal(&ticket, error),
+                "error text never classifies: {error}"
+            );
+        }
+        assert!(
+            !T3Orchestrator::auth_refusal(&bearer, &T3Error::UpgradeRefused { status: 401 }),
+            "bearer credentials retry instead of surfacing reauthentication"
+        );
+    }
 
     /// Only a dead or failed connection replaces the shared client; decode,
     /// protocol and server errors arrive on a healthy connection.

@@ -4470,3 +4470,89 @@ async fn rr28_settled_and_unavailable_responses_are_never_resent() {
     assert!(pending.settled, "the intent settled without a resend");
     let _ = respond;
 }
+
+/// Re-review 5 minor 7: an upgrade auth refusal is classified by the typed
+/// handshake status, 401 and 403 only. A 403 surfaces reauthentication; a
+/// 500 refusal is a transient failure and never does. (Fails before: the
+/// classification matched error text, so a 500 whose body mentioned
+/// unauthorized could surface reauthentication and a 403 without the
+/// marker never did.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr29_upgrade_refusals_classify_by_http_status() {
+    for (status, expect_reauth) in [
+        (
+            tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN,
+            true,
+        ),
+        (
+            tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED,
+            true,
+        ),
+        (
+            tokio_tungstenite::tungstenite::http::StatusCode::INTERNAL_SERVER_ERROR,
+            false,
+        ),
+        (
+            tokio_tungstenite::tungstenite::http::StatusCode::UPGRADE_REQUIRED,
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = support::start_status_refusal_server(status).await;
+        let adapter = T3Orchestrator::connect(
+            server.url.parse().expect("url"),
+            T3Auth::WsTicket("some-ticket".into()),
+            "t3-synthetic-1".into(),
+            project_map(RuntimeMode::ApprovalRequired),
+            dir.path().join("t3-state"),
+        )
+        .await
+        .expect("the first connection upgrades");
+        let connection = server.next_connection().await;
+        let core = open_core(
+            &dir,
+            &adapter,
+            Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
+        )
+        .await;
+        adapter.attach(core.clone());
+        let (_run, _) = core
+            .create_run(&user(), run_request("ticketed", "rr29", "project-1"))
+            .await
+            .expect("run created");
+        let delivering = {
+            let core = Arc::clone(&core);
+            tokio::spawn(async move { core.deliver_pending().await.expect("delivery") })
+        };
+        serve_launch(&connection, SYNTHETIC_THREAD).await;
+        delivering.await.expect("delivery task joins");
+        connection.abort().await;
+        // The reconnect is refused with the status under test. A transient
+        // refusal keeps retrying without ever surfacing reauthentication;
+        // a misclassification surfaces well inside the window.
+        let surface_window = if expect_reauth {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_secs(10)
+        };
+        let surfaced = tokio::time::timeout(surface_window, async {
+            loop {
+                if adapter.reauth_required() {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        if expect_reauth {
+            surfaced.expect("reauthentication is surfaced within the bound");
+        } else {
+            assert!(
+                surfaced.is_err(),
+                "status {status} is a transient refusal, never reauthentication"
+            );
+        }
+        drop(core);
+        adapter.wait_idle_fast().await;
+    }
+}
