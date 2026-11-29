@@ -99,10 +99,27 @@ pub async fn serve_t3_with(
     prepare_socket_path(&config.socket_path)?;
     // The tcp endpoint binds before the database lock, so a port another process holds
     // stops the start before anything on disk is opened or recovered.
-    let tcp = bind_tcp_endpoint(&config).await?;
+    let tcp_listeners = bind_tcp_listeners(&config).await?;
     // The single-writer lock is the authoritative guard: even if the socket check races,
     // a second process cannot open the database for writing.
     let database_lock = DatabaseLock::acquire(&config.database_path)?;
+    // The caller secret loads after the lock, so simultaneous first runs serialize and
+    // one Keychain item is created and never overwritten. The early bind above stays.
+    let caller_secret = (!tcp_listeners.is_empty())
+        .then(|| {
+            load_caller_secret(
+                config
+                    .auth
+                    .as_ref()
+                    .and_then(|auth| auth.caller_secret_file.as_deref()),
+                &config.user_id,
+            )
+        })
+        .transpose()?;
+    let tcp = match caller_secret {
+        Some(secret) => tcp_endpoints(tcp_listeners, secret, &config.user_id),
+        None => Vec::new(),
+    };
     let t3 = config.t3.as_ref().ok_or(Error::T3NotConfigured)?;
     let base: url::Url = t3
         .url
@@ -155,41 +172,24 @@ fn sibling_loopback(addr: SocketAddr) -> SocketAddr {
 }
 
 /// Binds the configured loopback endpoint and the other loopback family on the same
-/// port. The listen address was validated as loopback with the config; a bind failure
-/// means another process owns the port, and the error names the address.
-async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Vec<TcpEndpoint>, Error> {
+/// port, before the database is opened: a bind failure means another process owns the
+/// port, and the error names the address.
+async fn bind_tcp_listeners(config: &DaemonConfig) -> Result<Vec<TcpListener>, Error> {
     let Some(tcp) = &config.tcp else {
         return Ok(Vec::new());
     };
-    let secret = load_caller_secret(
-        config
-            .auth
-            .as_ref()
-            .and_then(|auth| auth.caller_secret_file.as_deref()),
-        &config.user_id,
-    )?;
-    let authenticator: Arc<dyn Authenticator> = Arc::new(CallerAuthenticator::new(
-        UserId(config.user_id.clone()),
-        secret.clone(),
-    ));
-    let listener = TcpListener::bind(tcp.listen)
-        .await
-        .map_err(|error| Error::TcpBind {
-            addr: tcp.listen,
-            source: error,
-        })?;
-    let mut endpoints = vec![TcpEndpoint {
-        listener,
-        authenticator: Arc::clone(&authenticator),
-        secret: secret.clone(),
-    }];
+    let mut listeners =
+        vec![
+            TcpListener::bind(tcp.listen)
+                .await
+                .map_err(|error| Error::TcpBind {
+                    addr: tcp.listen,
+                    source: error,
+                })?,
+        ];
     let sibling = sibling_loopback(tcp.listen);
     match TcpListener::bind(sibling).await {
-        Ok(listener) => endpoints.push(TcpEndpoint {
-            listener,
-            authenticator,
-            secret,
-        }),
+        Ok(listener) => listeners.push(listener),
         Err(error) if error.kind() == ErrorKind::AddrInUse => {
             return Err(Error::TcpBind {
                 addr: sibling,
@@ -208,7 +208,29 @@ async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Vec<TcpEndpoint>, Er
             });
         }
     }
-    Ok(endpoints)
+    Ok(listeners)
+}
+
+/// Attaches the caller secret and its authenticator to the bound listeners. The secret
+/// is loaded after the database lock, so two simultaneous first runs serialize on the
+/// lock and the Keychain item is created exactly once, never overwritten.
+fn tcp_endpoints(
+    listeners: Vec<TcpListener>,
+    secret: CallerSecret,
+    user_id: &str,
+) -> Vec<TcpEndpoint> {
+    let authenticator: Arc<dyn Authenticator> = Arc::new(CallerAuthenticator::new(
+        UserId(user_id.to_owned()),
+        secret.clone(),
+    ));
+    listeners
+        .into_iter()
+        .map(|listener| TcpEndpoint {
+            listener,
+            authenticator: Arc::clone(&authenticator),
+            secret: secret.clone(),
+        })
+        .collect()
 }
 
 /// The daemon's own delivery worker, so shutdown can stop and join it cooperatively: the
