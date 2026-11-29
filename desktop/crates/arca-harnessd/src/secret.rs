@@ -114,7 +114,7 @@ fn load_caller_secret_file(path: &Path) -> Result<CallerSecret, Error> {
         ))
     })?;
     let secret = raw.trim();
-    if secret.as_bytes().len() < MIN_CALLER_SECRET_BYTES {
+    if secret.len() < MIN_CALLER_SECRET_BYTES {
         return Err(Error::Config(format!(
             "the caller secret file {} must hold at least {MIN_CALLER_SECRET_BYTES} bytes after trimming",
             path.display()
