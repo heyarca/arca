@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { commands, events } from "../bindings";
+import type { RecordingError, RecordingStatus } from "../bindings";
+import type { StringKey } from "../strings/catalog";
+
+export type { RecordingError, RecordingStatus };
+export type RecordingPhase = RecordingStatus["phase"];
+
+export interface RecordingData {
+  status(): Promise<RecordingStatus>;
+  start(includeSystemAudio: boolean): Promise<RecordingStatus>;
+  pause(): Promise<RecordingStatus>;
+  resume(): Promise<RecordingStatus>;
+  stop(): Promise<string | null>;
+  recover(): Promise<string>;
+  subscribe(onChange: (state: RecordingStatus) => void): Promise<() => void>;
+}
+
+async function unwrap<T>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: RecordingError }>): Promise<T> {
+  const result = await promise;
+  if (result.status === "error") throw result.error;
+  return result.data;
+}
+
+export const recordingData: RecordingData = {
+  status: () => commands.recordingStatus(),
+  start: (includeSystemAudio) => unwrap(commands.recordingStart(includeSystemAudio)),
+  pause: () => unwrap(commands.recordingPause()),
+  resume: () => unwrap(commands.recordingResume()),
+  stop: () => unwrap(commands.recordingStop()),
+  recover: () => unwrap(commands.recordingRecover()),
+  subscribe: async (onChange) => events.recordingStateChanged(getCurrentWebviewWindow()).listen(({ payload }) => onChange(payload)),
+};
+
+export function recordingIssue(error: unknown): StringKey | null {
+  if (typeof error !== "object" || !error || !("kind" in error)) return "recordErrorStartFailed";
+  switch (error.kind) {
+    case "notLinked": return "recordErrorNotLinked";
+    case "alreadyRecording": return "recordErrorAlreadyRecording";
+    case "microphoneDenied": return "recordErrorMicrophoneDenied";
+    case "systemAudioUnavailable": return "recordErrorSystemAudio";
+    case "noRecording": return "recordErrorNoRecording";
+    case "nothingToRecover": return "recordErrorNothingToRecover";
+    case "operationFailed": return "recordErrorOperationFailed";
+    default: return "recordErrorStartFailed";
+  }
+}
+
+export function useRecording(data: RecordingData = recordingData) {
+  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
+  const [issue, setIssue] = useState<StringKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  const command = useRef(0);
+  // Delivery fence: payloads and seed reads from an older sign-in generation
+  // than the newest one seen are stale and never reach the state.
+  const generation = useRef(0);
+
+  useEffect(() => {
+    let current = true;
+    // Events are the live state; the seed read may only fill the gap before
+    // the first event and must never overwrite one.
+    let received = false;
+    let unsubscribe: (() => void) | undefined;
+    const accept = (payload: RecordingStatus) => {
+      if (payload.generation < generation.current) return;
+      generation.current = payload.generation;
+      if (current) setState(payload);
+    };
+    void data.subscribe((change) => {
+      received = true;
+      accept(change);
+    }).then((unlisten) => {
+      if (!current) { unlisten(); return; }
+      unsubscribe = unlisten;
+      if (received) return;
+      void data.status().then((status) => {
+        if (current && !received) accept(status);
+      }, () => {
+        if (current && !received) setIssue("recordErrorStartFailed");
+      });
+    }, () => {
+      if (current) setIssue("recordErrorStartFailed");
+    });
+    return () => {
+      current = false;
+      command.current += 1;
+      unsubscribe?.();
+    };
+  }, [data]);
+
+  const run = useCallback(async (action: () => Promise<unknown>) => {
+    const requested = ++command.current;
+    setBusy(true);
+    setIssue(null);
+    try {
+      await action();
+    } catch (error) {
+      if (command.current === requested) setIssue(recordingIssue(error));
+    } finally {
+      if (command.current === requested) setBusy(false);
+    }
+  }, []);
+
+  return {
+    state, issue, busy,
+    start: () => run(() => data.start(true)),
+    pause: () => run(data.pause),
+    resume: () => run(data.resume),
+    stop: () => run(data.stop),
+    recover: () => run(data.recover),
+  };
+}

@@ -5,6 +5,13 @@ const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/test/**",
   eager: true, import: "default", query: "?raw",
 });
 
+// Named native-API imports that exist to scope generated subscriptions, not to invoke
+// commands: window identity and the Channel constructor.
+const subscriptionImports = new Map([
+  ["@tauri-apps/api/webviewWindow", ["getCurrentWebviewWindow"]],
+  ["@tauri-apps/api/core", ["Channel"]],
+]);
+
 it("keeps native IPC behind the generated bindings", () => {
   const violations: string[] = [];
   for (const [path, source] of Object.entries(sources)) {
@@ -14,9 +21,9 @@ it("keeps native IPC behind the generated bindings", () => {
       if (ts.isStringLiteral(node) && node.text.startsWith("@tauri-apps/")) {
         const declaration = node.parent;
         const imports = ts.isImportDeclaration(declaration) && declaration.importClause?.namedBindings;
-        // Window identity is needed to scope the generated subscription, not to invoke a command.
-        if (node.text !== "@tauri-apps/api/webviewWindow" || !imports || !ts.isNamedImports(imports) ||
-            imports.elements.some((element) => (element.propertyName ?? element.name).text !== "getCurrentWebviewWindow")) {
+        const allowed = subscriptionImports.get(node.text);
+        if (!allowed || !imports || !ts.isNamedImports(imports) ||
+            imports.elements.some((element) => !allowed.includes((element.propertyName ?? element.name).text))) {
           violations.push(`${path}: ${node.text}`);
         }
       }

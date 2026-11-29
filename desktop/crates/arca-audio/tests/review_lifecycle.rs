@@ -1,14 +1,23 @@
 use arca_audio::fake::{FixtureSource, ManualClock};
 use arca_audio::{
-    AudioSource, CaptureGate, Channel, MicrophoneSource, PcmPacket, Phase, Recording,
-    RecordingArtifacts, SAMPLE_RATE, SourceEvent, SystemAudioSource,
+    AudioSource, CaptureGate, Channel, MicrophoneSource, OwnerSessions, PcmPacket, Phase,
+    Recording, RecordingArtifacts, SAMPLE_RATE, SessionDir, SourceEvent, SystemAudioSource,
 };
 use std::collections::VecDeque;
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::tempdir;
+
+/// Prepares a manifest-bearing session directory under `parent`.
+fn prepared(parent: &Path, index: u32) -> SessionDir {
+    let sessions = OwnerSessions::open(parent, "tests").unwrap();
+    sessions
+        .create(&format!("00000000-0000-4000-8000-{index:012}"))
+        .unwrap()
+}
 
 fn pcm(value: f32, frames: usize) -> SourceEvent {
     SourceEvent::Pcm(PcmPacket {
@@ -22,7 +31,7 @@ fn pcm(value: f32, frames: usize) -> SourceEvent {
 fn no_callback_and_empty_callbacks_never_start_the_clock_or_publish_a_recording() {
     let parent = tempdir().unwrap();
     for (index, events) in [vec![], vec![pcm(0.0, 0)]].into_iter().enumerate() {
-        let path = parent.path().join(index.to_string());
+        let path = prepared(parent.path(), index as u32 + 1);
         let clock = ManualClock::default();
         let mut r = Recording::new(
             Box::new(FixtureSource::new([events])),
@@ -37,7 +46,7 @@ fn no_callback_and_empty_callbacks_never_start_the_clock_or_publish_a_recording(
         assert_eq!(r.poll().unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert_eq!(r.snapshot().phase, Phase::Recovering);
         assert_eq!(r.stop().unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
-        assert!(RecordingArtifacts::open_finished(&path).is_err());
+        assert!(RecordingArtifacts::open_finished(path.path()).is_err());
     }
 }
 
@@ -68,7 +77,7 @@ fn silence_is_capture_but_a_stalled_required_track_interrupts() {
         Some(Box::new(system)),
         Box::new(clock.clone()),
     );
-    r.start(&parent.path().join("silence")).unwrap();
+    r.start(&prepared(parent.path(), 0)).unwrap();
     assert_eq!(r.poll().unwrap().phase, Phase::Recording);
     clock.advance(Duration::from_secs(10));
     assert_eq!(r.poll().unwrap_err().kind(), io::ErrorKind::TimedOut);
@@ -118,7 +127,8 @@ fn manual_resume_failure_allows_stop_or_retry() {
             fail_second_start: true,
         };
         let mut r = Recording::new(Box::new(mic), None, Box::new(ManualClock::default()));
-        r.start(&parent.path().join(retry.to_string())).unwrap();
+        r.start(&prepared(parent.path(), 20 + retry as u32))
+            .unwrap();
         r.poll().unwrap();
         r.pause().unwrap();
         assert_eq!(r.resume().unwrap_err().kind(), io::ErrorKind::NotFound);
@@ -150,7 +160,7 @@ fn interrupting_the_mic_keeps_both_contiguous_prefixes_even_during_stop() {
             Some(Box::new(system)),
             Box::new(ManualClock::default()),
         );
-        r.start(&parent.path().join(stop.to_string())).unwrap();
+        r.start(&prepared(parent.path(), 30 + stop as u32)).unwrap();
         if stop {
             r.stop().unwrap_err();
         } else {
@@ -237,7 +247,7 @@ fn source_route_event_rebinds_on_poll_after_initial_pcm() {
         Some(Box::new(source(true))),
         Box::new(clock.clone()),
     );
-    r.start(&parent.path().join("aligned")).unwrap();
+    r.start(&prepared(parent.path(), 1)).unwrap();
     assert_eq!(r.snapshot().elapsed, Duration::ZERO);
     let initial = r.poll().unwrap();
     assert_eq!(initial.phase, Phase::Recording);
@@ -276,7 +286,7 @@ fn stop_and_timeout_then_stop_report_the_same_captured_duration() {
     let parent = tempdir().unwrap();
     let captured = Duration::from_millis(10);
     for timeout_first in [true, false] {
-        let path = parent.path().join(timeout_first.to_string());
+        let path = prepared(parent.path(), 40 + timeout_first as u32);
         let clock = ManualClock::default();
         let mut r = Recording::new(
             Box::new(FixtureSource::new([vec![pcm(0.25, 160)]])),
@@ -307,7 +317,9 @@ fn stop_and_timeout_then_stop_report_the_same_captured_duration() {
         assert_eq!(r.snapshot().phase, Phase::Finished);
         assert_eq!(artifacts.elapsed(), captured);
         assert_eq!(
-            RecordingArtifacts::open_finished(&path).unwrap().elapsed(),
+            RecordingArtifacts::open_finished(path.path())
+                .unwrap()
+                .elapsed(),
             captured
         );
     }
