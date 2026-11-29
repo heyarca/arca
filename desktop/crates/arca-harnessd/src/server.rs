@@ -5,30 +5,38 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::executor::ActionExecutor;
 use arca_harness::policy::ProjectPolicy;
+use futures_util::future::FutureExt;
 use std::future::Future;
 use std::pin::Pin;
 
 use arca_harness_api::{
-    ApprovalId, ApprovalRespondRequest, ApprovalSummary, CreateRunRequest, EventCommitted,
-    EventsPage, HarnessError, HarnessService, PostMessageRequest, ProjectId, RunId, RunList,
-    RunSummary, ServiceIdentity, StopRunRequest, UserId,
+    ApprovalId, ApprovalRespondRequest, ApprovalSummary, Authenticator, CreateRunRequest,
+    EventCommitted, EventsPage, HarnessError, HarnessService, PostMessageRequest, ProjectId, RunId,
+    RunList, RunSummary, ServiceIdentity, StopRunRequest, UserId,
 };
 use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
-use tokio::net::UnixListener;
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use tokio::net::{TcpSocket, UnixListener};
 
 use crate::Error;
+use crate::auth::CallerAuthenticator;
 use crate::config::{DaemonConfig, ModelConfig};
 use crate::lock::DatabaseLock;
 use crate::policy::ConfigProjectPolicy;
+use crate::secret::CallerSecret;
+use crate::secret::load_caller_secret;
 use crate::socket::prepare_socket_path;
+use crate::tcp::tcp_router;
 
 /// Resolves when the daemon must stop accepting and shut down. Production wires
 /// [`shutdown_signal`]; tests inject a oneshot.
@@ -70,6 +78,37 @@ pub fn shutdown_signal() -> impl Future<Output = ()> {
     }
 }
 
+/// The listen backlog of the tcp endpoint.
+const ACCEPT_BACKLOG: u32 = 1024;
+
+/// One reserved loopback TCP endpoint, the authenticator of its callers, and the
+/// caller secret that answers its challenge proofs. The socket is bound and held but
+/// not listening: [`serve_core`] starts the listener, so a client never reaches a port
+/// that is not yet serving HTTP.
+pub struct TcpEndpoint {
+    pub socket: TcpSocket,
+    pub authenticator: Arc<dyn Authenticator>,
+    pub secret: CallerSecret,
+}
+
+/// A bound but not listening socket for one loopback address; a bind failure means
+/// another process owns the address, and the error names it.
+fn reserve_tcp_socket(addr: SocketAddr) -> Result<TcpSocket, Error> {
+    let socket = match addr {
+        SocketAddr::V4(_) => TcpSocket::new_v4(),
+        SocketAddr::V6(_) => TcpSocket::new_v6(),
+    }
+    .map_err(|error| Error::TcpBind {
+        addr,
+        source: error,
+    })?;
+    socket.bind(addr).map_err(|error| Error::TcpBind {
+        addr,
+        source: error,
+    })?;
+    Ok(socket)
+}
+
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
 /// attach the adapter to the core, prepare the per-user Unix socket location, and serve
 /// until shutdown.
@@ -83,9 +122,29 @@ pub async fn serve_t3_with(
     // A duplicate start must refuse before it opens and recovers the database, so the
     // socket location check runs first: a live harness on the same path stops us here.
     prepare_socket_path(&config.socket_path)?;
+    // The tcp endpoint binds before the database lock, so a port another process holds
+    // stops the start before anything on disk is opened or recovered.
+    let tcp_listeners = bind_tcp_listeners(&config).await?;
     // The single-writer lock is the authoritative guard: even if the socket check races,
     // a second process cannot open the database for writing.
     let database_lock = DatabaseLock::acquire(&config.database_path)?;
+    // The caller secret loads after the lock, so simultaneous first runs serialize and
+    // one Keychain item is created and never overwritten. The early bind above stays.
+    let caller_secret = (!tcp_listeners.is_empty())
+        .then(|| {
+            load_caller_secret(
+                config
+                    .auth
+                    .as_ref()
+                    .and_then(|auth| auth.caller_secret_file.as_deref()),
+                &config.user_id,
+            )
+        })
+        .transpose()?;
+    let tcp = match caller_secret {
+        Some(secret) => tcp_endpoints(tcp_listeners, secret, &config.user_id),
+        None => Vec::new(),
+    };
     let t3 = config.t3.as_ref().ok_or(Error::T3NotConfigured)?;
     let base: url::Url = t3
         .url
@@ -113,15 +172,73 @@ pub async fn serve_t3_with(
     )
     .await?;
     orchestrator.attach(core.clone());
-    serve_core_on_socket(
+    serve_core(
         config,
         core,
         Some(orchestrator),
+        tcp,
         database_lock,
         shutdown,
         deadline,
     )
     .await
+}
+
+/// Binds the configured loopback tcp endpoint and its caller authenticator. The listen
+/// address was validated as loopback with the config; a bind failure means another
+/// process owns the port, and the error names the address.
+/// The other loopback address family on the same port, so neither family can be
+/// squatted while the endpoint serves.
+fn sibling_loopback(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V4(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), addr.port()),
+        SocketAddr::V6(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()),
+    }
+}
+
+/// Binds the configured loopback endpoint and the other loopback family on the same
+/// port, before the database is opened: a bind failure means another process owns the
+/// port, and the error names the address.
+/// Reserves the configured loopback endpoint and the other loopback family on the same
+/// port, before the database is opened: a bind failure means another process owns the
+/// port, and the error names the address. The sockets listen only in [`serve_core`].
+async fn bind_tcp_listeners(config: &DaemonConfig) -> Result<Vec<TcpSocket>, Error> {
+    let Some(tcp) = &config.tcp else {
+        return Ok(Vec::new());
+    };
+    let mut sockets = vec![reserve_tcp_socket(tcp.listen)?];
+    let sibling = sibling_loopback(tcp.listen);
+    match reserve_tcp_socket(sibling) {
+        Ok(socket) => sockets.push(socket),
+        Err(Error::TcpBind { addr, source }) if source.kind() == ErrorKind::AddrInUse => {
+            return Err(Error::TcpBind { addr, source });
+        }
+        Err(Error::TcpBind { source, .. }) if source.kind() == ErrorKind::AddrNotAvailable => {
+            eprintln!(
+                "arca-harnessd: the host has no {sibling} loopback; the tcp endpoint serves the configured family only"
+            );
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(sockets)
+}
+
+/// Attaches the caller secret and its authenticator to the bound listeners. The secret
+/// is loaded after the database lock, so two simultaneous first runs serialize on the
+/// lock and the Keychain item is created exactly once, never overwritten.
+fn tcp_endpoints(sockets: Vec<TcpSocket>, secret: CallerSecret, user_id: &str) -> Vec<TcpEndpoint> {
+    let authenticator: Arc<dyn Authenticator> = Arc::new(CallerAuthenticator::new(
+        UserId(user_id.to_owned()),
+        secret.clone(),
+    ));
+    sockets
+        .into_iter()
+        .map(|socket| TcpEndpoint {
+            socket,
+            authenticator: Arc::clone(&authenticator),
+            secret: secret.clone(),
+        })
+        .collect()
 }
 
 /// The daemon's own delivery worker, so shutdown can stop and join it cooperatively: the
@@ -189,36 +306,59 @@ pub async fn stop_delivery(
         // keep a core-tracked slot until their final commit; none of them may survive
         // the lock hand-over.
         core.wait_for_tasks().await;
-        let mut first_error: Option<Error> = None;
-        if let Err(error) = core.wait_for_outbox().await {
-            first_error = Some(error.into());
-        }
-        if let Err(join_error) = handle.await
-            && first_error.is_none()
-        {
-            first_error = Some(Error::Core(HarnessError::Internal(format!(
-                "delivery worker join failed: {join_error}"
-            ))));
-        }
-        if let Some(adapter) = adapter
-            && !adapter.wait_idle().await
-        {
-            eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
-            if first_error.is_none() {
-                first_error = Some(Error::ShutdownDeadlineExceeded);
-            }
-        }
-        first_error
+        finish_stop(core.wait_for_outbox(), handle, adapter).await
     };
     match tokio::time::timeout(deadline, stop).await {
-        Ok(None) => Ok(()),
-        Ok(Some(error)) => Err(error),
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(error),
         Err(_) => {
-            eprintln!(
-                "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
-            );
+            delivery_still_in_flight(&deadline);
             Err(Error::ShutdownDeadlineExceeded)
         }
+    }
+}
+
+fn delivery_still_in_flight(deadline: &Duration) {
+    eprintln!(
+        "arca-harnessd: delivery still in flight after {deadline:?}; the claim is left for lease recovery and re-dispatches on the next start"
+    );
+}
+
+/// The post-drain half of [`stop_delivery`], inside the caller's one shutdown deadline:
+/// records the drain result, then joins the delivery worker, checks the adapter
+/// followers, and decides the result - the drain error first, then a join failure, then
+/// unconfirmed followers. Every step runs even after an earlier step failed, so a drain
+/// error never returns before the worker is joined and the followers are checked. The
+/// join and the follower check sit inside the caller's deadline; they never get a
+/// second one. Private so tests can drive it with a controlled drain future and a held
+/// worker.
+async fn finish_stop(
+    drain: impl Future<Output = Result<(), HarnessError>>,
+    handle: tokio::task::JoinHandle<()>,
+    adapter: Option<&Arc<T3Orchestrator>>,
+) -> Result<(), Error> {
+    let mut first_error: Option<Error> = None;
+    if let Err(error) = drain.await {
+        first_error = Some(error.into());
+    }
+    if let Err(join_error) = handle.await
+        && first_error.is_none()
+    {
+        first_error = Some(Error::Core(HarnessError::Internal(format!(
+            "delivery worker join failed: {join_error}"
+        ))));
+    }
+    if let Some(adapter) = adapter
+        && !adapter.wait_idle().await
+    {
+        eprintln!("arca-harnessd: adapter followers did not confirm shutdown; failing closed");
+        if first_error.is_none() {
+            first_error = Some(Error::ShutdownDeadlineExceeded);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -372,16 +512,19 @@ impl HarnessService for AdmissionGate {
     }
 }
 
-/// Binds the per-user socket, starts the delivery worker, and serves the local router
-/// with the service identity until the shutdown signal resolves. The serving future owns
-/// the shutdown path and the database lock: it is awaited to completion, never dropped.
-/// When the signal fires, the socket stops accepting, the outbox is drained, the adapter
-/// followers are awaited, and the delivery worker is terminated while the lock is still
-/// held; the lock guard drops only when this function returns.
-pub async fn serve_core_on_socket(
+/// Binds the per-user socket, starts the delivery worker, and serves the local router on
+/// the socket and, when configured, the bearer-authenticated tcp router on the already
+/// bound loopback listener, until the shutdown signal resolves. Both listeners share one
+/// admission gate over the core. The serving future owns the shutdown path and the
+/// database lock: it is awaited to completion, never dropped. When the signal fires,
+/// both listeners stop accepting, the outbox is drained, the adapter followers are
+/// awaited, and the delivery worker is terminated while the lock is still held; the
+/// lock guard drops only when this function returns.
+pub async fn serve_core(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
     adapter: Option<Arc<T3Orchestrator>>,
+    tcp: Vec<TcpEndpoint>,
     // Held for the daemon's lifetime; released when this function returns.
     database_lock: DatabaseLock,
     shutdown: ShutdownSignal,
@@ -407,26 +550,61 @@ pub async fn serve_core_on_socket(
         issuer: config.issuer.clone(),
         user_id: UserId(config.user_id.clone()),
     };
-    // The serving future owns the accept loop; aborting it at shutdown stops accepting
-    // and drops the listener. The per-connection tasks die with the process on the
-    // fail-closed path, and close on their own once their runs go terminal otherwise.
-    let mut server =
-        tokio::spawn(async move { serve_unix(listener, local_router(service, identity)).await });
+    // The serving futures own the accept loops; aborting them at shutdown stops
+    // accepting and drops the listeners. The per-connection tasks die with the process
+    // on the fail-closed path, and close on their own once their runs go terminal
+    // otherwise. Every branch aborts every loop, so no accept task can survive with a
+    // listener still open.
+    let mut unix_server = tokio::spawn({
+        let service = Arc::clone(&service);
+        let identity = identity.clone();
+        async move { serve_unix(listener, local_router(service, identity)).await }
+    });
+    let mut tcp_server: Vec<tokio::task::JoinHandle<std::io::Result<()>>> = Vec::new();
+    for endpoint in tcp {
+        if let Ok(address) = endpoint.socket.local_addr() {
+            eprintln!("arca-harnessd tcp listening on {address}");
+        }
+        // The port was held since startup; the listener opens here, so a client never
+        // reaches a port that is not yet serving HTTP.
+        let listener = endpoint.socket.listen(ACCEPT_BACKLOG)?;
+        let router = tcp_router(
+            Arc::clone(&service),
+            endpoint.authenticator,
+            identity.clone(),
+            endpoint.secret,
+        );
+        tcp_server.push(tokio::spawn(async move {
+            arca_harness_http::serve(listener, router).await
+        }));
+    }
 
     let serve_result = tokio::select! {
-        served = &mut server => {
-            // The accept loop failed on its own; shut down and report the error. A
-            // cancelled accept loop is not an error.
-            match served {
-                Ok(result) => result.map_err(Error::from),
-                Err(join_error) if join_error.is_cancelled() => Ok(()),
-                Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
+        served = &mut unix_server => {
+            for handle in tcp_server.drain(..) {
+                handle.abort();
+                let _ = handle.await;
             }
+            accept_loop_outcome(served)
+        }
+        index = any_tcp_loop_ended(&mut tcp_server) => {
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            let ended = tcp_server.swap_remove(index);
+            for handle in tcp_server.drain(..) {
+                handle.abort();
+                let _ = handle.await;
+            }
+            accept_loop_outcome(ended.await)
         }
         _ = shutdown => {
             eprintln!("arca-harnessd shutdown signal received; no longer accepting");
-            server.abort();
-            let _ = (&mut server).await;
+            unix_server.abort();
+            let _ = (&mut unix_server).await;
+            for handle in tcp_server.drain(..) {
+                handle.abort();
+                let _ = handle.await;
+            }
             Ok(())
         }
     };
@@ -445,6 +623,33 @@ pub async fn serve_core_on_socket(
             eprintln!("arca-harnessd: {error}");
             Err(error)
         }
+    }
+}
+
+/// Resolves with the index of the tcp accept loop that ended; the handle stays in
+/// place, so the caller can still await its outcome or abort every loop at shutdown.
+/// Polling never mutates the loops, so a lost select race cannot leave a handle
+/// detached with its listener still open.
+async fn any_tcp_loop_ended(loops: &mut [tokio::task::JoinHandle<std::io::Result<()>>]) -> usize {
+    std::future::poll_fn(|cx| {
+        for (index, handle) in loops.iter_mut().enumerate() {
+            if handle.poll_unpin(cx).is_ready() {
+                return Poll::Ready(index);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// An accept loop that ended on its own is an error; a cancelled loop is a shutdown.
+fn accept_loop_outcome(
+    served: Result<std::io::Result<()>, tokio::task::JoinError>,
+) -> Result<(), Error> {
+    match served {
+        Ok(result) => result.map_err(Error::from),
+        Err(join_error) if join_error.is_cancelled() => Ok(()),
+        Err(error) => Err(Error::Io(std::io::Error::other(error.to_string()))),
     }
 }
 
@@ -491,9 +696,167 @@ fn model_selection(model: &ModelConfig) -> ModelSelection {
 }
 
 #[cfg(test)]
+mod bounded_waits {
+    use std::time::Duration;
+
+    /// The bound of every unit-test signal wait: a wedged scenario must fail with a
+    /// message naming the signal instead of hanging the test binary.
+    pub(super) const SIGNAL_BOUND: Duration = Duration::from_secs(300);
+
+    /// Waits for a test signal inside `bound`; a wait that outlives it panics with the
+    /// signal name.
+    pub(super) async fn wait_for_signal<T>(
+        signal: impl std::future::Future<Output = T>,
+        bound: Duration,
+        what: &str,
+    ) -> T {
+        match tokio::time::timeout(bound, signal).await {
+            Ok(value) => value,
+            Err(_) => panic!("the test never saw {what} within {bound:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod finish_stop_tests {
+    use super::*;
+
+    use std::task::{Context, Poll};
+
+    use bounded_waits::{SIGNAL_BOUND, wait_for_signal};
+    use futures_util::future::FutureExt;
+
+    /// A drain future that errors only when the test permits it, and signals the moment
+    /// its result is handed over: after the signal the stop decision runs on a consumed
+    /// drain error, with no timing dependence on the core's drain loop.
+    struct GatedDrain {
+        permit_rx: tokio::sync::oneshot::Receiver<()>,
+        consumed_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl Future for GatedDrain {
+        type Output = Result<(), HarnessError>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            match self.permit_rx.poll_unpin(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(_) => {
+                    if let Some(consumed) = self.consumed_tx.take() {
+                        let _ = consumed.send(());
+                    }
+                    Poll::Ready(Err(HarnessError::Internal(
+                        "outbox delivery did not settle".into(),
+                    )))
+                }
+            }
+        }
+    }
+
+    /// A worker-shaped task the test holds: its join resolves only when released.
+    fn held_worker() -> (
+        tokio::task::JoinHandle<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let _ = release_rx.await;
+        });
+        (handle, release_tx)
+    }
+
+    /// The stop stays pending past the consumed drain error while the worker is held,
+    /// and returns the drain error only after the worker's release let the join finish.
+    /// With the join removed, the stop finishes inside the drain consumption and the
+    /// pending probe fails.
+    #[tokio::test]
+    async fn finish_stop_joins_the_worker_past_the_consumed_drain_error() {
+        let (permit_tx, permit_rx) = tokio::sync::oneshot::channel();
+        let (consumed_tx, consumed_rx) = tokio::sync::oneshot::channel();
+        let (handle, release_tx) = held_worker();
+        let stop = tokio::spawn(finish_stop(
+            GatedDrain {
+                permit_rx,
+                consumed_tx: Some(consumed_tx),
+            },
+            handle,
+            None,
+        ));
+
+        permit_tx.send(()).unwrap();
+        wait_for_signal(
+            consumed_rx,
+            SIGNAL_BOUND,
+            "the controlled drain to hand over its error",
+        )
+        .await
+        .unwrap();
+        // The held worker cannot finish until it is released, so the stop task is
+        // necessarily still pending here.
+        assert!(
+            !stop.is_finished(),
+            "the stop finished while the worker was still held past the drain error"
+        );
+
+        release_tx.send(()).unwrap();
+        let error = wait_for_signal(stop, SIGNAL_BOUND, "the stop to decide after the release")
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle")),
+            "{error}"
+        );
+    }
+
+    /// The held worker never released: the join sits inside the caller's one deadline,
+    /// and the deadline expiry is what reports ShutdownDeadlineExceeded, not the drain
+    /// error and not success. The timeout here plays the caller role of
+    /// [`stop_delivery`], whose single deadline wraps the whole stop.
+    #[tokio::test]
+    async fn finish_stop_reports_the_deadline_when_the_worker_is_never_released() {
+        let (permit_tx, permit_rx) = tokio::sync::oneshot::channel();
+        let (consumed_tx, consumed_rx) = tokio::sync::oneshot::channel();
+        let (handle, _release_tx) = held_worker();
+        let stop = tokio::spawn(tokio::time::timeout(
+            Duration::from_millis(200),
+            finish_stop(
+                GatedDrain {
+                    permit_rx,
+                    consumed_tx: Some(consumed_tx),
+                },
+                handle,
+                None,
+            ),
+        ));
+
+        permit_tx.send(()).unwrap();
+        wait_for_signal(
+            consumed_rx,
+            SIGNAL_BOUND,
+            "the controlled drain to hand over its error",
+        )
+        .await
+        .unwrap();
+        assert!(
+            !stop.is_finished(),
+            "the stop finished while the worker was still held past the drain error"
+        );
+
+        let result = wait_for_signal(stop, SIGNAL_BOUND, "the deadline expiry")
+            .await
+            .unwrap();
+        assert!(
+            result.is_err(),
+            "finish_stop finished without the held worker; expected the deadline expiry"
+        );
+    }
+}
+
+#[cfg(test)]
 mod admission_gate_tests {
     use super::*;
 
+    use crate::server::bounded_waits::{SIGNAL_BOUND, wait_for_signal};
     use arca_harness::clock::SystemClock;
     use arca_harness::orchestrator::FakeOrchestrator;
     use arca_harness_api::IdempotencyKey;
@@ -564,7 +927,14 @@ mod admission_gate_tests {
             "quiet was reported while an admitted mutation was parked"
         );
         pause_tx.send(()).unwrap();
-        handler.await.unwrap().unwrap();
+        wait_for_signal(
+            handler,
+            SIGNAL_BOUND,
+            "the parked mutation to return after the release",
+        )
+        .await
+        .unwrap()
+        .unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.wait_quiet())
             .await
             .expect("quiet never settled after the admitted mutation returned");

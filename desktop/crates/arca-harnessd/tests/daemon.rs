@@ -1,16 +1,17 @@
 //! Daemon tests: strict config validation, the per-user socket location safety, an
-//! end-to-end pass over a transitional TCP listener with the fake orchestrator, and an
-//! end-to-end pass through the real T3 adapter against an in-process fake T3 WebSocket
-//! server. Every secret is test-only. The serving transport is transitional: the daemon
-//! will serve local_router on the per-user Unix socket once arca-harness-http lands
-//! serve_unix, and the flows move to HarnessClient::local then.
+//! end-to-end pass through the per-user Unix socket with the fake orchestrator, the
+//! loopback TCP endpoint of docs/architecture/v3 sharing one router and admission gate
+//! with the socket, its caller-secret authentication, its startup and shutdown
+//! behavior, and an end-to-end pass through the real T3 adapter against an in-process
+//! fake T3 WebSocket server. Every secret is test-only.
 
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca_core::harness::{HarnessClient, HarnessClientError, StreamItem};
+use arca_core::harness::{HarnessClient, HarnessClientError, SecretToken, StreamItem};
 use arca_harness::HarnessCore;
 use arca_harness::clock::SystemClock;
 use arca_harness::orchestrator::{FakeOrchestrator, OrchestratorUpdate, SourcePosition};
@@ -26,12 +27,15 @@ use arca_harnessd::config::{DaemonConfig, T3AuthKind};
 use arca_harnessd::executor::DisabledExecutor;
 use arca_harnessd::policy::ConfigProjectPolicy;
 use arca_harnessd::server::{AdmissionGate, spawn_delivery_worker, stop_delivery};
+use arca_harnessd::{CallerAuthenticator, CallerSecret, TcpEndpoint};
 use arca_harnessd::{
-    DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core_on_socket, serve_t3_with,
+    DatabaseLock, WORKER_DEADLINE, prepare_socket_path, serve_core, serve_t3_with,
 };
 use arca_t3::T3Auth;
 use futures_util::StreamExt;
 mod support;
+
+use url::Url;
 
 use serde_json::{Value, json};
 
@@ -455,6 +459,118 @@ fn config_accepts_a_valid_file() {
     );
 }
 
+// ---------- tcp endpoint config ----------
+
+#[test]
+fn config_defaults_and_gates_the_tcp_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    // Absent or null disables the endpoint, and the socket config stays untouched.
+    let config = DaemonConfig::from_json(&valid_config(dir.path())).unwrap();
+    assert!(config.tcp.is_none());
+    assert!(config.auth.is_none());
+    let raw = config_json(
+        dir.path(),
+        json!({ "tcp": Value::Null, "auth": Value::Null }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    assert!(config.tcp.is_none());
+    assert!(config.auth.is_none());
+
+    // The listen default is the architecture port, and loopback addresses are accepted.
+    let raw = config_json(dir.path(), json!({ "tcp": {} }));
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    assert_eq!(
+        config.tcp.as_ref().unwrap().listen.to_string(),
+        "127.0.0.1:4733"
+    );
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": dir.path().join("Harness/harness.sock"),
+            "tcp": {"listen": "[::1]:4733"},
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    assert_eq!(
+        config.tcp.as_ref().unwrap().listen.to_string(),
+        "[::1]:4733"
+    );
+    assert_eq!(config.socket_path, dir.path().join("Harness/harness.sock"));
+
+    // Anything that is not loopback is refused, naming the address.
+    for listen in ["10.0.0.8:4733", "0.0.0.0:4733", "[fe80::1]:4733"] {
+        let raw = config_json(dir.path(), json!({ "tcp": {"listen": listen} }));
+        let error = DaemonConfig::from_json(&raw).unwrap_err();
+        assert!(
+            error.to_string().contains(&format!(
+                "refusing to serve on non-loopback address {listen}"
+            )),
+            "{error}"
+        );
+    }
+
+    // Unknown fields inside the section are rejected.
+    let raw = config_json(
+        dir.path(),
+        json!({ "tcp": {"listen": "127.0.0.1:0", "port": 1} }),
+    );
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn load_caller_secret_requires_32_trimmed_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("caller-secret");
+    std::fs::write(&path, b"short-secret").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let error = arca_harnessd::load_caller_secret(Some(&path), "user-1").unwrap_err();
+    assert!(error.to_string().contains("at least 32 bytes"), "{error}");
+
+    // Padding is trimmed before the length is measured.
+    std::fs::write(&path, b"  tcp-caller-secret-0123456789abcdef\n").unwrap();
+    arca_harnessd::load_caller_secret(Some(&path), "user-1").unwrap();
+}
+
+#[test]
+fn config_validates_the_caller_secret_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret_file = dir.path().canonicalize().unwrap().join("caller-secret");
+
+    let write_secret = |mode: u32| {
+        std::fs::write(&secret_file, b"secret").unwrap();
+        std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let raw = config_json(
+        dir.path(),
+        json!({ "auth": {"callerSecretFile": secret_file} }),
+    );
+
+    // Missing file.
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot read the caller secret file"),
+        "{error}"
+    );
+
+    // Wider mode.
+    write_secret(0o644);
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("must have mode 600"), "{error}");
+
+    // Valid file accepted, and a symlinked secret file refused.
+    write_secret(0o600);
+    DaemonConfig::from_json(&raw).unwrap();
+    std::fs::remove_file(&secret_file).unwrap();
+    let elsewhere = dir.path().join("elsewhere-secret");
+    std::fs::write(&elsewhere, b"secret").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &secret_file).unwrap();
+    let error = DaemonConfig::from_json(&raw).unwrap_err();
+    assert!(error.to_string().contains("is a symlink"), "{error}");
+}
+
 // ---------- local caller authentication ----------
 
 // ---------- end to end over a loopback socket ----------
@@ -490,10 +606,11 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     let socket_path = config.socket_path.clone();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -656,7 +773,10 @@ async fn daemon_serves_the_harness_api_end_to_end() {
     // Graceful shutdown: the signal stops accepting, the ordered stop drains and joins
     // the worker while the lock is held, and only then the lock guard drops.
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
     assert_eq!(core.deliver_pending().await.unwrap(), 0);
     DatabaseLock::acquire(&database_path).unwrap();
@@ -699,6 +819,729 @@ async fn collect_stream_items(
         items.push(item.expect("event stream failed"));
     }
     items
+}
+
+// ---------- loopback tcp endpoint ----------
+
+/// A 0600 caller secret file inside `dir`; tests must never read or create a Keychain
+/// item, so every tcp config carries this file.
+fn caller_secret_file(dir: &std::path::Path) -> PathBuf {
+    let path = dir.canonicalize().unwrap().join("caller-secret");
+    std::fs::write(&path, b"tcp-caller-secret-0123456789abcdef").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    path
+}
+
+fn tcp_config(dir: &std::path::Path, socket_path: &std::path::Path, listen: &str) -> String {
+    config_json(
+        dir,
+        json!({
+            "socketPath": socket_path,
+            "tcp": {"listen": listen},
+            "auth": {"callerSecretFile": caller_secret_file(dir)},
+        }),
+    )
+}
+
+/// Binds a free loopback port for the daemon's tcp endpoint.
+async fn free_tcp_listener() -> (tokio::net::TcpListener, SocketAddr) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    (listener, address)
+}
+
+async fn wait_for_tcp(address: SocketAddr) {
+    for _ in 0..200 {
+        if tokio::net::TcpStream::connect(address).await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the tcp endpoint did not accept connections");
+}
+
+/// The plain HTTP client of the tcp tests; bounded so a wedged daemon fails the test
+/// instead of hanging it.
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap()
+}
+
+fn tcp_client(address: SocketAddr, secret: &str) -> HarnessClient {
+    HarnessClient::new(
+        Url::parse(&format!("http://{address}")).unwrap(),
+        SecretToken::new(secret),
+    )
+    .unwrap()
+}
+
+/// Serves one core on the socket and a fresh tcp listener with the test caller secret.
+/// Returns the tcp address, the tcp client, the socket client, the core, the shutdown
+/// sender, the database path, the socket path, and the serving task.
+async fn serve_on_both(
+    dir: &std::path::Path,
+) -> (
+    SocketAddr,
+    HarnessClient,
+    HarnessClient,
+    Arc<HarnessCore>,
+    tokio::sync::oneshot::Sender<()>,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    tokio::task::JoinHandle<Result<(), Error>>,
+) {
+    let socket_path = dir
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let raw = tcp_config(dir, &socket_path, "127.0.0.1:0");
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &config.database_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await
+    .unwrap();
+    let (endpoint, tcp_address) = reserved_endpoint().await;
+    let secret = "tcp-caller-secret-0123456789abcdef";
+    let database_path = config.database_path.clone();
+    let socket_path = config.socket_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core(
+        config,
+        core.clone(),
+        None,
+        vec![endpoint],
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(10),
+    ));
+    wait_for_socket(&socket_path).await;
+    wait_for_tcp(tcp_address).await;
+    let tcp = tcp_client(tcp_address, secret);
+    let local = local_client(&socket_path);
+    (
+        tcp_address,
+        tcp,
+        local,
+        core,
+        shutdown_tx,
+        database_path,
+        socket_path,
+        server,
+    )
+}
+
+#[tokio::test]
+async fn the_tcp_endpoint_and_the_socket_share_one_router() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_tcp_address, tcp, local, _core, shutdown_tx, database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+
+    // A run created over the tcp endpoint becomes visible over the socket.
+    let created = tcp
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "from tcp".into(),
+            idempotency_key: IdempotencyKey("tcp-1".into()),
+        })
+        .await
+        .unwrap();
+    let run_id = created.run_id.clone();
+    assert_eq!(created.state, RunState::Accepted);
+    let queued = wait_for_state(&tcp, &run_id, RunState::Queued).await;
+    let seen_over_socket = local.get_run(&run_id).await.unwrap();
+    assert_eq!(seen_over_socket.state, RunState::Queued);
+    assert_eq!(seen_over_socket.thread_id, queued.thread_id);
+
+    // The other way around: a run created over the socket is visible over tcp.
+    let created_over_socket = local
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "from socket".into(),
+            idempotency_key: IdempotencyKey("socket-1".into()),
+        })
+        .await
+        .unwrap();
+    let seen_over_tcp = tcp.get_run(&created_over_socket.run_id).await.unwrap();
+    assert_eq!(seen_over_tcp.state, RunState::Accepted);
+
+    shutdown_tx.send(()).unwrap();
+    support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+        .await
+        .unwrap()
+        .unwrap();
+    DatabaseLock::acquire(&database_path).unwrap();
+}
+
+#[tokio::test]
+async fn the_tcp_endpoint_requires_the_caller_secret_on_every_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+    let base = format!("http://{tcp_address}");
+    let plain = http_client();
+
+    // A missing header is refused before anything else happens.
+    let response = plain
+        .get(format!("{base}/v3/identity"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "unauthorized");
+    assert_eq!(body["message"], "missing Authorization header");
+
+    // A wrong token is refused with the same error body.
+    let response = plain
+        .get(format!("{base}/v3/identity"))
+        .header(reqwest::header::AUTHORIZATION, "Bearer wrong-token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "unauthorized");
+    assert_eq!(body["message"], "authentication required");
+
+    // A non bearer scheme is refused with the same error body.
+    let response = plain
+        .get(format!("{base}/v3/identity"))
+        .header(reqwest::header::AUTHORIZATION, "Basic dXNlcg==")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body["message"],
+        "Authorization header must be a Bearer token"
+    );
+
+    // The right token reaches the identity of the served account.
+    let response = plain
+        .get(format!("{base}/v3/identity"))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            "Bearer tcp-caller-secret-0123456789abcdef",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["issuer"], "https://arca.example");
+    assert_eq!(body["userId"], "user-1");
+
+    // A mutation with a wrong token never reaches the core: nothing appears over the
+    // socket.
+    let create = json!({
+        "projectId": "p1",
+        "text": "must not be accepted",
+        "idempotencyKey": "tcp-refused-1",
+    });
+    let response = plain
+        .post(format!("{base}/v3/runs"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(reqwest::header::AUTHORIZATION, "Bearer wrong-token")
+        .body(create.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let list = local.list_runs().await.unwrap();
+    assert!(list.runs.is_empty(), "{:?}", list.runs);
+
+    shutdown_tx.send(()).unwrap();
+    support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_identity_challenge_proves_the_server_before_any_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+    let base = format!("http://{tcp_address}");
+    let plain = http_client();
+
+    // An unauthenticated proof request returns only the proof, never identity details.
+    let nonce = "5bd6a85c95e25d7268374e7a9dcaa15e";
+    let response = plain
+        .get(format!("{base}/v3/identity?challenge={nonce}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert!(body.get("issuer").is_none(), "{body}");
+    assert!(body.get("userId").is_none(), "{body}");
+    let proof = body["proof"].as_str().expect("a proof string");
+    assert_eq!(proof.len(), 64, "{proof}");
+    assert!(
+        arca_harnessd::verify_server_proof("tcp-caller-secret-0123456789abcdef", nonce, proof),
+        "the proof does not verify against the caller secret"
+    );
+    assert!(
+        !arca_harnessd::verify_server_proof("another-secret", nonce, proof),
+        "the proof verifies under a different secret"
+    );
+
+    // A different challenge yields a different proof.
+    let other_nonce = "0123456789abcdef0123456789abcdef";
+    let response = plain
+        .get(format!("{base}/v3/identity?challenge={other_nonce}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    let other_proof = body["proof"].as_str().expect("a proof string");
+    assert_ne!(proof, other_proof);
+    assert!(arca_harnessd::verify_server_proof(
+        "tcp-caller-secret-0123456789abcdef",
+        other_nonce,
+        other_proof
+    ));
+
+    // Nonces that are not 16 to 64 bytes of hex or base64url are refused.
+    for bad in [
+        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff001122",
+        "0011223344556677",
+        "not a challenge at all",
+        "",
+    ] {
+        let response = plain
+            .get(format!("{base}/v3/identity?challenge={bad}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "challenge {bad:?} was accepted"
+        );
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], "badRequest", "{body}");
+    }
+
+    // A proof challenge never authenticates anything else.
+    let create = json!({
+        "projectId": "p1",
+        "text": "the challenge must not authenticate this",
+        "idempotencyKey": "proof-not-auth-1",
+    });
+    let response = plain
+        .post(format!("{base}/v3/runs?challenge={nonce}"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(create.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let list = local.list_runs().await.unwrap();
+    assert!(list.runs.is_empty(), "{:?}", list.runs);
+
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+/// One held loopback endpoint and its address. While the daemon holds the port before
+/// serving, connections to it must be refused, not accepted into a backlog.
+async fn reserved_endpoint() -> (TcpEndpoint, SocketAddr) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = socket.local_addr().unwrap();
+    let secret = "tcp-caller-secret-0123456789abcdef";
+    (
+        TcpEndpoint {
+            socket,
+            authenticator: Arc::new(CallerAuthenticator::new(
+                UserId("user-1".into()),
+                CallerSecret::new(secret.into()),
+            )),
+            secret: CallerSecret::new(secret.into()),
+        },
+        address,
+    )
+}
+
+#[tokio::test]
+async fn a_reserved_tcp_endpoint_refuses_connections_until_it_serves() {
+    let (endpoint, address) = reserved_endpoint().await;
+    assert!(
+        tokio::net::TcpStream::connect(address).await.is_err(),
+        "the held port accepted a connection before serve_core listened"
+    );
+
+    // Serving the endpoint opens it for HTTP.
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let raw = tcp_config(dir.path(), &socket_path, "127.0.0.1:0");
+    let config = DaemonConfig::from_json(&raw).unwrap();
+    prepare_socket_path(&config.socket_path).unwrap();
+    let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
+    let policy = Arc::new(ConfigProjectPolicy::new(
+        UserId("user-1".into()),
+        config.projects.clone(),
+    ));
+    let core = HarnessCore::open(
+        &config.database_path,
+        Arc::new(FakeOrchestrator::new()),
+        Arc::new(DisabledExecutor),
+        Arc::new(SystemClock),
+        policy,
+    )
+    .await
+    .unwrap();
+    let database_path = config.database_path.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_core(
+        config,
+        core,
+        None,
+        vec![endpoint],
+        database_lock,
+        Box::pin(async move {
+            shutdown_rx.await.ok();
+        }),
+        Duration::from_secs(10),
+    ));
+    wait_for_tcp(address).await;
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    DatabaseLock::acquire(&database_path).unwrap();
+}
+
+#[tokio::test]
+async fn the_tcp_endpoint_holds_the_other_loopback_family() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    // Reserve a free v4 port for the configured family; the daemon must hold the other
+    // loopback family on the same port so neither can be squatted.
+    let mut chosen = None;
+    for _ in 0..30 {
+        let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+        let raw = config_json(
+            dir.path(),
+            json!({
+                "socketPath": socket_path,
+                "tcp": {"listen": format!("127.0.0.1:{port}")},
+                "auth": {"callerSecretFile": caller_secret_file(dir.path())},
+                "t3": t3_section(dir.path(), json!({"url": fake.url.clone()})),
+                "projects": [complete_project(&repo)],
+            }),
+        );
+        let config = DaemonConfig::from_json(&raw).unwrap();
+        let server = tokio::spawn(serve_t3_with(
+            config,
+            T3Auth::Bearer("fake-t3-token".into()),
+            Arc::new(DisabledExecutor),
+            Box::pin(std::future::pending()),
+            WORKER_DEADLINE,
+        ));
+        let mut bound = false;
+        for _ in 0..40 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_ok()
+            {
+                bound = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if bound {
+            chosen = Some((server, port));
+            break;
+        }
+        server.abort();
+        let _ = server.await;
+    }
+    let (server, port) = chosen.expect("the daemon never started on a free port");
+    wait_for_socket(&socket_path).await;
+
+    let squat = tokio::net::TcpListener::bind(("::1", port)).await;
+    assert!(
+        squat.is_err(),
+        "the IPv6 loopback port was free while the daemon served: {:?}",
+        squat
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_taken_other_family_port_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let hold = tokio::net::TcpListener::bind("[::1]:0").await.unwrap();
+    let hold_port = hold.local_addr().unwrap().port();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "tcp": {"listen": format!("127.0.0.1:{hold_port}")},
+            "auth": {"callerSecretFile": caller_secret_file(dir.path())},
+            "t3": t3_section(dir.path(), json!({"url": "ws://127.0.0.1:1"})),
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let refused = serve_t3_with(
+        config,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
+    )
+    .await;
+    let error = refused.unwrap_err();
+    assert!(
+        error.to_string().contains(&format!("[::1]:{hold_port}")),
+        "{error}"
+    );
+    assert!(!db_path.exists(), "the database file was opened");
+    drop(hold);
+}
+
+#[tokio::test]
+async fn every_tcp_route_refuses_a_missing_or_wrong_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+    let base = format!("http://{tcp_address}");
+    let client = http_client();
+
+    let create = json!({
+        "projectId": "p1",
+        "text": "must not be accepted",
+        "idempotencyKey": "table-1",
+    });
+    let message = json!({
+        "text": "must not be accepted",
+        "idempotencyKey": "table-2",
+    });
+    let stop = json!({"idempotencyKey": "table-3"});
+    let respond = json!({"decision": "approve"});
+    let routes: Vec<(reqwest::Method, String, Option<String>)> = vec![
+        (reqwest::Method::GET, format!("{base}/v3/identity"), None),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs"),
+            Some(create.to_string()),
+        ),
+        (reqwest::Method::GET, format!("{base}/v3/runs/run-x"), None),
+        (
+            reqwest::Method::GET,
+            format!("{base}/v3/runs/run-x/events"),
+            None,
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs/run-x/messages"),
+            Some(message.to_string()),
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs/run-x/stop"),
+            Some(stop.to_string()),
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/approvals/appr-x/respond"),
+            Some(respond.to_string()),
+        ),
+        (reqwest::Method::GET, format!("{base}/v3/nope"), None),
+    ];
+
+    for (method, url, body) in &routes {
+        for (label, token) in [
+            ("no token", None),
+            ("wrong token", Some("wrong-token".to_owned())),
+        ] {
+            let mut request = client.request(method.clone(), url);
+            if let Some(token) = &token {
+                request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            if let Some(body) = body {
+                request = request
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body.clone());
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(
+                response.status(),
+                reqwest::StatusCode::UNAUTHORIZED,
+                "{method} {url} with {label}"
+            );
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["code"], "unauthorized", "{method} {url} with {label}");
+        }
+    }
+
+    // Nothing reached the core: the socket sees no runs.
+    let list = local.list_runs().await.unwrap();
+    assert!(list.runs.is_empty(), "{:?}", list.runs);
+
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_held_tcp_port_stops_the_start_before_the_database_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let (held, held_address) = free_tcp_listener().await;
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "tcp": {"listen": held_address.to_string()},
+            "auth": {"callerSecretFile": caller_secret_file(dir.path())},
+            "t3": t3_section(dir.path(), json!({"url": "ws://127.0.0.1:1"})),
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let refused = serve_t3_with(
+        config,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
+    )
+    .await;
+    let error = refused.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("cannot bind the tcp endpoint on {held_address}")),
+        "{error}"
+    );
+    // Nothing was opened on the database before the bind succeeded.
+    assert!(!db_path.exists(), "the database file was opened");
+    assert!(
+        !dir.path()
+            .canonicalize()
+            .unwrap()
+            .join("harness.db.lock")
+            .exists(),
+        "the database lock file was created"
+    );
+    drop(held);
+}
+
+#[tokio::test]
+async fn shutdown_stops_accepting_on_both_listeners_before_the_ordered_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, tcp, _local, _core, shutdown_tx, database_path, socket_path, server) =
+        serve_on_both(dir.path()).await;
+
+    // Both listeners accept before the signal: a creation over tcp succeeds.
+    let created = tcp
+        .create_run(CreateRunRequest {
+            project_id: ProjectId("p1".into()),
+            text: "before shutdown".into(),
+            idempotency_key: IdempotencyKey("tcp-shutdown-1".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.state, RunState::Accepted);
+
+    shutdown_tx.send(()).unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
+    assert!(result.is_ok());
+
+    // TEMP-DIAGNOSTIC: what does the refused connect actually return?
+    for attempt in 0..5 {
+        match tokio::net::TcpStream::connect(tcp_address).await {
+            Ok(stream) => {
+                let local = stream
+                    .local_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_default();
+                println!("TEMP-DIAG connect {attempt}: ok from {local}");
+            }
+            Err(error) => println!("TEMP-DIAG connect {attempt}: {error}"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let port_text = tcp_address.port().to_string();
+    let lsof = std::process::Command::new("lsof")
+        .args([
+            "-iTCP:".to_owned() + &port_text,
+            "-P".to_owned(),
+            "-n".to_owned(),
+        ])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+        .unwrap_or_default();
+    println!("TEMP-DIAG lsof after serve:\n{lsof}");
+    assert!(
+        tokio::net::TcpStream::connect(tcp_address).await.is_err(),
+        "the tcp listener still accepts after shutdown"
+    );
+    assert!(
+        tokio::net::UnixStream::connect(&socket_path).await.is_err(),
+        "the socket still accepts after shutdown"
+    );
+    // The lock was released only after the drain, the worker join and the follower
+    // check finished, which happened after the listeners stopped accepting.
+    DatabaseLock::acquire(&database_path).unwrap();
 }
 
 // ---------- project policy ----------
@@ -791,6 +1634,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
         assert_eq!(request["tag"], "orchestration.launchThread");
+        let launch_message_id = request["payload"]["initialMessage"]["messageId"]
+            .as_str()
+            .expect("the launch pins its intake message id")
+            .to_owned();
         connection
             .send_exit(
                 request["id"].as_str().unwrap(),
@@ -804,7 +1651,14 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
             .send_chunk(
                 &request_id,
                 vec![
-                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(
+                        1,
+                        "run.updated",
+                        json!({
+                            "status": "running",
+                            "userMessageId": launch_message_id,
+                        }),
+                    ),
                     support::stream_event(
                         2,
                         "message.updated",
@@ -842,7 +1696,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
 
     responder.abort();
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
 }
 
@@ -1279,10 +2136,11 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
     .unwrap();
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -1304,7 +2162,10 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
     assert_eq!(created.state, RunState::Accepted);
     shutdown_tx.send(()).unwrap();
 
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(result.is_ok());
 
     // The ordered stop drained the in-flight delivery before the lock guard dropped.
@@ -1388,6 +2249,13 @@ async fn gated_dispatch(
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
         assert_eq!(request["tag"], "orchestration.launchThread");
+        let launch_message_id = request["payload"]["initialMessage"]["messageId"]
+            .as_str()
+            .unwrap_or(&format!(
+                "{}-message",
+                arca_harness::orchestrator::command_id("dispatch", &["user-1", "gated-1"])
+            ))
+            .to_owned();
         request_arrived_tx.send(()).unwrap();
         release_rx.await.ok();
         connection
@@ -1403,7 +2271,11 @@ async fn gated_dispatch(
             .send_chunk(
                 &request_id,
                 vec![
-                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(
+                        1,
+                        "run.updated",
+                        json!({"id": "run-t3-1", "status": "running", "userMessageId": launch_message_id}),
+                    ),
                     support::stream_event(3, "run.updated", json!({"status": "completed"})),
                 ],
             )
@@ -1429,7 +2301,13 @@ async fn gated_dispatch(
         .await
         .unwrap();
     assert_eq!(created.state, RunState::Accepted);
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
     (
         db_path,
         GatedDispatch {
@@ -1451,7 +2329,13 @@ async fn shutdown_commits_an_in_flight_dispatch_receipt() {
     gated.shutdown_tx.send(()).unwrap();
     gated.release_tx.send(()).unwrap();
 
-    let result = gated.server.await.unwrap();
+    let result = support::wait_for_signal(
+        gated.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap();
     assert!(result.is_ok());
 
     // The receipt committed before the lock was released: reopen the database (its lock
@@ -1537,11 +2421,20 @@ async fn shutdown_past_the_deadline_leaves_a_recoverable_claim() {
         })
         .await
         .unwrap();
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
     shutdown_tx.send(()).unwrap();
 
     let started = std::time::Instant::now();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     // The library caller receives the typed deadline error and must exit the process
     // without releasing the database lock.
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
@@ -1654,10 +2547,11 @@ async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -1693,7 +2587,10 @@ async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
     // The client's HTTP response may be lost when the listener drops mid-shutdown;
     // the commit itself is guaranteed by the ordered stop.
     let _ = client_call.await;
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(serve_result.is_ok());
     DatabaseLock::acquire(&database_path).unwrap();
 
@@ -1764,10 +2661,11 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
 
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -1807,7 +2705,10 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
     // The admitted mutation never completes: the deadline expires with the lock
     // still held.
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
     assert!(DatabaseLock::acquire(&database_path).is_err());
     client_call.abort();
@@ -1943,10 +2844,11 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -1986,7 +2888,10 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
     );
 
     release.send_replace(true);
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(serve_result.is_ok());
     DatabaseLock::acquire(&database_path).unwrap();
 
@@ -2062,10 +2967,11 @@ async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadlin
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2094,7 +3000,10 @@ async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadlin
     call.abort();
 
     shutdown_tx.send(()).unwrap();
-    let serve_result = server.await.unwrap();
+    let serve_result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(serve_result, Err(Error::ShutdownDeadlineExceeded)));
     assert!(DatabaseLock::acquire(&database_path).is_err());
 }
@@ -2215,7 +3124,13 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         .await
         .unwrap();
     assert_eq!(created.state, RunState::Accepted);
-    request_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        request_arrived_rx,
+        support::SIGNAL_BOUND,
+        "the stuck launch request to arrive at the fake",
+    )
+    .await
+    .unwrap();
 
     // While the daemon runs, it holds the database lock.
     let probe = DatabaseLock::acquire(&db_path);
@@ -2523,7 +3438,13 @@ async fn the_binary_exits_non_zero_when_a_follower_is_busy_at_sigterm() {
     eprintln!("TEST-PROGRESS: run accepted");
     assert_eq!(created.state, RunState::Accepted);
     eprintln!("TEST-PROGRESS: waiting for the gated follower to subscribe");
-    subscribed_rx.await.unwrap();
+    support::wait_for_signal(
+        subscribed_rx,
+        support::SIGNAL_BOUND,
+        "the gated follower to subscribe",
+    )
+    .await
+    .unwrap();
     eprintln!("TEST-PROGRESS: follower subscribed");
 
     // While the daemon runs, it holds the database lock.
@@ -2666,10 +3587,11 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
 
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         Some(adapter.clone()),
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2701,10 +3623,19 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(queued.is_some(), "the run never reached queued");
-    subscribed_rx.await.unwrap();
+    support::wait_for_signal(
+        subscribed_rx,
+        support::SIGNAL_BOUND,
+        "the gated follower to subscribe",
+    )
+    .await
+    .unwrap();
 
     shutdown_tx.send(()).unwrap();
-    let result = server.await.unwrap();
+    let result =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
 
     // The lock guard was forgotten on the deadline path: the flock is still held.
@@ -2877,10 +3808,11 @@ async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> Dr
     prepare_socket_path(&config.socket_path).unwrap();
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2900,7 +3832,13 @@ async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> Dr
         .await
         .unwrap();
     assert_eq!(run_a.state, RunState::Accepted);
-    launch_arrived_rx.await.unwrap();
+    support::wait_for_signal(
+        launch_arrived_rx,
+        support::SIGNAL_BOUND,
+        "run A's held launch to arrive at the fake",
+    )
+    .await
+    .unwrap();
 
     // Run B dispatches immediately (the worker cannot claim it) and stays running;
     // then 252 messages queue behind its head-of-line intent, one delivered per drain
@@ -2959,7 +3897,13 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
 
     // The 250th message reply is out: the drain fails on this pass and the ordered
     // stop parks joining the worker, whose launch RPC is still held.
-    race.drain_done_rx.await.unwrap();
+    support::wait_for_signal(
+        race.drain_done_rx,
+        support::SIGNAL_BOUND,
+        "the drain error (the 250th dispatch)",
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !race.server.is_finished(),
@@ -2967,7 +3911,14 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
     );
 
     race.release_tx.send(()).unwrap();
-    let error = race.server.await.unwrap().unwrap_err();
+    let error = support::wait_for_signal(
+        race.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
     let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("did not settle"));
     assert!(is_drain_error, "{error}");
 
@@ -3011,17 +3962,28 @@ async fn shutdown_keeps_the_lock_when_a_drain_error_precedes_the_worker_join() {
 #[tokio::test]
 async fn shutdown_reports_the_deadline_when_the_drained_worker_is_never_released() {
     let dir = tempfile::tempdir().unwrap();
-    // Longer than a loaded drain so the deadline expires while the join is parked on
-    // the worker's RPC, not while the drain is still running.
-    let race = drain_error_shutdown(&dir, Duration::from_secs(20)).await;
-    race.drain_done_rx.await.unwrap();
+    // 120s instead of 20s per REVIEW.md rule 2: the drain of 252 messages needs 250 productive passes that can take tens of seconds under load, so the deadline must expire during the parked join, not mid-drain; the released sibling uses the same budget.
+    let race = drain_error_shutdown(&dir, Duration::from_secs(120)).await;
+    support::wait_for_signal(
+        race.drain_done_rx,
+        support::SIGNAL_BOUND,
+        "the drain error (the 250th dispatch)",
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !race.server.is_finished(),
         "serve returned while the delivery worker was still parked past the drain error"
     );
 
-    let result = race.server.await.unwrap();
+    let result = support::wait_for_signal(
+        race.server,
+        support::SIGNAL_BOUND,
+        "the serving task to finish",
+    )
+    .await
+    .unwrap();
     assert!(matches!(result, Err(Error::ShutdownDeadlineExceeded)));
 
     assert!(
@@ -3104,10 +4066,11 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
     let database_lock = DatabaseLock::acquire(&config.database_path).unwrap();
     let database_path = config.database_path.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(serve_core_on_socket(
+    let server = tokio::spawn(serve_core(
         config,
         core.clone(),
         None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -3131,7 +4094,11 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
         .broken
         .store(true, std::sync::atomic::Ordering::Release);
     shutdown_tx.send(()).unwrap();
-    let error = server.await.unwrap().unwrap_err();
+    let error =
+        support::wait_for_signal(server, support::SIGNAL_BOUND, "the serving task to finish")
+            .await
+            .unwrap()
+            .unwrap_err();
     let is_drain_error = matches!(&error, Error::Core(HarnessError::Internal(message)) if message.contains("timestamp formatting failed"));
     assert!(is_drain_error, "{error}");
 
@@ -3214,7 +4181,14 @@ async fn the_admission_gate_reports_quiet_only_after_every_admitted_mutation_com
             .len();
         let mut admitted = 0;
         for handler in handlers {
-            match handler.await.unwrap() {
+            match support::wait_for_signal(
+                handler,
+                support::SIGNAL_BOUND,
+                "the admitted mutation to return",
+            )
+            .await
+            .unwrap()
+            {
                 Ok(_) => admitted += 1,
                 Err(HarnessError::Unavailable(_)) => {}
                 Err(other) => panic!("unexpected gate error: {other}"),
