@@ -1362,21 +1362,30 @@ impl T3Orchestrator {
             }
             return Flow::Continue;
         }
-        // A pending update refreshes the live entry (session moves are real).
-        if let Some(session) = payload
-            .get("responseCapability")
-            .and_then(|capability| capability.get("providerSessionId"))
-            .and_then(Value::as_str)
-        {
-            live_requests.insert(request.request_id.clone(), Some(session.to_owned()));
-        }
         if request.capability != policy::Capability::Live {
+            // A pending update that switched to a non-live capability
+            // invalidates the live session: the request is no longer
+            // answerable, the live set drops the entry, and the durable
+            // intent settles without a send.
             log::info!(
                 "runtime request {} has no live response capability; it is not answered",
                 request.request_id
             );
+            live_requests.remove(&request.request_id);
+            if let Err(error) = self.ledger.settle_response(&run_id.0, &request.request_id) {
+                log::warn!(
+                    "the settlement for request {} on run {} did not persist: {error}",
+                    request.request_id,
+                    run_id.0
+                );
+                return Flow::Reconcile;
+            }
             return Flow::Continue;
         }
+        // A pending live update refreshes the live entry (session moves are
+        // real); a request the source reports without a session loses the
+        // stale one.
+        live_requests.insert(request.request_id.clone(), request.session.clone());
         let Some(entry) = self.ledger.get(&run_id.0) else {
             return Flow::Continue;
         };
@@ -1402,12 +1411,26 @@ impl T3Orchestrator {
             session: request.session.clone(),
             settled: false,
         };
-        if self.ledger.record_response(&run_id.0, intent).is_err() {
-            log::warn!(
-                "the response intent for request {} could not be recorded durably; the stream stops here and replays",
-                request.request_id
-            );
-            return Flow::Reconcile;
+        match self.ledger.record_response(&run_id.0, intent) {
+            Err(error) => {
+                log::warn!(
+                    "the response intent for request {} could not be recorded durably; the stream stops here and replays: {error}",
+                    request.request_id
+                );
+                return Flow::Reconcile;
+            }
+            // The request was already answered and settled: never send a
+            // settled response again.
+            Ok(false) => {
+                log::info!(
+                    "response for request {} on run {} is already settled; it is never sent again",
+                    request.request_id,
+                    run_id.0
+                );
+                live_requests.remove(&request.request_id);
+                return Flow::Continue;
+            }
+            Ok(true) => {}
         }
         live_requests.insert(request.request_id.clone(), request.session.clone());
         self.send_response(run_id, thread_id, &request.request_id);

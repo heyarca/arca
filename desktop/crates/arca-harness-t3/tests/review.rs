@@ -4392,3 +4392,81 @@ async fn rr27_live_rollback_holds_the_run_at_its_position() {
         "the hold survives later diagnostics"
     );
 }
+
+/// Re-review 5 minor 6: a settled response is never sent again, and a
+/// pending update that switches to a non-live capability invalidates the
+/// live session and settles the intent without a send. (Fails before: the
+/// non-live delta kept the request in the live set, and the flush re-sent
+/// the same decline after the synchronized marker.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr28_settled_and_unavailable_responses_are_never_resent() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr28", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![
+            stream_event(
+                5,
+                "run.updated",
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr28")}),
+            ),
+            runtime_request_event(
+                6,
+                "req-live",
+                "file-change",
+                None,
+                &[&format!("{SYNTHETIC_WORKTREE}/src/lib.rs")],
+            ),
+        ],
+    )
+    .await;
+    let respond = ctx.connection.next_request().await;
+    assert_eq!(respond["payload"]["requestId"], "req-live");
+    // The answer's receipt is withheld: the durable intent stays unsettled.
+    // The source then reports the request pending but no longer live.
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![
+                stream_event(
+                    7,
+                    "runtime-request.updated",
+                    serde_json::json!({
+                        "id": "req-live", "kind": "file-change", "status": "pending",
+                        "responseCapability": {"type": "not_resumable", "reason": "session ended"}
+                    }),
+                ),
+                synchronized_item(),
+            ],
+        )
+        .await;
+    // No second respond may reach the wire: the intent settles without a
+    // send because the request is no longer answerable.
+    let mut replayed = None;
+    for _ in 0..3 {
+        let request = ctx
+            .connection
+            .next_request_within(Duration::from_secs(5))
+            .await;
+        match request {
+            None => break,
+            Some(request) if request["tag"] == "orchestration.subscribeThread" => continue,
+            Some(request) => {
+                replayed = Some(request);
+                break;
+            }
+        }
+    }
+    assert!(
+        replayed.is_none(),
+        "a settled intent is never resent: {replayed:?}"
+    );
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    let pending = entry
+        .pending_responses
+        .iter()
+        .find(|pending| pending.request_id == "req-live")
+        .expect("the durable intent");
+    assert!(pending.settled, "the intent settled without a resend");
+    let _ = respond;
+}
