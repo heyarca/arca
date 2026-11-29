@@ -21,6 +21,12 @@ configured, the loopback TCP endpoint on port 4733, with its own SQLite WAL data
   random bytes encoded as base64url on first run). The TCP endpoint and the socket see
   the same runs: a run created over one endpoint is visible over the other.
 
+### Client address
+
+Clients must use the literal `127.0.0.1` as the host, never `localhost`: a name can
+resolve to either loopback family or to a proxy, and the endpoint contract is the
+literal address.
+
 ### Server proof handshake (before the client sends the bearer)
 
 A client that holds the caller secret can prove it is talking to this daemon before it
