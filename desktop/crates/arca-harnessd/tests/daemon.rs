@@ -899,6 +899,7 @@ async fn serve_on_both(
             UserId("user-1".into()),
             CallerSecret::new(secret.into()),
         )),
+        secret: CallerSecret::new(secret.into()),
     };
     let database_path = config.database_path.clone();
     let socket_path = config.socket_path.clone();
@@ -1053,6 +1054,95 @@ async fn the_tcp_endpoint_requires_the_caller_secret_on_every_request() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn the_identity_challenge_proves_the_server_before_any_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+    let base = format!("http://{tcp_address}");
+    let plain = reqwest::Client::new();
+
+    // An unauthenticated proof request returns only the proof, never identity details.
+    let nonce = "5bd6a85c95e25d7268374e7a9dcaa15e";
+    let response = plain
+        .get(format!("{base}/v3/identity?challenge={nonce}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert!(body.get("issuer").is_none(), "{body}");
+    assert!(body.get("userId").is_none(), "{body}");
+    let proof = body["proof"].as_str().expect("a proof string");
+    assert_eq!(proof.len(), 64, "{proof}");
+    assert!(
+        arca_harnessd::verify_server_proof("tcp-caller-secret", nonce, proof),
+        "the proof does not verify against the caller secret"
+    );
+    assert!(
+        !arca_harnessd::verify_server_proof("another-secret", nonce, proof),
+        "the proof verifies under a different secret"
+    );
+
+    // A different challenge yields a different proof.
+    let other_nonce = "0123456789abcdef0123456789abcdef";
+    let response = plain
+        .get(format!("{base}/v3/identity?challenge={other_nonce}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    let other_proof = body["proof"].as_str().expect("a proof string");
+    assert_ne!(proof, other_proof);
+    assert!(arca_harnessd::verify_server_proof(
+        "tcp-caller-secret",
+        other_nonce,
+        other_proof
+    ));
+
+    // Nonces that are not 16 to 64 bytes of hex or base64url are refused.
+    for bad in [
+        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff001122",
+        "0011223344556677",
+        "not a challenge at all",
+        "",
+    ] {
+        let response = plain
+            .get(format!("{base}/v3/identity?challenge={bad}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::BAD_REQUEST,
+            "challenge {bad:?} was accepted"
+        );
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], "badRequest", "{body}");
+    }
+
+    // A proof challenge never authenticates anything else.
+    let create = json!({
+        "projectId": "p1",
+        "text": "the challenge must not authenticate this",
+        "idempotencyKey": "proof-not-auth-1",
+    });
+    let response = plain
+        .post(format!("{base}/v3/runs?challenge={nonce}"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(create.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let list = local.list_runs().await.unwrap();
+    assert!(list.runs.is_empty(), "{:?}", list.runs);
+
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
 }
 
 #[tokio::test]

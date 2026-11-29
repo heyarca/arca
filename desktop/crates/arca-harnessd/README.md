@@ -12,7 +12,7 @@ configured, the loopback TCP endpoint on port 4733, with its own SQLite WAL data
   user, and needs no token. `GET /v3/identity` reports the provisioned identity.
 - **Loopback TCP** (opt-in through the `tcp` section): the same v3 router and the same
   core behind one admission gate, following docs/architecture/v3 (PR #82) for local
-  clients such as the Mac app. Every request, including `GET /v3/identity`, needs
+  clients such as the Mac app. Every request other than a proof challenge needs
   `Authorization: Bearer <caller secret>`; the comparison runs in constant time, and a
   missing or wrong token gets 401 with the shared JSON error body before the request
   reaches the core. The caller secret is per user: from `auth.callerSecretFile` when
@@ -20,6 +20,28 @@ configured, the loopback TCP endpoint on port 4733, with its own SQLite WAL data
   `com.thezone.arca.harnessd.caller`, account = the configured user id, created with 32
   random bytes encoded as base64url on first run). The TCP endpoint and the socket see
   the same runs: a run created over one endpoint is visible over the other.
+
+### Server proof handshake (before the client sends the bearer)
+
+A client that holds the caller secret can prove it is talking to this daemon before it
+sends the secret:
+
+1. Generate a random nonce of 16 to 64 bytes and send it as the `challenge` query
+   parameter, encoded as hex or base64url. Hex is used when every character is a hex
+   digit and the length is even; anything else is decoded as base64url.
+2. `GET /v3/identity?challenge=<nonce>` with **no** Authorization header answers 200
+   with exactly `{"proof": "<hex>"}`, where `proof` is the hex encoding of
+   HMAC-SHA256 keyed with the caller secret over the ASCII string
+   `"harnessd-server"` concatenated with the challenge exactly as it was sent. The
+   response carries no issuer and no user id.
+3. Verify the proof with `arca_harnessd::verify_server_proof(secret, nonce, proof)`
+   (constant time; the same check fits any HMAC-SHA256 implementation, for example
+   CryptoKit in the Swift client). A wrong proof means the endpoint is not this
+   daemon's: refuse to connect.
+4. Only then send `Authorization: Bearer <caller secret>` on the API routes. A proof
+   is never accepted as authentication, and a challenge on any other route is ignored
+   by the gate. `GET /v3/identity` without a challenge still requires the bearer and
+   returns the issuer and user id.
 
 ## Configuration
 

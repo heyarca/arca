@@ -25,6 +25,7 @@ pub use server::{
     serve_core, serve_t3_with, shutdown_signal, spawn_delivery_worker, stop_delivery,
 };
 pub use socket::prepare_socket_path;
+pub use tcp::verify_server_proof;
 
 /// Every failure the daemon reports at startup or while serving.
 #[derive(Debug, thiserror::Error)]

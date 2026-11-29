@@ -29,6 +29,7 @@ use crate::auth::CallerAuthenticator;
 use crate::config::{DaemonConfig, ModelConfig};
 use crate::lock::DatabaseLock;
 use crate::policy::ConfigProjectPolicy;
+use crate::secret::CallerSecret;
 use crate::secret::load_caller_secret;
 use crate::socket::prepare_socket_path;
 use crate::tcp::tcp_router;
@@ -73,10 +74,12 @@ pub fn shutdown_signal() -> impl Future<Output = ()> {
     }
 }
 
-/// One bound loopback TCP endpoint and the authenticator of its callers.
+/// One bound loopback TCP endpoint, the authenticator of its callers, and the caller
+/// secret that answers its challenge proofs.
 pub struct TcpEndpoint {
     pub listener: TcpListener,
     pub authenticator: Arc<dyn Authenticator>,
+    pub secret: CallerSecret,
 }
 
 /// The full daemon path against a real T3: connect the adapter, open the core with it,
@@ -153,7 +156,7 @@ async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>,
     )?;
     let authenticator = Arc::new(CallerAuthenticator::new(
         UserId(config.user_id.clone()),
-        secret,
+        secret.clone(),
     ));
     let listener = TcpListener::bind(tcp.listen)
         .await
@@ -164,6 +167,7 @@ async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>,
     Ok(Some(TcpEndpoint {
         listener,
         authenticator,
+        secret,
     }))
 }
 
@@ -493,6 +497,7 @@ pub async fn serve_core(
             Arc::clone(&service),
             endpoint.authenticator,
             identity.clone(),
+            endpoint.secret,
         );
         tokio::spawn(arca_harness_http::serve(endpoint.listener, router))
     });
