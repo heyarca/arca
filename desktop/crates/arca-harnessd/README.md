@@ -27,6 +27,12 @@ Clients must use the literal `127.0.0.1` as the host, never `localhost`: a name 
 resolve to either loopback family or to a proxy, and the endpoint contract is the
 literal address.
 
+### One user per host
+
+The TCP endpoint serves one macOS user per host. A second user on the same machine must
+configure a different port through `tcp.listen` or leave `tcp` unset and use the
+per-user socket; two daemons cannot share one port.
+
 ### Server proof handshake (before the client sends the bearer)
 
 A client that holds the caller secret can prove it is talking to this daemon before it
