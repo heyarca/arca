@@ -3,12 +3,17 @@
 //! callers on the Unix socket authenticate through the peer check, not a secret.
 //! Secrets never appear in logs, errors or Debug output.
 
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::Error;
+
+/// The smallest accepted caller secret after trimming, in bytes.
+const MIN_CALLER_SECRET_BYTES: usize = 32;
 
 pub const CALLER_SECRET_SERVICE: &str = "com.thezone.arca.harnessd.caller";
 pub const T3_SECRET_SERVICE: &str = "com.thezone.arca.harnessd.t3";
@@ -46,25 +51,76 @@ impl std::fmt::Debug for CallerSecret {
 /// The caller secret of the tcp endpoint: the trimmed content of
 /// `auth.callerSecretFile` when configured, otherwise the Keychain item (service
 /// `com.thezone.arca.harnessd.caller`, account = user id), created as 32 random bytes
-/// encoded as base64url when missing. The configured file was validated with the config.
+/// encoded as base64url when missing.
 pub fn load_caller_secret(file: Option<&Path>, user_id: &str) -> Result<CallerSecret, Error> {
-    if let Some(path) = file {
-        let raw = std::fs::read_to_string(path).map_err(|error| {
-            Error::Config(format!(
-                "cannot read the caller secret file {}: {error}",
-                path.display()
-            ))
-        })?;
-        let secret = raw.trim();
-        if secret.is_empty() {
-            return Err(Error::Config(format!(
-                "the caller secret file {} must not be empty",
-                path.display()
-            )));
-        }
-        return Ok(CallerSecret::new(secret.to_owned()));
+    match file {
+        Some(path) => load_caller_secret_file(path),
+        None => load_or_create_caller_secret(user_id),
     }
-    load_or_create_caller_secret(user_id)
+}
+
+/// Reads the secret file through an owned descriptor: the final component is opened
+/// with O_NOFOLLOW and the owner, mode and type checks run with fstat on that
+/// descriptor, so a file swapped behind the path cannot change what is read. The
+/// trimmed content must be at least 32 bytes.
+fn load_caller_secret_file(path: &Path) -> Result<CallerSecret, Error> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|error| {
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                Error::Config(format!(
+                    "{} is a symlink; the caller secret file must not be a symlink",
+                    path.display()
+                ))
+            } else {
+                Error::Config(format!(
+                    "cannot read the caller secret file {}: {error}",
+                    path.display()
+                ))
+            }
+        })?;
+    let meta = file
+        .metadata()
+        .map_err(|error| Error::Config(format!("cannot stat {}: {error}", path.display())))?;
+    if !meta.is_file() {
+        return Err(Error::Config(format!(
+            "{} exists and is not a regular file",
+            path.display()
+        )));
+    }
+    let uid = unsafe { libc::geteuid() };
+    if meta.uid() != uid {
+        return Err(Error::Config(format!(
+            "{} is owned by uid {}, not by the running user {uid}",
+            path.display(),
+            meta.uid()
+        )));
+    }
+    let mode = meta.permissions().mode() & 0o777;
+    if mode != 0o600 {
+        return Err(Error::Config(format!(
+            "{} has mode {:o}; the caller secret file must have mode 600",
+            path.display(),
+            mode
+        )));
+    }
+    let mut raw = String::new();
+    (&file).read_to_string(&mut raw).map_err(|error| {
+        Error::Config(format!(
+            "cannot read the caller secret file {}: {error}",
+            path.display()
+        ))
+    })?;
+    let secret = raw.trim();
+    if secret.as_bytes().len() < MIN_CALLER_SECRET_BYTES {
+        return Err(Error::Config(format!(
+            "the caller secret file {} must hold at least {MIN_CALLER_SECRET_BYTES} bytes after trimming",
+            path.display()
+        )));
+    }
+    Ok(CallerSecret::new(secret.to_owned()))
 }
 
 /// Reads the caller secret for `user_id`, creating a random 32-byte base64url value when

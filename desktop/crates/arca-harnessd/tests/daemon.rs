@@ -519,6 +519,20 @@ fn config_defaults_and_gates_the_tcp_endpoint() {
 }
 
 #[test]
+fn load_caller_secret_requires_32_trimmed_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("caller-secret");
+    std::fs::write(&path, b"short-secret").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let error = arca_harnessd::load_caller_secret(Some(&path), "user-1").unwrap_err();
+    assert!(error.to_string().contains("at least 32 bytes"), "{error}");
+
+    // Padding is trimmed before the length is measured.
+    std::fs::write(&path, b"  tcp-caller-secret-0123456789abcdef\n").unwrap();
+    arca_harnessd::load_caller_secret(Some(&path), "user-1").unwrap();
+}
+
+#[test]
 fn config_validates_the_caller_secret_file() {
     let dir = tempfile::tempdir().unwrap();
     let secret_file = dir.path().canonicalize().unwrap().join("caller-secret");
@@ -813,7 +827,7 @@ async fn collect_stream_items(
 /// item, so every tcp config carries this file.
 fn caller_secret_file(dir: &std::path::Path) -> PathBuf {
     let path = dir.canonicalize().unwrap().join("caller-secret");
-    std::fs::write(&path, b"tcp-caller-secret").unwrap();
+    std::fs::write(&path, b"tcp-caller-secret-0123456789abcdef").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     path
 }
@@ -892,7 +906,7 @@ async fn serve_on_both(
     .await
     .unwrap();
     let (listener, tcp_address) = free_tcp_listener().await;
-    let secret = "tcp-caller-secret";
+    let secret = "tcp-caller-secret-0123456789abcdef";
     let endpoint = TcpEndpoint {
         listener,
         authenticator: Arc::new(CallerAuthenticator::new(
@@ -1021,7 +1035,10 @@ async fn the_tcp_endpoint_requires_the_caller_secret_on_every_request() {
     // The right token reaches the identity of the served account.
     let response = plain
         .get(format!("{base}/v3/identity"))
-        .header(reqwest::header::AUTHORIZATION, "Bearer tcp-caller-secret")
+        .header(
+            reqwest::header::AUTHORIZATION,
+            "Bearer tcp-caller-secret-0123456789abcdef",
+        )
         .send()
         .await
         .unwrap();
@@ -1078,7 +1095,7 @@ async fn the_identity_challenge_proves_the_server_before_any_bearer() {
     let proof = body["proof"].as_str().expect("a proof string");
     assert_eq!(proof.len(), 64, "{proof}");
     assert!(
-        arca_harnessd::verify_server_proof("tcp-caller-secret", nonce, proof),
+        arca_harnessd::verify_server_proof("tcp-caller-secret-0123456789abcdef", nonce, proof),
         "the proof does not verify against the caller secret"
     );
     assert!(
@@ -1098,7 +1115,7 @@ async fn the_identity_challenge_proves_the_server_before_any_bearer() {
     let other_proof = body["proof"].as_str().expect("a proof string");
     assert_ne!(proof, other_proof);
     assert!(arca_harnessd::verify_server_proof(
-        "tcp-caller-secret",
+        "tcp-caller-secret-0123456789abcdef",
         other_nonce,
         other_proof
     ));
