@@ -3538,12 +3538,14 @@ async fn rr20_decode_error_keeps_the_connection() {
     .await;
 }
 
-/// Shutdown review (Final 8 item 1): wait_idle covers response workers.
-/// The follower exits on terminal evidence while the answer's receipt is
-/// still withheld; wait_idle may only return once the receipt was persisted.
-/// (Fails before: wait_idle watched followers only, and the worker dropped
-/// its in-flight slot before its ledger write.)
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// Shutdown review (Final 8 item 1), isolated: the receipt settlement is
+/// parked after its acknowledgement and before its durable write, while the
+/// writer holds the ledger write lock. wait_idle stays pending through the
+/// park - asserted without reading the locked ledger - and only the
+/// release lets it finish, with the receipt durable. (Fails before: the
+/// worker dropped its response-task slot before the ledger write, so
+/// wait_idle returned while the writer was still parked.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rr21_wait_idle_covers_the_response_receipt_write() {
     let ctx = setup().await;
     let run_id = create_and_deliver(&ctx, "rr21", SYNTHETIC_THREAD).await;
@@ -3590,34 +3592,38 @@ async fn rr21_wait_idle_covers_the_response_receipt_write() {
         "the mapping turns terminal",
     )
     .await;
-    let waiting = tokio::spawn({
-        let adapter = Arc::clone(&ctx.adapter);
-        async move { adapter.wait_idle().await }
-    });
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(
-        !waiting.is_finished(),
-        "wait_idle must wait for the response worker's receipt write"
-    );
-    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
-    assert!(
-        entry
-            .pending_responses
-            .iter()
-            .all(|pending| !pending.settled),
-        "the receipt has not been persisted yet"
-    );
+    // Park the settlement behind its acknowledgement: the ack goes out,
+    // the worker then holds the ledger write lock before the write.
+    let park = ctx.adapter.park_next_settlement_for_test();
     ctx.connection
         .send_exit(
             respond["id"].as_str().expect("request id"),
             serde_json::json!({"sequence": 8}),
         )
         .await;
-    let idle = tokio::time::timeout(Duration::from_secs(10), waiting)
-        .await
-        .expect("wait_idle returns after the receipt")
-        .expect("join");
+    park.parked().await;
+    // While parked the writer holds its slot, so wait_idle must never
+    // report idle. Each completion within the observation window must be
+    // false; a moved decrement would return true at once. The ledger write
+    // lock is held by the parked writer, so nothing reads it here.
+    let observation = std::time::Instant::now();
+    while observation.elapsed() < Duration::from_secs(10) {
+        let idle = ctx.adapter.wait_idle().await;
+        assert!(
+            !idle,
+            "wait_idle reported idle while the receipt write was parked"
+        );
+    }
+    park.release();
+    // Released, the write lands, the worker drops its slot, and a fresh
+    // wait reports idle.
+    let idle = tokio::time::timeout(Duration::from_secs(30), async {
+        ctx.adapter.wait_idle().await
+    })
+    .await
+    .expect("wait_idle returns after the release");
     assert!(idle, "everything settled within the budget");
+    // The lock is free again: the durable receipt is readable.
     let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
     assert!(
         entry
@@ -3626,6 +3632,7 @@ async fn rr21_wait_idle_covers_the_response_receipt_write() {
             .all(|pending| pending.settled),
         "the receipt was persisted"
     );
+    let _ = subscription;
 }
 
 /// Shutdown review (Final 8 item 1): a response worker whose receipt never

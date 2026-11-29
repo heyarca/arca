@@ -124,6 +124,36 @@ enum ApplyOutcome {
     Reconcile,
 }
 
+/// The handle of an armed settlement park: `parked` resolves once the
+/// response worker reached the gate (after its RPC acknowledgement, before
+/// the durable write), `release` lets the write proceed.
+pub struct SettlementGate {
+    parked_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<()>>>,
+    release_tx: tokio::sync::mpsc::Sender<()>,
+}
+
+impl SettlementGate {
+    /// Resolves when the parked worker reached the gate. Bounded by the
+    /// worker gate's own failsafe.
+    pub async fn parked(&self) {
+        let _ = tokio::time::timeout(Duration::from_secs(35), async {
+            self.parked_rx.lock().await.recv().await
+        })
+        .await;
+    }
+
+    /// Lets the parked settlement write. Dropping the handle releases it
+    /// too.
+    pub fn release(self) {
+        let _ = self.release_tx.try_send(());
+    }
+}
+
+struct SettlementGateState {
+    parked_tx: tokio::sync::mpsc::Sender<()>,
+    release_rx: tokio::sync::mpsc::Receiver<()>,
+}
+
 pub struct T3Orchestrator {
     base: Url,
     auth: T3Auth,
@@ -142,6 +172,8 @@ pub struct T3Orchestrator {
     /// Set at the end of `connect`; lets `&self` methods spawn followers
     /// that own an `Arc` handle.
     self_ref: Mutex<Weak<T3Orchestrator>>,
+    /// Test hook slot: the armed settlement park, if any.
+    settlement_gate: Mutex<Option<SettlementGateState>>,
     /// A non-renewable websocket credential died: stop retrying and surface
     /// reauthentication instead of looping forever.
     reauth_required: AtomicBool,
@@ -217,6 +249,7 @@ impl T3Orchestrator {
             in_flight_responses: Mutex::new(std::collections::HashSet::new()),
             response_tasks: Mutex::new(0),
             self_ref: Mutex::new(Weak::new()),
+            settlement_gate: Mutex::new(None),
             reauth_required: AtomicBool::new(false),
         });
         *adapter
@@ -1515,6 +1548,20 @@ impl T3Orchestrator {
             // never races a new ledger owner.
             match outcome {
                 Ok(_) => {
+                    // Test hook: the acknowledgement arrived; park here,
+                    // keeping the slot, until the gate releases. Never
+                    // armed outside tests.
+                    let gate = adapter
+                        .settlement_gate
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                    if let Some(mut state) = gate {
+                        let _ = state.parked_tx.try_send(());
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(30), state.release_rx.recv())
+                                .await;
+                    }
                     if adapter
                         .ledger
                         .settle_response(&run_id.0, &request_id)
@@ -1707,6 +1754,27 @@ impl T3Orchestrator {
     /// The ledger entry of a run, for observability and tests.
     pub fn run_entry(&self, run_id: &str) -> Option<crate::ledger::FollowEntry> {
         self.ledger.get(run_id)
+    }
+
+    /// Test hook: parks the next runtime-response settlement after its RPC
+    /// acknowledgement and before its ledger write, while the response
+    /// worker keeps its slot (so `wait_idle` stays pending). The gate is
+    /// fully asynchronous: awaiting it yields the scheduler. Production
+    /// never arms it.
+    pub fn park_next_settlement_for_test(&self) -> SettlementGate {
+        let (parked_tx, parked_rx) = tokio::sync::mpsc::channel(1);
+        let (release_tx, release_rx) = tokio::sync::mpsc::channel(1);
+        *self
+            .settlement_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(SettlementGateState {
+            parked_tx,
+            release_rx,
+        });
+        SettlementGate {
+            parked_rx: Arc::new(tokio::sync::Mutex::new(parked_rx)),
+            release_tx,
+        }
     }
 
     /// Test hook: forgets every backend binding of a run, the state a crash
