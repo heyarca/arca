@@ -4108,3 +4108,209 @@ async fn rr24_bindings_are_reconciled_from_the_committed_core() {
     .await;
     let _ = subscription2;
 }
+
+/// Re-review 5 major 3: a turn whose finish the core refused keeps its
+/// obligation. B's finish names its own admitted command through verified
+/// lineage, but B never started, so the core cannot resolve it and holds
+/// the run instead: the follow-up stays outstanding and its observer stays
+/// alive. (Fails before: the finish retired the follow-up on any accepted
+/// flow, dropping the obligation while the core was held.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr25_a_refused_finish_keeps_the_obligation() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr25", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![stream_event(
+            5,
+            "run.updated",
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr25")}),
+        )],
+    )
+    .await;
+    ctx.core
+        .post_message(
+            &user(),
+            &run_id,
+            PostMessageRequest {
+                text: "one more thing".to_owned(),
+                idempotency_key: IdempotencyKey("rr25-msg".to_owned()),
+            },
+        )
+        .await
+        .expect("message admitted");
+    let delivering = deliver_async(&ctx);
+    let dispatch = ctx.connection.next_request().await;
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 6}),
+        )
+        .await;
+    delivering.await.expect("delivery task joins");
+    let message_command = command_id("message", &["user-a", &run_id.0, "rr25-msg"]);
+    // B finishes without ever having started: the core cannot resolve the
+    // named finish and holds the run.
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![stream_event_on(
+                7,
+                SYNTHETIC_THREAD,
+                "run-b",
+                "run.updated",
+                serde_json::json!({
+                    "id": "run-b", "status": "completed",
+                    "userMessageId": format!("{message_command}-message")
+                }),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::NeedsReconciliation)
+                .map(|_| ())
+        },
+        "the refused finish holds the run",
+    )
+    .await;
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    assert!(
+        entry
+            .outstanding_followups
+            .iter()
+            .any(|followup| followup.message_command_id == message_command),
+        "the obligation stays while the core is held"
+    );
+    let turns = ctx.core.turns(&user(), &run_id).await.expect("turns");
+    let followup = turns
+        .iter()
+        .find(|turn| turn.message_command_id == message_command)
+        .expect("the admitted row");
+    assert_eq!(followup.outcome, None, "the core recorded no outcome");
+    let still_following = !ctx.adapter.wait_idle_fast().await;
+    assert!(still_following, "the observer stays for the held run");
+}
+
+/// Re-review 5 major 4: finished rows and the whole-run state derive from
+/// the committed core result, and finished rows retire independently of
+/// the remaining set. A finished A plus a bound B whose completion arrives
+/// by snapshot: the core seals, B's row retires by its own resolved turn,
+/// and the observer releases. (Fails before: the snapshot kept B because
+/// retirement was gated on the outstanding set being empty already.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr26_snapshot_finished_rows_retire_independently() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr26", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![stream_event(
+            5,
+            "run.updated",
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr26")}),
+        )],
+    )
+    .await;
+    ctx.core
+        .post_message(
+            &user(),
+            &run_id,
+            PostMessageRequest {
+                text: "queued behind".to_owned(),
+                idempotency_key: IdempotencyKey("rr26-msg".to_owned()),
+            },
+        )
+        .await
+        .expect("message admitted");
+    let delivering = deliver_async(&ctx);
+    let dispatch = ctx.connection.next_request().await;
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 6}),
+        )
+        .await;
+    delivering.await.expect("delivery task joins");
+    let message_command = command_id("message", &["user-a", &run_id.0, "rr26-msg"]);
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![
+                stream_event_on(
+                    7,
+                    SYNTHETIC_THREAD,
+                    "run-b",
+                    "run.updated",
+                    serde_json::json!({
+                        "id": "run-b", "status": "running",
+                        "userMessageId": format!("{message_command}-message")
+                    }),
+                ),
+                stream_event(
+                    8,
+                    "run.updated",
+                    serde_json::json!({"id": SYNTHETIC_RUN, "status": "completed", "userMessageId": intake_user_message_id("rr26")}),
+                ),
+            ],
+        )
+        .await;
+    until(
+        async || {
+            ctx.core
+                .turns(&user(), &run_id)
+                .await
+                .ok()
+                .and_then(|turns| {
+                    turns
+                        .iter()
+                        .any(|turn| {
+                            turn.message_command_id == command_id("dispatch", &["user-a", "rr26"])
+                                && turn.outcome.as_deref() == Some("succeeded")
+                        })
+                        .then_some(())
+                })
+        },
+        "the intake turn finished while B stays open",
+    )
+    .await;
+    // The snapshot completes B: the core seals, and both finished rows
+    // retire independently.
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![snapshot_frame(
+                20,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [
+                        {"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"},
+                        {"id": "run-b", "ordinal": 2, "status": "completed"}
+                    ]
+                }),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            let summary = ctx.core.get_run(&user(), &run_id).await.ok()?;
+            let entry = ctx.adapter.run_entry(&run_id.0)?;
+            (summary.state == RunState::Succeeded
+                && entry.terminal
+                && entry.outstanding_followups.is_empty())
+            .then_some(())
+        },
+        "the sealed run retires both finished rows and the observer",
+    )
+    .await;
+    assert!(
+        ctx.adapter.wait_idle().await,
+        "the observer releases on the committed run outcome"
+    );
+    let _ = subscription;
+}
