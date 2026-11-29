@@ -1347,6 +1347,89 @@ async fn a_taken_other_family_port_stops_the_start() {
 }
 
 #[tokio::test]
+async fn every_tcp_route_refuses_a_missing_or_wrong_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tcp_address, _tcp, local, _core, shutdown_tx, _database_path, _socket_path, server) =
+        serve_on_both(dir.path()).await;
+    let base = format!("http://{tcp_address}");
+    let client = http_client();
+
+    let create = json!({
+        "projectId": "p1",
+        "text": "must not be accepted",
+        "idempotencyKey": "table-1",
+    });
+    let message = json!({
+        "text": "must not be accepted",
+        "idempotencyKey": "table-2",
+    });
+    let stop = json!({"idempotencyKey": "table-3"});
+    let respond = json!({"decision": "approve"});
+    let routes: Vec<(reqwest::Method, String, Option<String>)> = vec![
+        (reqwest::Method::GET, format!("{base}/v3/identity"), None),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs"),
+            Some(create.to_string()),
+        ),
+        (reqwest::Method::GET, format!("{base}/v3/runs/run-x"), None),
+        (
+            reqwest::Method::GET,
+            format!("{base}/v3/runs/run-x/events"),
+            None,
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs/run-x/messages"),
+            Some(message.to_string()),
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/runs/run-x/stop"),
+            Some(stop.to_string()),
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/approvals/appr-x/respond"),
+            Some(respond.to_string()),
+        ),
+        (reqwest::Method::GET, format!("{base}/v3/nope"), None),
+    ];
+
+    for (method, url, body) in &routes {
+        for (label, token) in [
+            ("no token", None),
+            ("wrong token", Some("wrong-token".to_owned())),
+        ] {
+            let mut request = client.request(method.clone(), url);
+            if let Some(token) = &token {
+                request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            if let Some(body) = body {
+                request = request
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body.clone());
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(
+                response.status(),
+                reqwest::StatusCode::UNAUTHORIZED,
+                "{method} {url} with {label}"
+            );
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["code"], "unauthorized", "{method} {url} with {label}");
+        }
+    }
+
+    // Nothing reached the core: the socket sees no runs.
+    let list = local.list_runs().await.unwrap();
+    assert!(list.runs.is_empty(), "{:?}", list.runs);
+
+    shutdown_tx.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_held_tcp_port_stops_the_start_before_the_database_opens() {
     let dir = tempfile::tempdir().unwrap();
     let socket_path = dir
