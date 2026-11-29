@@ -1634,6 +1634,10 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
         assert_eq!(request["tag"], "orchestration.launchThread");
+        let launch_message_id = request["payload"]["initialMessage"]["messageId"]
+            .as_str()
+            .expect("the launch pins its intake message id")
+            .to_owned();
         connection
             .send_exit(
                 request["id"].as_str().unwrap(),
@@ -1652,10 +1656,7 @@ async fn daemon_delivers_a_run_through_the_real_t3_adapter() {
                         "run.updated",
                         json!({
                             "status": "running",
-                            "userMessageId": format!(
-                                "{}-message",
-                                arca_harness::orchestrator::command_id("dispatch", &["user-1", "key-t3-1"])
-                            )
+                            "userMessageId": launch_message_id,
                         }),
                     ),
                     support::stream_event(
@@ -2248,6 +2249,10 @@ async fn gated_dispatch(
         let connection = fake.next_connection().await;
         let request = connection.next_request().await;
         assert_eq!(request["tag"], "orchestration.launchThread");
+        let launch_message_id = request["payload"]["initialMessage"]["messageId"]
+            .as_str()
+            .expect("the launch pins its intake message id")
+            .to_owned();
         request_arrived_tx.send(()).unwrap();
         release_rx.await.ok();
         connection
@@ -2263,7 +2268,11 @@ async fn gated_dispatch(
             .send_chunk(
                 &request_id,
                 vec![
-                    support::stream_event(1, "run.updated", json!({"status": "running"})),
+                    support::stream_event(
+                        1,
+                        "run.updated",
+                        json!({"id": "run-t3-1", "status": "running", "userMessageId": launch_message_id}),
+                    ),
                     support::stream_event(3, "run.updated", json!({"status": "completed"})),
                 ],
             )
