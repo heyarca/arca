@@ -24,17 +24,18 @@ use arca_harness::orchestrator::DispatchReceipt;
 use arca_harness::orchestrator::ExecutionContext;
 use arca_harness::orchestrator::OrchestratorError;
 use arca_harness::orchestrator::OrchestratorPort;
-use arca_harness::orchestrator::OrchestratorSnapshotState;
 use arca_harness::orchestrator::OrchestratorUpdate;
 use arca_harness::orchestrator::SourcePosition;
 use arca_harness::orchestrator::StopReceipt;
 use arca_harness::policy::AuthorizedProject;
 use arca_harness_api::ApprovalSummary;
 use arca_harness_api::HarnessError;
+use arca_harness_api::HarnessService;
 use arca_harness_api::RunId as HarnessRunId;
 use arca_harness_api::RunState;
 use arca_harness_api::RunSummary;
 use arca_harness_api::ThreadId as HarnessThreadId;
+use arca_harness_api::UserId;
 use arca_t3::Actor;
 use arca_t3::CommandId;
 use arca_t3::CreationSource;
@@ -111,6 +112,9 @@ enum Watermark {
 enum ApplyOutcome {
     /// The position is durably recorded at or behind the core watermark.
     Consumed,
+    /// The core refused the update and committed a reconciliation hold at
+    /// it: the position is consumed and the obligation stays.
+    Held,
     /// The update was legitimately skipped (benign transition, missing run);
     /// the position stays behind the watermark and replays.
     Skipped,
@@ -469,6 +473,13 @@ impl T3Orchestrator {
                 }
                 Watermark::Foreign | Watermark::Gone => return,
             };
+            // Reconcile the ledger against the committed core result before
+            // subscribing: bindings and retirements the core already
+            // resolved are mirrored from its turn records, even when the
+            // original event never replays.
+            if let Some(core) = core_weak.upgrade() {
+                self.derive_committed(&core, &run_id, None).await;
+            }
             let mut transport_failed = false;
             match self
                 .current_client()
@@ -808,46 +819,25 @@ impl T3Orchestrator {
         } else {
             None
         };
-        let turn = turn_command.clone().zip(t3_run_id.clone());
+        let turn = turn_command.zip(t3_run_id.clone());
         let updates = events::map_event(&event, &test_commands, worktree.as_deref(), turn);
-        let flow = self.apply(core, run_id, position, updates).await;
-        // Bind the backend turn only AFTER the core start committed: a
-        // binding the core never accepted would let a snapshot name an
-        // unknown turn. Only a lineage-exact start binds; queued and
-        // repeated events do not.
-        if flow == Flow::Continue
-            && t3_run_status.as_deref() == Some("running")
-            && let (Some(backend_turn_id), Some(message_command_id)) = (&t3_run_id, &turn_command)
-            && let Err(error) =
-                self.ledger
-                    .bind_turn(&run_id.0, backend_turn_id, Some(message_command_id))
-        {
-            log::warn!(
-                "the turn binding for run {} could not be recorded durably: {error}",
-                run_id.0
-            );
-            return Flow::Reconcile;
-        }
-        // A finished run retires the follow-up its userMessageId names, even
-        // when the run never reported running (queued straight to
-        // completed) and so never bound a backend id.
-        if flow == Flow::Continue
-            && matches!(t3_run_status.as_deref(), Some("completed") | Some("failed"))
-            && let Some(user_message_id) = events::run_user_message_id(&event)
-            && let Some(message_command_id) = lineage
-                .as_ref()
-                .and_then(|lineage| lineage.turn_command_for(&user_message_id))
-            && let Err(error) = self
-                .ledger
-                .retire_followup_by_command(&run_id.0, &message_command_id)
-        {
-            log::warn!(
-                "the follow-up retirement for run {} could not be recorded durably: {error}",
-                run_id.0
-            );
-            return Flow::Reconcile;
-        }
-        flow
+        // The verified lineage of a finishing run: completed and failed
+        // events name the admitted command through the run's
+        // userMessageId, and on a sealed run that name is what retires the
+        // follow-up. Bindings and retirements are otherwise derived from
+        // the committed core result inside apply, never from arrival
+        // order: a finish the core did not commit retires nothing while
+        // the run is live and held.
+        let finish_lineage =
+            if matches!(t3_run_status.as_deref(), Some("completed") | Some("failed")) {
+                user_message_id
+                    .as_deref()
+                    .and_then(|id| lineage.as_ref().and_then(|l| l.turn_command_for(id)))
+            } else {
+                None
+            };
+        self.apply(core, run_id, position, updates, finish_lineage)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -922,6 +912,10 @@ impl T3Orchestrator {
         {
             return Flow::Reconcile;
         }
+        // Mirror the committed core result first: bindings and retirements
+        // the core already resolved are fresh before the snapshot names a
+        // finish target.
+        self.derive_committed(core, run_id, None).await;
         let worktree = self
             .ledger
             .get(&run_id.0)
@@ -1003,60 +997,21 @@ impl T3Orchestrator {
         );
         *live_authoritative = true;
         let position = self.position(thread_id, snapshot_sequence);
-        let snapshot_state = reconciliation.snapshot.as_ref().map(|s| s.state);
         let Some(snapshot) = reconciliation.snapshot else {
             // No target state in the projection: only the position matters.
-            return self.apply(core, run_id, position, Vec::new()).await;
+            return self.apply(core, run_id, position, Vec::new(), None).await;
         };
         // The snapshot is applied atomically: deduplicated by the watermark,
         // replacement content recorded before any terminal edge, and a
         // rolled-back or stale state landing on needs-reconciliation by the
-        // core itself.
-        let before = core.source_watermark(run_id).await.ok().flatten();
+        // core itself. What the adapter records afterwards is derived from
+        // the COMMITTED core result, never from cursor movement: finished
+        // turn rows retire exactly, a held run keeps its obligations, and
+        // only the core's own terminal state finishes the mapping.
         let outcome = core.apply_snapshot(run_id, position.clone(), snapshot);
         match outcome.await {
             Ok(()) => {
-                let after = core.source_watermark(run_id).await.ok().flatten();
-                let advanced = match (before.as_ref(), after.as_ref()) {
-                    (Some(before), Some(after)) => after.sequence > before.sequence,
-                    (None, Some(_)) => true,
-                    _ => false,
-                };
-                if advanced {
-                    match snapshot_state {
-                        // A rolled-back snapshot lands the core on a
-                        // reconciliation hold: mirror it and never treat it
-                        // as terminal.
-                        Some(OrchestratorSnapshotState::RolledBack) => {
-                            let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
-                        }
-                        // Running, content-only and unnamed snapshots
-                        // prove nothing about the lifecycle: the watermark
-                        // moving is not a terminal core state, so the
-                        // mapping stays live and the core alone decides.
-                        Some(OrchestratorSnapshotState::Running) | None => {}
-                        // A NAMED terminal snapshot finished its turn inside
-                        // the core. The mapping is finished only when the
-                        // finished turn was bound (the core could only then
-                        // have consumed the finish) and no admitted
-                        // follow-up work is outstanding; otherwise the
-                        // observer stays for that work.
-                        Some(_) => {
-                            let named = bound_backend.is_some();
-                            let outstanding = self
-                                .ledger
-                                .get(&run_id.0)
-                                .is_some_and(|entry| !entry.outstanding_followups.is_empty());
-                            if named && !outstanding {
-                                let _ = self.ledger.mark_terminal(&run_id.0);
-                                if let Some(backend_turn_id) = bound_backend.as_deref() {
-                                    let _ =
-                                        self.ledger.retire_backend_turn(&run_id.0, backend_turn_id);
-                                }
-                            }
-                        }
-                    }
-                }
+                self.derive_committed(core, run_id, None).await;
                 Flow::Continue
             }
             Err(HarnessError::InvalidTransition { .. } | HarnessError::NotFound) => {
@@ -1077,118 +1032,200 @@ impl T3Orchestrator {
         }
     }
 
-    /// Applies mapped updates at one source position. A terminal update
-    /// marks the mapping finished only when the core's watermark advanced
-    /// over the position, which is the proof the terminal transition
-    /// committed; a terminal update that did not advance flags the mapping
-    /// for reconciliation. A storage failure stops the stream at the failing
-    /// position so the replay re-derives instead of advancing past a loss.
+    /// Applies mapped updates at one source position, then derives the
+    /// mapping's finished rows and whole-run state from the committed core
+    /// result. Terminal evidence the core could not apply holds the run
+    /// here; a refused update already committed its core hold, so the
+    /// obligation stays and only the ledger flag is mirrored. A storage
+    /// failure stops the stream at the failing position so the replay
+    /// re-derives instead of advancing past a loss.
     async fn apply(
         &self,
         core: &Arc<HarnessCore>,
         run_id: &HarnessRunId,
         position: SourcePosition,
         updates: Vec<OrchestratorUpdate>,
+        finish_lineage: Option<String>,
     ) -> Flow {
+        let mut refused = false;
+        let mut skipped_terminal = false;
         for update in updates {
-            // The backend turn a terminal update names: retirement is exact
-            // (only THAT turn's follow-up), never FIFO.
-            let finished_backend_turn = match &update {
-                OrchestratorUpdate::Completed { backend_turn_id }
-                | OrchestratorUpdate::Failed {
-                    backend_turn_id, ..
-                } => backend_turn_id.clone(),
-                _ => None,
-            };
             let terminal = matches!(
                 update,
                 OrchestratorUpdate::Completed { .. }
                     | OrchestratorUpdate::Failed { .. }
                     | OrchestratorUpdate::Stopped
             );
-            let before = core.source_watermark(run_id).await.ok().flatten();
-            let outcome = self.apply_one(core, run_id, &position, update).await;
-            let after = core.source_watermark(run_id).await.ok().flatten();
-            let advanced = match (before.as_ref(), after.as_ref()) {
-                (Some(before), Some(after)) => after.sequence > before.sequence,
-                (None, Some(_)) => true,
-                _ => false,
-            };
-            match outcome {
-                ApplyOutcome::Consumed if terminal && advanced => {
-                    // The watermark moved over this position: the terminal
-                    // transition committed durably. A terminal update names
-                    // its backend turn: retire only that turn's outstanding
-                    // follow-up.
-                    let _ = self.ledger.mark_terminal(&run_id.0);
-                    let retirement = match &finished_backend_turn {
-                        Some(backend_turn_id) => {
-                            self.ledger.retire_backend_turn(&run_id.0, backend_turn_id)
-                        }
-                        None => Ok(false),
-                    };
-                    if let Err(error) = retirement {
-                        log::warn!(
-                            "the turn retirement for run {} did not persist: {error}",
-                            run_id.0
-                        );
-                    }
-                }
-                ApplyOutcome::Consumed if terminal => {
-                    // The core returned Ok without consuming the position
-                    // (a duplicate at the same sequence): no terminal proof.
-                    let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
-                    if let Err(error) = core
-                        .hold_for_reconciliation(
-                            run_id,
-                            &format!(
-                                "terminal evidence at sequence {} did not advance the core",
-                                position.sequence
-                            ),
-                        )
-                        .await
-                    {
-                        log::warn!(
-                            "the reconciliation hold for run {} could not be recorded: {error}",
-                            run_id.0
-                        );
-                    }
-                    log::warn!(
-                        "terminal evidence for run {} at sequence {} did not advance the core; the mapping needs reconciliation",
-                        run_id.0,
-                        position.sequence
-                    );
-                }
+            match self.apply_one(core, run_id, &position, update).await {
                 ApplyOutcome::Consumed => {}
+                ApplyOutcome::Held => refused = true,
                 ApplyOutcome::Skipped => {
                     if terminal {
-                        let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
-                        if let Err(error) = core
-                            .hold_for_reconciliation(
-                                run_id,
-                                &format!(
-                                    "terminal evidence at sequence {} could not be applied",
-                                    position.sequence
-                                ),
-                            )
-                            .await
-                        {
-                            log::warn!(
-                                "the reconciliation hold for run {} could not be recorded: {error}",
-                                run_id.0
-                            );
-                        }
-                        log::warn!(
-                            "terminal evidence for run {} at sequence {} could not be applied to the core; the mapping needs reconciliation",
-                            run_id.0,
-                            position.sequence
-                        );
+                        skipped_terminal = true;
                     }
                 }
                 ApplyOutcome::Reconcile => return Flow::Reconcile,
             }
         }
+        let state = self
+            .derive_committed(core, run_id, finish_lineage.as_deref())
+            .await;
+        let Some(state) = state else {
+            // The committed result is unreadable; handle the refusal and
+            // the skipped terminal evidence conservatively.
+            if skipped_terminal {
+                self.hold_unrefused_terminal(core, run_id, &position).await;
+            }
+            if refused {
+                let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+            }
+            return Flow::Continue;
+        };
+        if skipped_terminal && !state.is_terminal() {
+            // The core refused the terminal evidence while the run was
+            // still live: the position was not consumed, and the outcome
+            // must not be silently dropped.
+            self.hold_unrefused_terminal(core, run_id, &position).await;
+        }
+        if refused {
+            // The hold is committed by the core; mirror the flag. The
+            // derivation above already kept every obligation.
+            let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+        }
         Flow::Continue
+    }
+
+    /// Holds a run whose terminal evidence the core refused while it was
+    /// still live: the position was not consumed, and the outcome must not
+    /// be silently dropped.
+    async fn hold_unrefused_terminal(
+        &self,
+        core: &Arc<HarnessCore>,
+        run_id: &HarnessRunId,
+        position: &SourcePosition,
+    ) {
+        let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+        if let Err(error) = core
+            .hold_for_reconciliation(
+                run_id,
+                &format!(
+                    "terminal evidence at sequence {} could not be applied",
+                    position.sequence
+                ),
+            )
+            .await
+        {
+            log::warn!(
+                "the reconciliation hold for run {} could not be recorded: {error}",
+                run_id.0
+            );
+        }
+        log::warn!(
+            "terminal evidence for run {} at sequence {} could not be applied to the core; the mapping needs reconciliation",
+            run_id.0,
+            position.sequence
+        );
+    }
+
+    /// Mirrors the committed core result into the ledger. Every turn the
+    /// core resolved retires exactly its own follow-up, every backend id
+    /// the core bound is recorded (also repairing a binding whose write
+    /// failed after the core committed), and the mapping is finished only
+    /// from the core's own terminal state. Never derives anything from
+    /// cursor movement. A confirmed whole-run stop releases every
+    /// obligation; a seal releases only resolved rows, so an admitted
+    /// follow-up that never started keeps its observer until its own run
+    /// settles or a verified finish names it on a sealed run. Returns the
+    /// committed run state, when it could be read.
+    async fn derive_committed(
+        &self,
+        core: &Arc<HarnessCore>,
+        run_id: &HarnessRunId,
+        finish_lineage: Option<&str>,
+    ) -> Option<RunState> {
+        let entry = self.ledger.get(&run_id.0)?;
+        let user = UserId(entry.user_id.as_deref()?.to_owned());
+        let Ok(turns) = core.turns(&user, run_id).await else {
+            return None;
+        };
+        for turn in &turns {
+            if turn.backend_turn_id.is_empty() {
+                continue;
+            }
+            let bound = entry
+                .bound_turn_backends
+                .iter()
+                .any(|id| id == &turn.backend_turn_id)
+                && match &entry.intake_command_id {
+                    Some(command) if command == &turn.message_command_id => {
+                        entry.intake_turn_id.as_deref() == Some(turn.backend_turn_id.as_str())
+                    }
+                    _ => entry.outstanding_followups.iter().any(|followup| {
+                        followup.message_command_id == turn.message_command_id
+                            && followup.backend_turn_id.as_deref()
+                                == Some(turn.backend_turn_id.as_str())
+                    }),
+                };
+            if !bound
+                && let Err(error) = self.ledger.bind_turn(
+                    &run_id.0,
+                    &turn.backend_turn_id,
+                    Some(&turn.message_command_id),
+                )
+            {
+                log::warn!(
+                    "the turn binding for run {} could not be recorded durably: {error}",
+                    run_id.0
+                );
+            }
+        }
+        let outstanding = self.ledger.outstanding_followups(&run_id.0);
+        for followup in &outstanding {
+            let finished = turns.iter().any(|turn| {
+                turn.message_command_id == followup.message_command_id && turn.outcome.is_some()
+            });
+            if finished
+                && let Err(error) = self
+                    .ledger
+                    .retire_followup_by_command(&run_id.0, &followup.message_command_id)
+            {
+                log::warn!(
+                    "the retirement for run {} did not persist: {error}",
+                    run_id.0
+                );
+            }
+        }
+        let Ok(summary) = core.get_run(&user, run_id).await else {
+            return None;
+        };
+        match summary.state {
+            RunState::Stopped => {
+                // A confirmed whole-run stop: every admitted follow-up is
+                // relinquished with it.
+                let _ = self.ledger.mark_terminal(&run_id.0);
+                let _ = self.ledger.retire_all_followups(&run_id.0);
+            }
+            state if state.is_terminal() => {
+                let _ = self.ledger.mark_terminal(&run_id.0);
+                // On a sealed run a follow-up can never start anymore; a
+                // finish that names it with verified lineage retires it.
+                if let Some(message_command_id) = finish_lineage
+                    && let Err(error) = self
+                        .ledger
+                        .retire_followup_by_command(&run_id.0, message_command_id)
+                {
+                    log::warn!(
+                        "the retirement for run {} did not persist: {error}",
+                        run_id.0
+                    );
+                }
+            }
+            RunState::NeedsReconciliation => {
+                let _ = self.ledger.mark_needs_reconciliation(&run_id.0);
+            }
+            _ => {}
+        }
+        Some(summary.state)
     }
 
     /// Applies one update. A transition error from `accepted`, or a source
@@ -1196,7 +1233,8 @@ impl T3Orchestrator {
     /// commit and retries briefly; once the retries run out the outcome is
     /// reconcile, never a silent skip past a lost update. Benign invalid
     /// transitions (duplicates, post-terminal events, unmapped runs) skip
-    /// without advancing the watermark.
+    /// without advancing the watermark. A refusal the core already committed
+    /// a hold for is its own outcome, never a transport failure.
     async fn apply_one(
         &self,
         core: &Arc<HarnessCore>,
@@ -1220,6 +1258,16 @@ impl T3Orchestrator {
                     if message.contains("source thread does not match") =>
                 {
                     tokio::time::sleep(COMMIT_RACE_DELAY).await;
+                }
+                Err(HarnessError::Internal(message))
+                    if message.starts_with("update refused; the run is held") =>
+                {
+                    log::warn!(
+                        "update for run {} at sequence {} was refused by the core; the run is held",
+                        run_id.0,
+                        position.sequence
+                    );
+                    return ApplyOutcome::Held;
                 }
                 Err(HarnessError::InvalidTransition { .. } | HarnessError::NotFound) => {
                     log::debug!(
@@ -1589,6 +1637,7 @@ impl T3Orchestrator {
             intake_command_id: None,
             intake_message_id: None,
             intake_turn_id: None,
+            user_id: None,
             repo_root: PathBuf::new(),
             worktree: None,
             runs: Vec::new(),
@@ -1597,6 +1646,7 @@ impl T3Orchestrator {
             launching: true,
             needs_reconciliation: false,
             outstanding_followups: Vec::new(),
+            retired_followups: Vec::new(),
             bound_turn_backends: Vec::new(),
             pending_responses: Vec::new(),
         };
@@ -1606,6 +1656,13 @@ impl T3Orchestrator {
     /// The ledger entry of a run, for observability and tests.
     pub fn run_entry(&self, run_id: &str) -> Option<crate::ledger::FollowEntry> {
         self.ledger.get(run_id)
+    }
+
+    /// Test hook: forgets every backend binding of a run, the state a crash
+    /// between the core commit and the ledger write leaves behind. Recovery
+    /// must come from the committed core result, never from a replay.
+    pub fn unbind_turns_for_test(&self, run_id: &str) {
+        self.ledger.unbind_turns_for_test(run_id);
     }
 }
 
@@ -1682,6 +1739,7 @@ impl OrchestratorPort for T3Orchestrator {
                 intake_command_id: Some(command_id.to_owned()),
                 intake_message_id: Some(format!("{command_id}-message")),
                 intake_turn_id: None,
+                user_id: Some(execution.user.0.clone()),
                 repo_root: execution.project.repo_path.clone(),
                 worktree: None,
                 runs: Vec::new(),
@@ -1690,6 +1748,7 @@ impl OrchestratorPort for T3Orchestrator {
                 launching: true,
                 needs_reconciliation: false,
                 outstanding_followups: Vec::new(),
+                retired_followups: Vec::new(),
                 bound_turn_backends: Vec::new(),
                 pending_responses: Vec::new(),
             };
@@ -1813,8 +1872,11 @@ impl OrchestratorPort for T3Orchestrator {
         // The admitted command's lineage persists BEFORE the send: B's
         // running event can arrive ahead of this reply, and it binds only
         // through the durable lineage, never through arrival order. A retry
-        // records the same ids idempotently.
-        self.ledger
+        // records the same ids idempotently; a command whose turn already
+        // finished stays retired, so a duplicate delivery cannot resurrect
+        // the turn or its observer.
+        let tracked = self
+            .ledger
             .record_outstanding_followup(&run_id, command_id)
             .map_err(|error| {
                 OrchestratorError::Unavailable(format!(
@@ -1822,6 +1884,13 @@ impl OrchestratorPort for T3Orchestrator {
                     thread_id.0
                 ))
             })?;
+        if !tracked {
+            log::info!(
+                "message {command_id} on thread {} already finished; the delivery is a duplicate and is not sent again",
+                thread_id.0
+            );
+            return Ok(());
+        }
         let sent = self
             .run_rpc(|client| {
                 Box::pin(

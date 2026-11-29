@@ -81,6 +81,16 @@ pub struct FollowEntry {
     /// started (its userMessageId names the intake message).
     #[serde(default)]
     pub intake_turn_id: Option<String>,
+    /// The harness owner recorded at launch staging. It lets the adapter
+    /// re-read the committed core result (turn rows, run state) and derive
+    /// bindings and retirement from it instead of from cursor movement.
+    #[serde(default)]
+    pub user_id: Option<String>,
+    /// Message commands whose turn already finished in the core. A duplicate
+    /// delivery of one of these is never tracked again: a finished turn
+    /// cannot be resurrected.
+    #[serde(default)]
+    pub retired_followups: Vec<String>,
     /// Backend turn ids bound via TurnStarted: a snapshot may name one of
     /// these to finish that turn.
     #[serde(default)]
@@ -441,28 +451,39 @@ impl Ledger {
     }
 
     /// Records a delivered follow-up keyed by its message command id,
-    /// idempotently. The caller must fail the delivery when this fails: an
-    /// untracked follow-up loses its observer.
+    /// idempotently. Returns `false` when the message's turn already
+    /// finished (a duplicate delivery of a retired command): the caller then
+    /// skips the send and the observer instead of resurrecting the turn.
+    /// The caller must fail the delivery when this fails: an untracked
+    /// follow-up loses its observer.
     pub fn record_outstanding_followup(
         &self,
         run_id: &str,
         message_command_id: &str,
-    ) -> Result<(), T3AdapterError> {
+    ) -> Result<bool, T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
-                return;
+                return false;
             };
+            if entry
+                .retired_followups
+                .iter()
+                .any(|retired| retired == message_command_id)
+            {
+                return false;
+            }
             if entry
                 .outstanding_followups
                 .iter()
                 .any(|f| f.message_command_id == message_command_id)
             {
-                return;
+                return true;
             }
             entry.outstanding_followups.push(OutstandingFollowup {
                 message_command_id: message_command_id.to_owned(),
                 backend_turn_id: None,
             });
+            true
         })
     }
 
@@ -505,11 +526,18 @@ impl Ledger {
         })
     }
 
-    /// Retires the outstanding follow-up whose message command the finished
-    /// run named (`run.userMessageId`): a run can finish without ever
-    /// starting on the wire (queued straight to completed), so the command
-    /// lineage retires it even without a backend binding.
-    /// Returns whether an entry was retired.
+    fn retire_at(entry: &mut FollowEntry, position: usize) {
+        let retired = entry.outstanding_followups.remove(position);
+        if !entry
+            .retired_followups
+            .contains(&retired.message_command_id)
+        {
+            entry.retired_followups.push(retired.message_command_id);
+        }
+    }
+
+    /// Retires the outstanding follow-up whose message command the committed
+    /// core result resolved. Returns whether an entry was retired.
     pub fn retire_followup_by_command(
         &self,
         run_id: &str,
@@ -526,7 +554,7 @@ impl Ledger {
             else {
                 return false;
             };
-            entry.outstanding_followups.remove(position);
+            Self::retire_at(entry, position);
             true
         })
     }
@@ -550,8 +578,24 @@ impl Ledger {
             else {
                 return false;
             };
-            entry.outstanding_followups.remove(position);
+            Self::retire_at(entry, position);
             true
+        })
+    }
+
+    /// Releases every outstanding follow-up: the whole run reached a
+    /// committed outcome (or a confirmed stop), so no observer obligation
+    /// remains. Returns how many rows were retired.
+    pub fn retire_all_followups(&self, run_id: &str) -> Result<usize, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return 0;
+            };
+            let count = entry.outstanding_followups.len();
+            for _ in 0..count {
+                Self::retire_at(entry, 0);
+            }
+            count
         })
     }
 
@@ -563,6 +607,21 @@ impl Ledger {
                 .map(|entry| entry.outstanding_followups.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// Test hook: forgets every backend binding of a run (the crash window
+    /// between the core commit and the ledger write).
+    pub fn unbind_turns_for_test(&self, run_id: &str) {
+        let _ = self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            entry.intake_turn_id = None;
+            for followup in &mut entry.outstanding_followups {
+                followup.backend_turn_id = None;
+            }
+            entry.bound_turn_backends.clear();
+        });
     }
 
     pub fn mark_needs_reconciliation(&self, run_id: &str) -> Result<(), T3AdapterError> {

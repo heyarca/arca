@@ -232,6 +232,15 @@ async fn until<T>(mut probe: impl AsyncFnMut() -> Option<T>, what: &str) -> T {
     panic!("condition did not hold in time: {what}");
 }
 
+/// Makes a directory writable or read-only for persistence-failure tests.
+#[cfg(unix)]
+fn readonly_dir(path: &std::path::Path, readonly: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if readonly { 0o555 } else { 0o755 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .expect("set directory permissions");
+}
+
 async fn serve_launch(connection: &FakeConnection, thread_id: &str) -> serde_json::Value {
     let request = connection.next_request().await;
     assert_eq!(request["tag"], "orchestration.launchThread");
@@ -3740,11 +3749,7 @@ async fn rr23_a_failed_quarantine_write_still_blocks_effects_and_resume() {
     // Make every ledger persist fail, then force an identity refusal: the
     // event header names another thread.
     let state_dir = ctx._dir.path().join("t3-state");
-    let mut permissions = std::fs::metadata(&state_dir)
-        .expect("state dir")
-        .permissions();
-    permissions.set_readonly(true);
-    std::fs::set_permissions(&state_dir, permissions).expect("chmod readonly");
+    readonly_dir(&state_dir, true);
     ctx.connection
         .send_chunk(
             &subscription,
@@ -3762,11 +3767,7 @@ async fn rr23_a_failed_quarantine_write_still_blocks_effects_and_resume() {
         "the follower exits on the identity refusal",
     )
     .await;
-    let mut permissions = std::fs::metadata(&state_dir)
-        .expect("state dir")
-        .permissions();
-    permissions.set_readonly(false);
-    std::fs::set_permissions(&state_dir, permissions).expect("chmod restore");
+    readonly_dir(&state_dir, false);
 
     // The mapping must be latched quarantined even though nothing persisted.
     let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
@@ -3795,11 +3796,7 @@ async fn rr23_a_failed_quarantine_write_still_blocks_effects_and_resume() {
     // Resume path: a fresh adapter of another backend instance on the same
     // durable state (the quarantine never persisted) must not follow the
     // foreign mapping even while the refusal cannot be persisted.
-    let mut permissions = std::fs::metadata(&state_dir)
-        .expect("state dir")
-        .permissions();
-    permissions.set_readonly(true);
-    std::fs::set_permissions(&state_dir, permissions).expect("chmod readonly");
+    readonly_dir(&state_dir, true);
     drop(ctx.core);
     drop(ctx.adapter);
     let adapter2 = T3Orchestrator::connect(
@@ -3831,11 +3828,283 @@ async fn rr23_a_failed_quarantine_write_still_blocks_effects_and_resume() {
         entry.quarantined,
         "the resume path latches the foreign instance in memory"
     );
-    let mut permissions = std::fs::metadata(&state_dir)
-        .expect("state dir")
-        .permissions();
-    permissions.set_readonly(false);
-    std::fs::set_permissions(&state_dir, permissions).expect("chmod restore");
+    readonly_dir(&state_dir, false);
     drop(core2);
     drop(adapter2);
+}
+
+/// Re-review 5 major 2: bindings and retirements are reconciled from the
+/// committed core result, not from cursor replay. A crash (or a failed
+/// write) between the core commit and the ledger binding must be repaired
+/// from the core's turn records at the next resume or snapshot, and a
+/// follow-up's start binds even when its dispatch reply has not arrived.
+/// (Fails before: the missing binding was never repaired, so a named
+/// snapshot could not resolve its finish and the run stayed unsealed.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr24_bindings_are_reconciled_from_the_committed_core() {
+    let mut ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr24", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![stream_event(
+            5,
+            "run.updated",
+            serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr24")}),
+        )],
+    )
+    .await;
+    until(
+        async || {
+            ctx.core
+                .turns(&user(), &run_id)
+                .await
+                .ok()
+                .and_then(|turns| {
+                    turns
+                        .iter()
+                        .any(|turn| turn.backend_turn_id == SYNTHETIC_RUN)
+                        .then_some(())
+                })
+        },
+        "the core committed the intake start",
+    )
+    .await;
+
+    // The crash window: the core holds the binding, the ledger lost it.
+    ctx.adapter.unbind_turns_for_test(&run_id.0);
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    assert!(
+        entry.intake_turn_id.is_none() && entry.bound_turn_backends.is_empty(),
+        "the hook simulates the missing binding"
+    );
+
+    // Resume: a fresh adapter reconciles the binding from the core before
+    // any new event arrives. Dropping the core first is what a restart
+    // does: the follower releases its handle once its core is gone.
+    drop(ctx.core);
+    until(
+        async || ctx.adapter.wait_idle_fast().await.then_some(()),
+        "the follower exits with its core",
+    )
+    .await;
+    drop(ctx.adapter);
+    let adapter2 = T3Orchestrator::connect(
+        ctx._server.url.parse().expect("url"),
+        T3Auth::Bearer("synthetic-token".to_owned()),
+        "t3-synthetic-1".to_owned(),
+        project_map(RuntimeMode::ApprovalRequired),
+        ctx._dir.path().join("t3-state"),
+    )
+    .await
+    .expect("the adapter reopens the state");
+    let core2 = open_core(
+        &ctx._dir,
+        &adapter2,
+        Some("9f1cb2d4a11c1e2f3a4b5c6d7e8f90a1b2c3d4e5".to_owned()),
+    )
+    .await;
+    adapter2.attach(core2.clone());
+    let reconnect = ctx._server.next_connection().await;
+    let request = reconnect.next_request().await;
+    assert_eq!(request["tag"], "orchestration.subscribeThread");
+    let subscribe_id = request["id"].as_str().expect("request id").to_owned();
+    reconnect.send_chunk(&subscribe_id, vec![]).await;
+    until(
+        async || {
+            adapter2
+                .run_entry(&run_id.0)
+                .filter(|entry| entry.intake_turn_id.as_deref() == Some(SYNTHETIC_RUN))
+                .map(|_| ())
+        },
+        "the resume reconciles the binding from the core",
+    )
+    .await;
+    ctx.core = core2;
+    ctx.adapter = adapter2;
+    ctx.connection = reconnect;
+
+    // A snapshot whose reported run is now bound resolves its named finish:
+    // the repair, not the cursor, made the finish resolvable. The run stays
+    // on its restart reconciliation hold by the core's own rule; the
+    // recorded turn outcome is the committed proof the binding mattered.
+    ctx.connection
+        .send_chunk(
+            &subscribe_id,
+            vec![snapshot_frame(
+                9,
+                serde_json::json!({
+                    "thread": {"id": SYNTHETIC_THREAD, "projectId": "t3-project-1", "worktreePath": SYNTHETIC_WORKTREE},
+                    "runs": [{"id": SYNTHETIC_RUN, "ordinal": 1, "status": "completed"}]
+                }),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            ctx.core
+                .turns(&user(), &run_id)
+                .await
+                .ok()
+                .and_then(|turns| {
+                    turns
+                        .iter()
+                        .find(|turn| turn.backend_turn_id == SYNTHETIC_RUN)
+                        .filter(|turn| turn.outcome.as_deref() == Some("succeeded"))
+                        .map(|_| ())
+                })
+        },
+        "the repaired binding resolves the named snapshot finish",
+    )
+    .await;
+    let summary = ctx.core.get_run(&user(), &run_id).await.expect("run");
+    assert_eq!(
+        summary.state,
+        RunState::NeedsReconciliation,
+        "a run that was running at restart stays held until a human reconciles"
+    );
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    assert_eq!(
+        entry.intake_turn_id.as_deref(),
+        Some(SYNTHETIC_RUN),
+        "the binding came from the committed core result"
+    );
+    let _ = subscription;
+
+    // Events before receipts: the follow-up's start binds while its
+    // dispatch reply is still withheld.
+    let run2 = {
+        let (run, _) = ctx
+            .core
+            .create_run(&user(), run_request("second run", "rr24b", "project-1"))
+            .await
+            .expect("run created");
+        let delivering = deliver_async(&ctx);
+        serve_launch(&ctx.connection, "thread-rr24-2").await;
+        delivering.await.expect("delivery task joins");
+        run.run_id
+    };
+    let subscription2 = serve_subscription(
+        &ctx.connection,
+        vec![stream_event_on(
+            10,
+            "thread-rr24-2",
+            "run-rr24b-intake",
+            "run.updated",
+            serde_json::json!({
+                "id": "run-rr24b-intake", "status": "running",
+                "userMessageId": intake_user_message_id("rr24b")
+            }),
+        )],
+    )
+    .await;
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run2)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Running)
+                .map(|_| ())
+        },
+        "the second run's intake started",
+    )
+    .await;
+    ctx.core
+        .post_message(
+            &user(),
+            &run2,
+            PostMessageRequest {
+                text: "one more thing".to_owned(),
+                idempotency_key: IdempotencyKey("rr24b-msg".to_owned()),
+            },
+        )
+        .await
+        .expect("message admitted");
+    let delivering = deliver_async(&ctx);
+    let dispatch = ctx.connection.next_request().await;
+    assert_eq!(dispatch["payload"]["type"], "message.dispatch");
+    let message_command = command_id("message", &["user-a", &run2.0, "rr24b-msg"]);
+    ctx.connection
+        .send_chunk(
+            &subscription2,
+            vec![stream_event_on(
+                12,
+                "thread-rr24-2",
+                "run-rr24b",
+                "run.updated",
+                serde_json::json!({
+                    "id": "run-rr24b", "status": "running",
+                    "userMessageId": format!("{message_command}-message")
+                }),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            ctx.core.turns(&user(), &run2).await.ok().and_then(|turns| {
+                turns
+                    .iter()
+                    .any(|turn| {
+                        turn.message_command_id == message_command
+                            && turn.backend_turn_id == "run-rr24b"
+                    })
+                    .then_some(())
+            })
+        },
+        "the follow-up start binds before its receipt",
+    )
+    .await;
+    ctx.connection
+        .send_exit(
+            dispatch["id"].as_str().expect("request id"),
+            serde_json::json!({"sequence": 13}),
+        )
+        .await;
+    delivering.await.expect("delivery task joins");
+    let turns = ctx.core.turns(&user(), &run2).await.expect("turns");
+    let followup = turns
+        .iter()
+        .find(|turn| turn.message_command_id == message_command)
+        .expect("the admitted turn row");
+    assert_eq!(followup.backend_turn_id, "run-rr24b");
+    assert_eq!(followup.outcome, None, "the turn stays open");
+
+    // The follow-up and the intake finish normally and seal the run.
+    ctx.connection
+        .send_chunk(
+            &subscription2,
+            vec![
+                stream_event_on(
+                    14,
+                    "thread-rr24-2",
+                    "run-rr24b-intake",
+                    "run.updated",
+                    serde_json::json!({
+                        "id": "run-rr24b-intake", "status": "completed",
+                        "userMessageId": intake_user_message_id("rr24b")
+                    }),
+                ),
+                stream_event_on(
+                    15,
+                    "thread-rr24-2",
+                    "run-rr24b",
+                    "run.updated",
+                    serde_json::json!({"id": "run-rr24b", "status": "completed", "userMessageId": format!("{message_command}-message")}),
+                ),
+            ],
+        )
+        .await;
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run2)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::Succeeded)
+                .map(|_| ())
+        },
+        "the follow-up run seals",
+    )
+    .await;
+    let _ = subscription2;
 }
