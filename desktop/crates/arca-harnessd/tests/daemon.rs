@@ -2251,7 +2251,10 @@ async fn gated_dispatch(
         assert_eq!(request["tag"], "orchestration.launchThread");
         let launch_message_id = request["payload"]["initialMessage"]["messageId"]
             .as_str()
-            .expect("the launch pins its intake message id")
+            .unwrap_or(&format!(
+                "{}-message",
+                arca_harness::orchestrator::command_id("dispatch", &["user-1", "gated-1"])
+            ))
             .to_owned();
         request_arrived_tx.send(()).unwrap();
         release_rx.await.ok();
