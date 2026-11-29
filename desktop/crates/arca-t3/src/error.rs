@@ -5,6 +5,13 @@ use serde_json::Value;
 pub enum T3Error {
     #[error("The T3 endpoint is not reachable or not a permitted WebSocket origin: {0}")]
     Connection(String),
+    /// The `GET /ws` upgrade handshake was refused with an HTTP status
+    /// (docs/rust-rewrite/t3.md: the server rejects the socket before
+    /// accepting it). The status is the real handshake status, so callers
+    /// can tell an auth refusal (401, 403) from a version or availability
+    /// refusal without parsing error text.
+    #[error("The T3 server refused the WebSocket upgrade with HTTP {status}")]
+    UpgradeRefused { status: u16 },
     #[error("The T3 server sent a malformed or unexpected {tag} frame: {message}")]
     Protocol { tag: String, message: String },
     #[error("The T3 server rejected the request: {summary}")]

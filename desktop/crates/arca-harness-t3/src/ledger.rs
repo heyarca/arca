@@ -11,6 +11,7 @@
 //! with `source_watermark`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::io::Write;
@@ -68,17 +69,28 @@ pub struct FollowEntry {
     /// stays while this is non-empty.
     #[serde(default)]
     pub outstanding_followups: Vec<OutstandingFollowup>,
-    /// The stable Arca message command id of the thread's latest admitted
-    /// message: TurnStarted lineage binds backend turns to it. At dispatch
-    /// this is the INTAKE dispatch command id; the intake turn is started
-    /// with `Started`, follow-up turns with `TurnStarted` once a follow-up
-    /// message re-records this id.
-    #[serde(default)]
-    pub message_command_id: Option<String>,
     /// The intake dispatch command id, recorded at launch staging: a
     /// TurnStarted naming THIS id is the intake's own turn.
     #[serde(default)]
     pub intake_command_id: Option<String>,
+    /// The deterministic T3 message id of the intake message: the intake
+    /// run's userMessageId pins the intake turn's lineage.
+    #[serde(default)]
+    pub intake_message_id: Option<String>,
+    /// The backend turn id of the INTAKE turn, bound when the intake run
+    /// started (its userMessageId names the intake message).
+    #[serde(default)]
+    pub intake_turn_id: Option<String>,
+    /// The harness owner recorded at launch staging. It lets the adapter
+    /// re-read the committed core result (turn rows, run state) and derive
+    /// bindings and retirement from it instead of from cursor movement.
+    #[serde(default)]
+    pub user_id: Option<String>,
+    /// Message commands whose turn already finished in the core. A duplicate
+    /// delivery of one of these is never tracked again: a finished turn
+    /// cannot be resurrected.
+    #[serde(default)]
+    pub retired_followups: Vec<String>,
     /// Backend turn ids bound via TurnStarted: a snapshot may name one of
     /// these to finish that turn.
     #[serde(default)]
@@ -149,21 +161,27 @@ struct LedgerFile {
 
 pub struct Ledger {
     path: PathBuf,
-    lock_path: PathBuf,
     state: Mutex<LedgerFile>,
+    /// Identity refusals latched in memory BEFORE any fallible I/O: a
+    /// quarantine whose persistence failed still blocks every effect and
+    /// every resume path for this process, and a restart re-derives the
+    /// refusal from the identity checks themselves.
+    refused: Mutex<HashSet<String>>,
     /// Keeps the exclusive lock file alive for the ledger's lifetime.
     _lock: Mutex<Option<File>>,
 }
 
 impl Drop for Ledger {
     fn drop(&mut self) {
+        // The lock file is NEVER unlinked: closing the descriptor releases
+        // the kernel lock; unlinking first would let a new opener lock a new
+        // inode while another process still holds the old one.
         drop(
             self._lock
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take(),
         );
-        let _ = std::fs::remove_file(&self.lock_path);
     }
 }
 
@@ -192,16 +210,41 @@ impl Ledger {
             ))),
         };
         if let Err(error) = parsed {
-            // Never strand the lock over a failed open.
-            let _ = std::fs::remove_file(&lock_path);
+            // A failed parse must not unlink the lock: the holder still owns
+            // the directory's exclusivity while the error surfaces.
             return Err(error);
         }
         Ok(Self {
             path,
-            lock_path,
             state: Mutex::new(parsed.unwrap_or_default()),
+            refused: Mutex::new(HashSet::new()),
             _lock: Mutex::new(Some(lock)),
         })
+    }
+
+    /// Latches a run's identity refusal in memory. Unfallible: it holds even
+    /// when the durable quarantine write fails.
+    fn latch_refused(&self, run_id: &str) {
+        self.refused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(run_id.to_owned());
+    }
+
+    fn is_refused(&self, run_id: &str) -> bool {
+        self.refused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(run_id)
+    }
+
+    /// The entry as it may be used: a latched refusal reads as quarantined
+    /// even when the durable flag is missing.
+    fn usable(&self, run_id: &str, mut entry: FollowEntry) -> FollowEntry {
+        if self.is_refused(run_id) {
+            entry.quarantined = true;
+        }
+        entry
     }
 
     /// Persists the file atomically: a private temp file, fsync, rename, then
@@ -271,6 +314,7 @@ impl Ledger {
 
     pub fn get(&self, run_id: &str) -> Option<FollowEntry> {
         self.read(|state| state.runs.get(run_id).cloned())
+            .map(|entry| self.usable(run_id, entry))
     }
 
     pub fn thread_for(&self, run_id: &str) -> Option<String> {
@@ -285,17 +329,24 @@ impl Ledger {
                 .find(|(_, entry)| entry.thread_id == thread_id)
                 .map(|(run_id, entry)| (run_id.clone(), entry.clone()))
         })
+        .map(|(run_id, entry)| (run_id.clone(), self.usable(&run_id, entry)))
     }
 
     /// Runs with outstanding follow-ups, regardless of their terminal
     /// state: their observer must survive until the follow-up's own run
-    /// settles.
-    pub fn with_outstanding_followups(&self) -> Vec<String> {
+    /// settles. Only entries of `backend_instance` are reported: a foreign
+    /// instance is never a resume target.
+    pub fn with_outstanding_followups(&self, backend_instance: &str) -> Vec<String> {
         self.read(|state| {
             state
                 .runs
                 .iter()
-                .filter(|(_, entry)| !entry.outstanding_followups.is_empty() && !entry.quarantined)
+                .filter(|(run_id, entry)| {
+                    !entry.outstanding_followups.is_empty()
+                        && !entry.quarantined
+                        && entry.backend_instance == backend_instance
+                        && !self.is_refused(run_id)
+                })
                 .map(|(run_id, _)| run_id.clone())
                 .collect()
         })
@@ -308,11 +359,12 @@ impl Ledger {
             state
                 .runs
                 .iter()
-                .filter(|(_, entry)| {
+                .filter(|(run_id, entry)| {
                     !entry.terminal
                         && !entry.quarantined
                         && !entry.launching
                         && entry.backend_instance == backend_instance
+                        && !self.is_refused(run_id)
                 })
                 .map(|(run_id, entry)| (run_id.clone(), entry.clone()))
                 .collect()
@@ -398,66 +450,71 @@ impl Ledger {
         })
     }
 
-    /// Records the stable Arca message command id of the latest admitted
-    /// message on the thread.
-    pub fn record_message_command_id(
-        &self,
-        run_id: &str,
-        message_command_id: &str,
-    ) -> Result<(), T3AdapterError> {
-        self.update(|state| {
-            if let Some(entry) = state.runs.get_mut(run_id) {
-                entry.message_command_id = Some(message_command_id.to_owned());
-            }
-        })
-    }
-
     /// Records a delivered follow-up keyed by its message command id,
-    /// idempotently. The caller must fail the delivery when this fails: an
-    /// untracked follow-up loses its observer.
+    /// idempotently. Returns `false` when the message's turn already
+    /// finished (a duplicate delivery of a retired command): the caller then
+    /// skips the send and the observer instead of resurrecting the turn.
+    /// The caller must fail the delivery when this fails: an untracked
+    /// follow-up loses its observer.
     pub fn record_outstanding_followup(
         &self,
         run_id: &str,
         message_command_id: &str,
-    ) -> Result<(), T3AdapterError> {
+    ) -> Result<bool, T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
-                return;
+                return false;
             };
+            if entry
+                .retired_followups
+                .iter()
+                .any(|retired| retired == message_command_id)
+            {
+                return false;
+            }
             if entry
                 .outstanding_followups
                 .iter()
                 .any(|f| f.message_command_id == message_command_id)
             {
-                return;
+                return true;
             }
             entry.outstanding_followups.push(OutstandingFollowup {
                 message_command_id: message_command_id.to_owned(),
                 backend_turn_id: None,
             });
+            true
         })
     }
 
-    /// Binds a started backend turn (the T3 run id) to the outstanding
-    /// follow-up admitted with `message_command_id`.
-    /// Binds a started backend turn to the OLDEST outstanding follow-up
-    /// without one: T3 executes one turn at a time per thread in admission
-    /// order, so the started turn belongs to the first admitted message.
-    pub fn bind_followup_turn(
+    /// Binds a started backend turn (the T3 run id) to its admitted message
+    /// command: the intake command binds the intake turn, an admitted
+    /// follow-up command binds that follow-up. An unknown command binds
+    /// nothing, so a snapshot can never name an unbound turn.
+    pub fn bind_turn(
         &self,
         run_id: &str,
         backend_turn_id: &str,
+        message_command_id: Option<&str>,
     ) -> Result<(), T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return;
             };
-            if let Some(followup) = entry
-                .outstanding_followups
-                .iter_mut()
-                .find(|f| f.backend_turn_id.is_none())
-            {
-                followup.backend_turn_id = Some(backend_turn_id.to_owned());
+            match message_command_id {
+                Some(command) if entry.intake_command_id.as_deref() == Some(command) => {
+                    entry.intake_turn_id = Some(backend_turn_id.to_owned());
+                }
+                Some(command) => {
+                    if let Some(followup) = entry
+                        .outstanding_followups
+                        .iter_mut()
+                        .find(|f| f.message_command_id == command)
+                    {
+                        followup.backend_turn_id = Some(backend_turn_id.to_owned());
+                    }
+                }
+                None => {}
             }
             if !entry
                 .bound_turn_backends
@@ -469,19 +526,76 @@ impl Ledger {
         })
     }
 
-    /// Retires the OLDEST outstanding follow-up: the finished turn was
-    /// started for the first admitted message still outstanding. Returns
-    /// whether an entry was retired.
-    pub fn retire_turn(&self, run_id: &str) -> Result<bool, T3AdapterError> {
+    fn retire_at(entry: &mut FollowEntry, position: usize) {
+        let retired = entry.outstanding_followups.remove(position);
+        if !entry
+            .retired_followups
+            .contains(&retired.message_command_id)
+        {
+            entry.retired_followups.push(retired.message_command_id);
+        }
+    }
+
+    /// Retires the outstanding follow-up whose message command the committed
+    /// core result resolved. Returns whether an entry was retired.
+    pub fn retire_followup_by_command(
+        &self,
+        run_id: &str,
+        message_command_id: &str,
+    ) -> Result<bool, T3AdapterError> {
         self.update(|state| {
             let Some(entry) = state.runs.get_mut(run_id) else {
                 return false;
             };
-            if entry.outstanding_followups.is_empty() {
+            let Some(position) = entry
+                .outstanding_followups
+                .iter()
+                .position(|f| f.message_command_id == message_command_id)
+            else {
                 return false;
-            }
-            entry.outstanding_followups.remove(0);
+            };
+            Self::retire_at(entry, position);
             true
+        })
+    }
+
+    /// Retires the outstanding follow-up whose OWN backend turn finished
+    /// (exact backend id match); other follow-ups keep their observers.
+    /// Returns whether an entry was retired.
+    pub fn retire_backend_turn(
+        &self,
+        run_id: &str,
+        backend_turn_id: &str,
+    ) -> Result<bool, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return false;
+            };
+            let Some(position) = entry
+                .outstanding_followups
+                .iter()
+                .position(|f| f.backend_turn_id.as_deref() == Some(backend_turn_id))
+            else {
+                return false;
+            };
+            Self::retire_at(entry, position);
+            true
+        })
+    }
+
+    /// Releases every outstanding follow-up: the whole run reached a
+    /// committed outcome (or a confirmed stop), so no observer obligation
+    /// remains. Returns how many rows were retired.
+    pub fn retire_all_followups(&self, run_id: &str) -> Result<usize, T3AdapterError> {
+        self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return 0;
+            };
+            let count = entry.outstanding_followups.len();
+            for _ in 0..count {
+                Self::retire_at(entry, 0);
+            }
+            count
         })
     }
 
@@ -495,6 +609,21 @@ impl Ledger {
         })
     }
 
+    /// Test hook: forgets every backend binding of a run (the crash window
+    /// between the core commit and the ledger write).
+    pub fn unbind_turns_for_test(&self, run_id: &str) {
+        let _ = self.update(|state| {
+            let Some(entry) = state.runs.get_mut(run_id) else {
+                return;
+            };
+            entry.intake_turn_id = None;
+            for followup in &mut entry.outstanding_followups {
+                followup.backend_turn_id = None;
+            }
+            entry.bound_turn_backends.clear();
+        });
+    }
+
     pub fn mark_needs_reconciliation(&self, run_id: &str) -> Result<(), T3AdapterError> {
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
@@ -505,8 +634,11 @@ impl Ledger {
 
     /// Quarantines a mapping: the thread identity or backend is no longer
     /// trustworthy, so nothing may be sent to or read from it until a human
-    /// reconciles. Quarantine is never lifted automatically.
+    /// reconciles. The refusal is latched in memory before the fallible
+    /// write, so a failed persistence still blocks every effect and every
+    /// resume path. Quarantine is never lifted automatically.
     pub fn quarantine(&self, run_id: &str) -> Result<(), T3AdapterError> {
+        self.latch_refused(run_id);
         self.update(|state| {
             if let Some(entry) = state.runs.get_mut(run_id) {
                 entry.quarantined = true;
@@ -515,14 +647,24 @@ impl Ledger {
     }
 
     /// Quarantines every entry launched by a different backend instance.
+    /// Each refusal is latched before the fallible write.
     pub fn quarantine_foreign(&self, backend_instance: &str) -> usize {
-        let count = self.read(|state| {
+        let foreign = self.read(|state| {
             state
                 .runs
-                .values()
-                .filter(|entry| !entry.quarantined && entry.backend_instance != backend_instance)
-                .count()
+                .keys()
+                .filter(|run_id| {
+                    state.runs.get(*run_id).is_some_and(|entry| {
+                        !entry.quarantined && entry.backend_instance != backend_instance
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>()
         });
+        for run_id in &foreign {
+            self.latch_refused(run_id);
+        }
+        let count = foreign.len();
         if count > 0
             && let Err(error) = self.update(|state| {
                 for entry in state.runs.values_mut() {
@@ -532,8 +674,8 @@ impl Ledger {
                 }
             })
         {
-            // The in-memory quarantine still holds for this process; only
-            // the durable record failed and reconciliation needs it.
+            // The in-memory latch still holds for this process; only the
+            // durable record failed and reconciliation needs it.
             log::warn!("quarantining foreign ledger entries did not persist: {error}");
         }
         count
