@@ -24,6 +24,8 @@ use arca_harness::orchestrator::DispatchReceipt;
 use arca_harness::orchestrator::ExecutionContext;
 use arca_harness::orchestrator::OrchestratorError;
 use arca_harness::orchestrator::OrchestratorPort;
+use arca_harness::orchestrator::OrchestratorSnapshot;
+use arca_harness::orchestrator::OrchestratorSnapshotState;
 use arca_harness::orchestrator::OrchestratorUpdate;
 use arca_harness::orchestrator::SourcePosition;
 use arca_harness::orchestrator::StopReceipt;
@@ -768,6 +770,38 @@ impl T3Orchestrator {
                 run_id.0
             );
             return Flow::Reconcile;
+        }
+        // A live run.updated with status rolled_back lands the same durable
+        // reconciliation hold as a rolled-back snapshot, at its own source
+        // position: the core walks to NeedsReconciliation and consumes the
+        // position, so later positions are never applied past an unowned
+        // rollback.
+        if t3_run_status.as_deref() == Some("rolled_back") {
+            let position = self.position(thread_id, sequence);
+            let rollback = OrchestratorSnapshot {
+                state: OrchestratorSnapshotState::RolledBack,
+                backend_turn_id: None,
+                agent_message: None,
+                diff: None,
+                test_result: None,
+                failure: None,
+            };
+            return match core.apply_snapshot(run_id, position, rollback).await {
+                Ok(()) => {
+                    self.derive_committed(core, run_id, None).await;
+                    Flow::Continue
+                }
+                Err(HarnessError::InvalidTransition { .. } | HarnessError::NotFound) => {
+                    Flow::Continue
+                }
+                Err(error) => {
+                    log::warn!(
+                        "the rollback hold for run {} failed at its position: {error}",
+                        run_id.0
+                    );
+                    Flow::Reconcile
+                }
+            };
         }
         let position = self.position(thread_id, sequence);
         let (test_commands, worktree, lineage) = entry

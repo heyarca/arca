@@ -4314,3 +4314,81 @@ async fn rr26_snapshot_finished_rows_retire_independently() {
     );
     let _ = subscription;
 }
+
+/// Re-review 5 major 5: a live run.updated with status rolled_back becomes
+/// a durable reconciliation hold at its own source position, the same way
+/// a rolled-back snapshot lands (rr18). Later positions are never applied
+/// past an unowned rollback. (Fails before: the live rollback mapped to no
+/// update, the diagnostic after it advanced the cursor, and the run still
+/// reported running.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rr27_live_rollback_holds_the_run_at_its_position() {
+    let ctx = setup().await;
+    let run_id = create_and_deliver(&ctx, "rr27", SYNTHETIC_THREAD).await;
+    let subscription = serve_subscription(
+        &ctx.connection,
+        vec![
+            stream_event(
+                5,
+                "run.updated",
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "running", "userMessageId": intake_user_message_id("rr27")}),
+            ),
+            stream_event(
+                6,
+                "run.updated",
+                serde_json::json!({"id": SYNTHETIC_RUN, "status": "rolled_back"}),
+            ),
+        ],
+    )
+    .await;
+    until(
+        async || {
+            ctx.core
+                .get_run(&user(), &run_id)
+                .await
+                .ok()
+                .filter(|summary| summary.state == RunState::NeedsReconciliation)
+                .map(|_| ())
+        },
+        "the live rollback holds the run",
+    )
+    .await;
+    // The hold consumed the rollback's position, not the run.
+    let watermark = ctx
+        .core
+        .source_watermark(&run_id)
+        .await
+        .expect("watermark")
+        .expect("a position");
+    assert_eq!(watermark.sequence, 6, "the hold sits at the rollback");
+    let entry = ctx.adapter.run_entry(&run_id.0).expect("ledger entry");
+    assert!(
+        entry.needs_reconciliation,
+        "the mapping mirrors the reconciliation hold"
+    );
+    // Later positions still apply: reads and diagnostics are never blocked.
+    ctx.connection
+        .send_chunk(
+            &subscription,
+            vec![stream_event(
+                7,
+                "message.updated",
+                serde_json::json!({"id": "m1", "role": "assistant", "text": "post-rollback note", "streaming": false}),
+            )],
+        )
+        .await;
+    until(
+        async || {
+            let watermark = ctx.core.source_watermark(&run_id).await.ok().flatten()?;
+            (watermark.sequence == 7).then_some(())
+        },
+        "the diagnostic after the hold applies",
+    )
+    .await;
+    let summary = ctx.core.get_run(&user(), &run_id).await.expect("run");
+    assert_eq!(
+        summary.state,
+        RunState::NeedsReconciliation,
+        "the hold survives later diagnostics"
+    );
+}
