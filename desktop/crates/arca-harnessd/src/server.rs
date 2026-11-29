@@ -22,6 +22,8 @@ use arca_harness_api::{
 use arca_harness_http::{local_router, serve_unix};
 use arca_harness_t3::{ProjectEntry, ProjectMap, T3Orchestrator};
 use arca_t3::{ModelSelection, ProviderInstanceId, T3Auth};
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use tokio::net::{TcpListener, UnixListener};
 
 use crate::Error;
@@ -143,9 +145,21 @@ pub async fn serve_t3_with(
 /// Binds the configured loopback tcp endpoint and its caller authenticator. The listen
 /// address was validated as loopback with the config; a bind failure means another
 /// process owns the port, and the error names the address.
-async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>, Error> {
+/// The other loopback address family on the same port, so neither family can be
+/// squatted while the endpoint serves.
+fn sibling_loopback(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V4(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), addr.port()),
+        SocketAddr::V6(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()),
+    }
+}
+
+/// Binds the configured loopback endpoint and the other loopback family on the same
+/// port. The listen address was validated as loopback with the config; a bind failure
+/// means another process owns the port, and the error names the address.
+async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Vec<TcpEndpoint>, Error> {
     let Some(tcp) = &config.tcp else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let secret = load_caller_secret(
         config
@@ -154,7 +168,7 @@ async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>,
             .and_then(|auth| auth.caller_secret_file.as_deref()),
         &config.user_id,
     )?;
-    let authenticator = Arc::new(CallerAuthenticator::new(
+    let authenticator: Arc<dyn Authenticator> = Arc::new(CallerAuthenticator::new(
         UserId(config.user_id.clone()),
         secret.clone(),
     ));
@@ -164,11 +178,37 @@ async fn bind_tcp_endpoint(config: &DaemonConfig) -> Result<Option<TcpEndpoint>,
             addr: tcp.listen,
             source: error,
         })?;
-    Ok(Some(TcpEndpoint {
+    let mut endpoints = vec![TcpEndpoint {
         listener,
-        authenticator,
-        secret,
-    }))
+        authenticator: Arc::clone(&authenticator),
+        secret: secret.clone(),
+    }];
+    let sibling = sibling_loopback(tcp.listen);
+    match TcpListener::bind(sibling).await {
+        Ok(listener) => endpoints.push(TcpEndpoint {
+            listener,
+            authenticator,
+            secret,
+        }),
+        Err(error) if error.kind() == ErrorKind::AddrInUse => {
+            return Err(Error::TcpBind {
+                addr: sibling,
+                source: error,
+            });
+        }
+        Err(error) if error.kind() == ErrorKind::AddrNotAvailable => {
+            eprintln!(
+                "arca-harnessd: the host has no {sibling} loopback; the tcp endpoint serves the configured family only"
+            );
+        }
+        Err(error) => {
+            return Err(Error::TcpBind {
+                addr: sibling,
+                source: error,
+            });
+        }
+    }
+    Ok(endpoints)
 }
 
 /// The daemon's own delivery worker, so shutdown can stop and join it cooperatively: the
@@ -454,7 +494,7 @@ pub async fn serve_core(
     config: DaemonConfig,
     core: Arc<HarnessCore>,
     adapter: Option<Arc<T3Orchestrator>>,
-    tcp: Option<TcpEndpoint>,
+    tcp: Vec<TcpEndpoint>,
     // Held for the daemon's lifetime; released when this function returns.
     database_lock: DatabaseLock,
     shutdown: ShutdownSignal,
@@ -467,9 +507,6 @@ pub async fn serve_core(
         "arca-harnessd listening on {}",
         config.socket_path.display()
     );
-    if let Some(tcp_config) = &config.tcp {
-        eprintln!("arca-harnessd tcp listening on {}", tcp_config.listen);
-    }
     // The router sees the admission gate, not the raw core: reads pass through, and a
     // mutation admitted before the gate closed is waited for at shutdown.
     let gate = Arc::new(AdmissionGate {
@@ -487,36 +524,42 @@ pub async fn serve_core(
     // accepting and drops the listeners. The per-connection tasks die with the process
     // on the fail-closed path, and close on their own once their runs go terminal
     // otherwise.
-    let mut unix_server = tokio::spawn({
+    let mut servers: AcceptLoops = Some(vec![tokio::spawn({
         let service = Arc::clone(&service);
         let identity = identity.clone();
         async move { serve_unix(listener, local_router(service, identity)).await }
-    });
-    let mut tcp_server = tcp.map(|endpoint| {
+    })]);
+    for endpoint in tcp {
+        match endpoint.listener.local_addr() {
+            Ok(address) => eprintln!("arca-harnessd tcp listening on {address}"),
+            Err(_) => eprintln!("arca-harnessd tcp listening"),
+        }
         let router = tcp_router(
             Arc::clone(&service),
             endpoint.authenticator,
             identity.clone(),
             endpoint.secret,
         );
-        tokio::spawn(arca_harness_http::serve(endpoint.listener, router))
-    });
+        if let Some(handles) = servers.as_mut() {
+            handles.push(tokio::spawn(async move {
+                arca_harness_http::serve(endpoint.listener, router).await
+            }));
+        }
+    }
 
     let serve_result = tokio::select! {
-        served = &mut unix_server => {
-            stop_accept_loop(&mut tcp_server).await;
-            accept_loop_outcome(served)
-        }
-        served = accept_loop(&mut tcp_server) => {
-            unix_server.abort();
-            let _ = (&mut unix_server).await;
-            accept_loop_outcome(served)
-        }
+        served = async {
+            let handles = servers.take().unwrap_or_default();
+            let (outcome, _index, rest) = futures_util::future::select_all(handles).await;
+            for handle in rest {
+                handle.abort();
+                let _ = handle.await;
+            }
+            outcome
+        } => accept_loop_outcome(served),
         _ = shutdown => {
             eprintln!("arca-harnessd shutdown signal received; no longer accepting");
-            unix_server.abort();
-            let _ = (&mut unix_server).await;
-            stop_accept_loop(&mut tcp_server).await;
+            stop_accept_loops(&mut servers).await;
             Ok(())
         }
     };
@@ -538,23 +581,17 @@ pub async fn serve_core(
     }
 }
 
-/// The spawned tcp accept loop, absent when the tcp endpoint is not configured.
-type AcceptLoop = Option<tokio::task::JoinHandle<std::io::Result<()>>>;
+/// The spawned accept loops: the Unix socket first, then one per tcp endpoint; None
+/// once the loops are handed to the shutdown decision.
+type AcceptLoops = Option<Vec<tokio::task::JoinHandle<std::io::Result<()>>>>;
 
-/// Polls the tcp accept loop while it exists; pending forever when there is none.
-async fn accept_loop(
-    server: &mut AcceptLoop,
-) -> Result<std::io::Result<()>, tokio::task::JoinError> {
-    match server {
-        Some(handle) => handle.await,
-        None => std::future::pending().await,
-    }
-}
-
-/// Aborts the tcp accept loop and waits for it to finish, so nothing is accepted after
+/// Aborts every accept loop and waits for it to finish, so nothing is accepted after
 /// this returns.
-async fn stop_accept_loop(server: &mut AcceptLoop) {
-    if let Some(handle) = server.as_mut() {
+async fn stop_accept_loops(servers: &mut AcceptLoops) {
+    let Some(handles) = servers.as_mut() else {
+        return;
+    };
+    for handle in handles.drain(..) {
         handle.abort();
         let _ = handle.await;
     }

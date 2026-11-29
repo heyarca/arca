@@ -596,7 +596,7 @@ async fn daemon_serves_the_harness_api_end_to_end() {
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -908,7 +908,7 @@ async fn serve_on_both(
         config,
         core.clone(),
         None,
-        Some(endpoint),
+        vec![endpoint],
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -1143,6 +1143,117 @@ async fn the_identity_challenge_proves_the_server_before_any_bearer() {
 
     shutdown_tx.send(()).unwrap();
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_tcp_endpoint_holds_the_other_loopback_family() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = support::start_fake_server().await;
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    init_repo(&repo);
+    // Reserve a free v4 port for the configured family; the daemon must hold the other
+    // loopback family on the same port so neither can be squatted.
+    let mut chosen = None;
+    for _ in 0..30 {
+        let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+        let raw = config_json(
+            dir.path(),
+            json!({
+                "socketPath": socket_path,
+                "tcp": {"listen": format!("127.0.0.1:{port}")},
+                "auth": {"callerSecretFile": caller_secret_file(dir.path())},
+                "t3": t3_section(dir.path(), json!({"url": fake.url.clone()})),
+                "projects": [complete_project(&repo)],
+            }),
+        );
+        let config = DaemonConfig::from_json(&raw).unwrap();
+        let server = tokio::spawn(serve_t3_with(
+            config,
+            T3Auth::Bearer("fake-t3-token".into()),
+            Arc::new(DisabledExecutor),
+            Box::pin(std::future::pending()),
+            WORKER_DEADLINE,
+        ));
+        let mut bound = false;
+        for _ in 0..40 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_ok()
+            {
+                bound = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if bound {
+            chosen = Some((server, port));
+            break;
+        }
+        server.abort();
+        let _ = server.await;
+    }
+    let (server, port) = chosen.expect("the daemon never started on a free port");
+    wait_for_socket(&socket_path).await;
+
+    let squat = tokio::net::TcpListener::bind(("::1", port)).await;
+    assert!(
+        squat.is_err(),
+        "the IPv6 loopback port was free while the daemon served: {:?}",
+        squat
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_taken_other_family_port_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Harness")
+        .join("harness.sock");
+    let db_path = dir.path().canonicalize().unwrap().join("harness.db");
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let hold = tokio::net::TcpListener::bind("[::1]:0").await.unwrap();
+    let hold_port = hold.local_addr().unwrap().port();
+    let raw = config_json(
+        dir.path(),
+        json!({
+            "socketPath": socket_path,
+            "tcp": {"listen": format!("127.0.0.1:{hold_port}")},
+            "auth": {"callerSecretFile": caller_secret_file(dir.path())},
+            "t3": t3_section(dir.path(), json!({"url": "ws://127.0.0.1:1"})),
+            "projects": [complete_project(&repo)],
+        }),
+    );
+    let config = DaemonConfig::from_json(&raw).unwrap();
+
+    let refused = serve_t3_with(
+        config,
+        T3Auth::Bearer("fake-t3-token".into()),
+        Arc::new(DisabledExecutor),
+        Box::pin(std::future::pending()),
+        WORKER_DEADLINE,
+    )
+    .await;
+    let error = refused.unwrap_err();
+    assert!(
+        error.to_string().contains(&format!("[::1]:{hold_port}")),
+        "{error}"
+    );
+    assert!(!db_path.exists(), "the database file was opened");
+    drop(hold);
 }
 
 #[tokio::test]
@@ -1832,7 +1943,7 @@ async fn shutdown_drains_an_in_flight_delivery_before_releasing_the_lock() {
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2232,7 +2343,7 @@ async fn shutdown_waits_for_a_create_paused_in_policy_authorization() {
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2346,7 +2457,7 @@ async fn shutdown_fail_closed_when_the_gate_stays_shut() {
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2529,7 +2640,7 @@ async fn shutdown_waits_for_a_detached_approval_task_before_releasing_the_lock()
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -2652,7 +2763,7 @@ async fn shutdown_fail_closed_when_a_detached_approval_task_survives_the_deadlin
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -3272,7 +3383,7 @@ async fn serve_returns_shutdown_deadline_exceeded_when_a_follower_stays_busy() {
         config,
         core.clone(),
         Some(adapter.clone()),
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -3493,7 +3604,7 @@ async fn drain_error_shutdown(dir: &tempfile::TempDir, deadline: Duration) -> Dr
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
@@ -3751,7 +3862,7 @@ async fn shutdown_keeps_the_lock_when_the_drain_errors_without_any_paused_rpc() 
         config,
         core.clone(),
         None,
-        None,
+        Vec::new(),
         database_lock,
         Box::pin(async move {
             shutdown_rx.await.ok();
