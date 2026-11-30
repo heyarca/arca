@@ -9,6 +9,7 @@ import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 contextBridge.exposeInMainWorld(
   "arca",
   {
+    deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     appInfo: () => ipcRenderer.invoke("arca:app-info"),
     harnessEndpoint: () => ipcRenderer.invoke("arca:harness-endpoint"),
     openExternal: (url: string) => ipcRenderer.invoke("arca:open-external", url),

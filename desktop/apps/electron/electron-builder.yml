@@ -11,6 +11,7 @@ files:
   - package.json
 asar: true
 # The daemon is spawned from Contents/Resources/harnessd/arca-harnessd at runtime.
+afterPack: scripts/copy-engine.mjs
 extraResources:
   - from: resources/harnessd
     to: harnessd

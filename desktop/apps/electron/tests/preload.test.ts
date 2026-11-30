@@ -28,6 +28,7 @@ vi.mock("electron", () => ({
 import "../src/preload";
 
 const members = [
+  "deviceRequest",
   "appInfo",
   "harnessEndpoint",
   "openExternal",
@@ -45,7 +46,7 @@ beforeEach(() => {
 });
 
 describe("the window.arca preload surface", () => {
-  it("keeps every original member and adds only the browser pair", () => {
+  it("exposes only the named shell operations", () => {
     expect([...Object.keys(exposed.api!)].sort()).toEqual([...members].sort());
   });
 

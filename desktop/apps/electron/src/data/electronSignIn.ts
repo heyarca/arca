@@ -41,7 +41,8 @@ function thrownArcaFailure(error: unknown): ArcaFailure {
   return { kind: "http", error: { kind: "requestFailed" } };
 }
 
-export const DEFAULT_ARCA_ORIGIN = "https://arca-the-zone-bio.vercel.app";
+export { ARCA_DEVICE_ORIGIN as DEFAULT_ARCA_ORIGIN } from "../deviceRequest";
+import { ARCA_DEVICE_ORIGIN as DEFAULT_ARCA_ORIGIN } from "../deviceRequest";
 
 /// Matches the Google sign-in state cookie lifetime on the Arca server.
 export const SIGN_IN_LIFETIME_MS = 5 * 60 * 1000;

@@ -253,6 +253,19 @@ impl T3Client {
         }
     }
 
+    /// Unary calls used by the desktop daemon. RPC tags and payloads remain server-side.
+    pub async fn unary(&self, tag: &str, payload: &Value) -> Result<Value, T3Error> {
+        let (_, mut events) = self.send_request(tag, payload).await?;
+        match events.recv().await {
+            Some(ServerEvent::Exit(exit)) => Ok(exit
+                .into_outcome()
+                .map_err(T3Error::rejected)?
+                .unwrap_or(Value::Null)),
+            Some(ServerEvent::Failed(error)) => Err(error),
+            _ => Err(T3Error::protocol(tag, "missing unary exit")),
+        }
+    }
+
     /// Sends the launch RPC and returns the created or resumed thread.
     pub async fn launch_thread(
         &self,

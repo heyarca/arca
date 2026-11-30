@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "form"] }
+tokio-stream = "0.1"
 arca-connectors = { path = "../arca-connectors" }
 arca-harness = { path = "../arca-harness" }
 arca-harness-api = { path = "../arca-harness-api" }
@@ -24,7 +26,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 subtle = "2.6"
 thiserror = "2.0"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "process", "io-util", "time"] }
 url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -32,7 +34,6 @@ keyring = "=4.2.0"
 
 [dev-dependencies]
 arca-core = { path = "../arca-core" }
-reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 sha2 = "0.10"
 tempfile = "3"
 time = "0.3"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ChatThread, DesktopData } from "./contract";
+import type { ChatMessage, ChatSelection, ChatThread, DesktopData } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
@@ -22,6 +22,7 @@ export function useChat(data: DesktopData) {
   const mounted = useRef(true);
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
+  const viewGeneration = useRef(0);
 
   useEffect(() => {
     mounted.current = true;
@@ -46,6 +47,7 @@ export function useChat(data: DesktopData) {
   }, [loadThreads]);
 
   const openThread = useCallback(async (id: string) => {
+    viewGeneration.current++;
     selectedRef.current = id;
     setSelectedId(id);
     setMessages(null);
@@ -60,6 +62,7 @@ export function useChat(data: DesktopData) {
   }, [data]);
 
   const newChat = useCallback(() => {
+    viewGeneration.current++;
     selectedRef.current = null;
     setSelectedId(null);
     setMessages(null);
@@ -67,21 +70,24 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
   }, []);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, selection?: ChatSelection) => {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return;
+    const generation = viewGeneration.current;
+    const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
     setPending({ markdown: "", createdAt: new Date().toISOString(), failed: false });
     try {
       let open = selectedRef.current;
       if (!open) {
-        const created = await data.createChatThread();
+        const created = await data.createChatThread({ title: trimmed, ...selection });
+        if (!currentView()) { void loadThreads(); return; }
         open = created.id;
         selectedRef.current = open;
         if (mounted.current) setSelectedId(open);
       }
       const threadId = open;
-      if (mounted.current) {
+      if (currentView()) {
         setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
           id: `sending-${crypto.randomUUID()}`,
           role: "user",
@@ -90,25 +96,25 @@ export function useChat(data: DesktopData) {
         }]);
       }
       await data.sendChatMessage(threadId, trimmed, (delta) => {
-        if (mounted.current) {
+        if (currentView()) {
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
         }
-      });
+      }, selection);
       // The stored thread is the truth once the reply is persisted.
-      if (mounted.current && selectedRef.current === threadId) {
+      if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
-        if (mounted.current && selectedRef.current === threadId) setMessages(thread.messages);
+        if (currentView() && selectedRef.current === threadId) setMessages(thread.messages);
       }
-      if (mounted.current) setPending(null);
+      if (currentView()) setPending(null);
       void loadThreads();
     } catch {
       // The user message is saved; only the reply failed.
-      if (mounted.current) {
+      if (currentView()) {
         setPending((current) => (current ? { ...current, failed: true } : { markdown: "", createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
     } finally {
-      sendingRef.current = false;
+      if (currentView()) sendingRef.current = false;
     }
   }, [data, loadThreads]);
 
@@ -121,6 +127,7 @@ export function useChat(data: DesktopData) {
     messages,
     pending,
     send,
+    stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
     /// One turn at a time; a failed turn still accepts a retry.
     busy: pending !== null && !pending.failed,
   };

@@ -2,6 +2,9 @@
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
 import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
+import { deviceRequest } from "./deviceRequest";
+import { startBundledChat, chatOwner } from "./bundledChat";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -30,6 +33,8 @@ markStartup("main");
 if (process.argv.includes("--arca-startup-bench")) process.on("SIGTERM", () => app.quit());
 
 let sidecar: ChildProcess | null = null;
+let chatSidecar: ChildProcess | null = null;
+let chatProxy: HarnessProxy | null = null;
 let proxy: HarnessProxy | null = null;
 let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
@@ -44,12 +49,24 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
+  ipcMain.handle("arca:device-request", (event, operation, token) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
+    return deviceRequest(operation, token);
+  });
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
   ipcMain.handle("arca:harness-endpoint", () => endpoint);
   ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
   ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
-  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
-  ipcMain.handle("arca:sign-in-record:delete", () => signInStore.delete());
+  function changeOwner(update: () => void) {
+    const before = JSON.stringify(chatOwner(signInStore.load()));
+    update();
+    if (app.isPackaged && before !== JSON.stringify(chatOwner(signInStore.load())) && !process.env.ARCA_HARNESSD_CONFIG) {
+      app.relaunch();
+      app.quit();
+    }
+  }
+  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => changeOwner(() => signInStore.save(record)));
+  ipcMain.handle("arca:sign-in-record:delete", () => changeOwner(() => signInStore.delete()));
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }
 
@@ -106,8 +123,8 @@ app.on("before-quit", (event) => {
   quitting = true;
   event.preventDefault();
   const stopped = (async () => {
-    await proxy?.close();
-    if (sidecar) await shutdownSidecar(sidecar, SHUTDOWN_GRACE_MS);
+    await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
+    await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {
     app.exit(0);
@@ -133,15 +150,20 @@ app.whenReady().then(() => {
   });
 
   registerIpc(signInStore, browserManager);
-  endpoint = startBackend().catch((error: unknown) => {
+  endpoint = startBackend(signInStore).catch((error: unknown) => {
     log(`harness proxy failed: ${describe(error)}`);
     return null;
   });
   createWindow();
 });
 
-async function startBackend(): Promise<HarnessEndpointInfo | null> {
+async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
+  if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
+    chatProxy = await startHarnessProxy(backend);
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url };
+  }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;
 
@@ -183,8 +205,8 @@ async function startBackend(): Promise<HarnessEndpointInfo | null> {
     await proxy.close();
     return null;
   }
-  log(`harness proxy listening at ${proxy.url} (target ${target.host}:${target.port})`);
-  return { baseUrl: proxy.url };
+  log(`harness proxy ready (target ${target.host}:${target.port})`);
+  return { baseUrl: proxy.url, chatBaseUrl: chatProxy?.url };
 }
 
 

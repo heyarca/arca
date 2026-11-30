@@ -22,6 +22,7 @@ import type {
   MeetingList,
   MeetingRead,
   ChatThread,
+  ChatMessage,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -225,6 +226,7 @@ function parseJson<T>(text: string): T | null {
 // ---------------------------------------------------------------------------
 
 export interface ElectronDesktopOptions {
+  client?: DaemonClient;
   signIn: ElectronSignIn;
   shell: { openExternal(url: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
@@ -238,6 +240,12 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     value,
   });
 
+  const base = "/v3/chat/threads";
+  const threadPath = (id: string) => base + "/" + encodeURIComponent(id);
+  function daemon(): DaemonClient {
+    if (!options.client) throw { kind: "notConfigured" };
+    return options.client;
+  }
   return {
     signInState: async () => signIn.snapshot(),
     subscribeSignIn: async (onState) => signIn.subscribe(onState),
@@ -254,13 +262,42 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     disconnectRelay: () => notConfigured(),
     listMeetings: () => Promise.resolve(scopedOffline({ kind: "offline", meetings: null } satisfies MeetingList)),
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
-    // The Harness run API has no Chat thread routes. Use the shared Chat
-    // screen's unavailable path instead of a Tauri call or a fabricated reply.
-    listChatThreads: () => Promise.resolve([] satisfies ChatThread[]),
-    readChatThread: notConfigured,
-    createChatThread: notConfigured,
-    sendChatMessage: notConfigured,
-    deleteChatThread: notConfigured,
+    listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
+    readChatThread: (id) => daemon().json("GET", threadPath(id)),
+    createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
+    listChatProviders: () => daemon().json("GET", "/v3/chat/providers"),
+    stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
+    deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
+    sendChatMessage: async (id, text, onDelta, selection) => {
+      const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("missing chat stream");
+      let result: ChatMessage | undefined;
+      let previous = "";
+      const parser = createSseParser((event) => {
+        if (event.name === "failure") throw new Error("provider turn failed");
+        if (event.name !== "reply" && event.name !== "done") return;
+        const message = parseJson<ChatMessage>(event.data);
+        if (!message || message.role !== "assistant" || typeof message.markdown !== "string") throw new Error("invalid chat frame");
+        if (message.markdown.startsWith(previous) && message.markdown.length > previous.length) {
+          onDelta(message.markdown.slice(previous.length));
+        }
+        previous = message.markdown;
+        if (event.name === "done") result = message;
+      });
+      try {
+        for (;;) {
+          const part = await reader.read();
+          if (part.done) break;
+          parser.push(part.value);
+        }
+        parser.flush();
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      if (!result) throw new Error("chat stream ended before completion");
+      return result;
+    },
     // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
     memoryGraph: notConfigured,
     cloudProfile: notConfigured,

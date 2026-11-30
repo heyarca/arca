@@ -175,6 +175,15 @@ export class DaemonClient {
     return JSON.parse(text) as T;
   }
 
+  async postStream(path: string, body: unknown): Promise<Response> {
+    await this.#authorize();
+    const headers: Record<string, string> = { accept: "text/event-stream", "content-type": "application/json" };
+    if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
+    const response = await this.#send("POST", path, headers, JSON.stringify(body), undefined);
+    if (!response.ok) throw errorOf(response.status, await response.text());
+    return response;
+  }
+
   /// Opens the SSE response of `GET .../events` after the preflight checks.
   /// Non-2xx answers throw `HttpFailure`; the caller decides the page.
   async openEvents(path: string, lastEventId: number | null, signal: AbortSignal): Promise<Response> {

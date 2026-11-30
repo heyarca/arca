@@ -80,12 +80,23 @@ describe("adapter runtime selection", () => {
   });
 
   it("builds the electron stack from the preload bridge", async () => {
+    const server = createServer((request, response) => {
+      expect(request.url).toBe("/v3/chat/threads");
+      response.writeHead(200, { "content-type": "application/json" }).end("[]");
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
     const fakeBridge = bridge();
+    fakeBridge.harnessEndpoint.mockResolvedValue({ baseUrl: `http://127.0.0.1:${port}` });
     const runtime = await createElectronRuntime(fakeBridge);
     expect(fakeBridge.harnessEndpoint).toHaveBeenCalledTimes(1);
     expect(runtime.data.listChatThreads).toBeTypeOf("function");
     expect(runtime.harness.subscribe).toBeTypeOf("function");
-    await expect(runtime.data.listChatThreads()).resolves.toEqual([]);
+    try {
+      await expect(runtime.data.listChatThreads()).resolves.toEqual([]);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
     await expect(runtime.data.listMeetings()).resolves.toEqual({
       generation: 0,
       value: { kind: "offline", meetings: null },
