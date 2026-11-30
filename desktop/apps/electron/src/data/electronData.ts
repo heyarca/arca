@@ -28,6 +28,7 @@ import type {
   ChatProject,
   ChatAttachment,
   ChatUpload,
+  ComposerScope,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -45,6 +46,16 @@ import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ElectronSignIn } from "./electronSignIn";
 
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
+
+/** The composer menus' scope as a query string; unset fields stay out. */
+function composerQuery(scope: ComposerScope, query?: string): string {
+  const q = new URLSearchParams();
+  if (scope.threadId) q.set("threadId", scope.threadId);
+  else if (scope.projectId) q.set("projectId", scope.projectId);
+  if (scope.provider) q.set("provider", scope.provider);
+  if (query !== undefined) q.set("query", query);
+  return q.toString();
+}
 
 function runPath(runId: string): string {
   return `/v3/runs/${encodeURIComponent(runId)}`;
@@ -409,6 +420,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
+    composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
+    composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
     sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });

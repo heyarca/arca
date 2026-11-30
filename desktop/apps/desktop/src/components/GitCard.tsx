@@ -147,6 +147,7 @@ export function GitCard({
           <button
             type="button"
             className="changed-action"
+            data-command="commit"
             disabled={disabled || !files.length}
             onClick={() => {
               setDraft({

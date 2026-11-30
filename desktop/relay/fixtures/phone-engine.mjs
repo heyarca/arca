@@ -12,7 +12,7 @@ const project = "project-private";
 const visible = "a".repeat(64);
 const hidden = "b".repeat(64);
 const thread = id => ({ id, projectId: project, title: id === visible ? "Project chat" : "Arca memory",
-  worktreePath: "/private/test-worktree", modelSelection: { instanceId: "fixture", model: "fixture" },
+  worktreePath: process.env.ARCA_FIXTURE_WORKTREE ?? "/private/test-worktree", modelSelection: { instanceId: "fixture", model: "fixture" },
   runtimeMode: "approval-required" });
 const state = new Map([visible, hidden].map(id => [id, { thread: thread(id), runs: [], messages: [],
   turnItems: [], checkpoints: [] }]));
@@ -157,6 +157,21 @@ wss.on("connection", ws => {
         { id: "effort", options: [{ id: "low" }] }
       ] } }]
     }] });
+    // The composer menus. The search also returns an entry that climbs out of the folder, which
+    // the daemon must drop; the provider scan reports one snapshot for the asked folder.
+    if (tag === "projects.searchEntries") {
+      const names = Array.from({ length: 60 }, (_, i) => ({ path: "src/file" + i + ".ts", kind: "file" }));
+      const entries = [{ path: "../outside.txt", kind: "file" }, ...names].filter(e => e.path.includes(payload.query));
+      if (payload.cwd !== process.env.ARCA_FIXTURE_WORKTREE) throw new Error("search outside the thread folder");
+      return success({ entries: entries.slice(0, payload.limit), truncated: entries.length > payload.limit });
+    }
+    if (tag === "server.refreshProviders") {
+      if (!payload.workspaceSnapshotsOnDemand || payload.instanceId !== "codex") throw new Error("unexpected provider scan");
+      return success({ providers: [{ instanceId: "codex", workspaceSnapshots: [{ cwd: payload.cwd, checkedAt: new Date().toISOString(),
+        slashCommands: [{ name: "review", description: "Review " + payload.cwd }],
+        skills: [{ name: "deploy", displayName: "Deploy", enabled: true, path: "/skills/deploy" },
+          { name: "agent-only", enabled: true, userInvocable: false, path: "/skills/agent" }] }] }] });
+    }
     if (tag === "attachments.createUploadUrl") {
       const token = "t" + randomUUID();
       const attachmentId = "pending-" + randomUUID() + (payload.type === "file" ? "-" + payload.name.split(".").pop() : "");

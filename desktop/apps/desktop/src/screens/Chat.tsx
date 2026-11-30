@@ -292,6 +292,25 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     });
   }
   const openThread = chat.openThread;
+  const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
+  // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
+  const press = (command: "diff" | "commit") => {
+    const button = threadRef.current?.querySelector<HTMLButtonElement>(`[data-command="${command}"]`);
+    if (!button || button.disabled) { setNotice({ ok: false, text: t(command === "diff" ? "cmdDiffEmpty" : "cmdCommitEmpty") }); return; }
+    button.scrollIntoView({ block: "nearest" });
+    if (button.getAttribute("aria-expanded") !== "true") button.click();
+  };
+  const composerMenu = {
+    data,
+    scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
+    builtins: {
+      new: chat.selectedId ? chat.newChat : undefined,
+      "clear-queue": chat.selectedId && queuedRuns.length ? () => { for (const run of queuedRuns) void chat.updateQueued(run, { type: "cancel" }); } : undefined,
+      terminal: () => setTerminal((was) => !was),
+      diff: thread && data.threadDiff ? () => press("diff") : undefined,
+      commit: thread && data.runGit ? () => press("commit") : undefined,
+    },
+  };
   return (<>
     <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)} data-dropping={dropping || undefined}
       onDragOver={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropping(true); } : undefined}
@@ -349,7 +368,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
