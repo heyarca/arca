@@ -90,7 +90,7 @@
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
-.swift-caption .icon { flex: 0 0 auto; width: 18px; height: 18px; }
+.swift-caption .swift-glyph { flex: 0 0 auto; width: 18px; height: 18px; }
 .swift-caption-label { flex: 1 1 auto; overflow: hidden; min-width: 0; text-overflow: ellipsis; }
 .swift-caption-trailing {
   flex: 0 1 auto;
@@ -127,6 +127,42 @@
 :root[data-appearance="dark"] .swift-pill { border-color: transparent; box-shadow: none; }
 
 .swift-empty-list { padding: 20px; color: var(--mute); font: 400 0.9375rem / 1.3333 var(--font); }
+
+/* Hand-off composer: 52-high floating capsule at the bottom of the list
+   (MacActionsPane bottom composer). It only hands text to the New run form. */
+.swift-handoff {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  max-width: 342px;
+  min-height: 52px;
+  padding: 7px 7px 7px 20px;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--surface2) 78%, transparent);
+}
+.swift-handoff-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: 400 1rem / 1.25 var(--font);
+  letter-spacing: -0.01em;
+}
+.swift-handoff-input::placeholder { color: var(--placeholder); }
+.swift-handoff-send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 100px;
+  background: var(--primaryButton);
+  color: var(--primaryGlyph);
+}
 
 .swift-empty-detail { display: flex; flex-direction: column; flex: 1; align-items: center; min-width: 0; }
 .swift-detail-head { display: flex; justify-content: center; width: 100%; padding: 14px 16px 8px; }

@@ -38,9 +38,13 @@ function harnessFixture(options: {
   const data: HarnessData = {
     listRuns: options.listRuns ?? (async () => options.runs ?? []),
     createRun: options.createRun ?? (async () => { throw unused; }),
-    getRun: async (id) => summary("running", id),
+    getRun: async (id) => {
+      const row = (options.runs ?? []).find(({ run }) => run.runId === id);
+      return row ? row.run : summary("running", id);
+    },
     subscribe: options.subscribe ?? (async (id, _lastEventId, onItem) => {
-      onItem({ type: "snapshot", run: summary("running", id), events: [] });
+      const row = (options.runs ?? []).find(({ run }) => run.runId === id);
+      onItem({ type: "snapshot", run: row ? row.run : summary("running", id), events: [] });
       return () => {};
     }),
     postMessage: async () => { throw unused; },
@@ -115,6 +119,7 @@ describe("Swift actions pane", () => {
       return Promise.resolve(() => {});
     };
     renderActions(harnessFixture({ runs: [{ run: summary("running", "run-live"), title: "Ship the release" }], subscribe }));
+    fireEvent.click(screen.getByRole("button", { name: runningLabel }));
     fireEvent.click(await screen.findByRole("button", { name: /Ship the release/ }));
     const article = await screen.findByRole("article");
     await act(async () => {
@@ -139,6 +144,7 @@ describe("Swift actions pane", () => {
         <LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>
       </OwnerGenerationContext.Provider>,
     );
+    fireEvent.click(screen.getByRole("button", { name: runningLabel }));
     fireEvent.click(await screen.findByRole("button", { name: /Ship the release/ }));
     expect(await screen.findByRole("article")).toBeTruthy();
 
@@ -159,6 +165,7 @@ describe("Swift actions pane", () => {
   it("keeps the detail coherent when a filter moves the selected run out of view", async () => {
     const runs: RunListItem[] = [{ run: summary("running", "run-live"), title: "Ship the release" }];
     renderActions(harnessFixture({ runs }));
+    fireEvent.click(screen.getByRole("button", { name: runningLabel }));
     fireEvent.click(await screen.findByRole("button", { name: /Ship the release/ }));
     expect(await screen.findByRole("article")).toBeTruthy();
 
@@ -174,5 +181,37 @@ describe("Swift actions pane", () => {
     fireEvent.click(screen.getByRole("button", { name: runningLabel }));
     expect(await screen.findByRole("article")).toBeTruthy();
     expect(rowTitles()).toEqual(["Ship the release"]);
+  });
+
+  it("hands typed text off to the new run form with the project still required", async () => {
+    const createRun = vi.fn<HarnessData["createRun"]>(async () => summary("accepted", "run-created"));
+    renderActions(harnessFixture({ runs: [], createRun }));
+    const composer = await screen.findByRole("textbox", { name: labels["actionsUi.handoff"] });
+    fireEvent.input(composer, { target: { value: "Prepare the launch notes" } });
+    fireEvent.click(screen.getByRole("button", { name: labels["actionsUi.handoffSend"] }));
+    const field = await screen.findByRole("textbox", { name: labels.talkToArca }) as HTMLTextAreaElement;
+    expect(field.value).toBe("Prepare the launch notes");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByText(labels.projectRequired)).toBeTruthy();
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
+  it("opens the detail on the first visible card unless New run is chosen", async () => {
+    const runs: RunListItem[] = [
+      { run: summary("awaitingApproval", "run-approval"), title: "Approve the deploy" },
+      { run: summary("failed", "run-crash"), title: "Fix the crash" },
+    ];
+    const subscribe: HarnessData["subscribe"] = async (id, _lastEventId, onItem) => {
+      onItem({ type: "snapshot", run: { ...summary("awaitingApproval", id), lastEventSequence: 1 },
+        events: [event(id, 1, { type: "userMessage", text: "Approve the deploy" })] });
+      return () => {};
+    };
+    renderActions(harnessFixture({ runs, subscribe }));
+    const article = await screen.findByRole("article");
+    expect(await within(article).findByRole("heading", { name: "Approve the deploy" })).toBeTruthy();
+    // The automatic selection is pinned away once the form is chosen.
+    fireEvent.click(screen.getByRole("button", { name: labels.newRun }));
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.getByLabelText(labels.project)).toBeTruthy();
   });
 });

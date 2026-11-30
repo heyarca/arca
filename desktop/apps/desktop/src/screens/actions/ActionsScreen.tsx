@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ComponentProps } from "react";
 import { Icon } from "../../components/Icon";
-import type { IconName } from "../../components/Icon";
+import { SwiftGlyph } from "../../components/SwiftGlyph";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
 import { asErrorBody, nativeHarnessData } from "../../data/harness";
@@ -13,8 +14,6 @@ import { NewRunForm } from "./NewRunForm";
 import { RunDetail } from "./RunDetail";
 import "../../styles/actions.css";
 import "../../styles/swift-actions.css";
-
-type Detail = { kind: "new" } | { kind: "run"; runId: string };
 
 // The segment groups follow the Swift MacActionsPane tabs; every real run
 // state lands in exactly one group.
@@ -36,7 +35,19 @@ const segmentEmptyKey: Record<SegmentId, StringKey> = {
   running: "actionsUi.emptyRunning",
   done: "actionsUi.emptyDone",
 };
-const segmentGlyph: Record<SegmentId, IconName> = { needsYou: "note", running: "sync", done: "check" };
+type GlyphName = ComponentProps<typeof SwiftGlyph>["name"];
+// Swift card artwork per state (MacActionsPane.card): failed alerts, finished
+// tasks use the done glyph, needs-user uses mail, everything else checklist.
+const cardGlyph: Record<RunState, GlyphName> = {
+  accepted: "checklist",
+  queued: "checklist",
+  running: "checklist",
+  awaitingApproval: "mail",
+  needsReconciliation: "checklist",
+  failed: "alert",
+  succeeded: "done",
+  stopped: "done",
+};
 // Inset pill titles follow the Swift action verbs; "tryAgain" reuses the shared string.
 const pillActionKey: Record<RunState, StringKey> = {
   accepted: "actionsUi.viewProgress",
@@ -49,14 +60,6 @@ const pillActionKey: Record<RunState, StringKey> = {
   stopped: "actionsUi.viewDetails",
 };
 
-// Open on the first segment that has content; an empty list lands on Needs you.
-function initialSegment(runs: RunListItem[]): SegmentId {
-  for (const id of segmentIds) {
-    if (runs.some(({ run }) => segmentStates[id].includes(run.state))) return id;
-  }
-  return "needsYou";
-}
-
 export function Actions({ harness = nativeHarnessData, desktop }: {
   harness?: HarnessData;
   desktop: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
@@ -65,26 +68,48 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
   const [error, setError] = useState<ErrorBody | null>(null);
   const [segment, setSegment] = useState<SegmentId>("needsYou");
-  const [detail, setDetail] = useState<Detail>({ kind: "new" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [handoff, setHandoff] = useState("");
+  const [handoffNonce, setHandoffNonce] = useState(0);
+  const [handoffDraft, setHandoffDraft] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
     void harness.listRuns().then((items) => {
-      if (!current) return;
-      setRuns(items);
-      setSegment(initialSegment(items));
+      if (current) setRuns(items);
     }, (cause) => {
       if (current) setError(asErrorBody(cause));
     });
     return () => { current = false; };
   }, [harness, attempt]);
 
+  // Choosing New run (or backing out of a run) pins the form open so the
+  // automatic first-card selection cannot pull the pane away from it.
+  function openForm() {
+    setSelectedId(null);
+    setFormOpen(true);
+  }
+
+  // The hand-off composer only hands the text to the real form; a project is
+  // still required before anything is created.
+  function handOff() {
+    const text = handoffDraft.trim();
+    if (!text) return;
+    setHandoff(text);
+    setHandoffNonce((value) => value + 1);
+    setSelectedId(null);
+    setFormOpen(true);
+    setHandoffDraft("");
+  }
+
   function createRun(run: RunSummary, text: string) {
     setRuns((current) => [{ run, title: text }, ...(current ?? [])]);
     // A just-created run is in flight, so select the segment that shows it.
     setSegment("running");
-    setDetail({ kind: "run", runId: run.runId });
+    setSelectedId(run.runId);
+    setFormOpen(false);
   }
 
   // The open run's applied state feeds its own list row; older replies never
@@ -118,6 +143,18 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
     </div>
   );
 
+  const handoffComposer = (
+    <form className="swift-handoff" onSubmit={(event) => { event.preventDefault(); handOff(); }}>
+      <input type="text" className="swift-handoff-input" value={handoffDraft}
+        placeholder={t("actionsUi.handoff")} aria-label={t("actionsUi.handoff")}
+        onChange={(event) => setHandoffDraft(event.target.value)} />
+      <button type="submit" className="swift-handoff-send" aria-label={t("actionsUi.handoffSend")}
+        disabled={handoffDraft.trim().length === 0}>
+        <Icon name="arrow" />
+      </button>
+    </form>
+  );
+
   if (runs === null) {
     return (
       <div className="swift-actions">
@@ -143,22 +180,25 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
   }
 
   const visible = runs.filter(({ run }) => segmentStates[segment].includes(run.state));
-  const selected = detail.kind === "run" ? runs.find(({ run }) => run.runId === detail.runId) : undefined;
+  const selected = selectedId !== null ? runs.find(({ run }) => run.runId === selectedId) : undefined;
   const selectedVisible = selected !== undefined && segmentStates[segment].includes(selected.run.state);
   // Like MacActionsPane.active, a watched in-progress or finished run stays on
-  // screen when another non-Done segment is shown.
+  // screen in a non-Done segment, and an unselected or stranded view falls back
+  // to the first visible card unless the New run form was chosen explicitly.
   const selectedSticky = selected !== undefined && segment !== "done"
     && watchedStates.includes(selected.run.state);
-  const openRun = detail.kind === "run" && (selectedVisible || selectedSticky);
+  const activeRunId = selected !== undefined && (selectedVisible || selectedSticky)
+    ? selected.run.runId
+    : formOpen ? null : visible[0]?.run.runId ?? null;
 
   return (
     <div className="swift-actions">
-      <div className="actions-split" data-detail={detail.kind === "run"}>
+      <div className="actions-split" data-detail={activeRunId !== null}>
         <section className="split-list">
           <div className="swift-heading">
             <h2>{t("actions")}</h2>
-            <button type="button" className={`button${detail.kind === "new" ? " primary" : ""}`}
-              aria-pressed={detail.kind === "new" || undefined} onClick={() => setDetail({ kind: "new" })}>
+            <button type="button" className={`button${formOpen ? " primary" : ""}`}
+              aria-pressed={formOpen || undefined} onClick={openForm}>
               {t("newRun")}
             </button>
           </div>
@@ -172,10 +212,10 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
               {visible.map(({ run, title }) => (
                 <li key={run.runId}>
                   <button type="button" className="swift-run-card"
-                    aria-current={detail.kind === "run" && detail.runId === run.runId || undefined}
-                    onClick={() => setDetail({ kind: "run", runId: run.runId })}>
+                    aria-current={activeRunId === run.runId || undefined}
+                    onClick={() => { setSelectedId(run.runId); setFormOpen(false); }}>
                     <span className="swift-caption">
-                      <Icon name={segmentGlyph[segment]} />
+                      <SwiftGlyph name={cardGlyph[run.state]} />
                       <span className="swift-caption-label">{title ?? t("untitledRun")}</span>
                       <span className="swift-caption-trailing">{run.projectId}{t("actionsUi.separator")}<time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time></span>
                     </span>
@@ -189,13 +229,14 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
               ))}
             </ul>
           )}
+          {handoffComposer}
         </section>
         <section className="split-detail">
-          {openRun && detail.kind === "run" ? (
-            <RunDetail key={detail.runId} data={harness} desktop={desktop} runId={detail.runId}
-              onBack={() => setDetail({ kind: "new" })} onRunChange={handleRunChange} />
-          ) : detail.kind === "new" ? (
-            <NewRunForm data={harness} onCreated={createRun} />
+          {activeRunId !== null ? (
+            <RunDetail key={activeRunId} data={harness} desktop={desktop} runId={activeRunId}
+              onBack={openForm} onRunChange={handleRunChange} />
+          ) : formOpen || runs.length === 0 ? (
+            <NewRunForm key={handoffNonce} data={harness} initialDraft={handoff} onCreated={createRun} />
           ) : (
             <div className="swift-empty-detail">
               <header className="swift-detail-head">
