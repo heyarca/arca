@@ -4,6 +4,10 @@
 products. Do not assume the whole repo is a web app because `package.json`
 sits at the root. Nothing in this repo uses Electron.
 
+## 0. Contributing
+
+- Never create Git commits using Arca <arca@xui-MacStudio.local> or any other default, placeholder, or system-generated identity. Before your first commit in a repository or session, inspect the user's configured user.name and user.email, memorize them for the remainder of the session, and use only that verified identity for all subsequent commits.
+
 ## 1. `apps/arca/` — ARCA companion (native Apple apps)
 
 - Swift 6 / SwiftUI. Targets: `ARCA` (iOS + macOS), `ArcaVoiceWatch`
