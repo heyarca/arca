@@ -1,5 +1,11 @@
 //! SQLite schema for one Brain collection, versioned with `user_version`.
 //!
+//! Version 3 widens the registered claim predicates with `decision`,
+//! `note`, and `preference`: the value-bearing claims the desktop Memory
+//! screen and the highlight gestures write. SQLite cannot alter a CHECK
+//! constraint, so `MIGRATION_V3` rebuilds `claims` in place with every row,
+//! index, and view it had.
+//!
 //! Version 2 is the memory engine DDL of
 //! `docs/architecture/v3/MEMORY-ENGINE.md` (claims with `claim_evidence`,
 //! the `promise_history` ledger, the document-shaped relationship signals,
@@ -26,7 +32,7 @@
 //! prescribes.
 
 /// The schema version this build of the store creates and understands.
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 /// The lowest schema version that migrates forward to [`SCHEMA_VERSION`].
 pub(crate) const OLDEST_MIGRATABLE_VERSION: i64 = 1;
 
@@ -117,7 +123,8 @@ CREATE TABLE IF NOT EXISTS claims (
   subject_id TEXT NOT NULL REFERENCES entities(id),
   predicate TEXT NOT NULL CHECK(predicate IN (
     'role','affiliation','contact_preference','contract_term',
-    'works_at','works_on','knows','introduced_by','related_to'
+    'works_at','works_on','knows','introduced_by','related_to',
+    'decision','note','preference'
   )),
   object_entity_id TEXT REFERENCES entities(id),
   value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
@@ -470,3 +477,58 @@ CREATE TABLE IF NOT EXISTS gesture_marks (
 /// Id of the synthetic legacy event migrated version 1 promises and signals
 /// cite as their source.
 pub(crate) const LEGACY_IMPORT_EVENT_ID: &str = "schema-v2-legacy-import";
+
+/// Version 2 to version 3: rebuild `claims` with the widened predicate CHECK.
+/// Runs with foreign keys off (the documented SQLite table-rebuild steps),
+/// inside one transaction with the version stamp; the caller re-enables
+/// foreign keys and runs `foreign_key_check` before committing.
+pub(crate) const MIGRATION_V3: &str = r#"
+DROP VIEW IF EXISTS facts;
+DROP VIEW IF EXISTS edges;
+CREATE TABLE claims_v3 (
+  id TEXT PRIMARY KEY,
+  slot_key TEXT NOT NULL,
+  subject_id TEXT NOT NULL REFERENCES entities(id),
+  predicate TEXT NOT NULL CHECK(predicate IN (
+    'role','affiliation','contact_preference','contract_term',
+    'works_at','works_on','knows','introduced_by','related_to',
+    'decision','note','preference'
+  )),
+  object_entity_id TEXT REFERENCES entities(id),
+  value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
+  valid_from INTEGER NOT NULL,
+  valid_to INTEGER CHECK(valid_to IS NULL OR valid_to > valid_from),
+  recorded_from INTEGER NOT NULL REFERENCES commits(seq),
+  recorded_to INTEGER REFERENCES commits(seq),
+  superseded_by TEXT REFERENCES claims(id) DEFERRABLE INITIALLY DEFERRED,
+  confidence REAL NOT NULL CHECK(confidence BETWEEN 0.0 AND 1.0),
+  provenance TEXT NOT NULL DEFAULT 'user'
+    CHECK(provenance IN ('ai','user','verified')),
+  source_event_id TEXT NOT NULL REFERENCES events(id),
+  CHECK((object_entity_id IS NULL) <> (value_json IS NULL)),
+  CHECK((object_entity_id IS NOT NULL) = (predicate IN (
+    'works_at','works_on','knows','introduced_by','related_to'
+  ))),
+  CHECK(recorded_to IS NULL OR recorded_to > recorded_from),
+  CHECK(superseded_by IS NULL OR (superseded_by <> id AND recorded_to IS NOT NULL))
+) STRICT;
+INSERT INTO claims_v3 (id, slot_key, subject_id, predicate, object_entity_id, value_json,
+    valid_from, valid_to, recorded_from, recorded_to, superseded_by, confidence, provenance,
+    source_event_id)
+  SELECT id, slot_key, subject_id, predicate, object_entity_id, value_json,
+    valid_from, valid_to, recorded_from, recorded_to, superseded_by, confidence, provenance,
+    source_event_id
+  FROM claims;
+DROP TABLE claims;
+ALTER TABLE claims_v3 RENAME TO claims;
+CREATE INDEX IF NOT EXISTS claims_by_slot
+  ON claims(slot_key, recorded_to, valid_from, valid_to);
+CREATE INDEX IF NOT EXISTS edge_from
+  ON claims(subject_id, predicate, recorded_to, valid_from);
+CREATE INDEX IF NOT EXISTS edge_to
+  ON claims(object_entity_id, predicate, recorded_to, valid_from);
+CREATE INDEX IF NOT EXISTS claims_subject_provenance
+  ON claims(subject_id, provenance, recorded_to);
+CREATE VIEW IF NOT EXISTS facts AS SELECT * FROM claims WHERE object_entity_id IS NULL;
+CREATE VIEW IF NOT EXISTS edges AS SELECT * FROM claims WHERE object_entity_id IS NOT NULL;
+"#;

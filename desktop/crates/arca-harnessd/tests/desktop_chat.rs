@@ -96,3 +96,96 @@ async fn authenticated_history_does_not_launch_an_engine() {
     );
     child.kill().await.unwrap();
 }
+
+// The gestures route and the Memory reads run on the local Brain alone, with
+// no engine: remember dedupes by command id and shows up in Memory search.
+#[tokio::test]
+async fn gestures_route_remembers_and_dedupes_without_an_engine() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+        .arg("--desktop-chat")
+        .arg(profile.path())
+        .arg(profile.path().join("no-engine"))
+        .arg("local")
+        .env("ARCA_BRAIN_DB", profile.path().join("brain.sqlite3"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let bearer = "bd".repeat(32);
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(bearer.as_bytes()).await.unwrap();
+    drop(input);
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let port: u16 = ready.strip_prefix("listening ").unwrap().parse().unwrap();
+    let base = format!("http://127.0.0.1:{port}");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let gesture = |command: &str, quote: &str| {
+        serde_json::json!({
+            "kind": "highlight", "commandId": command, "collectionId": "chat", "action": "remember",
+            "target": {"threadId": "t1", "messageId": "m1", "sourceRevision": "r1",
+                       "startByte": 0, "endByte": quote.len(), "quote": quote}
+        })
+    };
+    let post = |body: serde_json::Value| {
+        let request = http
+            .post(format!("{base}/v3/gestures"))
+            .bearer_auth(&bearer)
+            .json(&body);
+        async move { request.send().await.unwrap() }
+    };
+    assert_eq!(
+        http.post(format!("{base}/v3/gestures"))
+            .json(&gesture("c1", "x"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let first: serde_json::Value = post(gesture("c1", "Ship the beta on Friday"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["status"], "accepted");
+    let replay: serde_json::Value = post(gesture("c1", "Ship the beta on Friday"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replay["status"], "deduplicated");
+    assert_eq!(replay["gestureId"], first["gestureId"]);
+    assert_eq!(post(gesture("c1", "Something else")).await.status(), 409);
+    let mut bad = gesture("c2", "x");
+    bad["action"] = "shout".into();
+    assert_eq!(post(bad).await.status(), 400);
+    let found: serde_json::Value = http
+        .get(format!("{base}/v3/memory/search?q=beta"))
+        .bearer_auth(&bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(found["claims"][0]["value"], "Ship the beta on Friday");
+    assert_eq!(found["claims"][0]["predicate"], "note");
+    let index: serde_json::Value = http
+        .get(format!("{base}/v3/memory"))
+        .bearer_auth(&bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(index["ownerId"].is_string());
+    child.kill().await.unwrap();
+}

@@ -47,13 +47,15 @@ type DossierSnapshot =
 // Every fact carries an openable source citation, both time axes (effectivity
 // vs. when Arca learned it), and inline editing that writes new claim versions
 // through the brain commands.
-export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeeting }: {
+export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeeting, onOpenThread }: {
   brain: BrainData;
   personId: string | null;
   onBack: () => void;
   onOpenEntity?: (entityId: string) => void;
   onAddFromMeeting?: () => void;
+  onOpenThread?: (threadId: string) => void;
 }) {
+  const editable = !brain.readOnly;
   const { lang, t } = useLanguage();
   const [snapshot, setSnapshot] = useState<DossierSnapshot>({ status: "loading" });
   const [people, setPeople] = useState<PersonSummary[]>([]);
@@ -149,7 +151,7 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
         </button>
         {dossier && (
           <div className="dossier-identity">
-            <NameRow brain={brain} person={dossier.person} onChanged={reload} />
+            <NameRow brain={brain} person={dossier.person} onChanged={reload} editable={editable} />
             {dossier.mergedInto && (
               <p className="dossier-times">
                 <span>{`${brainLabel("mergedInto", lang)}: ${dossier.mergedInto}`}</span>
@@ -158,7 +160,7 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
             {dossier.facts.length > 0 && (
               <ul className="dossier-identity-facts">
                 {dossier.facts.map((fact) => (
-                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
+                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} editable={editable} />
                 ))}
               </ul>
             )}
@@ -187,7 +189,7 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
             {dossier.conversations.length > 0 && (
               <DossierSection title={brainLabel("sectionConversations", lang)}>
                 {dossier.conversations.map((conversation) => (
-                  <ConversationRow key={conversation.eventId} conversation={conversation} />
+                  <ConversationRow key={conversation.eventId} conversation={conversation} onOpenThread={onOpenThread} />
                 ))}
               </DossierSection>
             )}
@@ -199,7 +201,7 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
             {dossier.changes.length > 0 && (
               <DossierSection title={brainLabel("sectionChanges", lang)}>
                 {dossier.changes.map((fact) => (
-                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
+                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} editable={editable} />
                 ))}
               </DossierSection>
             )}
@@ -210,8 +212,8 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
                 ))}
               </DossierSection>
             )}
-            <AliasesCard dossier={dossier} brain={brain} onChanged={reload} />
-            <MergeCard dossier={dossier} people={people} brain={brain} onChanged={reload} />
+            {editable && <AliasesCard dossier={dossier} brain={brain} onChanged={reload} />}
+            {editable && <MergeCard dossier={dossier} people={people} brain={brain} onChanged={reload} />}
           </div>
         )}
       </div>
@@ -230,10 +232,11 @@ function DossierSection({ title, children }: { title: string; children: ReactNod
 
 // Name editing: saves through updatePerson, which keeps the previous name as
 // an alias so past references still resolve.
-function NameRow({ brain, person, onChanged }: {
+function NameRow({ brain, person, onChanged, editable = true }: {
   brain: BrainData;
   person: PersonSummary;
   onChanged: () => void;
+  editable?: boolean;
 }) {
   const { lang } = useLanguage();
   const [editing, setEditing] = useState(false);
@@ -250,9 +253,10 @@ function NameRow({ brain, person, onChanged }: {
     return (
       <div className="dossier-name-row">
         <h1>{person.displayName}</h1>
-        <button type="button" className="dossier-mini-button" aria-label={brainLabel("editName", lang)} onClick={() => setEditing(true)}>
+        {editable && <button type="button" className="dossier-mini-button" aria-label={brainLabel("editName", lang)} onClick={() => setEditing(true)}>
           {brainLabel("edit", lang)}
-        </button>
+        </button>}
+        {person.affiliation && <span className="dossier-affiliation">{person.affiliation}</span>}
       </div>
     );
   }
@@ -275,12 +279,13 @@ function NameRow({ brain, person, onChanged }: {
   );
 }
 
-function FactRow({ fact, fresh = false, brain, subjectId, onChanged }: {
+function FactRow({ fact, fresh = false, brain, subjectId, onChanged, editable = true }: {
   fact: Fact;
   fresh?: boolean;
   brain: BrainData;
   subjectId: string;
   onChanged: () => void;
+  editable?: boolean;
 }) {
   const { lang } = useLanguage();
   const [editing, setEditing] = useState(false);
@@ -349,7 +354,7 @@ function FactRow({ fact, fresh = false, brain, subjectId, onChanged }: {
         )}
         {fresh && <span className="dossier-new-dot" aria-hidden="true" />}
         <SourceCite evidence={fact.evidence} />
-        <button
+        {editable && <button
           type="button"
           className="dossier-mini-button"
           aria-label={`${brainLabel("edit", lang)}: ${fact.value}`}
@@ -360,7 +365,7 @@ function FactRow({ fact, fresh = false, brain, subjectId, onChanged }: {
           }}
         >
           {brainLabel("edit", lang)}
-        </button>
+        </button>}
       </div>
       <p className="dossier-times">
         <span>{`${brainLabel("valid", lang)}: ${factValidityLabel(fact, lang)}`}</span>
@@ -385,16 +390,21 @@ function TaskRow({ task }: { task: DossierTask }) {
   );
 }
 
-function ConversationRow({ conversation }: { conversation: RecentConversation }) {
+function ConversationRow({ conversation, onOpenThread }: { conversation: RecentConversation; onOpenThread?: (threadId: string) => void }) {
   const { lang } = useLanguage();
+  const threadId = conversation.threadId;
+  const main = <>
+    <span className="dossier-card-title">{conversation.title}</span>
+    <span className="dossier-card-note">
+      {`${CHANNEL_LABELS[conversation.channel][lang]} · ${formatDay(conversation.occurredAt, lang)}`}
+    </span>
+  </>;
   return (
     <li className="dossier-card" data-event-id={conversation.eventId}>
-      <div className="dossier-card-main">
-        <span className="dossier-card-title">{conversation.title}</span>
-        <span className="dossier-card-note">
-          {`${CHANNEL_LABELS[conversation.channel][lang]} · ${formatDay(conversation.occurredAt, lang)}`}
-        </span>
-      </div>
+      {threadId && onOpenThread
+        ? <button type="button" className="dossier-card-main dossier-link" onClick={() => onOpenThread(threadId)}
+          aria-label={`${brainLabel("conversationOpen", lang)}: ${conversation.title}`}>{main}</button>
+        : <div className="dossier-card-main">{main}</div>}
       {conversation.quote && <p className="dossier-card-note">{conversation.quote}</p>}
     </li>
   );

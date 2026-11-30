@@ -16,7 +16,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use crate::error::BrainError;
 use crate::model::{ChangeEvent, Commit, Entity};
 use crate::schema::{
-    LEGACY_IMPORT_EVENT_ID, MIGRATION_V2, OLDEST_MIGRATABLE_VERSION, SCHEMA, SCHEMA_VERSION,
+    LEGACY_IMPORT_EVENT_ID, MIGRATION_V2, MIGRATION_V3, OLDEST_MIGRATABLE_VERSION, SCHEMA,
+    SCHEMA_VERSION,
 };
 
 /// The Brain data store for one collection.
@@ -121,6 +122,9 @@ impl BrainStore {
     /// an earlier schema version migrate forward in one transaction each.
     pub fn open(path: &Path) -> Result<BrainStore, BrainError> {
         let conn = Connection::open(path)?;
+        // The chat memory and the meeting writer share one file; wait out the
+        // other writer's transaction instead of failing with SQLITE_BUSY.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let _: String = conn
             .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
             .map_err(BrainError::from)?;
@@ -139,19 +143,43 @@ impl BrainStore {
                 conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
             }
             SCHEMA_VERSION => {}
-            OLDEST_MIGRATABLE_VERSION..=SCHEMA_VERSION => {
-                let migration = MIGRATION_V2
-                    .replace("{NOW_MS}", &now_ms().to_string())
-                    .replace("{LEGACY_EVENT}", LEGACY_IMPORT_EVENT_ID);
-                let tx = conn.transaction()?;
-                tx.execute_batch(&migration)?;
-                if !column_exists(&tx, "claims", "provenance")? {
-                    return Err(BrainError::Internal(
-                        "migration ran but claims.provenance is missing".to_string(),
-                    ));
+            OLDEST_MIGRATABLE_VERSION..SCHEMA_VERSION => {
+                if version < 2 {
+                    let migration = MIGRATION_V2
+                        .replace("{NOW_MS}", &now_ms().to_string())
+                        .replace("{LEGACY_EVENT}", LEGACY_IMPORT_EVENT_ID);
+                    let tx = conn.transaction()?;
+                    tx.execute_batch(&migration)?;
+                    if !column_exists(&tx, "claims", "provenance")? {
+                        return Err(BrainError::Internal(
+                            "migration ran but claims.provenance is missing".to_string(),
+                        ));
+                    }
+                    tx.execute_batch("PRAGMA user_version = 2;")?;
+                    tx.commit()?;
                 }
-                tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-                tx.commit()?;
+                // The claims rebuild needs foreign keys off for its duration
+                // (the pragma is a no-op inside a transaction), then checks
+                // every reference before the version stamp commits.
+                conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+                let migrated = (|| {
+                    let tx = conn.transaction()?;
+                    tx.execute_batch(MIGRATION_V3)?;
+                    let broken: Option<String> = tx
+                        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+                        .optional()
+                        .map_err(BrainError::from)?;
+                    if let Some(table) = broken {
+                        return Err(BrainError::Internal(format!(
+                            "schema v3 migration left a broken reference in {table}"
+                        )));
+                    }
+                    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+                    tx.commit()?;
+                    Ok::<(), BrainError>(())
+                })();
+                conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+                migrated?;
             }
             other => {
                 return Err(BrainError::Internal(format!(

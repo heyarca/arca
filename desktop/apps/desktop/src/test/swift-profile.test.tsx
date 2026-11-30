@@ -54,13 +54,8 @@ function rowButton(name: string) {
   return screen.findByRole<HTMLButtonElement>("button", { name: (accessible) => accessible.startsWith(name) });
 }
 
-function row(name: string) {
-  return screen.findByRole<HTMLButtonElement>("button", { name: (accessible) => accessible.includes(name) });
-}
-
 const boardTitles = [
-  "profileUi.myCard", "settings", "product", "profileUi.connectedApps",
-  "profileUi.peopleYouMet", "profileUi.memory", "profileUi.condition", "profileUi.devices",
+  "profileUi.myCard", "settings", "product", "profileUi.peopleYouMet", "profileUi.devices",
 ] as const;
 
 describe("Swift profile board", () => {
@@ -117,32 +112,29 @@ describe("Swift profile board", () => {
     }
   });
 
-  it("lists the three connectors with disabled Connect controls and no connected claims", async () => {
+  it("has no connect step, memory graph or Condition card", async () => {
     renderProfile();
-    for (const key of ["profileUi.gmail", "profileUi.googleCalendar", "profileUi.slack"] as const) {
-      const connector = await row(labels[key]);
-      expect(connector.disabled).toBe(true);
-      expect(connector.textContent).toContain(labels["profileUi.connect"]);
-      expect(connector.textContent).not.toContain("Connected");
+    await screen.findByText(labels["profileUi.myCard"]);
+    const board = document.querySelector(".swift-profile-board") as HTMLElement;
+    for (const gone of ["Connected apps", "Gmail", "Google Calendar", "Slack", "Connect", "Open the graph", "Condition", "Readiness", "See today"]) {
+      expect(board.textContent).not.toContain(gone);
     }
-    const brands = document.querySelectorAll(".swift-profile-brand");
-    expect(brands.length).toBe(2);
-    for (const brand of brands) {
-      expect(brand.getAttribute("aria-hidden")).toBe("true");
-    }
-    const slack = document.querySelector(".swift-profile-brand-glyph");
-    expect(slack?.textContent).toBe("#");
   });
 
-  it("keeps People, Memory and Condition pills with unknown metrics", async () => {
-    renderProfile();
-    const board = document.querySelector(".swift-profile-board");
-    const pills = Array.from(board?.querySelectorAll(".swift-profile-pill") ?? []) as HTMLButtonElement[];
-    expect(pills.length).toBe(3);
-    for (const pill of pills) expect(pill.disabled).toBe(true);
-    expect(within(pills[0] as HTMLElement).getByText(labels["profileUi.seeEveryone"])).toBeTruthy();
-    expect(pills[1]?.textContent).toBe("— memories · Open the graph");
-    expect(pills[2]?.textContent).toBe("Readiness — · See today");
+  it("opens Memory People from the People you met card", async () => {
+    let opened = 0;
+    render(
+      <AppearanceProvider>
+        <LanguageProvider>
+          <Profile signIn={{ state: { status: "idle" } } as never} relay={null} onOpenPeople={() => { opened += 1; }} />
+        </LanguageProvider>
+      </AppearanceProvider>,
+    );
+    const pill = screen.getByText(labels["profileUi.seeEveryone"]).closest("button") as HTMLButtonElement;
+    expect(pill.disabled).toBe(false);
+    fireEvent.click(pill);
+    expect(opened).toBe(1);
+    expect(document.querySelectorAll(".swift-profile-pill").length).toBe(1);
   });
 
   it("shows only the This Mac device row without invented peers or presence", async () => {

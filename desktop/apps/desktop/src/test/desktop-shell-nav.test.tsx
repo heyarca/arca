@@ -81,27 +81,23 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows Memory as wiki pages, and Insights from the stored insight memories", async () => {
+  it("opens Memory on the local Brain and Insights from the stored insight memories", async () => {
     render(<App data={fixtureData({
       memoryGraph: async () => ({ nodes: [
-        { id: "p", label: "Arca desktop", kind: "project", createdAt: at, source: "chat", text: "The local agent host." },
-        { id: "d", label: "Ship the nav first", kind: "insight", createdAt: at, source: "meeting", text: "" },
-      ], edges: [{ id: "e", nodeA: "p", nodeB: "d", strength: 1, isInsight: false, insightText: null }] }),
+        { id: "d", label: "Mina reviews the draft by Friday", kind: "insight", createdAt: at, source: "meeting", text: "" },
+      ], edges: [] }),
+      memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [] }),
+      memoryEntity: async () => ({ entity: { id: "p", kind: "project", name: "Arca desktop" }, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
+      memorySearch: async () => ({ claims: [] }),
     })} />);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-    const index = within(await screen.findByRole("navigation", { name: labels.memoryWikiPages }));
-    expect(index.getByText(labels.memoryWikiProjects)).toBeTruthy();
-    fireEvent.click(index.getByRole("button", { name: "Arca desktop" }));
-    expect(await screen.findByText("The local agent host.")).toBeTruthy();
-    // Linked pages open from the page itself.
-    const linked = screen.getByRole("article");
-    fireEvent.click(within(linked).getByRole("button", { name: "Ship the nav first" }));
-    expect(within(screen.getByRole("article")).getByRole("heading", { name: "Ship the nav first" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryProjects }));
+    fireEvent.click(await screen.findByRole("button", { name: "Arca desktop" }));
+    expect(await within(screen.getByRole("article")).findByRole("heading", { name: "Arca desktop" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
     // The insight memory is what Insights lists; the counts are the real store sizes.
     const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
-    expect(connections.getByText("Ship the nav first")).toBeTruthy();
-    expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("2");
+    expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
     expect(document.querySelector(".insights button")).toBeNull();
   });
 

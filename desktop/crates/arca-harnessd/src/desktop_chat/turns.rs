@@ -24,11 +24,16 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
         match follow(&rpc, &mut stream, &id, &mid, Some(&tx)).await {
-            Ok(reply) => emit(&tx, "done", reply).await,
+            Ok(reply) => {
+                let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
+                emit(&tx, "done", reply).await;
+                super::brain::after_turn(s, id, mid, text, answer);
+            }
             Err(e) => emit(&tx, "failure", json!(e.0)).await,
         }
     });
@@ -100,14 +105,14 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     Ok((rpc, stream, mid))
 }
 
-#[cfg(target_os = "macos")]
-pub(super) async fn background(
+/// Dispatch one turn without a client stream; `follow` then waits for it.
+pub(super) async fn start(
     s: &App,
     id: &str,
     text: String,
     selection: Selection,
-) -> Result<Value> {
-    let (rpc, mut stream, mid) = dispatch(
+) -> Result<(T3Client, ThreadStream, String)> {
+    dispatch(
         s,
         id,
         Send {
@@ -116,11 +121,21 @@ pub(super) async fn background(
             message_id: uuid::Uuid::new_v4().to_string(),
         },
     )
-    .await?;
+    .await
+}
+
+/// Run one turn without a client stream and return the final assistant message.
+pub(super) async fn background(
+    s: &App,
+    id: &str,
+    text: String,
+    selection: Selection,
+) -> Result<Value> {
+    let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     follow(&rpc, &mut stream, id, &mid, None).await
 }
 
-async fn follow(
+pub(super) async fn follow(
     rpc: &T3Client,
     stream: &mut ThreadStream,
     id: &str,

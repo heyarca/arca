@@ -151,7 +151,11 @@ stored_enum!(
 
 stored_enum!(
     /// Registered claim predicates. Object-bearing predicates must carry
-    /// `object_entity_id`; the rest must carry `value`.
+    /// `object_entity_id`; the rest must carry `value`. `decision` is a
+    /// decision its subject (a project, or the owner) made: its value is
+    /// `{text, why?, decidedBy?}`, one slot per decision, and a later
+    /// decision that replaces it supersedes it. `note` is a remembered quote
+    /// and `preference` a taste signal, both `{text}`.
     ClaimPredicate {
         Role => "role",
         Affiliation => "affiliation",
@@ -162,6 +166,9 @@ stored_enum!(
         Knows => "knows",
         IntroducedBy => "introduced_by",
         RelatedTo => "related_to",
+        Decision => "decision",
+        Note => "note",
+        Preference => "preference",
     }
 );
 

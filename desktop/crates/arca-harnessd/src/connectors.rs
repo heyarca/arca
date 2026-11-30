@@ -14,9 +14,13 @@ struct SyncRequest {
     kind: Kind,
 }
 
+/// The desktop Brain file: `ARCA_BRAIN_DB`, or `brain.sqlite3` in the profile.
+pub(crate) fn brain_path(profile: &Path) -> PathBuf {
+    std::env::var_os("ARCA_BRAIN_DB").map_or_else(|| profile.join("brain.sqlite3"), PathBuf::from)
+}
+
 pub(crate) fn router(database: &Path) -> Router {
-    let brain = std::env::var_os("ARCA_BRAIN_DB")
-        .map_or_else(|| database.with_file_name("brain.sqlite3"), PathBuf::from);
+    let brain = brain_path(database.parent().unwrap_or(Path::new(".")));
     let recordings = std::env::var_os("ARCA_RECORDINGS_DIR")
         .map(PathBuf::from)
         .or_else(|| {

@@ -359,6 +359,13 @@ mod tests {
             owner: "local".into(),
             binary: path.join("unused"),
             engine: Mutex::new(None),
+            memory: Arc::new(
+                super::super::brain::Memory::open(
+                    &path.join("brain.sqlite3"),
+                    path.join("memory-thread"),
+                )
+                .unwrap(),
+            ),
         });
         Arc::new(Meetings {
             chat,

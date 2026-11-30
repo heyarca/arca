@@ -3,6 +3,9 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
 import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
+import type { GestureReceipt, GestureRequest } from "./brain";
+import type { MemoryClaim, MemoryIndex, MemoryPage } from "./memory";
+
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
 export type { RelayError_Serialize as RelayError } from "../bindings";
@@ -115,6 +118,11 @@ export type SetupState = {
 export interface DesktopData {
   talk?: import("../components/talk/session").TalkServices;
   localMeetings?: import("./localMeetings").LocalMeetings;
+  /** POST /v3/gestures on the local Brain; absent where the host has none. */
+  dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
+  memoryIndex?(): Promise<MemoryIndex>;
+  memoryEntity?(id: string): Promise<MemoryPage>;
+  memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;
