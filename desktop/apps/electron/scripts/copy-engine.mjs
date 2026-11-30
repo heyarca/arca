@@ -1,5 +1,6 @@
 // Electron Builder's default file matcher removes node_modules even from
 // extraResources. The upstream executable resolves its native modules here.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -13,6 +14,9 @@ export default async ({ appOutDir, packager, arch }) => {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }
   await fs.access(path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "whisper", "whisper-cli"), fs.constants.X_OK);
+  const resources = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources");
+  execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
+    path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
   const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
   await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });

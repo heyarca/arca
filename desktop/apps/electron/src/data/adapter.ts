@@ -31,6 +31,9 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  speak?: ArcaBridge["speak"];
+  stopVoice?: ArcaBridge["stopVoice"];
+  onSpeaking?: ArcaBridge["onSpeaking"];
   loginInTerminal?: ArcaBridge["loginInTerminal"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
@@ -130,6 +133,11 @@ export async function createElectronRuntime(
         shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
+      ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
+        prepare: () => local.json<void>("POST", "/v3/talk/prepare"),
+        recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
+        speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
+      } } : {}),
       ...(local ? { localMeetings: localMeetings(local) } : {}),
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration() }),

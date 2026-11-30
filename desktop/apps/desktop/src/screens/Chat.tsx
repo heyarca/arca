@@ -6,6 +6,8 @@ import { ModelPicker } from "../components/ModelPicker";
 import { brainLabel, buildHighlightRequestFor } from "../data/brain";
 import type { GestureReceipt, GestureRequest, HighlightAction, HighlightSelection } from "../data/brain";
 import { ChatColorSection } from "../components/ChatColorSection";
+import { useTalk } from "../components/talk/useTalk";
+import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
@@ -45,6 +47,10 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
   const threadRef = useRef<HTMLElement>(null);
   const [picker, setPicker] = useState(false);
   const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
+  const talk = useTalk(data.talk, chat.viewGeneration, {
+    send: (text, delta) => chat.send(text, { ...selection, subscriptionOnly: true }, delta),
+    interrupt: () => { if (chat.busy) void chat.stop?.().catch(() => {}); },
+  }, chat.busy);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(timer); }, [notice]);
   async function onGesture(action: HighlightAction, selection: HighlightSelection) {
@@ -99,14 +105,16 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
         </div>}
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-        <Composer onSend={(text) => { void chat.send(text, selection); }} disabled={chat.busy}
+        {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
+        <Composer voiceDraft={talk.phase ? talk.draft : undefined} onSend={(text) => { void chat.send(text, selection); }} disabled={chat.busy}
           leading={<AttachMenu />}
           trailing={<>
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
+            {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
-        {chat.pending?.failed && <p className="chat-send-error" role="alert">{t("chatSendError")}</p>}
+        {!talk.error && chat.pending?.failed && <p className="chat-send-error" role="alert">{t("chatSendError")}</p>}
       </div>
     </section>
   );

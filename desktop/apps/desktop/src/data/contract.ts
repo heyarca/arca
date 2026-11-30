@@ -40,6 +40,7 @@ export type ChatSelection = {
   provider?: string;
   model?: string;
   title?: string;
+  subscriptionOnly?: boolean;
   reasoningLevel?: string;
   speed?: string;
   accessMode?: string;
@@ -70,6 +71,7 @@ export type SetupState = {
 } | null;
 
 export interface DesktopData {
+  talk?: import("../components/talk/session").TalkServices;
   localMeetings?: import("./localMeetings").LocalMeetings;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;

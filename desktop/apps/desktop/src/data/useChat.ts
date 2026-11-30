@@ -70,9 +70,9 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
   }, []);
 
-  const send = useCallback(async (text: string, selection?: ChatSelection) => {
+  const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void) => {
     const trimmed = text.trim();
-    if (!trimmed || sendingRef.current) return;
+    if (!trimmed || sendingRef.current) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
@@ -81,7 +81,7 @@ export function useChat(data: DesktopData) {
       let open = selectedRef.current;
       if (!open) {
         const created = await data.createChatThread({ title: trimmed, ...selection });
-        if (!currentView()) { void loadThreads(); return; }
+        if (!currentView()) { void loadThreads(); return false; }
         open = created.id;
         selectedRef.current = open;
         if (mounted.current) setSelectedId(open);
@@ -97,6 +97,7 @@ export function useChat(data: DesktopData) {
       }
       await data.sendChatMessage(threadId, trimmed, (delta) => {
         if (currentView()) {
+          onDelta?.(delta);
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
         }
       }, selection);
@@ -107,12 +108,14 @@ export function useChat(data: DesktopData) {
       }
       if (currentView()) setPending(null);
       void loadThreads();
+      return currentView();
     } catch {
       // The user message is saved; only the reply failed.
       if (currentView()) {
         setPending((current) => (current ? { ...current, failed: true } : { markdown: "", createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
+      return false;
     } finally {
       if (currentView()) sendingRef.current = false;
     }
@@ -121,6 +124,7 @@ export function useChat(data: DesktopData) {
   return {
     threads,
     reloadThreads,
+    viewGeneration: viewGeneration.current,
     selectedId,
     openThread,
     newChat,

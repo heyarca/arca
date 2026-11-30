@@ -97,7 +97,13 @@ pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
 }
 #[derive(Deserialize)]
 struct Whisper {
+    #[serde(default)]
+    result: Language,
     transcription: Vec<Utterance>,
+}
+#[derive(Default, Deserialize)]
+struct Language {
+    language: String,
 }
 #[derive(Deserialize)]
 struct Utterance {
@@ -118,33 +124,9 @@ async fn run(
     channel: Option<&str>,
     offset: i64,
 ) -> Result<Vec<Segment>> {
-    let cli = s
-        .chat
-        .binary
-        .parent()
-        .and_then(FsPath::parent)
-        .ok_or(Failure("missing speech engine"))?
-        .join("whisper/whisper-cli");
     let prefix = s.folder(m.id).join("whisper");
-    let status = Command::new(cli)
-        .kill_on_drop(true)
-        .args(["-m"])
-        .arg(model)
-        .arg("-f")
-        .arg(audio)
-        .args(["-l", "auto", "-oj", "-of"])
-        .arg(&prefix)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await?;
-    if !status.success() {
-        return Err(Failure("local speech engine failed"));
-    }
-    let output = prefix.with_extension("json");
-    let result = read::<Whisper>(&output);
-    fs::remove_file(output)?;
-    Ok(result?
+    let result = recognize(s, model, audio, &prefix).await?;
+    Ok(result
         .transcription
         .into_iter()
         .filter(|u| !u.text.trim().is_empty() && u.offsets.to > u.offsets.from)
@@ -216,4 +198,70 @@ pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     m.segments = segments;
     m.transcription_ms = start.elapsed().as_millis() as u64;
     s.save(m)
+}
+
+async fn recognize(
+    s: &MeetingsApp,
+    model: &FsPath,
+    audio: &FsPath,
+    prefix: &FsPath,
+) -> Result<Whisper> {
+    let cli = s
+        .chat
+        .binary
+        .parent()
+        .and_then(FsPath::parent)
+        .ok_or(Failure("missing speech engine"))?
+        .join("whisper/whisper-cli");
+    let status = Command::new(cli)
+        .kill_on_drop(true)
+        .args(["-m"])
+        .arg(model)
+        .arg("-f")
+        .arg(audio)
+        .args(["-l", "auto", "-oj", "-of"])
+        .arg(prefix)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await?;
+    if !status.success() {
+        return Err(Failure("local speech engine failed"));
+    }
+    let output = prefix.with_extension("json");
+    let result = read::<Whisper>(&output);
+    fs::remove_file(output)?;
+    result
+}
+
+pub(super) async fn prepare(State(s): State<MeetingsApp>) -> Result<Json<bool>> {
+    model(&s.model_dir).await?;
+    Ok(Json(true))
+}
+
+pub(super) async fn talk(
+    State(s): State<MeetingsApp>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>> {
+    let duration = wav_duration(&body)?;
+    if duration == 0 || duration > 16000 {
+        return Err(Failure("invalid speech window"));
+    }
+    let _permit = s
+        .talk_worker
+        .try_lock()
+        .map_err(|_| Failure("speech engine busy"))?;
+    let model = model(&s.model_dir).await?;
+    let dir = tempfile::tempdir()?;
+    let wav = dir.path().join("mic.wav");
+    fs::write(&wav, body)?;
+    let result = recognize(&s, &model, &wav, &dir.path().join("result")).await?;
+    let text = result
+        .transcription
+        .into_iter()
+        .map(|u| u.text.trim().to_owned())
+        .filter(|t| !t.is_empty() && !(t.starts_with('[') && t.ends_with(']')))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(Json(json!({"text":text,"language":result.result.language})))
 }

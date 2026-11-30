@@ -118,7 +118,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app)?);
-    let routes = routes.clone().merge(arca_relay_link::routes(routes, uid.0.clone()));
+    let routes = routes
+        .clone()
+        .merge(arca_relay_link::routes(routes, uid.0.clone()));
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
@@ -207,6 +209,8 @@ async fn providers(State(s): State<App>) -> Result<Json<Value>> {
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {
+    #[serde(default, rename = "subscriptionOnly")]
+    subscription_only: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -222,6 +226,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
+                && (!sel.subscription_only || picker::subscription(p))
                 && sel
                     .provider
                     .as_ref()
@@ -251,7 +256,11 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
         tokio::time::sleep(Duration::from_millis(250)).await;
         ps = catalog(rpc).await?;
     }
-    Err(Failure("no matching ready provider and model"))
+    Err(Failure(if sel.subscription_only {
+        "Select a signed-in subscription provider for this turn"
+    } else {
+        "no matching ready provider and model"
+    }))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
     let rpc = s.rpc().await?;
