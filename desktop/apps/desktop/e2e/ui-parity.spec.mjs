@@ -77,6 +77,18 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       for (const [index, name] of [[4, "day"], [5, "memory"], [6, "condition"]]) {
         await nav[index].click();
         await $(".local-ui-screen").waitForDisplayed();
+        if (name === "memory") {
+          await browser.waitUntil(async () => browser.execute(() => {
+            const canvas = document.querySelector(".local-ui-memory-canvas");
+            if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
+            const context = canvas.getContext("2d");
+            if (!context) return false;
+            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            let painted = 0;
+            for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0 && ++painted >= 100) return true;
+            return false;
+          }), { timeout: 10_000, timeoutMsg: "The populated Memory graph did not paint any nodes or edges" });
+        }
         await snapshot(`${language}-${appearance}-${name}-wide`);
       }
       await nav[3].click();

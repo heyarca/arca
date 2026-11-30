@@ -136,7 +136,7 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
     <div className="swift-segments" role="group" aria-label={t("actionsUi.segmentGroup")}>
       {segmentIds.map((id) => (
         <button key={id} type="button" className="swift-segment"
-          aria-pressed={segment === id || undefined} onClick={() => setSegment(id)}>
+          aria-pressed={segment === id || undefined} onClick={() => { setSegment(id); setSelectedId(null); setFormOpen(false); }}>
           {t(segmentLabelKey[id])}
         </button>
       ))}

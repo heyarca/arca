@@ -23,7 +23,7 @@ Keep current native account fences, recording controls, read-only relay data and
 
 - General Chat history/storage/send and projects.
 - Browser and the Needs-you inbox outside Harness runs.
-- Day, Memory and Condition sources and panels.
+- Day tracking, Memory persistence/weave, and Condition relay/measurement backends. Their screen structures now exist, with explicitly unavailable production data.
 - Cloud profile editing, Connect, people, connectors, skills and coats.
 - Local library import, Wiki corpus, audio playback and editable meeting details.
 

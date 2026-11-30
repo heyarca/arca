@@ -4,7 +4,7 @@ import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
 export function Composer({ onSend, initialDraft = "", disabled = false }: {
-  onSend: (text: string) => void;
+  onSend: (text: string) => void | boolean | Promise<void>;
   initialDraft?: string;
   disabled?: boolean;
 }) {
@@ -29,7 +29,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false }: {
     if (composing.current) field.blur();
     const text = field.value;
     if (!text.trim()) return;
-    onSend(text);
+    if (onSend(text) === false) return;
     field.value = "";
     setHasDraft(false);
   }

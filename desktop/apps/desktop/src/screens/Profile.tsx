@@ -26,20 +26,22 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function Profile({ signIn, relay, initialSection = "profile" }: {
+export function Profile({ signIn, relay, initialSection = "profile", onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   initialSection?: "profile" | "settings";
+  onNavigate?: (place: "memory" | "condition") => void;
 }) {
   const [section, setSection] = useState(initialSection);
   if (section === "settings") return <SettingsDetail relay={relay} onBack={() => setSection("profile")} />;
-  return <ProfileBoard relay={relay} signIn={signIn} onOpenSettings={() => setSection("settings")} />;
+  return <ProfileBoard relay={relay} signIn={signIn} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
 }
 
-function ProfileBoard({ signIn, relay, onOpenSettings }: {
+function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   onOpenSettings: () => void;
+  onNavigate?: (place: "memory" | "condition") => void;
 }) {
   const { t } = useLanguage();
   const name = t("me");
@@ -69,8 +71,8 @@ function ProfileBoard({ signIn, relay, onOpenSettings }: {
         </div>
         <div className="swift-profile-column">
           <PeopleCard />
-          <MemoryCard />
-          <ConditionCard />
+          <MemoryCard onOpen={onNavigate ? () => onNavigate("memory") : undefined} />
+          <ConditionCard onOpen={onNavigate ? () => onNavigate("condition") : undefined} />
           <DevicesCard />
         </div>
       </div>
@@ -173,7 +175,7 @@ function ConnectorRow({ icon, label }: { icon: ReactNode; label: string }) {
 }
 
 // Swift ArcaActionCard: mute caption row over one inset action pill.
-function ActionCard({ caption, symbol, children }: { caption: string; symbol: ReactNode; children: ReactNode }) {
+function ActionCard({ caption, symbol, children, onOpen }: { caption: string; symbol: ReactNode; children: ReactNode; onOpen?: () => void }) {
   const { t } = useLanguage();
   return (
     <section className="swift-profile-card swift-profile-action">
@@ -181,7 +183,7 @@ function ActionCard({ caption, symbol, children }: { caption: string; symbol: Re
         <span className="swift-profile-action-symbol">{symbol}</span>
         <span>{caption}</span>
       </h2>
-      <button type="button" className="swift-profile-pill" disabled title={t("profileUi.unavailable")}>
+      <button type="button" className="swift-profile-pill" disabled={!onOpen} onClick={onOpen} title={onOpen ? undefined : t("profileUi.unavailable")}>
         {children}
       </button>
     </section>
@@ -199,10 +201,10 @@ function PeopleCard() {
   );
 }
 
-function MemoryCard() {
+function MemoryCard({ onOpen }: { onOpen?: () => void }) {
   const { t } = useLanguage();
   return (
-    <ActionCard caption={t("profileUi.memory")}
+    <ActionCard caption={t("profileUi.memory")} onOpen={onOpen}
       symbol={<span className="swift-profile-symbol-asset swift-profile-glyph-memory" aria-hidden="true" />}>
       <span className="swift-profile-pill-note">{fill(t("profileUi.memoriesCount"), { count: UNKNOWN })}</span>
       <span className="swift-profile-pill-action">{t("profileUi.openTheGraph")}</span>
@@ -210,10 +212,10 @@ function MemoryCard() {
   );
 }
 
-function ConditionCard() {
+function ConditionCard({ onOpen }: { onOpen?: () => void }) {
   const { t } = useLanguage();
   return (
-    <ActionCard caption={t("profileUi.condition")}
+    <ActionCard caption={t("profileUi.condition")} onOpen={onOpen}
       symbol={<span className="swift-profile-symbol-asset swift-profile-glyph-condition" aria-hidden="true" />}>
       <span className="swift-profile-pill-note">{fill(t("profileUi.readiness"), { value: UNKNOWN })}</span>
       <span className="swift-profile-pill-action">{t("profileUi.seeToday")}</span>

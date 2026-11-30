@@ -17,22 +17,20 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
   const [error, setError] = useState<StringKey | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function send(text: string) {
+  function send(text: string) {
     const projectId = project.trim();
     if (!projectId) {
       setMissingProject(true);
-      return;
+      return false;
     }
     setMissingProject(false);
     setError(null);
     setBusy(true);
-    try {
-      onCreated(await data.createRun(projectId, text, newIdempotencyKey()), text);
-    } catch (cause) {
-      setError(errorKey(asErrorBody(cause).code));
-    } finally {
-      setBusy(false);
-    }
+    void data.createRun(projectId, text, newIdempotencyKey()).then(
+      (run) => onCreated(run, text),
+      (cause) => setError(errorKey(asErrorBody(cause).code)),
+    ).finally(() => setBusy(false));
+    return true;
   }
 
   return (
