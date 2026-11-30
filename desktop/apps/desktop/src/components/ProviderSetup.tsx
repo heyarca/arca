@@ -93,7 +93,7 @@ export function ProviderSetup({ data, onDone }: { data: DesktopData; onDone?: ()
         {state !== "ready" && state !== "checking" && hasAction && <button type="button" disabled={locked}
           onClick={() => void run(p, action)}>{t(action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : "aiLogin")}</button>}
         {p.state !== "disabled" && data.providerAction && <button type="button" disabled={locked} className="ai-refresh"
-          aria-label={t("aiRefresh") + " " + p.name} title={t("aiRefresh")} onClick={() => void run(p, "refresh", { models: true })}>↻</button>}
+          aria-label={t("aiRefresh") + " " + p.name} title={t("aiRefresh")} onClick={() => void run(p, "refresh", { models: true })}>{t("aiRefreshSymbol")}</button>}
       </li>;
     })}</ul>
     {target && <div className="ai-flow">
