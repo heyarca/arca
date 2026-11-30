@@ -764,6 +764,7 @@ TURN>>>"#,
             })
             .collect();
         Ok(json!({"ownerId": self.owner, "entries": entries,
+                  "memoryCount": index.claim_count + index.promises.len() as i64,
                   "promises": index.promises.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
                   "decisions": decisions}))
     }

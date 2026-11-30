@@ -86,7 +86,7 @@ describe("desktop shell navigation", () => {
       memoryGraph: async () => ({ nodes: [
         { id: "d", label: "Mina reviews the draft by Friday", kind: "insight", createdAt: at, source: "meeting", text: "" },
       ], edges: [] }),
-      memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [] }),
+      memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [], memoryCount: 3 }),
       memoryEntity: async () => ({ entity: { id: "p", kind: "project", name: "Arca desktop" }, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
       memorySearch: async () => ({ claims: [] }),
     })} />);
@@ -98,6 +98,8 @@ describe("desktop shell navigation", () => {
     // The insight memory is what Insights lists; the counts are the real store sizes.
     const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
     expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
+    // The Memories counter reads the local Brain, not the legacy graph.
+    await waitFor(() => expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("3"));
     expect(document.querySelector(".insights button")).toBeNull();
   });
 

@@ -35,6 +35,8 @@ pub struct MemoryIndex {
     pub entries: Vec<MemoryEntry>,
     pub promises: Vec<Promise>,
     pub decisions: Vec<Decision>,
+    /// Visible current claims (facts, edges, notes, preferences, decisions).
+    pub claim_count: i64,
 }
 
 /// Current-knowledge claims with a surviving supporting evidence row.
@@ -120,10 +122,16 @@ impl BrainStore {
                 };
                 decisions.push(Decision { claim, replaced_by });
             }
+            let claim_count: i64 = tx.query_row(
+                &format!("SELECT count(*) FROM claims WHERE {VISIBLE}"),
+                [],
+                |row| row.get(0),
+            )?;
             Ok(MemoryIndex {
                 entries,
                 promises,
                 decisions,
+                claim_count,
             })
         })
     }
