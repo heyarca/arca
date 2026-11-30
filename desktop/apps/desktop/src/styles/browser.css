@@ -1,0 +1,91 @@
+/*
+ * Browser launcher ported from MacBrowserContent.swift: the address bar
+ * keeps the back / forward / glass pill layout, and the page area becomes
+ * the recent list because external pages open in their own Tauri window.
+ */
+
+.browser-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--surface2);
+}
+
+.browser-address .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--mute);
+}
+
+.browser-address input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: -0.15px;
+  color: var(--ink);
+}
+
+.browser-address input::placeholder {
+  color: var(--placeholder);
+}
+
+.browser-address .button {
+  height: 30px;
+  padding: 0 14px;
+  flex: none;
+}
+
+.browser-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.browser-recent h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: -0.16px;
+}
+
+.browser-recent-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--dim);
+}
+
+.browser-recent-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

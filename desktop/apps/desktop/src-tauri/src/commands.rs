@@ -29,6 +29,8 @@ pub(crate) enum DesktopError {
     OpenExternalLink,
     #[cfg_attr(feature = "e2e", allow(dead_code))]
     ClipboardUnavailable,
+    #[cfg_attr(feature = "e2e", allow(dead_code))]
+    BrowserWindow,
 }
 
 impl From<ArcaError> for DesktopError {
@@ -106,6 +108,7 @@ pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
             sign_in::sign_out,
             open_external_link,
             copy_text,
+            crate::browser::browser_open_url,
             relay::relay_start_device_flow,
             relay::relay_poll_device_flow,
             relay::relay_cancel_device_flow,
@@ -201,6 +204,7 @@ mod tests {
             DesktopError::InvalidLink,
             DesktopError::OpenExternalLink,
             DesktopError::ClipboardUnavailable,
+            DesktopError::BrowserWindow,
         ]);
         for error in command_errors {
             assert_safe(&serde_json::to_value(error).unwrap());
