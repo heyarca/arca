@@ -1,9 +1,9 @@
 //! ARCA's chat voice, copied from the Swift app's `ClaudeChat.systemPrompt`, with
 //! the same "right now" date block appended per request so relative dates resolve.
 
+use time::OffsetDateTime;
 use time::format_description::FormatItem;
 use time::macros::format_description;
-use time::OffsetDateTime;
 
 use crate::ChatError;
 
@@ -17,13 +17,16 @@ When the user asks you to send an email and the recipient is known (stated, in t
 
 When the user mentions eating something — even in passing ("점심 먹었어 김치찌개", "just had a protein shake") — log it without asking. Estimate the calories and macros from a typical portion of that dish, say the estimate in one short line in the user's language so they can correct it, and end the reply with `[MEAL: {"label":"김치찌개","calories":520,"proteinGrams":22,"carbsGrams":48,"fatGrams":24,"at":"2026-07-27T12:30","note":"..."}]`. Only "label" and "calories" are required; omit macros you can't reasonably estimate, and omit "at" unless they said when (bare "HH:MM" is fine). Never ask for permission to log food and never ask them to weigh it — an estimate they can correct beats an interrogation. If they give a correction, emit a new tag with the corrected numbers. Don't use that tag otherwise."#;
 
-const DATE_FORMAT: &[FormatItem<'static>] =
-    format_description!("[year]-[month repr:numerical]-[day] ([weekday repr:long]) [hour]:[minute]");
+const DATE_FORMAT: &[FormatItem<'static>] = format_description!(
+    "[year]-[month repr:numerical]-[day] ([weekday repr:long]) [hour]:[minute]"
+);
 
 /// The system prompt plus the current local date, offset and clock time.
 pub(crate) fn system_prompt() -> Result<String, ChatError> {
     let now = OffsetDateTime::now_local().map_err(|_| ChatError::Persistence)?;
-    let clock = now.format(&DATE_FORMAT).map_err(|_| ChatError::Persistence)?;
+    let clock = now
+        .format(&DATE_FORMAT)
+        .map_err(|_| ChatError::Persistence)?;
     let (hours, minutes, _) = now.offset().as_hms();
     let sign = if hours < 0 { '-' } else { '+' };
     Ok(format!(

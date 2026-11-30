@@ -70,18 +70,14 @@ pub fn from_secret_file(path: &Path) -> Result<Option<ApiKey>, KeyError> {
 }
 
 fn open_secret_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        return std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path);
+        options.custom_flags(libc::O_NOFOLLOW);
     }
-    #[cfg(not(unix))]
-    {
-        std::fs::OpenOptions::new().read(true).open(path)
-    }
+    options.open(path)
 }
 
 /// Reads a key from the native secret store. A missing entry is `Ok(None)`.

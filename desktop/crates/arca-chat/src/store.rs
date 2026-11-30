@@ -94,11 +94,7 @@ pub fn thread_title(text: &str) -> String {
     if line.chars().count() <= TITLE_MAX_CHARS {
         return line.to_owned();
     }
-    let mut cut = TITLE_MAX_CHARS;
-    while !line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    line[..cut].to_owned()
+    line.chars().take(TITLE_MAX_CHARS).collect()
 }
 
 fn timestamp() -> Result<String, ChatError> {

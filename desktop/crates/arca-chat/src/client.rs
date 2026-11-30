@@ -10,10 +10,10 @@ use reqwest::{Client, header};
 use serde::Serialize;
 use url::Url;
 
+use crate::ChatError;
 use crate::key::ApiKey;
 use crate::prompt;
 use crate::store::ChatRole;
-use crate::ChatError;
 
 pub const DEFAULT_ANTHROPIC_ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
 pub const DEFAULT_OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/responses";
@@ -160,7 +160,10 @@ impl ChatClient {
                 .header("x-api-key", self.key.expose())
                 .header("anthropic-version", ANTHROPIC_VERSION);
         }
-        request = request.header(header::AUTHORIZATION, format!("Bearer {}", self.key.expose()));
+        request = request.header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", self.key.expose()),
+        );
         let mut response = request.send().await.map_err(|_| ChatError::Transport)?;
         let status = response.status();
         if !status.is_success() {
@@ -291,8 +294,8 @@ impl SseBuffer {
     fn feed(&mut self, chunk: &[u8]) -> Vec<String> {
         self.raw.extend_from_slice(chunk);
         let mut events = Vec::new();
-        while let Some(boundary) = event_boundary(&self.raw) {
-            let event: Vec<u8> = self.raw.drain(..boundary.end).take(boundary.start).collect();
+        while let Some((content_end, total)) = event_boundary(&self.raw) {
+            let event: Vec<u8> = self.raw.drain(..total).take(content_end).collect();
             if let Some(data) = data_payload(&event) {
                 events.push(data);
             }
@@ -301,16 +304,23 @@ impl SseBuffer {
     }
 }
 
-/// The byte range of the next complete event: its content plus the blank line
-/// that closes it (`\n\n` or `\r\n\r\n`).
-fn event_boundary(raw: &[u8]) -> Option<std::ops::Range<usize>> {
+/// The next complete event as `(content_end, total_len)`: the event content is
+/// `raw[..content_end]` and the closing blank line is the last `total_len -
+/// content_end` bytes (`\n\n` or `\r\n\r\n`).
+fn event_boundary(raw: &[u8]) -> Option<(usize, usize)> {
     // `\n\n` never occurs inside `\r\n\r\n`, so the earlier boundary wins.
-    let line_feed = find(raw, b"\n\n").map(|at| at + 2);
-    let carriage = find(raw, b"\r\n\r\n").map(|at| at + 4);
+    let line_feed = find(raw, b"\n\n").map(|at| (at, at + 2));
+    let carriage = find(raw, b"\r\n\r\n").map(|at| (at, at + 4));
     match (line_feed, carriage) {
-        (Some(one), Some(other)) => Some(0..one.min(other)),
-        (Some(one), None) => Some(0..one),
-        (None, Some(other)) => Some(0..other),
+        (Some((one_end, one_total)), Some((other_end, other_total))) => {
+            if one_total <= other_total {
+                Some((one_end, one_total))
+            } else {
+                Some((other_end, other_total))
+            }
+        }
+        (Some(found), None) => Some(found),
+        (None, Some(found)) => Some(found),
         (None, None) => None,
     }
 }
@@ -325,7 +335,11 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 fn data_payload(event: &[u8]) -> Option<String> {
     let mut data = Vec::new();
     for line in event.split(|byte| *byte == b'\n') {
-        let line = if line.ends_with(b"\r") { &line[..line.len() - 1] } else { line };
+        let line = if line.ends_with(b"\r") {
+            &line[..line.len() - 1]
+        } else {
+            line
+        };
         let Some(rest) = line.strip_prefix(b"data:") else {
             continue;
         };
