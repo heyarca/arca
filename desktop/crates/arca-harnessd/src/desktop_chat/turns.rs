@@ -440,6 +440,82 @@ pub(super) async fn update_queued(
 mod dispatch_mode_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn queued_follower_ignores_the_active_reply_and_settles_on_its_own_run() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let updates = [
+                (
+                    "run.created",
+                    json!({"id":"q","status":"queued","userMessageId":"later"}),
+                ),
+                (
+                    "message.updated",
+                    json!({"runId":"first","role":"assistant","text":"first answer"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"first","status":"completed","userMessageId":"initial"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"q","status":"running","userMessageId":"later"}),
+                ),
+                (
+                    "message.updated",
+                    json!({"runId":"q","role":"assistant","text":"second answer"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"q","status":"completed","userMessageId":"later"}),
+                ),
+            ];
+            let values: Vec<_> = updates.into_iter().enumerate().map(|(i, (kind, payload))| json!({
+                "kind":"event","sequence":i+1,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-11-30T12:00:00Z","type":kind,"payload":payload}
+            })).collect();
+            ws.send(Message::Text(
+                json!({"_tag":"Chunk","requestId":request["id"],"values":values})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            // Keep the WebSocket alive while the client consumes the frames.
+            let _ = ws.next().await;
+        });
+        let rpc = T3Client::connect(
+            url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let mut stream = rpc
+            .subscribe_thread(ThreadId::new("chat"), None, true)
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(5),
+            follow(&rpc, &mut stream, "chat", "later", None, false),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply["markdown"], "second answer");
+        drop(stream);
+        engine.await.unwrap();
+    }
+
     #[test]
     fn old_clients_start_immediately_and_only_composer_modes_deserialize() {
         let mut request = json!({"text":"hello", "messageId":"unused"});
