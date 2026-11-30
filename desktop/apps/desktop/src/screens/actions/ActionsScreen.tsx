@@ -37,6 +37,17 @@ const segmentEmptyKey: Record<SegmentId, StringKey> = {
   done: "actionsUi.emptyDone",
 };
 const segmentGlyph: Record<SegmentId, IconName> = { needsYou: "note", running: "sync", done: "check" };
+// Inset pill titles follow the Swift action verbs; "tryAgain" reuses the shared string.
+const pillActionKey: Record<RunState, StringKey> = {
+  accepted: "actionsUi.viewProgress",
+  queued: "actionsUi.viewProgress",
+  running: "actionsUi.viewProgress",
+  awaitingApproval: "actionsUi.review",
+  needsReconciliation: "actionsUi.review",
+  failed: "tryAgain",
+  succeeded: "actionsUi.viewResult",
+  stopped: "actionsUi.viewDetails",
+};
 
 // Open on the first segment that has content; an empty list lands on Needs you.
 function initialSegment(runs: RunListItem[]): SegmentId {
@@ -163,14 +174,15 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
                   <button type="button" className="swift-run-card"
                     aria-current={detail.kind === "run" && detail.runId === run.runId || undefined}
                     onClick={() => setDetail({ kind: "run", runId: run.runId })}>
-                    <span className="swift-card-title">
+                    <span className="swift-caption">
                       <Icon name={segmentGlyph[segment]} />
-                      <span className="swift-card-label">{title ?? t("untitledRun")}</span>
+                      <span className="swift-caption-label">{title ?? t("untitledRun")}</span>
+                      <span className="swift-caption-trailing">{run.projectId}{t("actionsUi.separator")}<time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time></span>
                     </span>
-                    <span className="swift-card-meta">
-                      <span className="badge state-badge" data-state={run.state}>{t(runStateKey[run.state])}</span>
-                      <span className="swift-card-source">{run.projectId}</span>
-                      <time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time>
+                    <span className="swift-pill">
+                      <span className="swift-pill-muted" data-state={run.state}>{t(runStateKey[run.state])}</span>
+                      {t("actionsUi.separator")}
+                      <span className="swift-pill-action">{t(pillActionKey[run.state])}</span>
                     </span>
                   </button>
                 </li>

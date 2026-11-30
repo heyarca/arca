@@ -59,7 +59,7 @@ function runList() {
 }
 
 function rowTitles() {
-  return runList().getAllByRole("button").map((row) => row.querySelector(".swift-card-label")?.textContent);
+  return runList().getAllByRole("button").map((row) => row.querySelector(".swift-caption-label")?.textContent);
 }
 
 describe("Swift actions pane", () => {
@@ -76,6 +76,7 @@ describe("Swift actions pane", () => {
     expect(rowTitles()).toEqual(["Approve the deploy", "Fix the crash"]);
     fireEvent.click(screen.getByRole("button", { name: runningLabel }));
     expect(rowTitles()).toEqual(["Ship the release"]);
+    expect(within(screen.getByRole("button", { name: /Ship the release/ })).getByText(labels["actionsUi.viewProgress"])).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: doneLabel }));
     expect(rowTitles()).toEqual(["Update the docs", "Paused migration"]);
     fireEvent.click(screen.getByRole("button", { name: needsYouLabel }));
