@@ -256,7 +256,9 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         return Err(Failure("invalid chat message"));
     }
     check_attachments(&input.attachments)?;
+    let _admission = checkpoints::admit(s, id)?;
     let p = s.detail(id).await?;
+    checkpoints::require_settled(&p)?;
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();

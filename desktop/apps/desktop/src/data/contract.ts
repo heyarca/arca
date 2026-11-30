@@ -54,6 +54,7 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   pendingQuestions?: PendingQuestion[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
+  checkpointTurns?: { runId: string; ordinal: number }[];
   projectId?: string;
   provider?: string;
   model?: string;
@@ -83,6 +84,8 @@ export type GitAction =
   | { kind: "createPr"; branch: string; title: string; body: string };
 export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
 export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
+export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
@@ -210,6 +213,10 @@ export interface DesktopData {
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
+  turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
+  previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
+  revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
+  revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
   openInEditor?(threadId: string): Promise<void>;
   revealInFinder?(threadId: string): Promise<void>;
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */

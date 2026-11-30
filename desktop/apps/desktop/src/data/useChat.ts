@@ -345,7 +345,7 @@ export function useChat(data: DesktopData) {
   }, [data, refresh]);
 
   return {
-    threads, loadThreads, running,
+    threads, loadThreads, refresh, running,
     archived, loadArchived, listArchived: Boolean(data.listArchivedChatThreads), actionFailed,
     manage: data.manageChatThread ? manage : undefined,
     remove,

@@ -275,6 +275,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
 
   const base = "/v3/chat/threads";
   const threadPath = (id: string) => base + "/" + encodeURIComponent(id);
+  const runPath = (id: string, run: string) => threadPath(id) + "/runs/" + encodeURIComponent(run);
   function daemon(): DaemonClient {
     if (!options.client) throw { kind: "notConfigured" };
     return options.client;
@@ -345,6 +346,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
+    turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),
+    previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
+    revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),
+    revertStatus: (id, run, request) => daemon().json("GET", runPath(id, run) + "/revert/" + encodeURIComponent(request)),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
     openTerminal: (id, size, onOutput, onEnd, onFolder) => {
