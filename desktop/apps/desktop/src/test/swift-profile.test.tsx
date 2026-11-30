@@ -122,8 +122,13 @@ describe("Swift profile board", () => {
       expect(connector.textContent).toContain(labels["profileUi.connect"]);
       expect(connector.textContent).not.toContain("Connected");
     }
-    expect(document.querySelector(".swift-profile-brand--mail")).toBeTruthy();
-    expect(document.querySelector(".swift-profile-brand--calendar")).toBeTruthy();
+    const brands = document.querySelectorAll(".swift-profile-brand");
+    expect(brands.length).toBe(2);
+    for (const brand of brands) {
+      expect(brand.getAttribute("style")).toContain("mask-image");
+    }
+    const slack = document.querySelector(".swift-profile-brand-glyph");
+    expect(slack?.textContent).toBe("#");
   });
 
   it("keeps People, Memory and Condition pills with unknown metrics", async () => {

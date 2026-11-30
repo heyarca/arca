@@ -1,8 +1,13 @@
 import { useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import "../styles/swift-profile.css";
 import plusLicense from "../assets/fonts/PlusJakartaSans-OFL.txt?raw";
 import pretendardLicense from "../assets/fonts/Pretendard-OFL.txt?raw";
+// Template-tinted Swift artwork; ?no-inline keeps the URLs CSP-safe files.
+import mailGlyph from "../assets/swift/MacChatMail.svg?no-inline";
+import calendarGlyph from "../assets/swift/MacActionsCalendar.svg?no-inline";
+import memoryGlyph from "../assets/swift/MacSidebarMemory.svg?no-inline";
+import conditionGlyph from "../assets/swift/MacSidebarCondition.svg?no-inline";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { useAppearance } from "../design/appearance";
@@ -24,6 +29,12 @@ const SLACK_GLYPH = "#";
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+// The Swift assets are template images; CSS masks recolor them like the native
+// template rendering. ?no-inline keeps the mask source a same-origin file.
+function maskImage(url: string): CSSProperties {
+  return { WebkitMaskImage: `url(${url})`, maskImage: `url(${url})` };
 }
 
 export function Profile({ signIn, relay, initialSection = "profile" }: {
@@ -74,10 +85,6 @@ function ProfileBoard({ signIn, relay, onOpenSettings }: {
           <DevicesCard />
         </div>
       </div>
-      <details className="licenses">
-        <summary>{t("fontLicenses")}</summary>
-        <pre>{plusLicense}</pre><pre>{pretendardLicense}</pre>
-      </details>
     </div>
   );
 }
@@ -158,8 +165,8 @@ function ConnectedAppsCard() {
       <div className="swift-profile-card-header">
         <h2 className="swift-profile-card-title"><Icon name="link" /><span>{t("profileUi.connectedApps")}</span></h2>
       </div>
-      <ConnectorRow icon={<span className="swift-profile-brand swift-profile-brand--mail" aria-hidden="true" />} label={t("profileUi.gmail")} />
-      <ConnectorRow icon={<span className="swift-profile-brand swift-profile-brand--calendar" aria-hidden="true" />} label={t("profileUi.googleCalendar")} />
+      <ConnectorRow icon={<span className="swift-profile-brand" aria-hidden="true" style={maskImage(mailGlyph)} />} label={t("profileUi.gmail")} />
+      <ConnectorRow icon={<span className="swift-profile-brand" aria-hidden="true" style={maskImage(calendarGlyph)} />} label={t("profileUi.googleCalendar")} />
       <ConnectorRow icon={<span className="swift-profile-brand-glyph" aria-hidden="true">{SLACK_GLYPH}</span>} label={t("profileUi.slack")} />
     </section>
   );
@@ -194,8 +201,10 @@ function ActionCard({ caption, symbol, children }: { caption: string; symbol: Re
 
 function PeopleCard() {
   const { t } = useLanguage();
+  // Swift's person.2: two people side by side in the 18pt symbol slot.
   return (
-    <ActionCard caption={t("profileUi.peopleYouMet")} symbol={<Icon name="profile" />}>
+    <ActionCard caption={t("profileUi.peopleYouMet")}
+      symbol={<span className="swift-profile-people"><Icon name="profile" /><Icon name="profile" /></span>}>
       <span className="swift-profile-pill-action">{t("profileUi.seeEveryone")}</span>
     </ActionCard>
   );
@@ -205,7 +214,7 @@ function MemoryCard() {
   const { t } = useLanguage();
   return (
     <ActionCard caption={t("profileUi.memory")}
-      symbol={<span className="swift-profile-symbol-asset swift-profile-symbol-asset--memory" aria-hidden="true" />}>
+      symbol={<span className="swift-profile-symbol-asset" aria-hidden="true" style={maskImage(memoryGlyph)} />}>
       <span className="swift-profile-pill-note">{fill(t("profileUi.memoriesCount"), { count: UNKNOWN })}</span>
       <span className="swift-profile-pill-action">{t("profileUi.openTheGraph")}</span>
     </ActionCard>
@@ -216,7 +225,7 @@ function ConditionCard() {
   const { t } = useLanguage();
   return (
     <ActionCard caption={t("profileUi.condition")}
-      symbol={<span className="swift-profile-symbol-asset swift-profile-symbol-asset--condition" aria-hidden="true" />}>
+      symbol={<span className="swift-profile-symbol-asset" aria-hidden="true" style={maskImage(conditionGlyph)} />}>
       <span className="swift-profile-pill-note">{fill(t("profileUi.readiness"), { value: UNKNOWN })}</span>
       <span className="swift-profile-pill-action">{t("profileUi.seeToday")}</span>
     </ActionCard>
@@ -260,6 +269,10 @@ function SettingsDetail({ relay, onBack }: {
         {relay && <RelayAttach relay={relay} />}
         <AppearanceSection />
         <LanguageSection />
+        <details className="licenses">
+          <summary>{t("fontLicenses")}</summary>
+          <pre>{plusLicense}</pre><pre>{pretendardLicense}</pre>
+        </details>
       </div>
     </div>
   );
