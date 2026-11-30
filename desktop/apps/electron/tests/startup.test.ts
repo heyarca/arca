@@ -67,3 +67,12 @@ it("rejects preview browser handoffs from any other sender or subframe", async (
   expect(() => open({ sender: {}, senderFrame: contents.mainFrame }, target)).toThrow("unknown caller");
   expect(() => open({ sender: contents, senderFrame: {} }, target)).toThrow("unknown caller");
 });
+
+it.each(["app-info", "harness-endpoint", "sign-in-record:load", "sign-in-record:save", "sign-in-record:delete", "browser-open"])(
+  "restricts arca:%s to the shell's main frame", async channel => {
+    await import("../src/main");
+    const invoke = handlers.get(`arca:${channel}`)!;
+    expect(() => invoke({ sender: contents, senderFrame: {} }, undefined)).toThrow("unknown caller");
+    expect(() => invoke({ sender: {}, senderFrame: contents.mainFrame }, undefined)).toThrow("unknown caller");
+  },
+);

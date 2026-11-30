@@ -288,18 +288,32 @@ async fn read_json(chat: &Router, path: &str) -> Result<Value, ()> {
     .map_err(|_| ())
 }
 
+fn phone_message(m: &Value, details: bool) -> Value {
+    let mut message = json!({"id": m["id"], "role": m["role"], "text": m["markdown"]});
+    if let Some(attachments) = m["attachments"].as_array() {
+        if details {
+            message["attachments"] = m["attachments"].clone();
+        }
+        if !attachments.is_empty() {
+            let images = attachments.iter().filter(|a| a["type"] == "image").count();
+            let files = attachments.len() - images;
+            message["attachmentCounts"] = json!({"images": images, "files": files});
+            if !details {
+                message["text"] = phone_text(m, images, files);
+            }
+        }
+    }
+    message
+}
+
 /// Older clients summarize attachments in text.
-fn phone_text(m: &Value) -> Value {
-    let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) else {
-        return m["markdown"].clone();
-    };
-    let images = files.iter().filter(|a| a["type"] == "image").count();
+fn phone_text(m: &Value, images: usize, files: usize) -> Value {
     let count = |n: usize, one: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
         n => Some(format!("{n} {one}s")),
     };
-    let line = [count(images, "image"), count(files.len() - images, "file")]
+    let line = [count(images, "image"), count(files, "file")]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -364,15 +378,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                     .as_array()
                     .ok_or(())?
                     .iter()
-                    .map(|m| {
-                        let mut message =
-                            json!({"id":m["id"],"role":m["role"],"text":phone_text(m)});
-                        if details && m["attachments"].is_array() {
-                            message["attachments"] = m["attachments"].clone();
-                            message["text"] = m["markdown"].clone();
-                        }
-                        message
-                    })
+                    .map(|m| phone_message(m, details))
                     .collect();
                 let mut value = frame("snapshot", json!({"messages":messages}));
                 if details {
@@ -527,13 +533,35 @@ mod tests {
     use axum::routing::get;
 
     #[test]
-    fn attachments_reach_the_phone_as_one_text_line() {
+    fn snapshot_messages_keep_legacy_text_and_detailed_attachments() {
         let plain = json!({"markdown":"hi"});
-        assert_eq!(phone_text(&plain), "hi");
+        let empty = json!({"markdown":"hi","attachments":[]});
         let one = json!({"markdown":"","attachments":[{"type":"image"}]});
-        assert_eq!(phone_text(&one), "📎 1 image");
         let mixed = json!({"markdown":"Look\n","attachments":[{"type":"image"},{"type":"image"},{"type":"file"}]});
-        assert_eq!(phone_text(&mixed), "Look\n\n📎 2 images · 1 file");
+        for details in [false, true] {
+            let text = phone_message(&plain, details);
+            assert_eq!(text["text"], "hi");
+            assert!(text.get("attachmentCounts").is_none());
+            assert!(text.get("attachments").is_none());
+            let empty = phone_message(&empty, details);
+            assert!(empty.get("attachmentCounts").is_none());
+            assert_eq!(empty.get("attachments").is_some(), details);
+            assert_eq!(
+                phone_message(&one, details)["attachmentCounts"],
+                json!({"images":1,"files":0})
+            );
+            assert_eq!(
+                phone_message(&mixed, details)["attachmentCounts"],
+                json!({"images":2,"files":1})
+            );
+        }
+        assert_eq!(phone_message(&one, false)["text"], "📎 1 image");
+        let legacy = phone_message(&mixed, false);
+        assert_eq!(legacy["text"], "Look\n\n📎 2 images · 1 file");
+        assert!(legacy.get("attachments").is_none());
+        let detailed = phone_message(&mixed, true);
+        assert_eq!(detailed["text"], mixed["markdown"]);
+        assert_eq!(detailed["attachments"], mixed["attachments"]);
     }
 
     #[test]

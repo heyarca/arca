@@ -32,7 +32,7 @@ it("attaches only an isolated local guest with locked preferences", () => {
   expect(done).toHaveBeenCalledWith({ cancel: true });
 });
 
-it("guards redirects, navigation and popups, and hands off main-frame web links", () => {
+it("keeps external navigations, redirects and popups out of the guest and the system browser", () => {
   const guest = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), loadURL: vi.fn(async () => {}) });
   guardPreviewGuest(guest as unknown as WebContents);
   const preventDefault = vi.fn();
@@ -43,9 +43,12 @@ it("guards redirects, navigation and popups, and hands off main-frame web links"
   guest.emit("will-frame-navigate", { ...event, url: "file:///tmp/example" });
   guest.emit("will-frame-navigate", { ...event, url: "https://example.test/child", isMainFrame: false });
   guest.emit("will-redirect", { ...event, url: "https://example.test/docs" });
-  expect(preventDefault).toHaveBeenCalledTimes(3);
-  expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://example.test/docs");
+  guest.emit("will-frame-navigate", { ...event, url: "https://example.test/docs" });
+  expect(preventDefault).toHaveBeenCalledTimes(4);
   const popup = guest.setWindowOpenHandler.mock.calls[0]![0];
+  expect(popup({ url: "https://example.test/docs" })).toEqual({ action: "deny" });
+  expect(openExternal).not.toHaveBeenCalled();
+  expect(guest.loadURL).not.toHaveBeenCalled();
   expect(popup({ url: "https://localhost:4010/" })).toEqual({ action: "deny" });
   expect(guest.loadURL).toHaveBeenCalledExactlyOnceWith("https://localhost:4010/");
 });
