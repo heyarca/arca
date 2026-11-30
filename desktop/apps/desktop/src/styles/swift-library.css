@@ -437,6 +437,24 @@
   font: 400 .8125rem/1.2308 var(--font);
 }
 
+/* MacMarkdownCopyButton: 12/16 semibold, dim, green while copied. */
+.swiftLib-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--dim);
+  font: 600 .75rem/1.3333 var(--font);
+}
+
+.swiftLib-copy .icon { width: 12px; height: 12px; }
+.swiftLib-copy.copied { color: var(--live); }
+
+.swiftLib-noteCardHead { display: flex; align-items: center; gap: 12px; }
+.swiftLib-noteCardHead .swiftLib-cardHeading { flex: 1 1 auto; min-width: 0; }
+
 /* Reading stage. */
 .swiftLib-detail {
   display: flex;
@@ -458,7 +476,7 @@
   text-align: center;
 }
 
-.swiftLib-empty .arca-pet--card { width: 104px; height: 104px; margin-bottom: 4px; }
+.swiftLib-empty .arca-pet--empty { margin-bottom: 4px; }
 
 .swiftLib-emptyTitle {
   max-width: 420px;
@@ -471,22 +489,6 @@
   color: var(--mute);
   font: 400 .9375rem/1.5 var(--font);
 }
-
-.swiftLib-startPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  border: 0;
-  padding: 11px 18px;
-  border-radius: 999px;
-  background: var(--ember);
-  color: #fff;
-  font: 700 .9375rem/1.3333 var(--font);
-}
-
-.swiftLib-startPill .icon { width: 15px; height: 15px; }
-.swiftLib-startPill:hover:not(:disabled) { background: var(--emberDeep); }
 
 /* macPageHeader: 150 pt wings around the centered 42-high title pill. */
 .swiftLib-note {

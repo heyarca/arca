@@ -76,6 +76,27 @@ function SquarePencilGlyph() {
   return glyph(<><rect x="4" y="4" width="16" height="16" rx="3.5" /><path d="m9.2 14.8 5.8-5.8 1.4 1.4-5.8 5.8H9.2z" /></>);
 }
 
+function DocOnDocGlyph() {
+  return glyph(<>
+    <rect x="8" y="3" width="12" height="14" rx="2.5" />
+    <path d="M16 21H6.5A2.5 2.5 0 0 1 4 18.5V7" />
+  </>);
+}
+
+// MacMarkdownCopyButton: 12/16 semibold Copy → Copied for 1.4 s.
+function CopyButton({ subject, markdown, copied, onCopy }: {
+  subject: string; markdown: string; copied: string | null; onCopy: (subject: string, markdown: string) => void;
+}) {
+  const { t } = useLanguage();
+  const isCopied = copied === markdown;
+  return (
+    <button type="button" className={isCopied ? "swiftLib-copy copied" : "swiftLib-copy"}
+      aria-label={t("libraryUiCopySubject").replace("{subject}", subject)} onClick={() => onCopy(subject, markdown)}>
+      {isCopied ? <Icon name="check" /> : <DocOnDocGlyph />}{isCopied ? t("copied") : t("copyCode")}
+    </button>
+  );
+}
+
 function WaveformGlyph() {
   return (
     <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -91,6 +112,8 @@ function WaveformGlyph() {
 export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: DesktopData }) {
   const { lang, t } = useLanguage();
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
+  const [copied, setCopied] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const { summary, segments, omittedNoteSections } = meeting;
   const decisions = meeting.decisions ?? [];
   const actionItems = meeting.actionItems ?? [];
@@ -110,6 +133,31 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
     summary.meetingApp || t(meetingSource(summary.sourceRaw)),
     speakerNames.join(", "),
   ].filter((part) => part.length > 0).join(" · ");
+  // SessionClipboardText: the transcript is what gets copied before a
+  // summary exists, and card copies take the card's stored markdown.
+  const transcriptText = (() => {
+    const turns = [...segments]
+      .filter((segment) => segment.text.trim().length > 0)
+      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+    if (turns.length === 0) return "";
+    const lines = [`# ${summary.title}`, ""];
+    for (const turn of turns) {
+      lines.push(`**${speakerLabel(turn, t)}**: ${turn.text}`);
+    }
+    return lines.join("\n");
+  })();
+
+  async function copy(subject: string, markdown: string) {
+    setCopyFailed(false);
+    try {
+      await data.copyMarkdownCode(markdown);
+      setCopied(subject);
+      window.setTimeout(() => setCopied((current) => current === subject ? null : current), 1400);
+    } catch {
+      setCopied(null);
+      setCopyFailed(true);
+    }
+  }
 
   return (
     <div className="swiftLib-noteInner">
@@ -189,16 +237,23 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
           </div>
           {discussion && (
             <section className="swiftLib-card">
-              <h3 className="swiftLib-cardHeading"><AlignLeftGlyph />{t("libraryUiDiscussion")}</h3>
+              <div className="swiftLib-noteCardHead">
+                <h3 className="swiftLib-cardHeading"><AlignLeftGlyph />{t("libraryUiDiscussion")}</h3>
+                <CopyButton subject={t("libraryUiDiscussion")} markdown={discussion} copied={copied} onCopy={copy} />
+              </div>
               <div className="swiftLib-cardDocument"><MarkdownContent source={discussion} variant="chat" data={data} /></div>
             </section>
           )}
           {myNotes && (
             <section className="swiftLib-card">
-              <h3 className="swiftLib-cardHeading">
-                {meeting.enhancedMarkdown ? <SparklesGlyph /> : <SquarePencilGlyph />}
-                {t(meeting.enhancedMarkdown ? "enhancedNotes" : "myNotes")}
-              </h3>
+              <div className="swiftLib-noteCardHead">
+                <h3 className="swiftLib-cardHeading">
+                  {meeting.enhancedMarkdown ? <SparklesGlyph /> : <SquarePencilGlyph />}
+                  {t(meeting.enhancedMarkdown ? "enhancedNotes" : "myNotes")}
+                </h3>
+                <CopyButton subject={t(meeting.enhancedMarkdown ? "enhancedNotes" : "myNotes")}
+                  markdown={myNotes} copied={copied} onCopy={copy} />
+              </div>
               <div className="swiftLib-cardDocument"><MarkdownContent source={myNotes} variant="chat" data={data} /></div>
             </section>
           )}
@@ -210,6 +265,7 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
           {!meeting.summaryMarkdown && !myNotes && !decisions.length && !actionItems.length && !omittedNoteSections.length && (
             <section className="swiftLib-card"><p className="swiftLib-cardText">{t("noNotes")}</p></section>
           )}
+          {copyFailed && <p role="alert" className="swiftLib-omitted">{t("copyError")}</p>}
         </section>
       ) : (
         <section id="arca-meeting-panel-transcript" role="tabpanel" aria-labelledby="arca-meeting-tab-transcript" className="swiftLib-transcript">
@@ -222,6 +278,7 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
             <>
               <div className="swiftLib-transcriptHead">
                 <h3 className="swiftLib-transcriptTitle"><Icon name="note" />{t("transcript")}</h3>
+                <CopyButton subject={t("transcript")} markdown={transcriptText} copied={copied} onCopy={copy} />
                 <span className="swiftLib-transcriptCount">
                   {t(speakerNames.length === 1 ? "libraryUiSpeakerCountOne" : "libraryUiSpeakerCount")
                     .replace("{count}", String(speakerNames.length))}

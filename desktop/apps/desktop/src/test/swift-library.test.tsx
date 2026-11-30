@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Library } from "../screens/Library";
 import type { DesktopData, Meeting, MeetingList, MeetingSummary } from "../data/contract";
@@ -58,10 +58,14 @@ it("keeps the list column and the empty stage with setup status before sync", ()
   expect(openProfile).toHaveBeenCalledExactlyOnceWith(expect.anything());
 });
 
-it("starts a recording from the stage only when the action exists", () => {
+it("keeps the record action out of the stage and in the empty-list card", async () => {
   const onRecord = vi.fn();
-  render(<Library data={fixtureData()} relay={null} openProfile={() => {}} onRecord={onRecord} />);
-  fireEvent.click(screen.getByRole("button", { name: labels.record }));
+  renderLibrary({ data: listData(withList(null, "empty")), onRecord });
+  const card = within((await screen.findByText(labels.libraryUiEmptyList)).parentElement as HTMLElement);
+  expect(card.getByRole("button", { name: labels.record })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: labels.record })).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: labels.libraryUiPickRecording })).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: labels.record }));
   expect(onRecord).toHaveBeenCalledExactlyOnceWith(expect.anything());
 });
 
@@ -164,7 +168,7 @@ it("marks the running capture from the shell inside the first day group", async 
 it("offers the Swift empty-list card with its record pill while the repository is empty", async () => {
   const onRecord = vi.fn();
   renderLibrary({ data: listData(withList(null, "empty")), onRecord });
-  const card = within(await screen.findByText(labels.libraryUiEmptyList).then((text) => text.parentElement as HTMLElement));
+  const card = within((await screen.findByText(labels.libraryUiEmptyList)).parentElement as HTMLElement);
   fireEvent.click(card.getByRole("button", { name: labels.record }));
   expect(onRecord).toHaveBeenCalledExactlyOnceWith(expect.anything());
   expect(screen.queryByText(labels.emptyMeetings)).toBeNull();
@@ -213,4 +217,50 @@ it("renders the note sections in the Swift card grid with real actions only", as
   expect(screen.queryByText(labels.noNotes)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: labels.libraryUiReadTranscript }));
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+});
+
+it("moves the selection with the arrow keys and clamps at the ends", async () => {
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview, standup]) }),
+    readMeeting: async (uid) => ({
+      generation: 3,
+      value: { kind: "ready", meeting: { ...meeting, summary: { ...meeting.summary, uid,
+        title: uid === designReview.uid ? designReview.title : standup.title } } },
+    }),
+  });
+  renderLibrary({ data });
+  const first = await screen.findByRole("button", { name: /Design review/ });
+  const second = screen.getByRole("button", { name: /Weekly standup/ });
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(first.getAttribute("aria-current")).toBe("true");
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(second.getAttribute("aria-current")).toBe("true");
+  expect(first.getAttribute("aria-current")).toBeNull();
+  fireEvent.keyDown(second, { key: "ArrowDown" });
+  expect(second.getAttribute("aria-current")).toBe("true");
+  fireEvent.keyDown(second, { key: "ArrowUp" });
+  expect(first.getAttribute("aria-current")).toBe("true");
+  fireEvent.keyDown(first, { key: "ArrowUp" });
+  expect(first.getAttribute("aria-current")).toBe("true");
+});
+
+it("copies the note card markdown and the Swift transcript format", async () => {
+  const copyMarkdownCode = vi.fn(fixtureData().copyMarkdownCode);
+  const data = fixtureData({
+    copyMarkdownCode,
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: async () => ({
+      generation: 3,
+      value: { kind: "ready", meeting: { ...meeting, summaryMarkdown: null, roughMarkdown: "Ask about the handoff." } },
+    }),
+  });
+  renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy My notes" }));
+  await waitFor(() => expect(copyMarkdownCode).toHaveBeenCalledExactlyOnceWith("Ask about the handoff."));
+  fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy Transcript" }));
+  await waitFor(() => expect(copyMarkdownCode)
+    .toHaveBeenCalledWith("# Synthetic planning session\n\n**Example colleague**: 범위를 확인했어요."));
+  expect(screen.queryByText(labels.copyError)).toBeNull();
 });
