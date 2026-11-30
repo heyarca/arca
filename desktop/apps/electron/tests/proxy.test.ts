@@ -52,7 +52,7 @@ describe("harness proxy", () => {
     expect(seenAuthorization).toBe("Bearer test-caller-secret");
   });
 
-  it("does not override an Authorization header the caller already carries", async () => {
+  it("replaces a caller Authorization header with the injected bearer", async () => {
     let seenAuthorization = "";
     const port = await startUpstream((request, response) => {
       seenAuthorization = String(request.headers.authorization ?? "");
@@ -60,7 +60,20 @@ describe("harness proxy", () => {
     });
     proxy = await startHarnessProxy({ target: { host: "127.0.0.1", port }, bearer: "test-caller-secret" });
     await fetch(proxy.url, { headers: { authorization: "Bearer caller-sent" } });
-    expect(seenAuthorization).toBe("Bearer caller-sent");
+    // The proxy is the auth boundary: the renderer never holds the caller
+    // secret, so a renderer-supplied header is never forwarded.
+    expect(seenAuthorization).toBe("Bearer test-caller-secret");
+  });
+
+  it("strips a caller Authorization header when the shell has no secret", async () => {
+    let seenAuthorization: string | undefined;
+    const port = await startUpstream((request, response) => {
+      seenAuthorization = request.headers.authorization;
+      response.end("{}");
+    });
+    proxy = await startHarnessProxy({ target: { host: "127.0.0.1", port }, bearer: null });
+    await fetch(proxy.url, { headers: { authorization: "Bearer caller-sent" } });
+    expect(seenAuthorization).toBeUndefined();
   });
 
   it("answers CORS preflights", async () => {

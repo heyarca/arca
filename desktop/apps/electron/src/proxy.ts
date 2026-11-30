@@ -82,8 +82,14 @@ async function forward(
   for (const [name, value] of Object.entries(clientRequest.headers)) {
     if (!HOP_HEADERS.has(name) && value !== undefined) headers[name] = value;
   }
-  if (options.bearer && !("authorization" in headers)) {
+  // The proxy is the auth boundary: the renderer never holds the caller
+  // secret, so its Authorization header (if any) is never trusted. When the
+  // shell has a secret every request carries it; without one no caller header
+  // may leak through to the daemon.
+  if (options.bearer) {
     headers.authorization = `Bearer ${options.bearer}`;
+  } else {
+    delete headers.authorization;
   }
 
   const upstream = httpRequest({
