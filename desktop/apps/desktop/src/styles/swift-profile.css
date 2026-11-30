@@ -242,7 +242,6 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   align-items: center;
   gap: 14px;
 }
-.swift-profile-growth .arca-pet--card { width: 64px; height: 64px; }
 .swift-profile-growth-level {
   display: grid;
   gap: 6px;
