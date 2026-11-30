@@ -71,9 +71,7 @@ export type AccountIdentity_Deserialize = {
 	userId: string,
 	organizationId: string,
 	email: string,
-	/**
-	 * The profile display name, seeded from Google at sign-in.
-	 */
+	/**  The profile display name, seeded from Google at sign-in. */
 	name?: string | null,
 	plan?: string | null,
 	stats?: AccountStats | null,
@@ -83,9 +81,7 @@ export type AccountIdentity_Serialize = {
 	userId: string,
 	organizationId: string,
 	email: string,
-	/**
-	 * The profile display name, seeded from Google at sign-in.
-	 */
+	/**  The profile display name, seeded from Google at sign-in. */
 	name: string | null,
 	plan: string | null,
 	stats: AccountStats | null,
