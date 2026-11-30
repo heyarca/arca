@@ -150,6 +150,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
         .route("/v3/chat/threads/{id}/messages", post(turns::send))
+        .route(
+            "/v3/chat/threads/{id}/queue/{run}",
+            post(turns::update_queued),
+        )
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
         .route("/v3/gestures", post(gesture))
@@ -301,19 +305,71 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     Ok(Json(json!(rows)))
 }
 fn turn_status<'a>(t: &'a Value, p: &'a Value) -> &'a str {
-    t["status"]
-        .as_str()
+    active_run(p)
+        .and_then(|run| run["status"].as_str())
+        .or_else(|| {
+            p["runs"]
+                .as_array()?
+                .iter()
+                .find(|r| r["status"] == "queued")?["status"]
+                .as_str()
+        })
+        .or_else(|| t["status"].as_str())
         .or_else(|| p["runs"].as_array()?.last()?["status"].as_str())
         .unwrap_or("idle")
 }
 
+fn active_run(p: &Value) -> Option<&Value> {
+    p["runs"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|r| turns::in_progress(r) && r["status"] != "queued")
+}
+
 fn thread(t: &Value, p: &Value) -> Value {
+    let runs: std::collections::HashMap<_, _> = p["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some((r["id"].as_str()?, r)))
+        .collect();
+    let steers: std::collections::HashSet<_> = p["turnItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let mid = i["messageId"].as_str()?;
+            turns::is_steer(i, mid).then_some(mid)
+        })
+        .collect();
     let messages = p["messages"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
-        .map(message)
+        .filter_map(|m| {
+            let mut row = message(m);
+            if m["role"] == "user" {
+                let run = m["runId"].as_str().and_then(|id| runs.get(id));
+                if let Some(r) = run
+                    && r["userMessageId"] == m["id"]
+                {
+                    if r["status"] == "cancelled" && r["startedAt"].is_null() {
+                        return None;
+                    }
+                    if r["status"] == "queued" {
+                        row["delivery"] = json!("queued");
+                    }
+                }
+                if row["delivery"].is_null()
+                    && m["id"].as_str().is_some_and(|id| steers.contains(id))
+                {
+                    row["delivery"] = json!("steered");
+                }
+            }
+            Some(row)
+        })
         .collect::<Vec<_>>();
     let activity = p["turnItems"]
         .as_array()
@@ -321,7 +377,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
+    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]})

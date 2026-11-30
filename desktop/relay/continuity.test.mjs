@@ -251,6 +251,39 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   }
   report("hidden thread read and send denied", start);
 
+  const active = phone.send("send", { thread, text: "Disconnect only after follow-ups" });
+  assert.equal((await phone.read(active, "reply")).text, "A");
+  const path = "/v3/chat/threads/" + thread;
+  const followUp = async (text, dispatchMode) => {
+    const messageId = randomUUID();
+    const res = await localResponse(path + "/messages", { messageId, text, dispatchMode });
+    assert.equal(res.status, 202);
+    return messageId;
+  };
+  const queued = await followUp("Next instruction", { type: "queue_after_active" });
+  const cancel = await followUp("Remove this one", { type: "queue_after_active" });
+  const steer = await followUp("Adjust the current instruction", { type: "steer_active", targetRunId: "run:" + active });
+  const before = await local(path);
+  assert.equal(before.activeRunId, "run:" + active);
+  assert.equal(before.messages.find(m => m.id === queued).delivery, "queued");
+  assert.equal(before.messages.find(m => m.id === steer).delivery, "steered");
+  await local(path + "/queue/run:" + queued, { type: "edit", text: "Edited next instruction" });
+  await local(path + "/queue/run:" + cancel, { type: "cancel" });
+  const queuedPhone = await phone.read(phone.send("open", { thread }), "snapshot");
+  assert.deepEqual(queuedPhone.messages.find(m => m.id === queued), { id: queued, role: "user", text: "Edited next instruction" });
+  assert.ok(!queuedPhone.messages.some(m => m.id === cancel));
+  assert.deepEqual(queuedPhone.messages.find(m => m.id === steer), { id: steer, role: "user", text: "Adjust the current instruction" });
+  writeFileSync(join(profile, "engine/finish-" + active), "");
+  await phone.read(active, "reply");
+  await phone.read(active, "done");
+  const after = await until("queued run automatically completed", async () => {
+    const snapshot = await local(path);
+    return snapshot.messages.some(m => m.id === "answer-" + queued && m.markdown === final) && snapshot;
+  });
+  assert.equal(after.messages.find(m => m.id === queued).delivery, undefined);
+  assert.equal(after.messages.filter(m => m.id === "answer-" + steer || m.id === "answer-" + cancel).length, 0);
+  assert.equal(after.activeRunId, null);
+
   start = meter.length;
   const revoked = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   assert.equal((await http("/revoke?device=mac", { method: "DELETE" })).status, 200);
@@ -265,5 +298,5 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   });
   assert.equal(deniedUpgrade.status, 403);
   report("revoke", start);
-  t.diagnostic("One completed private Talk turn, zero Talk events/jobs/pushes. Three visible runs, three APNs deliveries, three memory extractions declined by policy. Both sockets disconnected on revoke.");
+  t.diagnostic("Desktop queue, edit, cancel and steer preserved the phone snapshot and active reply stream.");
 });

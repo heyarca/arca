@@ -73,13 +73,17 @@ pub struct ChatAttachment {
     pub source: Option<Value>,
 }
 
-/// The `dispatchMode` members Arca sends (`queue_after_active`,
-/// `start_immediately`); T3's steer and restart modes are not exposed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Delivery modes exposed by the desktop composer. Steering names the running turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DispatchMode {
     QueueAfterActive,
+    #[default]
     StartImmediately,
+    SteerActive {
+        #[serde(rename = "targetRunId")]
+        target_run_id: RunId,
+    },
 }
 
 /// The client `OrchestrationV2Command` members Arca dispatches, serialized with
