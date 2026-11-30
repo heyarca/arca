@@ -97,6 +97,7 @@ fn expected_linked() -> SignInState {
             user_id: "fixture-user".into(),
             organization_id: "fixture-org".into(),
             email: "fixture@example.test".into(),
+            name: None,
             plan: Some("free".into()),
             stats: Some(AccountStats {
                 session_count: 2,

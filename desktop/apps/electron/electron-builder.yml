@@ -17,6 +17,10 @@ extraResources:
     to: harnessd
     filter:
       - arca-harnessd
+protocols:
+  - name: Arca
+    schemes:
+      - arca-mac
 mac:
   category: public.app-category.productivity
   minimumSystemVersion: "15.0"

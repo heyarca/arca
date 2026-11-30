@@ -19,7 +19,9 @@ body { overflow: hidden; }
 .account-chip { display: flex; gap: 10px; align-items: center; min-height: 40px; padding: 4px 6px; border: 0; background: transparent; border-radius: 14px; text-align: left; }
 .account-chip:hover { background: var(--surface); }
 .initial-avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; color: white; background: linear-gradient(145deg, #959aaa, #555c6b); font: 500 12px/1 var(--font); }
-.account-chip-name { flex: 1; font: 400 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-chip-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.account-chip-name { font: 400 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-chip-email { font: 400 12px/16px var(--font); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-chip .icon { width: 12px; height: 12px; }
 .sidebar-recording { min-width: 0; display: grid; gap: 8px; }
 .sidebar-record-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 10px 0 14px; border: 0; border-radius: 999px; background: var(--ember); color: white; font: 600 15px/20px var(--font); }
@@ -54,7 +56,7 @@ body { overflow: hidden; }
   .swift-shell .nav-button .nav-glyph { display: inline-flex; }
   .local-nav-label { font-size: 0; height: 1px; min-height: 1px; background: var(--line2); width: 24px; margin: 8px auto; }
   .sidebar-record-button { width: 44px; height: 44px; padding: 0; justify-content: center; margin-inline: auto; }
-  .sidebar-record-button > span, .sidebar-record-button > kbd, .device-presence, .account-chip-name, .account-chip > .icon { display: none; }
+  .sidebar-record-button > span, .sidebar-record-button > kbd, .device-presence, .account-chip-stack, .account-chip > .icon { display: none; }
   .account-chip { justify-content: center; padding: 4px 0; }
   .sidebar-record-live { flex-wrap: wrap; padding: 7px 2px; justify-content: center; border-radius: 14px; }
   .sidebar-record-live > div { flex-basis: 100%; text-align: center; }

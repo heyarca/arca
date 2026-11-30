@@ -76,6 +76,8 @@ pub struct AccountIdentity {
     pub user_id: String,
     pub organization_id: String,
     pub email: String,
+    /// The profile display name, seeded from Google at sign-in.
+    pub name: Option<String>,
     pub plan: Option<String>,
     pub stats: Option<AccountStats>,
 }
@@ -253,6 +255,7 @@ struct MeResponse {
     user_id: Option<String>,
     organization_id: Option<String>,
     email: Option<String>,
+    name: Option<String>,
     plan: Option<String>,
     stats: Option<AccountStats>,
 }
@@ -326,6 +329,7 @@ impl ArcaServerClient for ArcaClient {
                 user_id: required(me.user_id)?,
                 organization_id: required(me.organization_id)?,
                 email: required(me.email)?,
+                name: me.name.filter(|name| !name.trim().is_empty()),
                 plan: me.plan,
                 stats: me.stats,
             },

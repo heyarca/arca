@@ -51,6 +51,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const cloudProfile = useCloudProfile(data, identity);
   // Explicit view data wins (previews); otherwise the store-backed views load.
   const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
+  const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
   const openProfile = useCallback(() => { setPlace("profile"); setSettings(false); setProfileEntry((entry) => entry + 1); }, []);
   const openSettings = useCallback(() => { setPlace("profile"); setSettings(true); setProfileEntry((entry) => entry + 1); }, []);
   function selectPlace(next: Place) { setPlace(next); setSettings(false); if (next === "profile") setProfileEntry((entry) => entry + 1); }
@@ -95,8 +96,11 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <div className="device-presence"><span aria-hidden="true" />{t("thisMac")}</div>
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} title={identity?.email || t("profile")}>
-              <span className="initial-avatar" aria-hidden="true">{identity?.email.slice(0, 1).toUpperCase() || t("me").slice(0, 1)}</span>
-              <span className="account-chip-name">{t("me")}</span><Icon name="chevron" />
+              <span className="initial-avatar" aria-hidden="true">{(accountName ?? identity?.email ?? t("me")).slice(0, 1).toUpperCase()}</span>
+              <span className="account-chip-stack">
+                <span className="account-chip-name">{accountName ?? t("me")}</span>
+                {identity && <span className="account-chip-email">{identity.email}</span>}
+              </span><Icon name="chevron" />
             </button>
           </div>
         </aside>

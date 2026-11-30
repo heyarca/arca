@@ -49,6 +49,30 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+// The Google sign-in page (/arca/linked) opens `arca-mac://linked` to bring
+// the app forward; the renderer re-checks the link instead of waiting a poll.
+const LINK_SCHEME = "arca-mac";
+app.setAsDefaultProtocolClient(LINK_SCHEME);
+
+function focusMainWindow(): void {
+  const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  void window.focus();
+}
+
+function handleLinkUrl(url: string): void {
+  if (!url.startsWith(`${LINK_SCHEME}://`)) return;
+  focusMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:linked");
+}
+
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  handleLinkUrl(url);
+});
+
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
   ipcMain.handle("arca:device-request", (event, operation, token) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
@@ -101,12 +125,10 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-app.on("second-instance", () => {
-  const [window] = BrowserWindow.getAllWindows();
-  if (window) {
-    if (window.isMinimized()) window.restore();
-    void window.focus();
-  }
+app.on("second-instance", (_event, argv) => {
+  focusMainWindow();
+  const link = argv.find((arg) => arg.startsWith(`${LINK_SCHEME}://`));
+  if (link) handleLinkUrl(link);
 });
 
 app.on("window-all-closed", () => {

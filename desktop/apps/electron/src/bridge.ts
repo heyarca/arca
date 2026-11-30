@@ -28,6 +28,8 @@ export type ArcaBridge = {
   browserOpenUrl(url: string): Promise<BrowserOpenResult>;
   // Subscribes to browser window events; the returned function unsubscribes.
   onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
+  // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
+  onLinked(listener: () => void): () => void;
 };
 
 // The browser launcher result mirrors the Tauri typedError envelope for a

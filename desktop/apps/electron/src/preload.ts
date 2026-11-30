@@ -23,5 +23,10 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.on("arca:browser-event", forward);
       return () => ipcRenderer.removeListener("arca:browser-event", forward);
     },
+    onLinked: (listener: () => void) => {
+      const forward = (): void => listener();
+      ipcRenderer.on("arca:linked", forward);
+      return () => ipcRenderer.removeListener("arca:linked", forward);
+    },
   } satisfies ArcaBridge,
 );

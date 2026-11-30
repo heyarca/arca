@@ -37,6 +37,7 @@ export interface ArcaElectronBridge {
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
   deleteSignInRecord(): Promise<void>;
+  onLinked?(listener: () => void): () => void;
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -100,6 +101,8 @@ export async function createElectronRuntime(
       delete: () => resolved.deleteSignInRecord(),
     },
   });
+  // `arca-mac://linked` from the browser: check now instead of waiting for the next poll.
+  resolved.onLinked?.(() => void signIn.checkAgain().catch(() => undefined));
   const createClient = (baseUrl: string) => new DaemonClient({
     baseUrl,
     // No bearer here: the proxy is the auth boundary and injects the caller

@@ -112,6 +112,7 @@ pub(crate) fn linked(user: &str) -> SignInState {
             user_id: user.into(),
             organization_id: "synthetic-org".into(),
             email: "synthetic@example.test".into(),
+            name: None,
             plan: None,
             stats: None,
         },
