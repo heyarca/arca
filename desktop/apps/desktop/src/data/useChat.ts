@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ChatSelection, ChatThread, DesktopData } from "./contract";
+import type { ChatActivity, ChatMessage, ChatSelection, ChatThread, DesktopData } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
 
 export type PendingReply = {
   markdown: string;
+  /** Work-log rows of the turn in flight, in arrival order (updates replace by id). */
+  activity: ChatActivity[];
   createdAt: string;
   failed: boolean;
 } | null;
@@ -19,6 +21,7 @@ export function useChat(data: DesktopData) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatThreadMessages>(null);
   const [pending, setPending] = useState<PendingReply>(null);
+  const [activity, setActivity] = useState<ChatActivity[]>([]);
   const mounted = useRef(true);
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
@@ -55,7 +58,7 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
     try {
       const thread = await data.readChatThread(id);
-      if (mounted.current && selectedRef.current === id) setMessages(thread.messages);
+      if (mounted.current && selectedRef.current === id) { setMessages(thread.messages); setActivity(thread.activity ?? []); }
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
@@ -66,6 +69,7 @@ export function useChat(data: DesktopData) {
     selectedRef.current = null;
     setSelectedId(null);
     setMessages(null);
+    setActivity([]);
     setPending(null);
     sendingRef.current = false;
   }, []);
@@ -76,7 +80,7 @@ export function useChat(data: DesktopData) {
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
-    setPending({ markdown: "", createdAt: new Date().toISOString(), failed: false });
+    setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
     try {
       let open = selectedRef.current;
       if (!open) {
@@ -99,18 +103,22 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
         }
-      }, selection);
+      }, selection, (row) => {
+        if (currentView()) {
+          setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
+        }
+      });
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
-        if (currentView() && selectedRef.current === threadId) setMessages(thread.messages);
+        if (currentView() && selectedRef.current === threadId) { setMessages(thread.messages); setActivity(thread.activity ?? []); }
       }
       if (currentView()) setPending(null);
       void loadThreads();
     } catch {
       // The user message is saved; only the reply failed.
       if (currentView()) {
-        setPending((current) => (current ? { ...current, failed: true } : { markdown: "", createdAt: new Date().toISOString(), failed: true }));
+        setPending((current) => (current ? { ...current, failed: true } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
     } finally {
@@ -125,10 +133,19 @@ export function useChat(data: DesktopData) {
     openThread,
     newChat,
     messages,
+    activity,
     pending,
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
     /// One turn at a time; a failed turn still accepts a retry.
     busy: pending !== null && !pending.failed,
   };
+}
+
+function upsert(rows: ChatActivity[], row: ChatActivity): ChatActivity[] {
+  const index = rows.findIndex(({ id }) => id === row.id);
+  if (index < 0) return [...rows, row];
+  const next = rows.slice();
+  next[index] = row;
+  return next;
 }

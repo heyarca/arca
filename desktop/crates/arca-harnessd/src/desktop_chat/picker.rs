@@ -142,10 +142,7 @@ mod tests {
             "full-access"
         );
         p["supportedRuntimeModes"] = json!(["auto", "approval-required"]);
-        assert_eq!(
-            runtime_mode(&p, None, Some("full-access")).unwrap(),
-            "auto"
-        );
+        assert_eq!(runtime_mode(&p, None, Some("full-access")).unwrap(), "auto");
         assert!(runtime_mode(&p, Some("full-access"), None).is_err());
         p["auth"]["status"] = json!("unauthenticated");
         assert!(!can_run(&p));

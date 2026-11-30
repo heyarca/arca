@@ -86,13 +86,13 @@ describe("composer controls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
-    const bar = within(await screen.findByRole("toolbar"));
+    const bar = within(await screen.findByRole("toolbar", { name: "Selection actions" }));
     expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute"]);
     fireEvent.click(bar.getByRole("button", { name: /Remember/ }));
     expect((await screen.findByRole("alert")).textContent).toBe(labels.highlightFailed.replace("{action}", "Remember"));
   });
 
-  it("sends the highlight through dispatchGesture when the engine provides it", async () => {
+  it("sends Remember and Taste through dispatchGesture and confirms with a toast", async () => {
     const sent: unknown[] = [];
     const data = { ...fixtureData({ listChatThreads: async () => threads }),
       dispatchGesture: async (request: unknown) => { sent.push(request); return { gestureId: "g", acceptedSeq: 1, status: "accepted" }; } } as DesktopData;
@@ -100,9 +100,31 @@ describe("composer controls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
-    fireEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: /Execute/ }));
-    expect((await screen.findByRole("status")).textContent).toBe(labels.highlightSaved.replace("{action}", "Execute"));
-    expect(sent).toMatchObject([{ kind: "highlight", action: "execute", target: { threadId: "one", messageId: "m1", quote: "the rel" } }]);
+    fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selection actions" })).getByRole("button", { name: /Taste/ }));
+    expect((await screen.findByRole("status")).textContent).toBe(labels.highlightSaved.replace("{action}", "Taste"));
+    expect(sent).toMatchObject([{ kind: "highlight", action: "taste", target: { threadId: "one", messageId: "m1", quote: "the rel" } }]);
+  });
+
+  it("turns Execute on a highlight into a new running task with the message as context", async () => {
+    const created: unknown[] = [];
+    const prompts: string[] = [];
+    const data = fixtureData({
+      listChatThreads: async () => threads,
+      createChatThread: async (selection) => { created.push(selection); return { id: "task", title: "task", createdAt: at, updatedAt: at, messages: [] }; },
+      sendChatMessage: (_id, text) => { prompts.push(text); return new Promise(() => {}); },
+    });
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    await act(async () => selectText("Keep the release notes short"));
+    fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selection actions" })).getByRole("button", { name: /Execute/ }));
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(prompts[0]).toContain("> the rel");
+    expect(prompts[0]).toContain("Keep the release notes short");
+    expect(created).toHaveLength(1);
+    // The new task is open and visibly running.
+    expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
+    expect(screen.getByText(labels.executeStarted)).toBeTruthy();
   });
 });
 
@@ -123,5 +145,28 @@ describe("stop", () => {
     fireEvent.click(await screen.findByRole("button", { name: labels.chatStop }));
     await waitFor(() => expect(stopped).toEqual(["one"]));
     expect(await screen.findByRole("button", { name: labels.send })).toBeTruthy();
+  });
+});
+
+describe("chat motion and work", () => {
+  it("reacts to the person's message, shows the eyes while working and lists work rows", async () => {
+    let finish!: () => void;
+    const data = fixtureData({
+      listChatThreads: async () => threads,
+      sendChatMessage: (_id, _text, onDelta, _selection, onActivity) => new Promise((resolve) => {
+        onActivity?.({ id: "w1", runId: "r", type: "command_execution", status: "running", detail: "ls -la" });
+        finish = () => { onDelta("Done"); resolve({ id: "r", role: "assistant", markdown: "Done", createdAt: at }); };
+      }),
+    });
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "yo" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByRole("img", { name: labels.chatReacted.replace("{emoji}", "👋") })).toBeTruthy();
+    expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
+    expect(document.querySelector(".typing-eyes")).toBeTruthy();
+    expect(await screen.findByText("ls -la")).toBeTruthy();
+    await act(async () => finish());
   });
 });

@@ -50,6 +50,7 @@ impl IntoResponse for Failure {
 }
 struct Service {
     state: PathBuf,
+    owner: String,
     binary: PathBuf,
     engine: Mutex<Option<Engine>>,
 }
@@ -103,6 +104,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let secret = CallerSecret::new(key);
     let app = Arc::new(Service {
         state: state.clone(),
+        owner: uid.0.clone(),
         binary: PathBuf::from(binary),
         engine: Mutex::new(None),
     });
@@ -114,11 +116,14 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/threads/{id}/messages", post(turns::send))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
+        .route("/v3/gestures", post(gesture))
         .with_state(app.clone())
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app)?);
-    let routes = routes.clone().merge(arca_relay_link::routes(routes, uid.0.clone()));
+    let routes = routes
+        .clone()
+        .merge(arca_relay_link::routes(routes, uid.0.clone()));
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
@@ -172,10 +177,47 @@ fn thread(t: &Value, p: &Value) -> Value {
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
         .map(message)
         .collect::<Vec<_>>();
-    json!({"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    let activity = p["turnItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(work_item)
+        .collect::<Vec<_>>();
+    json!({"activity":activity,"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"]})
+    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})
+}
+/// One compact work-log row (T3's work log): commands, file edits, searches, tools and
+/// sub-agents. Conversation text and reasoning are not work rows.
+pub(super) fn work_item(i: &Value) -> Option<Value> {
+    let kind = i["type"].as_str()?;
+    let detail = match kind {
+        "command_execution" => i["input"].clone(),
+        "file_change" => i["fileName"].clone(),
+        "file_search" => i["pattern"].clone(),
+        "web_search" => i["patterns"][0].clone(),
+        "dynamic_tool" => i["toolName"].clone(),
+        "subagent" => i["prompt"].clone(),
+        "todo_list" => json!(i["steps"].as_array().map_or(0, Vec::len)),
+        _ => return None,
+    };
+    let clip = |v: &Value| match v.as_str() {
+        Some(s) => json!(s.chars().take(400).collect::<String>()),
+        None => v.clone(),
+    };
+    // The tail of a command's output is where its result is.
+    let output = i["output"].as_str().map(|o| {
+        let skip = o.chars().count().saturating_sub(600);
+        o.chars().skip(skip).collect::<String>()
+    });
+    Some(json!({
+        "id":i["id"],"runId":i["runId"],"type":kind,"title":i["title"],"status":i["status"],
+        "detail":clip(&detail),"output":output,"exitCode":i["exitCode"],
+        "additions":i["additions"],"deletions":i["deletions"],
+        "childThreadId":i["childThreadId"],"result":clip(&i["result"]),
+        "startedAt":i["startedAt"],"completedAt":i["completedAt"],
+    }))
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
@@ -261,4 +303,76 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project["projectId"],"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":{"type":"root"},"creationSource":"web"})).await?;
     let _rows = list(State(s)).await?;
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
+}
+
+/// Highlight and reaction gestures land as receipts in the local brain. The same command id
+/// with the same body replays its receipt; with another body it is rejected.
+async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<Value>> {
+    use sha2_11::Digest;
+    let text = |k: &str| body[k].as_str().filter(|v| !v.trim().is_empty());
+    let (Some(kind), Some(command), Some(collection)) =
+        (text("kind"), text("commandId"), text("collectionId"))
+    else {
+        return Err(Failure("invalid gesture"));
+    };
+    let action = match kind {
+        "highlight" => text("action"),
+        "reaction" => text("emoji"),
+        _ => None,
+    }
+    .ok_or(Failure("invalid gesture"))?;
+    if !body["target"].is_object() {
+        return Err(Failure("invalid gesture"));
+    }
+    let hash: String = sha2_11::Sha256::digest(body.to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = std::env::var_os("ARCA_BRAIN_DB")
+        .map_or_else(|| s.state.join("brain.sqlite3"), PathBuf::from);
+    let store =
+        arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))?;
+    let input = arca_brain::GestureInput {
+        user_id: s.owner.clone(),
+        collection_id: collection.into(),
+        origin: "desktop".into(),
+        command_id: command.into(),
+        request_hash: hash,
+        target_ref: body["target"].to_string(),
+        action: format!("{kind}:{action}"),
+        mapping_version: 1,
+        state: "received".into(),
+        memory_ref: None,
+        run_id: None,
+    };
+    Ok(Json(match store.add_gesture_receipt(input) {
+        Ok(w) => json!({"gestureId":w.value.gesture_id,"acceptedSeq":0,
+            "status":if w.existed {"deduplicated"} else {"accepted"}}),
+        Err(arca_brain::BrainError::Conflict(_)) => {
+            json!({"gestureId":"","acceptedSeq":0,"status":"rejected"})
+        }
+        Err(_) => return Err(Failure("could not save the gesture")),
+    }))
+}
+
+#[cfg(test)]
+mod work_tests {
+    use super::*;
+
+    #[test]
+    fn work_rows_keep_tools_and_drop_conversation() {
+        let cmd = json!({"id":"i1","runId":"r1","type":"command_execution","title":"Ran","status":"completed",
+            "input":"ls -la","output":"x".repeat(900),"exitCode":0});
+        let row = work_item(&cmd).unwrap();
+        assert_eq!(row["detail"], "ls -la");
+        assert_eq!(row["output"].as_str().unwrap().len(), 600);
+        assert_eq!(row["runId"], "r1");
+        assert!(work_item(&json!({"type":"assistant_message","text":"hi"})).is_none());
+        assert!(work_item(&json!({"type":"reasoning","text":"hm"})).is_none());
+        let agent =
+            work_item(&json!({"type":"subagent","prompt":"p".repeat(500),"childThreadId":"c"}))
+                .unwrap();
+        assert_eq!(agent["detail"].as_str().unwrap().len(), 400);
+        assert_eq!(agent["childThreadId"], "c");
+    }
 }

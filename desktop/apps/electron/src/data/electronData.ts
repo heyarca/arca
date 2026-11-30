@@ -24,6 +24,7 @@ import type {
   MeetingRead,
   ChatThread,
   ChatMessage,
+  ChatActivity,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -271,7 +272,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
-    sendChatMessage: async (id, text, onDelta, selection) => {
+    dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
+    sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");
@@ -279,6 +281,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       let previous = "";
       const parser = createSseParser((event) => {
         if (event.name === "failure") throw new Error("provider turn failed");
+        if (event.name === "activity") { const row = parseJson<ChatActivity>(event.data); if (row && typeof row.id === "string") onActivity?.(row); return; }
         if (event.name !== "reply" && event.name !== "done") return;
         const message = parseJson<ChatMessage>(event.data);
         if (!message || message.role !== "assistant" || typeof message.markdown !== "string") throw new Error("invalid chat frame");

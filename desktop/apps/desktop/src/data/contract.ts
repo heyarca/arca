@@ -35,6 +35,25 @@ export type ChatThread = NativeChatThread & {
   lastActivity?: string;
   options?: { id: string; value: string | boolean }[];
   accessMode?: string;
+  /** The thread's work log: commands, file edits, searches, tools and sub-agents. */
+  activity?: ChatActivity[];
+};
+/** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
+export type ChatActivity = {
+  id: string;
+  runId?: string | null;
+  type: "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "subagent" | "todo_list";
+  title?: string | null;
+  status?: string | null;
+  detail?: string | number | null;
+  output?: string | null;
+  exitCode?: number | null;
+  additions?: number | null;
+  deletions?: number | null;
+  childThreadId?: string | null;
+  result?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
 };
 export type ChatSelection = {
   provider?: string;
@@ -92,7 +111,9 @@ export interface DesktopData {
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection): Promise<ChatMessage>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void): Promise<ChatMessage>;
+  /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
+  dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
   deleteChatThread(threadId: string): Promise<void>;
   copyMarkdownCode(code: string): Promise<void>;
