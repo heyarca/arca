@@ -463,6 +463,7 @@ TURN>>>"#,
             people = json!(names(EntityKind::Person)),
             projects = json!(names(EntityKind::Project)),
             keys = Value::Array(keys),
+            body = clip_turn(body),
         ))
     }
 
@@ -1076,6 +1077,36 @@ fn next_day(day: &str) -> Option<String> {
     let format = time::macros::format_description!("[year]-[month]-[day]");
     let date = time::Date::parse(day, format).ok()?.next_day()?;
     date.format(format).ok()
+}
+
+/// The engine rejects toolless turns over 128 KiB, and a rejected turn is never
+/// retried, so a long pasted transcript would vanish from memory. Keep the start
+/// and the end, where people usually state facts and conclusions.
+const TURN_HEAD: usize = 70_000;
+const TURN_TAIL: usize = 30_000;
+fn clip_turn(body: &str) -> String {
+    let count = body.chars().count();
+    if count <= TURN_HEAD + TURN_TAIL {
+        return body.to_owned();
+    }
+    let head: String = body.chars().take(TURN_HEAD).collect();
+    let tail: String = body.chars().skip(count - TURN_TAIL).collect();
+    format!(
+        "{head}\n[… {} characters omitted …]\n{tail}",
+        count - TURN_HEAD - TURN_TAIL
+    )
+}
+
+#[cfg(test)]
+mod clip_tests {
+    #[test]
+    fn long_turns_fit_the_toolless_limit_and_keep_both_ends() {
+        let body = format!("START{}END", "가".repeat(200_000));
+        let clipped = super::clip_turn(&body);
+        assert!(clipped.starts_with("START") && clipped.ends_with("END"));
+        assert!(clipped.chars().count() < 100_100);
+        assert_eq!(super::clip_turn("short"), "short");
+    }
 }
 
 fn head(s: &str, n: usize) -> String {
