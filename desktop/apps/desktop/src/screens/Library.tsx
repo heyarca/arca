@@ -44,10 +44,6 @@ function SearchGlyph() {
 function CloseGlyph() {
   return glyph(<path d="m6 6 12 12m0-12L6 18" />);
 }
-function ArrowGlyph() {
-  return glyph(<path d="M4 12h15m-6-7 7 7-7 7" />);
-}
-
 function SourceGlyph({ source, seconds }: { source: string; seconds: number | null }) {
   if (seconds !== null && seconds <= 0) return <DocGlyph />;
   if (source === "macMeeting") return <VideoGlyph />;
@@ -110,7 +106,7 @@ export function Library({ data, relay, openProfile, onRecord, recording }: {
       <section className="swiftLib-detail">
         {relay && connected && selected !== null ? (
           <SelectedMeeting key={selected} uid={selected} data={data} relay={relay} onBack={() => setSelected(null)} />
-        ) : <EmptyStage onRecord={onRecord} />}
+        ) : <EmptyStage />}
       </section>
     </div>
   );
@@ -177,6 +173,16 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
     return () => { current = false; };
   }, [data, accept, readFailure, generation, reload]);
 
+  // SessionListView.onMoveCommand: arrows walk the filtered list and clamp.
+  function moveSelection(direction: 1 | -1) {
+    if (filtered.length === 0) return;
+    const index = selected === null ? -1 : filtered.findIndex((item) => item.uid === selected);
+    const next = direction === 1
+      ? filtered[Math.min(index + 1, filtered.length - 1)]
+      : filtered[Math.max(index - 1, 0)];
+    if (next && next.uid !== selected) onSelect(next.uid);
+  }
+
   const known = list && (list.kind === "ready" || list.kind === "offline") ? list.meetings ?? [] : [];
   useEffect(() => {
     if (selected !== null && !known.some((item) => item.uid === selected)) onSelect(null);
@@ -217,7 +223,11 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
           {onRecord && <button type="button" className="swiftLib-insetPill" onClick={onRecord}>{t("record")}</button>}
         </div>
       )) : (
-        <div className="swiftLib-listScroll">
+        <div className="swiftLib-listScroll" tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") { event.preventDefault(); moveSelection(1); }
+            if (event.key === "ArrowUp") { event.preventDefault(); moveSelection(-1); }
+          }}>
           {filtered.length === 0 && !live && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
           {groups.map((group) => (
             <section className="swiftLib-day" key={group.key}>
@@ -285,16 +295,14 @@ function MeetingRow({ meeting, active, select }: { meeting: MeetingSummary; acti
   );
 }
 
-function EmptyStage({ onRecord }: { onRecord?: () => void }) {
+// ArcaEmptyState: mascot, title, one sentence — no action in the library.
+function EmptyStage() {
   const { t } = useLanguage();
   return (
     <div className="swiftLib-empty">
-      <ArcaPet size="card" />
+      <ArcaPet size="empty" />
       <h2 className="swiftLib-emptyTitle">{t("libraryUiPickRecording")}</h2>
       <p className="swiftLib-emptyHint">{t("libraryUiShortcutHint")}</p>
-      {onRecord && <button type="button" className="swiftLib-startPill" onClick={onRecord}>
-        {t("record")}<ArrowGlyph />
-      </button>}
     </div>
   );
 }

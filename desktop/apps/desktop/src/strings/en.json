@@ -135,6 +135,7 @@
   "libraryUiDecisionCountOne": "1 decision",
   "libraryUiDecisionCount": "{count} decisions",
   "libraryUiDecisionLabel": "Decision {count}",
+  "libraryUiCopySubject": "Copy {subject}",
   "settings": "Settings",
   "language": "Language",
   "languageSystem": "Match device setting",

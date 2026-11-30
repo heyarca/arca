@@ -135,6 +135,7 @@
   "libraryUiDecisionCountOne": "결정 1개",
   "libraryUiDecisionCount": "결정 {count}개",
   "libraryUiDecisionLabel": "결정 {count}",
+  "libraryUiCopySubject": "{subject} 복사",
   "settings": "설정",
   "language": "언어",
   "languageSystem": "기기 설정 따르기",
