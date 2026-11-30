@@ -120,6 +120,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/threads/{id}/delete", post(delete))
         .route("/v3/gestures", post(gesture))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route(
+            "/v3/chat/threads/{id}/workspace",
+            get(projects::workspace_folder),
+        )
         .route("/v3/chat/threads/{id}/diff", get(projects::diff))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
@@ -197,7 +201,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activity":activity,"changes":projects::changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})
@@ -235,7 +239,17 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
-    Ok(Json(thread(&p["thread"], &p)))
+    let mut view = thread(&p["thread"], &p);
+    let db = brain_path(&s);
+    if db.exists() {
+        let store =
+            arca_brain::BrainStore::open(&db).map_err(|_| Failure("could not open local brain"))?;
+        let receipts = store
+            .chat_reactions(&s.owner, &id)
+            .map_err(|_| Failure("could not read reactions"))?;
+        view["reactions"] = reaction_state(receipts);
+    }
+    Ok(Json(view))
 }
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     s.detail(&id).await?;
@@ -336,10 +350,62 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
 }
 
+fn brain_path(s: &Service) -> PathBuf {
+    std::env::var_os("ARCA_BRAIN_DB").map_or_else(|| s.state.join("brain.sqlite3"), PathBuf::from)
+}
+
+fn gesture_hash(body: &Value) -> String {
+    use sha2_11::Digest;
+    sha2_11::Sha256::digest(body.to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn reaction_state(receipts: Vec<arca_brain::GestureReceipt>) -> Value {
+    let mut active = serde_json::Map::new();
+    for receipt in receipts {
+        let Ok(target) = serde_json::from_str::<Value>(&receipt.target_ref) else {
+            continue;
+        };
+        let Some(message) = target["messageId"].as_str() else {
+            continue;
+        };
+        let Some(action) = receipt.action.strip_prefix("reaction:") else {
+            continue;
+        };
+        let (op, emoji) = if let Some(pair) = action.split_once(':') {
+            pair
+        } else {
+            // Legacy rows kept the request hash, including the original operation.
+            let mut request = json!({"kind":"reaction","commandId":receipt.command_id,"collectionId":receipt.collection_id,
+                "emoji":action,"operation":"add","target":target});
+            if gesture_hash(&request) == receipt.request_hash {
+                ("add", action)
+            } else {
+                request["operation"] = json!("remove");
+                if gesture_hash(&request) != receipt.request_hash {
+                    continue;
+                }
+                ("remove", action)
+            }
+        };
+        match op {
+            "add" => {
+                active.insert(message.into(), json!(emoji));
+            }
+            "remove" if active.get(message).and_then(Value::as_str) == Some(emoji) => {
+                active.remove(message);
+            }
+            _ => {}
+        }
+    }
+    Value::Object(active)
+}
+
 /// Highlight and reaction gestures land as receipts in the local brain. The same command id
 /// with the same body replays its receipt; with another body it is rejected.
 async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<Value>> {
-    use sha2_11::Digest;
     let text = |k: &str| body[k].as_str().filter(|v| !v.trim().is_empty());
     let (Some(kind), Some(command), Some(collection)) =
         (text("kind"), text("commandId"), text("collectionId"))
@@ -347,20 +413,19 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<V
         return Err(Failure("invalid gesture"));
     };
     let action = match kind {
-        "highlight" => text("action"),
-        "reaction" => text("emoji"),
+        "highlight" => text("action").map(str::to_owned),
+        "reaction" => match (text("operation"), text("emoji")) {
+            (Some(op @ ("add" | "remove")), Some(emoji)) => Some(format!("{op}:{emoji}")),
+            _ => None,
+        },
         _ => None,
     }
     .ok_or(Failure("invalid gesture"))?;
     if !body["target"].is_object() {
         return Err(Failure("invalid gesture"));
     }
-    let hash: String = sha2_11::Sha256::digest(body.to_string().as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let path = std::env::var_os("ARCA_BRAIN_DB")
-        .map_or_else(|| s.state.join("brain.sqlite3"), PathBuf::from);
+    let hash = gesture_hash(&body);
+    let path = brain_path(&s);
     let store =
         arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))?;
     let input = arca_brain::GestureInput {
@@ -389,6 +454,59 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<V
 #[cfg(test)]
 mod work_tests {
     use super::*;
+
+    #[test]
+    fn reopening_folds_stored_reaction_operations_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("brain.sqlite");
+        let store = arca_brain::BrainStore::open(&path).unwrap();
+        for (i, (message, op, legacy)) in [
+            ("one", "add", true),
+            ("two", "add", false),
+            ("two", "remove", true),
+            ("three", "add", false),
+            ("three", "remove", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let target = json!({"threadId":"thread","messageId":message,"sourceRevision":"1"});
+            let command = i.to_string();
+            let request = json!({"kind":"reaction","emoji":"👍","operation":op,"commandId":command,"target":target,"collectionId":"chat"});
+            store
+                .add_gesture_receipt(arca_brain::GestureInput {
+                    user_id: "user".into(),
+                    collection_id: "chat".into(),
+                    origin: "desktop".into(),
+                    command_id: command,
+                    request_hash: gesture_hash(&request),
+                    target_ref: target.to_string(),
+                    action: if legacy {
+                        "reaction:👍".into()
+                    } else {
+                        format!("reaction:{op}:👍")
+                    },
+                    mapping_version: 1,
+                    state: "received".into(),
+                    memory_ref: None,
+                    run_id: None,
+                })
+                .unwrap();
+        }
+        drop(store);
+        let store = arca_brain::BrainStore::open(&path).unwrap();
+        assert_eq!(
+            reaction_state(store.chat_reactions("user", "thread").unwrap()),
+            json!({"one":"👍"})
+        );
+        assert!(
+            store
+                .chat_reactions("another", "thread")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.chat_reactions("user", "another").unwrap().is_empty());
+    }
 
     #[test]
     fn work_rows_keep_tools_and_drop_conversation() {

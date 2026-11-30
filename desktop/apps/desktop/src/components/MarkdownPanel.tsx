@@ -18,7 +18,7 @@ const RELOAD_MS = 1500;
 /// A Markdown file the agent linked or wrote, read like a document (Notion/Obsidian), never as a
 /// raw editor. Source shows the text; the file reloads when it changes on disk.
 export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
-  data: DesktopData; path: string; threadId: string | null; onClose: () => void; onOpenFile: (path: string) => void;
+  data: DesktopData; path: string; threadId: string; onClose: () => void; onOpenFile: (path: string) => void;
 }) {
   const { t } = useLanguage();
   const [file, setFile] = useState<{ path: string; markdown: string; mtimeMs: number } | "error" | null>(null);
@@ -66,7 +66,7 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
             <button type="button" role="radio" aria-checked={!source} onClick={() => setSource(false)}>{t("mdRendered")}</button>
             <button type="button" role="radio" aria-checked={source} onClick={() => setSource(true)}>{t("mdSource")}</button>
           </span>
-          {data.openFileInEditor && typeof file === "object" && file && <button type="button" className="changed-action" onClick={() => { void data.openFileInEditor!(file.path).catch(() => undefined); }}>{t("openInEditor")}</button>}
+          {data.openFileInEditor && typeof file === "object" && file && <button type="button" className="changed-action" onClick={() => { void data.openFileInEditor!(file.path, threadId).catch(() => undefined); }}>{t("openInEditor")}</button>}
           <button type="button" className="icon-button subtle" aria-label={t("mdClose")} title={t("mdClose")} onClick={onClose}><Icon name="close" /></button>
         </span>
       </header>
@@ -80,7 +80,7 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
                 onCopyCode: (code) => data.copyMarkdownCode(code),
                 onOpenLink: (url) => data.openMarkdownLink(url),
                 onOpenFile: (next) => onOpenFile(next.startsWith("/") ? next : file.path.slice(0, file.path.lastIndexOf("/") + 1) + next.replace(/^\.\//, "")),
-                resolveImage: (src) => data.markdownImageUrl?.(src, file.path) ?? null,
+                resolveImage: (src) => data.markdownImageUrl?.(src, file.path, threadId) ?? null,
                 highlightCode,
               })}</article>}
       </div>

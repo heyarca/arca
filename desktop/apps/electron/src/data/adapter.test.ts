@@ -146,3 +146,30 @@ describe("adapter runtime selection", () => {
     expect(DEFAULT_ARCA_ORIGIN).toContain("https://");
   });
 });
+
+it("chunks terminal input at UTF-8 boundaries, preserves order and stops after exit", async () => {
+  const writes: string[] = [];
+  let sessionStream!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { sessionStream = controller; } });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).includes("/stream?")) return new Response(stream);
+    if (String(url).endsWith("/write")) writes.push(JSON.parse(String(init?.body)).data);
+    return Response.json(null);
+  });
+  try {
+    const data = await createElectronData(bridge());
+    const ended = vi.fn();
+    const terminal = data.openTerminal!("thread", { cols: 80, rows: 24 }, () => {}, ended);
+    const text = "a".repeat(65535) + "🌱한";
+    terminal.write(text);
+    terminal.write("last");
+    await vi.waitFor(() => expect(writes.join("")).toBe(text + "last"));
+    expect(writes.every((part) => Buffer.byteLength(part) <= 65536)).toBe(true);
+    sessionStream.enqueue(new TextEncoder().encode('event: terminal\ndata: {"type":"exited"}\n\n'));
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith("exit"));
+    terminal.write("after exit");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(writes.join("")).toBe(text + "last");
+    terminal.close();
+  } finally { sessionStream.close(); fetcher.mockRestore(); }
+});

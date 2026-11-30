@@ -133,6 +133,26 @@ impl BrainStore {
         })
     }
 
+    /// Desktop reaction history in acceptance order. Older receipt producers also use this table.
+    pub fn chat_reactions(
+        &self,
+        owner: &str,
+        thread: &str,
+    ) -> Result<Vec<GestureReceipt>, BrainError> {
+        self.with_tx(|tx, _| {
+            let sql = format!(
+                "SELECT {RECEIPT_COLUMNS} FROM gesture_receipts
+                WHERE user_id = ?1 AND origin = 'desktop' AND collection_id = 'chat'
+                AND action LIKE 'reaction:%' AND CASE WHEN json_valid(target_ref)
+                THEN json_extract(target_ref, '$.threadId') END = ?2 ORDER BY rowid"
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            Ok(stmt
+                .query_map(params![owner, thread], receipt_from_row)?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
     /// Fetch one receipt by its gesture id.
     pub fn get_gesture_receipt(&self, gesture_id: &str) -> Result<GestureReceipt, BrainError> {
         self.with_tx(|tx, _| {

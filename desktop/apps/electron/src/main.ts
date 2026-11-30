@@ -8,7 +8,7 @@ import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -110,10 +110,18 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     const picked = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
     return picked.canceled ? null : picked.filePaths[0] ?? null;
   });
-  ipcMain.handle("arca:reveal-path", (event, path: unknown) => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
-    if (typeof path !== "string" || !isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) throw new Error("not a folder");
-    shell.showItemInFolder(path);
+  ipcMain.handle("arca:reveal-path", async (event, threadId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    if (typeof threadId !== "string" || !/^[0-9a-f]{64}$/i.test(threadId)) throw new Error("unknown thread");
+    const service = await endpoint;
+    if (!service) throw new Error("chat unavailable");
+    const url = (service.chatBaseUrl ?? service.baseUrl) + "/v3/chat/threads/" + threadId + "/workspace";
+    const response = await fetch(url, { redirect: "error" });
+    if (!response.ok) throw new Error("workspace unavailable");
+    const value: unknown = await response.json();
+    if (!value || typeof value !== "object" || !("folder" in value) || typeof value.folder !== "string" ||
+        !isAbsolute(value.folder) || realpathSync(value.folder) !== value.folder || !statSync(value.folder).isDirectory()) throw new Error("invalid workspace");
+    shell.showItemInFolder(value.folder);
   });
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }

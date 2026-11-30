@@ -4,7 +4,7 @@ import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
 export function Composer({ onSend, initialDraft = "", disabled = false, voiceDraft, leading, trailing, stop }: {
-  onSend: (text: string) => void | boolean | Promise<void>;
+  onSend: (text: string) => void | boolean | Promise<void | boolean>;
   initialDraft?: string;
   disabled?: boolean;
   voiceDraft?: string;
@@ -35,9 +35,14 @@ export function Composer({ onSend, initialDraft = "", disabled = false, voiceDra
     if (composing.current) field.blur();
     const text = field.value;
     if (!text.trim()) return;
-    if (onSend(text) === false) return;
-    field.value = "";
-    setHasDraft(false);
+    const clear = (accepted: void | boolean) => {
+      if (accepted === false || field.value !== text) return;
+      field.value = "";
+      setHasDraft(false);
+    };
+    const accepted = onSend(text);
+    if (accepted instanceof Promise) void accepted.then(clear, () => {});
+    else clear(accepted);
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
