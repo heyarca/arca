@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../data/visiblePolling";
 import { parse } from "@arca/markdown/core";
 import { render } from "@arca/markdown/react";
 import "@arca/markdown/react/style.css";
@@ -40,10 +41,8 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
         setFile(next);
       } catch { if (alive && last === -1) setFile("error"); }
     };
-    void load();
-    // ponytail: mtime polling while the panel is open; a filesystem watch over SSE if it matters.
-    const timer = setInterval(() => { void load(); }, RELOAD_MS);
-    return () => { alive = false; clearInterval(timer); };
+    const stop = pollWhileVisible(load, RELOAD_MS);
+    return () => { alive = false; stop(); };
   }, [data, path, threadId]);
   const doc = useMemo(() => file && typeof file === "object" ? parse(file.markdown, { profile: "arca" }) : null, [file]);
   const resolved = file && typeof file === "object" ? file.path : path;

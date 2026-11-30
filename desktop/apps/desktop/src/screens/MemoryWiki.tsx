@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../data/visiblePolling";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
@@ -58,13 +59,22 @@ function useMemoryIndex(memory: MemoryData | null) {
   useEffect(() => {
     if (!memory) return;
     let current = true;
-    const read = () => memory.memoryIndex().then(
-      (index) => { if (current) setState({ index, failed: false }); },
-      () => { if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null })); },
-    );
-    void read();
-    const timer = setInterval(() => { void read(); }, REFRESH_MS);
-    return () => { current = false; clearInterval(timer); };
+    let reading = false;
+    let lastSequence: number | undefined;
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const sequence = await memory.memorySequence?.();
+        if (!current || (sequence !== undefined && sequence === lastSequence)) return;
+        const index = await memory.memoryIndex();
+        if (current) { lastSequence = sequence; setState({ index, failed: false }); }
+      } catch {
+        if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null }));
+      } finally { reading = false; }
+    };
+    const stop = pollWhileVisible(read, REFRESH_MS);
+    return () => { current = false; stop(); };
   }, [memory]);
   return state;
 }
@@ -74,7 +84,7 @@ export function MemoryWiki({ data, initialSegment = "people", onOpenChat, onOpen
   /** Opens Library on one recording, or on the recording search for `null`. */
   onOpenLibrary?: (meetingId: string | null) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const memory = hasMemory(data) ? data : null;
   const { index, failed } = useMemoryIndex(memory);
   const [segment, setSegment] = useState<MemorySegment>(initialSegment);
@@ -92,11 +102,11 @@ export function MemoryWiki({ data, initialSegment = "people", onOpenChat, onOpen
   }, [memory, query, searching]);
   const open = (next: Selection) => setSelection(next);
   const unavailable = !memory || (failed && !index);
-  if (segment === "biography" && !searching && memory) {
+  if (segment === "biography" && !searching && !selection && memory) {
     return <div className="memory">
       <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching}
         onSegment={(id) => { setSegment(id); setQuery(""); setSelection(null); }} onOpenLibrary={onOpenLibrary} />
-      <Biography memory={memory} index={index} onOpen={(next) => { setSelection(next); }} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
+      <Biography key={lang} memory={memory} index={index} onOpen={(next) => { setSelection(next); }} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
     </div>;
   }
   return (
@@ -107,7 +117,7 @@ export function MemoryWiki({ data, initialSegment = "people", onOpenChat, onOpen
         <nav className="memory-list" aria-label={searching ? t("memorySearch") : t(SEGMENTS.find((s) => s.id === segment)!.label)}>
           {unavailable ? <Empty text={t("memoryUnavailable")} /> : !index ? null : searching
             ? <SearchList index={index} query={query} notes={notes} selection={selection} onOpen={open} />
-            : <SegmentList memory={memory} index={index} segment={segment} selection={selection} onOpen={open} />}
+            : segment === "biography" ? null : <SegmentList memory={memory} index={index} segment={segment} selection={selection} onOpen={open} />}
         </nav>
         <article className="memory-detail" aria-live="polite">
           {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
@@ -144,14 +154,13 @@ function MemoryTop({ data, query, setQuery, segment, searching, onSegment, onOpe
 function RecentRecordings({ data, onOpenLibrary }: { data: DesktopData; onOpenLibrary?: (meetingId: string | null) => void }) {
   const { t, lang } = useLanguage();
   const api = data.localMeetings;
-  const [rows, setRows] = useState<MeetingRow[] | null>(null);
+  const [rows, setRows] = useState<MeetingRow[] | "error" | null>(null);
   useEffect(() => {
     if (!api) return;
     let current = true;
-    const read = () => api.list().then((index) => { if (current) setRows(index.meetings.slice(0, 3)); }, () => { if (current) setRows((prev) => prev ?? []); });
-    void read();
-    const timer = setInterval(() => { void read(); }, 5000);
-    return () => { current = false; clearInterval(timer); };
+    const read = () => (api.recent ? api.recent() : api.list().then(({ meetings }) => meetings.slice(0, 3))).then((recent) => { if (current) setRows(recent); }, () => { if (current) setRows((prev) => prev ?? "error"); });
+    const stop = pollWhileVisible(read, 5000);
+    return () => { current = false; stop(); };
   }, [api]);
   // Library has no nav place: this strip is the way in, so it always shows See all.
   return <section className="memory-recent" aria-label={t("memoryRecentRecordings")}>
@@ -161,12 +170,13 @@ function RecentRecordings({ data, onOpenLibrary }: { data: DesktopData; onOpenLi
     </div>
     {!api ? <p className="memory-recent-note">{t("memoryRecordingsInLibrary")}</p>
       : rows === null ? null
+        : rows === "error" ? <p role="alert">{t("meetingLoadError")}</p>
         : rows.length === 0 ? <p className="memory-recent-note">{t("memoryNoRecordings")}</p>
           : <ul>{rows.map((row) => <li key={row.id}>
             <button type="button" className="memory-recording" onClick={() => onOpenLibrary?.(row.id)}>
               <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
               <span className="memory-row-detail">{[day(row.createdAt, lang), row.durationMs ? length(row.durationMs, lang) : null].filter(Boolean).join(" · ")}</span>
-              <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(row.phase === "complete" ? "memoryReady" : "memoryProcessing")}</span>
+              <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(row.phase === "complete" ? "memoryReady" : row.phase === "failed" ? "meetingFailed" : "memoryProcessing")}</span>
             </button>
           </li>)}</ul>}
   </section>;
@@ -231,10 +241,21 @@ function useWritings(memory: MemoryData | null) {
     const read = memory?.memoryWritings?.bind(memory);
     if (!read) { setRows([]); return; }
     let current = true;
-    const load = () => read().then((r) => { if (current) setRows(r.writings); }, () => { if (current) setRows((prev) => prev ?? []); });
-    void load();
-    const timer = setInterval(() => { void load(); }, REFRESH_MS);
-    return () => { current = false; clearInterval(timer); };
+    let lastSequence: number | undefined;
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const sequence = await memory?.memorySequence?.();
+        if (!current || (sequence !== undefined && sequence === lastSequence)) return;
+        const result = await read();
+        if (current) { lastSequence = sequence; setRows(result.writings); }
+      } catch { if (current) setRows((prev) => prev ?? []); }
+      finally { pending = false; }
+    };
+    const stop = pollWhileVisible(load, REFRESH_MS);
+    return () => { current = false; stop(); };
   }, [memory]);
   return rows;
 }
@@ -286,7 +307,7 @@ function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary }:
   memory: MemoryData; index: MemoryIndex; selection: NonNullable<Selection>; onOpen: (s: Selection) => void;
   onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
 }) {
-  const brain = useMemo(() => liveBrain(memory), [memory]);
+  const brain = useMemo(() => liveBrain(memory, index.ownerId), [memory, index.ownerId]);
   if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onOpenChat={onOpenChat} />;
   if (selection.kind === "promise") {
     const promise = index.promises.find((p) => p.id === selection.id);
@@ -317,37 +338,61 @@ function WritingPage({ memory, id, onOpenChat }: { memory: MemoryData; id: strin
 }
 
 /** Load-more pages of days, newest first, generating missing entries one at a time. */
-function useDays(memory: MemoryData) {
+function useDays(memory: MemoryData, visible: ReadonlySet<string>) {
   const { lang } = useLanguage();
   const [days, setDays] = useState<MemoryDay[]>([]);
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
+  const attempted = useRef(new Set<string>());
+  const inFlight = useRef<string | null>(null);
+  const deferred = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const [retry, setRetry] = useState(0);
+  const mounted = useRef(true);
+  const reading = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    const timers = deferred.current;
+    return () => { mounted.current = false; for (const timer of timers.values()) clearTimeout(timer); timers.clear(); };
+  }, []);
   const offset = timezoneOffset();
   const loadMore = useRef<() => void>(() => undefined);
   loadMore.current = () => {
     const read = memory.memoryDays?.bind(memory);
-    if (!read || loading || done) return;
+    if (!read || reading.current || done) return;
+    reading.current = true;
     setLoading(true);
-    read(days.at(-1)?.day ?? null, offset).then((r) => {
+    read(days.at(-1)?.day ?? null, offset, lang).then((r) => {
+      if (!mounted.current) return;
       setDays((prev) => [...prev, ...r.days.filter((d) => !prev.some((p) => p.day === d.day))]);
       if (r.days.length === 0) setDone(true);
-    }, () => setDone(true)).finally(() => setLoading(false));
+    }, () => { if (mounted.current) setDone(true); }).finally(() => { reading.current = false; if (mounted.current) setLoading(false); });
   };
   useEffect(() => { loadMore.current(); }, []);
-  const missing = days.find((d) => !d.summary && d.episodes.length > 0 && d.day !== writing);
+  const missing = days.find((d) => !d.summary && d.episodes.length > 0 &&
+    (visible.has(d.day) || (typeof IntersectionObserver === "undefined" && d === days[0])) &&
+    !attempted.current.has(d.key));
   useEffect(() => {
-    const summarize = memory.summarizeDay?.bind(memory);
-    if (!summarize || !missing || writing) return;
-    let current = true;
-    setWriting(missing.day);
-    summarize(missing.day, offset, lang).then((r) => {
-      if (current) setDays((prev) => prev.map((d) => d.day === missing.day ? { ...d, summary: r.summary ?? d.summary ?? "" } : d));
-    }, () => {
-      if (current) setDays((prev) => prev.map((d) => d.day === missing.day ? { ...d, summary: d.summary ?? "" } : d));
-    }).finally(() => { if (current) setWriting(null); });
-    return () => { current = false; };
-  }, [memory, missing, writing, offset, lang]);
+    if (!memory.summarizeDay || !missing || inFlight.current) return;
+    const { day, key } = missing;
+    inFlight.current = key;
+    attempted.current.add(key);
+    setWriting(day);
+    memory.summarizeDay(day, offset, lang).then(({ summary, deferred: busy }) => {
+      if (mounted.current && busy) {
+        deferred.current.set(key, setTimeout(() => {
+          deferred.current.delete(key);
+          attempted.current.delete(key);
+          setRetry((n) => n + 1);
+        }, 30_000));
+      }
+      if (mounted.current && summary?.trim()) setDays((prev) => prev.map((d) =>
+        d.day === day && d.key === key ? { ...d, summary } : d));
+    }, () => {}).finally(() => {
+      inFlight.current = null;
+      if (mounted.current) setWriting(null);
+    });
+  }, [memory, missing, writing, offset, lang, retry]);
   return { days, done, loading, writing, loadMore: () => loadMore.current() };
 }
 
@@ -357,7 +402,24 @@ function Biography({ memory, index, onOpen, onOpenChat, onOpenLibrary }: {
   onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
 }) {
   const { t, lang } = useLanguage();
-  const { days, done, loading, writing, loadMore } = useDays(memory);
+  const [visible, setVisible] = useState<ReadonlySet<string>>(new Set());
+  const list = useRef<HTMLOListElement>(null);
+  const { days, done, loading, writing, loadMore } = useDays(memory, visible);
+  useEffect(() => {
+    if (!list.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      setVisible((prev) => {
+        const next = new Set(prev);
+        for (const entry of entries) {
+          const day = entry.target.getAttribute("data-day");
+          if (day) { if (entry.isIntersecting) next.add(day); else next.delete(day); }
+        }
+        return next;
+      });
+    });
+    for (const card of list.current.children) observer.observe(card);
+    return () => observer.disconnect();
+  }, [days.length]);
   const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = sentinel.current;
@@ -370,7 +432,7 @@ function Biography({ memory, index, onOpen, onOpenChat, onOpenLibrary }: {
   const title = (d: string) => new Intl.DateTimeFormat(locale[lang], { month: "long", day: "numeric", weekday: "long", year: "numeric", timeZone: "UTC" })
     .format(new Date(`${d}T12:00:00Z`));
   return <div className="memory-biography">
-    <ol className="memory-days">{days.map((d) => <li key={d.day} className="memory-day">
+    <ol ref={list} className="memory-days">{days.map((d) => <li key={d.day} data-day={d.day} className="memory-day">
       <h2 className="memory-day-title">{title(d.day)}</h2>
       {d.summary ? <p className="memory-day-summary">{d.summary}</p>
         : writing === d.day ? <p className="memory-day-summary memory-day-pending" role="status">{t("memoryDayWriting")}</p> : null}

@@ -14,7 +14,7 @@
 .arca-pet[data-mood="listening"] .arca-pet-art { transform: translateY(-2%) scale(1.02); }
 .arca-pet[data-mood="thinking"] .arca-pet-art { transform: rotate(-5deg); }
 @media (prefers-reduced-motion: no-preference) {
-  .arca-pet:is(.arca-pet--hero, .arca-pet--empty, .arca-pet--card)[data-mood="idle"] .arca-pet-art { animation: pet-breathe 4s ease-in-out infinite; }
+  .arca-pet:is(.arca-pet--hero, .arca-pet--empty, .arca-pet--card)[data-mood="idle"] .arca-pet-art { animation: pet-breathe 4s ease-in-out 1; }
   .arca-pet[data-mood="listening"] .arca-pet-art { animation: pet-bob 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
   .arca-pet[data-mood="thinking"] .arca-pet-art { animation: pet-tilt 2.4s ease-in-out infinite; }
 }

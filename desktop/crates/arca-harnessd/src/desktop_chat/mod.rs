@@ -7,6 +7,7 @@ mod meetings;
 mod picker;
 mod projects;
 mod setup;
+mod talk;
 mod terminal;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
@@ -56,6 +57,8 @@ struct Service {
     state: PathBuf,
     owner: String,
     binary: PathBuf,
+    git_card_engine: bool,
+    voice_sessions: talk::Sessions,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
 }
@@ -70,6 +73,12 @@ impl Service {
     }
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
+    }
+    fn require_visible(&self, id: &str) -> Result<()> {
+        if self.memory.memory_thread().as_deref() == Some(id) {
+            return Err(Failure("unknown chat thread"));
+        }
+        Ok(())
     }
     async fn detail(&self, id: &str) -> Result<Value> {
         if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -111,16 +120,22 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let memory = arca_brain::BrainStore::open_for_owner(&brain_path, &uid.0)
         .and_then(|store| brain::Memory::with_store(store, state.join("memory-thread")))
         .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
+    let binary = PathBuf::from(binary);
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
-        binary: PathBuf::from(binary),
+        git_card_engine: git::patched_engine(&binary),
+        binary,
         engine: Mutex::new(None),
         memory: Arc::new(memory),
+        voice_sessions: Mutex::default(),
     });
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/activity-days", get(activity_days))
+        .route("/v3/chat/talk/sessions", post(talk::open))
+        .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
+        .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
         .route("/v3/chat/providers", get(providers))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
@@ -149,6 +164,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             post(projects::open_editor),
         )
         .route("/v3/memory", get(brain::index))
+        .route("/v3/memory/sequence", get(brain::sequence))
         .route("/v3/memory/search", get(brain::search))
         .route("/v3/memory/writings", get(brain::writings))
         .route("/v3/memory/days", get(brain::days))
@@ -218,9 +234,14 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     }
     let Some(engine) = guard.as_mut() else {
         return match std::fs::read(cache) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Json)
-                .map_err(|_| Failure("invalid thread list cache")),
+            Ok(bytes) => {
+                let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
+                    .map_err(|_| Failure("invalid thread list cache"))?;
+                if let Some(hidden) = s.memory.memory_thread() {
+                    rows.retain(|row| row["id"].as_str() != Some(hidden.as_str()));
+                }
+                Ok(Json(json!(rows)))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Json(json!([]))),
             Err(e) => Err(e.into()),
         };
@@ -244,6 +265,13 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     std::fs::rename(tmp, cache)?;
     Ok(Json(json!(rows)))
 }
+fn turn_status<'a>(t: &'a Value, p: &'a Value) -> &'a str {
+    t["status"]
+        .as_str()
+        .or_else(|| p["runs"].as_array()?.last()?["status"].as_str())
+        .unwrap_or("idle")
+}
+
 fn thread(t: &Value, p: &Value) -> Value {
     let messages = p["messages"]
         .as_array()
@@ -258,10 +286,10 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})
+    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]})
 }
 /// One compact work-log row (T3's work log): commands, file edits, searches, tools and
 /// sub-agents. Conversation text and reasoning are not work rows.
@@ -295,6 +323,7 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
     }))
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    s.require_visible(&id)?;
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
     let receipts = s
@@ -303,6 +332,13 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
     view["reactions"] = reaction_state(receipts);
+    view["runInProgress"] = json!(
+        p["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(turns::in_progress)
+    );
     Ok(Json(view))
 }
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
@@ -333,6 +369,8 @@ async fn providers(State(s): State<App>) -> Result<Json<Value>> {
 pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
+    #[serde(skip)]
+    toolless: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -353,6 +391,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
                 && (!sel.subscription_only || picker::subscription(p))
+                && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider
                     .as_ref()

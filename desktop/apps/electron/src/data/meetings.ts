@@ -32,6 +32,7 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
   const base = "/v3/meetings";
   return {
     list: () => client.json("GET", base),
+    recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
     import: (file) => client.upload(base + "/import?" + new URLSearchParams(Object.entries(choice())), file),
@@ -46,13 +47,14 @@ export function localCapture(client: DaemonClient, generation: () => number): Re
   const listeners = new Set<(state: RecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let idle = true;
-  function schedule() {
+  function schedule(immediate = false) {
     clearTimeout(timer);
-    if (!listeners.size) return;
+    if (!listeners.size || globalThis.document?.hidden) return;
     timer = setTimeout(() => {
-      void state("status").catch(schedule);
-    }, idle ? 4000 : 800);
+      void state("status").catch(() => schedule());
+    }, immediate ? 0 : idle ? 4000 : 800);
   }
+  const onVisibility = () => schedule(true);
   async function state(action: string) {
     const epoch = generation();
     const value = { ...(await call<Omit<RecordingStatus, "generation">>(action)), generation: epoch };
@@ -77,10 +79,16 @@ export function localCapture(client: DaemonClient, generation: () => number): Re
     recover: () => finish("recover"),
     subscribe: async (listener) => {
       listeners.add(listener);
-      if (listeners.size === 1) schedule();
+      if (listeners.size === 1) {
+        globalThis.document?.addEventListener("visibilitychange", onVisibility);
+        schedule();
+      }
       return () => {
         listeners.delete(listener);
-        if (!listeners.size) clearTimeout(timer);
+        if (!listeners.size) {
+          clearTimeout(timer);
+          globalThis.document?.removeEventListener("visibilitychange", onVisibility);
+        }
       };
     },
   };

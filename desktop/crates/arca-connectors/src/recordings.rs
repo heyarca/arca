@@ -8,41 +8,56 @@ use walkdir::WalkDir;
 
 use crate::{Item, ReadError, Source};
 
-pub struct Recordings(pub PathBuf);
+pub struct Recordings {
+    pub root: PathBuf,
+    pub owner: String,
+}
 
 impl Source for Recordings {
     fn read(&self) -> Result<Vec<Item>, ReadError> {
-        let root = &self.0;
-        if !root.is_dir() {
+        let owner = &self.owner;
+        if owner.is_empty()
+            || matches!(owner.as_str(), "local" | "default")
+            || Path::new(owner).file_name().and_then(|s| s.to_str()) != Some(owner)
+        {
+            return Err(ReadError::NotAuthorized);
+        }
+        let accounts = self.root.join("accounts");
+        let root = accounts.join(owner);
+        for dir in [&accounts, &root] {
+            if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+                return Err(ReadError::NotAuthorized);
+            }
+        }
+        // On a case-insensitive volume, joining the id can resolve a differently named account.
+        if !fs::read_dir(&accounts)
+            .map_err(|_| ReadError::Unavailable)?
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name() == std::ffi::OsStr::new(owner))
+        {
             return Err(ReadError::NotAuthorized);
         }
         let mut items = Vec::new();
         let mut store_found = false;
-        for entry in WalkDir::new(root).sort_by_file_name() {
+        for entry in WalkDir::new(&root).max_depth(1).sort_by_file_name() {
             let entry = entry.map_err(|_| ReadError::Unavailable)?;
             if !entry.file_type().is_file() {
                 continue;
             }
             let path = entry.path();
             let relative = path
-                .strip_prefix(root)
+                .strip_prefix(&self.root)
                 .map_err(|_| ReadError::Unavailable)?;
             let key = relative.to_string_lossy();
             let name = entry.file_name().to_string_lossy();
-            if name.ends_with(".store")
-                && (entry.depth() == 1 || (entry.depth() == 3 && relative.starts_with("accounts")))
-            {
+            if name == "arca.store" {
                 items.extend(store_rows(path, &key).map_err(|_| ReadError::Unavailable)?);
                 store_found = true;
-            } else if name.ends_with(".json")
-                && (entry.depth() == 1
-                    || matches!(name.as_ref(), "session.json" | "recording.json")
-                    || name.ends_with(".recording.json"))
-            {
+            } else if name.ends_with(".recording.json") {
                 let bytes = fs::read(path).map_err(|_| ReadError::Unavailable)?;
                 let row: Value =
                     serde_json::from_slice(&bytes).map_err(|_| ReadError::Unavailable)?;
-                if let Some(item) = export(&row, &key)? {
+                if let Some(item) = export(&row, &key, owner)? {
                     items.push(item);
                 }
             }
@@ -66,7 +81,7 @@ fn body(title: &str, transcript: &str, summary: &str) -> String {
         .join("\n\n")
 }
 
-fn export(row: &Value, key: &str) -> Result<Option<Item>, ReadError> {
+fn export(row: &Value, key: &str, owner: &str) -> Result<Option<Item>, ReadError> {
     let state = row["state"].as_str().or_else(|| row["stateRaw"].as_str());
     if !matches!(state, Some("ready" | "finalized" | "completed")) {
         return Ok(None);
@@ -98,7 +113,7 @@ fn export(row: &Value, key: &str) -> Result<Option<Item>, ReadError> {
         });
     let note = &row["note"];
     Ok(Some(Item {
-        account: "exports".into(),
+        account: owner.into(),
         id: [&row["id"], &row["directoryName"]]
             .into_iter()
             .filter_map(Value::as_str)

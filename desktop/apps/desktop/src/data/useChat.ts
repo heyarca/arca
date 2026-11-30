@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, DesktopData } from "./contract";
 
@@ -33,7 +34,6 @@ export function useChat(data: DesktopData) {
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const viewGeneration = useRef(0);
-  const startingTask = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -112,7 +112,6 @@ export function useChat(data: DesktopData) {
 
   const openThread = useCallback(async (id: string) => {
     viewGeneration.current++;
-    startingTask.current = false;
     selectedRef.current = id;
     setSelectedId(id);
     setDetail(null);
@@ -129,7 +128,6 @@ export function useChat(data: DesktopData) {
 
   const newChat = useCallback(() => {
     viewGeneration.current++;
-    startingTask.current = false;
     selectedRef.current = null;
     setSelectedId(null);
     setMessages(null);
@@ -140,30 +138,21 @@ export function useChat(data: DesktopData) {
   }, []);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
-    options?: { source?: ChatThread; onAccepted?: () => void }) => {
+    options?: { onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void }) => {
     const trimmed = text.trim();
-    if (!trimmed || startingTask.current) return false;
-    if (options?.source) {
-      if (selectedRef.current !== options.source.id) return false;
-      startingTask.current = true;
-      viewGeneration.current++;
-    } else if (sendingRef.current) return false;
+    if (!trimmed || sendingRef.current) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
     setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
-    let creating = !selectedRef.current || Boolean(options?.source);
+    let creating = !selectedRef.current;
     try {
-      let open = options?.source ? null : selectedRef.current;
+      let open = selectedRef.current;
       if (!open) {
-        const source = options?.source;
-        const where: typeof target = source
-          ? { projectId: source.projectId ?? null, workspace: source.worktreePath ? "worktree" : "folder" }
-          : targetRef.current;
+        const where = targetRef.current;
         const created = await data.createChatThread({ title: trimmed, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
-        startingTask.current = false;
         open = created.id;
         setDetail(created);
         setActivity([]);
@@ -181,7 +170,7 @@ export function useChat(data: DesktopData) {
           createdAt: new Date().toISOString(),
         }]);
       }
-      await data.sendChatMessage(threadId, trimmed, (delta) => {
+      const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
         if (currentView()) {
           onDelta?.(delta);
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
@@ -190,7 +179,8 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      });
+      }, () => { if (currentView()) options?.onDispatched?.(); });
+      if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
@@ -214,12 +204,32 @@ export function useChat(data: DesktopData) {
       if (creating) void loadProjects();
       return false;
     } finally {
-      if (currentView()) { sendingRef.current = false; startingTask.current = false; }
+      if (currentView()) sendingRef.current = false;
     }
   }, [data, loadThreads, loadProjects]);
 
+  const running = ["preparing", "queued", "starting", "running", "waiting"].includes(detail?.status ?? "");
+  useEffect(() => {
+    if (!running || !selectedId || pending) return;
+    let current = true;
+    let reading = false;
+    const refresh = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const thread = await data.readChatThread(selectedId);
+        if (current && selectedRef.current === selectedId) {
+          setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread);
+        }
+      } finally { reading = false; }
+    };
+    const stop = pollWhileVisible(() => { void refresh().catch(() => {}); }, 1000, false);
+    return () => { current = false; stop(); };
+  }, [running, selectedId, pending, data]);
+
   return {
-    threads,
+    threads, loadThreads, running,
+    isCurrentView: (generation: number) => mounted.current && viewGeneration.current === generation,
     reloadThreads,
     viewGeneration: viewGeneration.current,
     selectedId,
@@ -238,7 +248,7 @@ export function useChat(data: DesktopData) {
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
     /// One turn at a time; a failed turn still accepts a retry.
-    busy: pending !== null && !pending.failed,
+    busy: running || (pending !== null && !pending.failed),
   };
 }
 

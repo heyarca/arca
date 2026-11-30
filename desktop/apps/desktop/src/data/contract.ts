@@ -29,7 +29,7 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type ChatMessage = NativeChatMessage & { runId?: string | null };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null };
 export type ChatThread = NativeChatThread & {
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
@@ -50,13 +50,13 @@ export type ChatThread = NativeChatThread & {
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
-export type GitStatus = { branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
+export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =
   | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
   | { kind: "push"; branch: string }
   | { kind: "createPr"; branch: string; title: string; body: string };
-export type GitIssue = "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; url: string | null };
+export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
+export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
@@ -127,12 +127,13 @@ export interface DesktopData {
   localMeetings?: import("./localMeetings").LocalMeetings;
   /** POST /v3/gestures on the local Brain; absent where the host has none. */
   dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
+  memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
-  memoryDays?(before: string | null, offsetMinutes: number): Promise<{ days: MemoryDay[] }>;
-  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean }>;
+  memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
+  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean; deferred?: boolean }>;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;
@@ -155,7 +156,7 @@ export interface DesktopData {
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void): Promise<ChatMessage>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void): Promise<ChatMessage>;
   listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;

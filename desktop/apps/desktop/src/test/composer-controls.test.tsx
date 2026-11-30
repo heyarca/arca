@@ -116,15 +116,16 @@ describe("composer controls", () => {
   });
 
   it("turns Execute on a highlight into a new running task with the message as context", async () => {
-    const created: unknown[] = [];
-    const prompts: string[] = [];
+    const requests: unknown[] = [];
     let finishCreation!: () => void;
     const creation = new Promise<void>((resolve) => { finishCreation = resolve; });
+    const source = { ...threads[0]!, projectId: "b", worktreePath: "/b-work" };
+    const task = { ...source, id: "task", title: "Task", status: "running", messages: [{ id: "brief", role: "user" as const, markdown: "Execute brief", createdAt: at }] };
     const data = fixtureData({
       listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a" }],
-      listChatThreads: async () => [{ ...threads[0]!, projectId: "b", worktreePath: "/b-work" }],
-      createChatThread: async (selection) => { created.push(selection); await creation; return { id: "task", title: "task", createdAt: at, updatedAt: at, messages: [] }; },
-      sendChatMessage: (_id, text) => { prompts.push(text); return new Promise(() => {}); },
+      listChatThreads: async () => [source, task],
+      dispatchGesture: async (request) => { requests.push(request); await creation; return { gestureId: "g", acceptedSeq: 1, status: "accepted", runId: "task" }; },
+      createChatThread: async () => { throw new Error("Execute must use the gesture route"); },
     });
     render(<App data={data} />);
     fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
@@ -134,10 +135,8 @@ describe("composer controls", () => {
     fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selection actions" })).getByRole("button", { name: /Execute/ }));
     expect(screen.queryByText(labels.executeStarted)).toBeNull();
     await act(async () => finishCreation());
-    await waitFor(() => expect(prompts).toHaveLength(1));
-    expect(prompts[0]).toContain("> the rel");
-    expect(prompts[0]).toContain("Keep the release notes short");
-    expect(created).toMatchObject([{ projectId: "b", workspace: "worktree" }]);
+    expect(requests).toMatchObject([{ action: "execute", target: { threadId: "one", messageId: "m1", quote: "the rel", author: "assistant" } }]);
+    expect(await screen.findByText("Execute brief")).toBeTruthy();
     // The new task is open and visibly running.
     expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
     expect(screen.getByText(labels.executeStarted)).toBeTruthy();

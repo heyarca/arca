@@ -39,6 +39,7 @@ export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; creat
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number };
 export interface LocalMeetings {
   list(): Promise<LocalIndex>;
+  recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
   import(file: File): Promise<string>;
   retry(id: string): Promise<string>;

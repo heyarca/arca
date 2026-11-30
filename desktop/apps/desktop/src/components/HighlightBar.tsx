@@ -1,3 +1,4 @@
+import { selectionToMarkdownSpan } from "@arca/markdown/react";
 import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { HIGHLIGHT_ACTIONS, brainLabel } from "../data/brain";
@@ -26,8 +27,13 @@ export function readHighlightSelection(container: HTMLElement): HighlightSelecti
   const host = messageHost(range.commonAncestorContainer, container);
   if (!host) return null;
   const text = host.dataset.messageText ?? host.textContent ?? "";
-  const start = offsetInElement(host, range.startContainer, range.startOffset);
-  const end = offsetInElement(host, range.endContainer, range.endOffset);
+  const markdown = host.querySelector("[data-markdown-root]");
+  const span = markdown ? selectionToMarkdownSpan(selection) : null;
+  if (markdown && (!span || host.dataset.messageText === undefined)) return null;
+  const bytes = span && new TextEncoder().encode(text);
+  const decode = new TextDecoder();
+  const start = span && bytes ? decode.decode(bytes.subarray(0, span.start)).length : offsetInElement(host, range.startContainer, range.startOffset);
+  const end = span && bytes ? decode.decode(bytes.subarray(0, span.end)).length : offsetInElement(host, range.endContainer, range.endOffset);
   if (start === null || end === null || start >= end) return null;
   return {
     threadId: scopedDataset(host, container, "threadId") ?? "",

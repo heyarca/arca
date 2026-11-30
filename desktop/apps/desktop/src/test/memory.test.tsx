@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
 import type { MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
@@ -60,7 +60,9 @@ describe("Memory data mapping", () => {
   });
 
   it("groups promises into I owe and Owed to me, overdue first then by due date", () => {
-    const { iOwe, owedToMe } = promiseGroups(index(), NOW);
+    const ledger = index();
+    ledger.promises.push(promise("third-party", "late", "soon", at(3)));
+    const { iOwe, owedToMe } = promiseGroups(ledger, NOW);
     expect(iOwe.map((p) => p.id)).toEqual(["p-soon", "p-later"]);
     expect(owedToMe.map((p) => p.id)).toEqual(["p-late"]);
   });
@@ -82,12 +84,12 @@ describe("Memory data mapping", () => {
       entity: { id: "late", kind: "person", name: "Late Lee" },
       facts: [{ ...decision("c1", "Designer", at(-20)), predicate: "role", subjectId: "late" }],
       history: [],
-      owedBy: [promise("p-late", "late", "me", at(-1))],
+      owedBy: [promise("p-late", "late", "me", at(-1)), promise("third", "late", "other", at(2))],
       owedTo: [promise("p-later", "me", "late", at(9))],
       events: [{ eventId: "e1", channel: "t3", occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" }],
       links: [{ id: "acme", kind: "org", name: "Acme" }],
     };
-    const dossier = dossierOf(page, { name: "Acme" });
+    const dossier = dossierOf(page, "me", { name: "Acme" });
     expect(dossier.person).toMatchObject({ displayName: "Late Lee", affiliation: "Acme", openPromises: 2 });
     expect(dossier.promises.map((p) => [p.id, p.direction])).toEqual([["p-late", "owedToMe"], ["p-later", "owedByMe"]]);
     expect(dossier.conversations[0]).toMatchObject({ threadId: "thread-1", title: "Pilot planning" });
@@ -204,6 +206,20 @@ describe("Memory spec 2026-12-01", () => {
     expect(await screen.findByRole("heading", { name: labels.library })).toBeTruthy();
   });
 
+  it("reports a failed recent list and distinguishes failed recordings", async () => {
+    const recent = vi.fn(async () => { throw new Error("unavailable"); });
+    const open = () => fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+    const view = render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, recent } }} />);
+    open();
+    expect((await screen.findByRole("alert")).textContent).toBe(labels.meetingLoadError);
+    expect(screen.queryByText(labels.memoryNoRecordings)).toBeNull();
+    view.unmount();
+    const row = (await meetings.list()).meetings[0]!;
+    render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, recent: async () => [{ ...row, phase: "failed" }] } }} />);
+    open();
+    expect(await screen.findByText(labels.meetingFailed)).toBeTruthy();
+  });
+
   it("lists only the user's own writings", async () => {
     const data = { ...memoryData({ index: index() }), memoryWritings: async () => ({ writings: [{ ...decision("w1", "My plan for the week", at(-1)), predicate: "note" as const, provenance: "user" as const }] }) };
     render(<App data={data} />);
@@ -236,7 +252,49 @@ describe("Memory spec 2026-12-01", () => {
     expect(screen.getByText("Quiet day.")).toBeTruthy();
     expect(summarized).toEqual(["2026-11-30"]);
     expect(screen.getByText("We decided to launch on Friday.").className).toContain("memory-declaration");
-    expect(screen.getByRole("button", { name: "Late Lee" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Late Lee" }));
+    expect(await screen.findByRole("article")).toBeTruthy();
+  });
+
+  it("schedules only visible days, one at a time, and leaves an empty result alone", async () => {
+    const observers: { nodes: Set<Element>; emit: (nodes: Element[]) => void }[] = [];
+    class Observer {
+      nodes = new Set<Element>();
+      constructor(cb: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        observers.push({ nodes: this.nodes, emit: (nodes) => cb(nodes.map((target) => ({ target, isIntersecting: true }))) });
+      }
+      observe(node: Element) { this.nodes.add(node); }
+      disconnect() { this.nodes.clear(); }
+    }
+    const original = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
+    Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: Observer });
+    try {
+      const days = ["2026-11-30", "2026-11-29", "2026-11-28"].map((day) => ({
+        day, key: day, summary: null, episodes: [{ eventId: day, channel: "t3" as const, occurredAt: at(-1), threadId: day, title: null }], people: [], promises: [], decisions: [],
+      }));
+      let complete!: () => void;
+      const pending = new Promise<void>((resolve) => { complete = resolve; });
+      const summarizeDay = vi.fn(async (day: string) => {
+        if (day === days[0]!.day) { await pending; return { generated: false }; }
+        return { generated: true, summary: "Second visible day." };
+      });
+      render(<App data={{ ...memoryData({ index: index() }), memoryDays: async () => ({ days }), summarizeDay }} />);
+      fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+      fireEvent.click(await screen.findByRole("tab", { name: labels.memoryBiography }));
+      await waitFor(() => expect(observers.some((o) => o.nodes.size === 3)).toBe(true));
+      const observer = observers.find((o) => o.nodes.size === 3)!;
+      const visible = Array.from(observer.nodes).slice(0, 2);
+      expect(summarizeDay).not.toHaveBeenCalled();
+      await act(async () => observer.emit(visible));
+      expect(summarizeDay.mock.calls.map(([day]) => day)).toEqual([days[0]!.day]);
+      await act(async () => complete());
+      await screen.findByText("Second visible day.");
+      await act(async () => observer.emit(visible));
+      expect(summarizeDay.mock.calls.map(([day]) => day)).toEqual(days.slice(0, 2).map((d) => d.day));
+    } finally {
+      if (original) Object.defineProperty(globalThis, "IntersectionObserver", original);
+      else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+    }
   });
 
   it("lists a person's episodes newest first and opens the meeting in Library", async () => {

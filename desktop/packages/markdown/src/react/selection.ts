@@ -127,10 +127,11 @@ export function selectionToSpan(
 }
 
 export function selectionToMarkdownSpan(
-  selection: Selection | MarkdownSelection | null, document: MarkdownDocument,
+  selection: Selection | MarkdownSelection | null, document?: MarkdownDocument,
 ): MarkdownSourceSpan | null {
   const resolved = resolveInput(selection);
-  return resolved?.mounted.document === document ? renderedSelectionToMarkdownSpan(resolved.rendered, document) : null;
+  return resolved && (!document || resolved.mounted.document === document)
+    ? renderedSelectionToMarkdownSpan(resolved.rendered, resolved.mounted.document) : null;
 }
 
 function domPoint(element: Element, offset: number) {

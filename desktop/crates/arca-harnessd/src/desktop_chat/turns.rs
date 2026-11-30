@@ -24,11 +24,12 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    s.require_visible(&id)?;
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
-        match follow(&rpc, &mut stream, &id, &mid, Some(&tx)).await {
+        match follow(&rpc, &mut stream, &id, &mid, Some(&tx), true).await {
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 emit(&tx, "done", reply).await;
@@ -105,6 +106,76 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     Ok((rpc, stream, mid))
 }
 
+/// A stateless subscription turn for private text. The dedicated RPC cannot
+/// downgrade to message.dispatch when a stale or external engine lacks it.
+const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
+
+fn require_toolless(binary: &std::path::Path) -> Result<()> {
+    let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
+    if version.is_ok_and(|v| v.trim() == "1") {
+        Ok(())
+    } else {
+        Err(Failure(
+            "this engine cannot run memory jobs with all tools disabled",
+        ))
+    }
+}
+
+fn toolless_request(model: &Value, text: &str) -> Value {
+    json!({"instanceId":model["instanceId"], "model":model["model"], "text":text,
+           "toolless":true, "subscriptionOnly":true})
+}
+
+pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
+    require_toolless(&s.binary)?;
+    let rpc = s.rpc().await?;
+    let selection = Selection {
+        subscription_only: true,
+        toolless: true,
+        ..Default::default()
+    };
+    let (model, _) = choose(&rpc, &selection).await?;
+    let reply = rpc
+        .unary(TOOLLESS_RPC, &toolless_request(&model, text))
+        .await?;
+    reply["text"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or(Failure("empty subscription reply"))
+}
+
+#[cfg(test)]
+mod toolless_tests {
+    use super::*;
+
+    #[test]
+    fn refuses_missing_and_unknown_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("t3");
+        let marker = dir.path().join("ARCA_TOOLLESS");
+        assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "2").unwrap();
+        assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "1\n").unwrap();
+        assert!(require_toolless(&binary).is_ok());
+    }
+
+    #[test]
+    fn private_text_always_uses_a_subscription_without_thread_reuse() {
+        let input = toolless_request(
+            &json!({"instanceId":"codex","model":"m","options":{"tools":true}}),
+            "quoted text",
+        );
+        assert_eq!(
+            input,
+            json!({"instanceId":"codex","model":"m","text":"quoted text","subscriptionOnly":true,"toolless":true})
+        );
+        assert_eq!(TOOLLESS_RPC, "orchestration.toollessTurn");
+    }
+}
+
 /// Dispatch one turn without a client stream; `follow` then waits for it.
 pub(super) async fn start(
     s: &App,
@@ -132,7 +203,8 @@ pub(super) async fn background(
     selection: Selection,
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
-    follow(&rpc, &mut stream, id, &mid, None).await
+    let visible = s.memory.memory_thread().as_deref() != Some(id);
+    follow(&rpc, &mut stream, id, &mid, None, visible).await
 }
 
 pub(super) async fn follow(
@@ -141,19 +213,62 @@ pub(super) async fn follow(
     id: &str,
     mid: &str,
     tx: Option<&Frames>,
+    notify_phone: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
     while let Some(item) = stream.next().await {
-        let ThreadItem::Event { event, .. } = item? else {
+        let item = item?;
+        if let ThreadItem::Snapshot { projection, .. } = &item
+            && let Some(active) = projection["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["userMessageId"] == mid)
+        {
+            run = active["id"]
+                .as_str()
+                .ok_or(Failure("invalid run identity"))?
+                .to_string();
+            if let Some(reply) = projection["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .find(|m| m["runId"] == run && m["role"] == "assistant")
+            {
+                last = reply.clone();
+            }
+            if notify_phone {
+                arca_relay_link::observe("run.updated", id, active);
+            }
+            match active["status"].as_str() {
+                Some("completed") if !last.is_null() => return Ok(message(&last)),
+                Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back") => {
+                    return Err(Failure("run ended without an assistant reply"));
+                }
+                _ => {}
+            }
+            for req in projection["runtimeRequests"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| r["runId"] == run)
+            {
+                handle_request(rpc, id, req).await?;
+            }
+        }
+        let ThreadItem::Event { event, .. } = item else {
             continue;
         };
         if event.thread_id.as_str() != id {
             continue;
         }
         let p = event.payload;
-        arca_relay_link::observe(&event.event_type, id, &p);
+        if notify_phone {
+            arca_relay_link::observe(&event.event_type, id, &p);
+        }
         match event.event_type.as_str() {
             "run.created" | "run.updated" if p["userMessageId"] == mid => {
                 run = p["id"]
@@ -191,13 +306,8 @@ pub(super) async fn follow(
                     emit(tx, "activity", row).await;
                 }
             }
-            "runtime-request.created" | "runtime-request.updated"
-                if p["status"] == "pending" && p["responseCapability"]["type"] == "live" =>
-            {
-                let rid = p["id"]
-                    .as_str()
-                    .ok_or(Failure("missing approval identity"))?;
-                rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+            "runtime-request.created" | "runtime-request.updated" => {
+                handle_request(rpc, id, &p).await?
             }
             _ => {}
         }
@@ -206,15 +316,32 @@ pub(super) async fn follow(
         "engine stream disconnected; check the thread before retrying",
     ))
 }
+async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
+    if p["status"] == "pending" && p["responseCapability"]["type"] == "live" {
+        let rid = p["id"]
+            .as_str()
+            .ok_or(Failure("missing approval identity"))?;
+        rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+    }
+    Ok(())
+}
+pub(super) fn in_progress(run: &Value) -> bool {
+    matches!(
+        run["status"].as_str(),
+        Some("preparing" | "queued" | "starting" | "running" | "waiting")
+    )
+}
+
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;
-    if let Some(run) = p["runs"].as_array().into_iter().flatten().rev().find(|r| {
-        matches!(
-            r["status"].as_str(),
-            Some("preparing" | "queued" | "starting" | "running" | "waiting")
-        )
-    }) {
+    if let Some(run) = p["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|run| in_progress(run))
+    {
         let tag = if run["status"] == "queued" {
             "queued-run.cancel"
         } else {

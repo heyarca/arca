@@ -28,9 +28,9 @@ fn calendar_without_access_does_not_create_brain() {
 fn recordings_resync_and_revision_preserve_candidates_without_promises() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("recordings");
-    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("accounts/one")).unwrap();
     let db = dir.path().join("brain.sqlite");
-    let file = root.join("fixture.recording.json");
+    let file = root.join("accounts/one/fixture.recording.json");
     let mut fixture = json!({
         "id":"recording-1", "state":"ready", "title":"정기 회의",
         "createdAt":"2026-11-26T12:00:00Z", "transcript":"정기회의 전사입니다",
@@ -41,7 +41,10 @@ fn recordings_resync_and_revision_preserve_candidates_without_promises() {
     let service = || {
         Connectors::new(
             db.clone(),
-            Box::new(Recordings(root.clone())),
+            Box::new(Recordings {
+                root: root.clone(),
+                owner: "one".into(),
+            }),
             Box::new(Denied),
         )
     };
@@ -76,7 +79,16 @@ fn recordings_resync_and_revision_preserve_candidates_without_promises() {
 #[test]
 fn swiftdata_reads_ready_sessions_and_only_final_segments() {
     let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("fixture.store");
+    let account = dir.path().join("accounts/one");
+    fs::create_dir_all(&account).unwrap();
+    fs::create_dir_all(dir.path().join("accounts/two")).unwrap();
+    fs::write(
+        dir.path().join("accounts/two/arca.store"),
+        b"not a database",
+    )
+    .unwrap();
+    fs::write(dir.path().join("legacy.recording.json"), b"not JSON").unwrap();
+    let store = account.join("arca.store");
     let fixture = rusqlite::Connection::open(&store).unwrap();
     fixture
         .execute_batch(
@@ -95,7 +107,17 @@ fn swiftdata_reads_ready_sessions_and_only_final_segments() {
         .unwrap();
     drop(fixture);
     let before = fs::read(&store).unwrap();
-    let batch = Recordings(dir.path().into()).read().unwrap();
+    let recordings = |owner: &str| Recordings {
+        root: dir.path().into(),
+        owner: owner.into(),
+    };
+    for owner in ["local", "", "../one", ".", "default", "missing"] {
+        assert!(matches!(
+            recordings(owner).read(),
+            Err(ReadError::NotAuthorized)
+        ));
+    }
+    let batch = recordings("one").read().unwrap();
     assert_eq!(batch.len(), 1);
     assert_eq!(batch[0].id, "session-1");
     assert_eq!(batch[0].at, 978_307_201_000);

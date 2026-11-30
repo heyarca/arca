@@ -13,6 +13,9 @@ export default async ({ appOutDir, packager, arch }) => {
   if ((await fs.readFile(path.join(source, "ARCA_GIT_CARD"), "utf8")).trim() !== "1") {
     throw new Error("Rebuild the bundled engine for the chat Git card.");
   }
+  if ((await fs.readFile(path.join(source, "ARCA_TOOLLESS"), "utf8")).trim() !== "1") {
+    throw new Error("Rebuild the bundled engine for subscription-only text turns.");
+  }
   if (packager.platform.name !== "mac" || arch !== 3) {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }
@@ -21,6 +24,9 @@ export default async ({ appOutDir, packager, arch }) => {
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
+  const helper = path.resolve(packager.projectDir, "../talk-model");
+  execFileSync("cargo", ["build", "--locked", "--release", "--target-dir", path.join(helper, "target")], { cwd: helper, stdio: "inherit" });
+  await fs.copyFile(path.join(helper, "target/release/arca-talk-model"), path.join(resources, "harnessd/arca-talk-model"));
   const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
   await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });

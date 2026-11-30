@@ -21,8 +21,15 @@ pub(crate) fn router(brain: PathBuf, owner: &str) -> Router {
             std::env::home_dir().map(|home| home.join("Library/Application Support/ArcaVoice"))
         })
         .unwrap_or_default();
-    let connectors = Connectors::new(brain, Box::new(Recordings(recordings)), Box::new(Calendar))
-        .for_owner(owner);
+    let connectors = Connectors::new(
+        brain,
+        Box::new(Recordings {
+            root: recordings,
+            owner: owner.into(),
+        }),
+        Box::new(Calendar),
+    )
+    .for_owner(owner);
     Router::new()
         .route("/v3/connectors/sync", post(sync))
         .route("/v3/connectors/status", get(status))

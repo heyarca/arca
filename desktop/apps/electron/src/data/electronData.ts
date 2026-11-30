@@ -268,6 +268,25 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     if (!options.client) throw { kind: "notConfigured" };
     return options.client;
   }
+  // Welcome, Settings and the picker share one catalog read. While the window is
+  // hidden, keep their outstanding refresh pending until the user returns.
+  let providers: Promise<ReturnType<typeof normalizeCatalog>> | undefined;
+  const listChatProviders = () => {
+    providers ??= (async () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        await new Promise<void>(resolve => {
+          const resume = () => {
+            if (document.hidden) return;
+            document.removeEventListener("visibilitychange", resume);
+            resolve();
+          };
+          document.addEventListener("visibilitychange", resume);
+        });
+      }
+      return normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers"));
+    })().finally(() => { providers = undefined; });
+    return providers;
+  };
   return {
     signInState: async () => signIn.snapshot(),
     subscribeSignIn: async (onState) => signIn.subscribe(onState),
@@ -288,7 +307,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
-    listChatProviders: async () => normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers")),
+    listChatProviders,
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
@@ -366,8 +385,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
-    sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
+    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
+      onDispatched?.();
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");
       let result: ChatMessage | undefined;
@@ -397,12 +417,17 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       if (!result) throw new Error("chat stream ended before completion");
       return result;
     },
+    memorySequence: () => daemon().json("GET", "/v3/memory/sequence"),
     memoryIndex: () => daemon().json("GET", "/v3/memory"),
     memoryEntity: (id) => daemon().json("GET", "/v3/memory/entities/" + encodeURIComponent(id)),
     memorySearch: (query) => daemon().json("GET", "/v3/memory/search?q=" + encodeURIComponent(query)),
     memoryWritings: () => daemon().json("GET", "/v3/memory/writings"),
-    memoryDays: (before, offset) => daemon().json("GET", `/v3/memory/days?offset=${offset}` + (before ? `&before=${before}` : "")),
-    summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang }),
+    memoryDays: (before, offset, lang) => {
+      const query = new URLSearchParams({ offset: String(offset), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: lang ?? "en" });
+      if (before) query.set("before", before);
+      return daemon().json("GET", "/v3/memory/days?" + query);
+    },
+    summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
     memoryGraph: notConfigured,
     cloudProfile: notConfigured,

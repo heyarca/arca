@@ -189,16 +189,24 @@ export class ElectronSignInController {
     if (this.#started) return;
     this.#started = true;
     void this.restore().catch(() => undefined);
-    if (this.#options.autoPoll) {
-      this.#pollTimer = setInterval(() => {
-        void this.poll().catch(() => undefined);
-      }, this.#options.pollIntervalMs);
-    }
+    globalThis.document?.addEventListener("visibilitychange", this.#schedulePoll);
+    this.#schedulePoll();
   }
 
+  #schedulePoll = () => {
+    const enabled = this.#started && this.#options.autoPoll && this.#phase.kind === "waiting" && !globalThis.document?.hidden;
+    if (enabled && this.#pollTimer === null) {
+      this.#pollTimer = setInterval(() => { void this.poll().catch(() => undefined); }, this.#options.pollIntervalMs);
+    } else if (!enabled && this.#pollTimer !== null) {
+      clearInterval(this.#pollTimer);
+      this.#pollTimer = null;
+    }
+  };
+
   dispose(): void {
-    if (this.#pollTimer !== null) clearInterval(this.#pollTimer);
-    this.#pollTimer = null;
+    this.#started = false;
+    this.#schedulePoll();
+    globalThis.document?.removeEventListener("visibilitychange", this.#schedulePoll);
     this.#listeners.clear();
   }
 
@@ -430,6 +438,7 @@ export class ElectronSignInController {
   /// while the state is unchanged, revisions increase on every change, and the
   /// owner generation advances exactly when the fenced owner changes.
   #publish(explicit: CommandError | null): void {
+    this.#schedulePoll();
     const identity = identityOf(this.#state());
     const fencedOwner = identity === null ? null : JSON.stringify([this.#options.origin, identity.userId]);
     if (fencedOwner !== this.#fencedOwner) {

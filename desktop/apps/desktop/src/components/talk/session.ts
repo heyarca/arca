@@ -1,9 +1,14 @@
 import { VoiceActivity, wav, type MicFrame } from "./audio";
 import { Sentences } from "./sentences";
 
+import type { ChatSelection } from "../../data/contract";
+
 export type TalkPhase = "preparing" | "listening" | "thinking" | "speaking";
 export interface TalkServices {
   prepare(): Promise<void>;
+  openChat?(selection?: ChatSelection): Promise<{ id: string }>;
+  closeChat?(id: string): Promise<void>;
+  voiceTurn?(id: string, text: string, delta: (text: string) => void, summaryLanguage?: string): Promise<"done" | "work">;
   recognize(audio: File, signal: AbortSignal): Promise<{ text: string; language: string }>;
   speak(text: string, language: string): Promise<void>;
   stopVoice(): Promise<void>;
@@ -24,6 +29,8 @@ export class TalkSession {
   private vad = new VoiceActivity();
   private turn = 0;
   private receiving = false;
+  private pendingReply = false;
+  private notices: { language: string; text: () => Promise<string> }[] = [];
   private responding = false;
   private buffer: Float32Array[] = [];
   private samples = 0;
@@ -44,6 +51,42 @@ export class TalkSession {
       if (this.responding && !this.lifetime.signal.aborted) this.view.phase("speaking");
     });
   }
+
+  get turnNumber() { return this.turn; }
+
+  notify(language: string, text: () => Promise<string>) {
+    if (this.lifetime.signal.aborted) return;
+    this.notices.push({ language, text });
+    void this.readNotices();
+  }
+
+  private async readNotices() {
+    if (this.lifetime.signal.aborted || this.receiving || this.responding || this.pendingReply) return;
+    const notice = this.notices.shift();
+    if (!notice) return;
+    const turn = this.turn;
+    const current = () => turn === this.turn && !this.lifetime.signal.aborted;
+    this.responding = true;
+    try {
+      const summary = notice.text();
+      // Serialize the summary request with the next voice turn during barge-in.
+      this.sending = summary.catch(() => false);
+      const text = await summary;
+      if (!current()) {
+        if (!this.lifetime.signal.aborted) this.notices.unshift({ ...notice, text: async () => text });
+        return;
+      }
+      await this.microphonePlayback?.(true);
+      if (current()) await this.api.speak(text, notice.language);
+      if (current()) await this.microphonePlayback?.(false);
+    } catch { if (current()) this.fail("voice"); }
+    if (!current()) return;
+    this.responding = false;
+    this.view.phase("listening");
+    void this.readNotices();
+  }
+
+  get replyLanguage() { return this.language; }
 
   close() {
     if (this.lifetime.signal.aborted) return;
@@ -66,6 +109,7 @@ export class TalkSession {
     const event = this.vad.push(frame);
     if (event.start) {
       this.turn++;
+      this.pendingReply = true;
       this.partial = null;
       if (this.responding) {
         this.responding = false;
@@ -121,7 +165,7 @@ export class TalkSession {
       if (kind === "segment") { this.committed = text; this.partial = null; }
       if (kind === "final") {
         if (text) void this.reply(id, text);
-        else this.view.phase("listening");
+        else { this.pendingReply = false; this.view.phase("listening"); void this.readNotices(); }
       }
     }).catch(() => { if (current()) this.fail("voice"); }).finally(() => { this.decodingCount--; });
   }
@@ -156,7 +200,9 @@ export class TalkSession {
     this.responding = false;
     await this.microphonePlayback?.(false).catch(() => {});
     if (!current()) return;
+    this.pendingReply = false;
     this.view.draft("");
     this.view.phase("listening");
+    void this.readNotices();
   }
 }

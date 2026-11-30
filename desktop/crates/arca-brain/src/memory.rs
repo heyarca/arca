@@ -40,6 +40,12 @@ pub struct MemoryIndex {
     pub claim_count: i64,
 }
 
+#[derive(Debug)]
+pub struct ActivityLinks {
+    pub entities: std::collections::HashMap<String, Vec<String>>,
+    pub claims: std::collections::HashMap<String, Vec<String>>,
+}
+
 /// Current-knowledge claims with a surviving supporting evidence row.
 const VISIBLE: &str = "claims.recorded_to IS NULL AND EXISTS ( \
      SELECT 1 FROM claim_evidence ce WHERE ce.claim_id = claims.id AND ce.polarity = 'supports' \
@@ -194,42 +200,89 @@ impl BrainStore {
         })
     }
 
-    /// Unrevoked events grouped by local calendar day (`offset_minutes` east
-    /// of UTC), newest day first, for days strictly before `before`
-    /// (`YYYY-MM-DD`) when given. Each day carries its events, newest first.
-    // ponytail: one fixed UTC offset for every day, so days across a DST change shift by an hour; pass a zone-aware offset per day if that matters.
+    /// Entity and claim links for all events on one Biography page in two indexed reads.
+    pub fn activity_links(&self, events: &[&str]) -> Result<ActivityLinks, BrainError> {
+        let ids = serde_json::to_string(events)?;
+        self.with_tx(|tx, _| {
+            let links = |sql| -> Result<std::collections::HashMap<String, Vec<String>>, BrainError> {
+                let mut stmt = tx.prepare(sql)?;
+                let mut map = std::collections::HashMap::new();
+                for pair in stmt.query_map([&ids], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?)))? {
+                    let (event, item) = pair?;
+                    map.entry(event).or_insert_with(Vec::new).push(item);
+                }
+                Ok(map)
+            };
+            Ok(ActivityLinks {
+                entities: links("SELECT event_id,entity_id FROM event_entities WHERE event_id IN (SELECT value FROM json_each(?1))")?,
+                claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))")?,
+            })
+        })
+    }
+
+    /// Page through visible events in descending time order. Resolve each day in
+    /// its historical time zone, including DST and midnight transitions.
     pub fn activity_days(
         &self,
         offset_minutes: i64,
+        timezone: Option<&str>,
         before: Option<&str>,
         limit: i64,
     ) -> Result<Vec<(String, Vec<Event>)>, BrainError> {
-        self.with_tx(|tx, _| {
-            let day_expr = "date((occurred_at / 1000) + ?1 * 60, 'unixepoch')";
-            let days: Vec<String> = tx
-                .prepare(&format!(
-                    "SELECT DISTINCT {day_expr} AS day FROM events
-                     WHERE NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
-                       AND channel <> 'legacy'
-                       AND (?2 IS NULL OR {day_expr} < ?2)
-                     ORDER BY day DESC LIMIT ?3"
-                ))?
-                .query_map(params![offset_minutes, before, limit], |row| row.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut out = Vec::with_capacity(days.len());
-            for day in days {
-                let events = tx
-                    .prepare(&format!(
-                        "SELECT {EVENT_COLUMNS} FROM events
-                         WHERE {day_expr} = ?2 AND channel <> 'legacy'
-                           AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
-                         ORDER BY occurred_at DESC, id"
-                    ))?
-                    .query_map(params![offset_minutes, day], event_from_row)?
-                    .collect::<Result<Vec<_>, _>>()?;
-                out.push((day, events));
+        use jiff::{
+            Timestamp,
+            civil::Date,
+            tz::{Offset, TimeZone},
+        };
+        let invalid = |err: jiff::Error| BrainError::Invalid(err.to_string());
+        let zone = match timezone {
+            Some(name) => TimeZone::get(name).map_err(invalid)?,
+            None => {
+                let seconds = offset_minutes
+                    .checked_mul(60)
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or_else(|| BrainError::Invalid("invalid UTC offset".into()))?;
+                TimeZone::fixed(Offset::from_seconds(seconds).map_err(invalid)?)
             }
-            Ok(out)
+        };
+        let until = before
+            .map(|date| -> Result<_, BrainError> {
+                Ok(date
+                    .parse::<Date>()
+                    .map_err(invalid)?
+                    .at(0, 0, 0, 0)
+                    .to_zoned(zone.clone())
+                    .map_err(invalid)?
+                    .timestamp()
+                    .as_millisecond())
+            })
+            .transpose()?
+            .unwrap_or(i64::MAX);
+        self.with_tx(|tx, _| {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events WHERE occurred_at < ?1 AND channel <> 'legacy'
+                 AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id=events.id)
+                 ORDER BY occurred_at DESC, id"
+            ))?;
+            let mut days: Vec<(String, Vec<Event>)> = Vec::new();
+            for row in stmt.query_map([until], event_from_row)? {
+                let event = row?;
+                let day = Timestamp::from_millisecond(event.occurred_at)
+                    .map_err(invalid)?
+                    .to_zoned(zone.clone())
+                    .date()
+                    .to_string();
+                if days.last().is_none_or(|(current, _)| current != &day) {
+                    if days.len() as i64 >= limit {
+                        break;
+                    }
+                    days.push((day, vec![]));
+                }
+                if let Some((_, events)) = days.last_mut() {
+                    events.push(event);
+                }
+            }
+            Ok(days)
         })
     }
 
