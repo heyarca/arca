@@ -19,7 +19,7 @@ const badges: Record<RecordingPhase, StringKey> = {
 };
 
 type RecordingController = ReturnType<typeof useRecording>;
-type RecordControlProps = { controller?: RecordingController; variant?: "panel" | "sidebar"; onRecord?: () => void; showIssue?: boolean };
+type RecordControlProps = { controller?: RecordingController; variant?: "panel" | "sidebar"; onRecord?: () => void; showIssue?: boolean; canManage?: boolean };
 
 export function RecordControl(props: RecordControlProps) {
   return props.controller ? <RecordingButtons {...props} recording={props.controller} /> : <StandaloneRecording {...props} />;
@@ -30,7 +30,7 @@ function StandaloneRecording(props: RecordControlProps) {
   return <RecordingButtons {...props} recording={recording} />;
 }
 
-function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = true }: RecordControlProps & { recording: RecordingController }) {
+function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = true, canManage = true }: RecordControlProps & { recording: RecordingController }) {
   const { t, lang } = useLanguage();
   const { phase, elapsedMs, recoverable } = recording.state;
   const busy = recording.busy;
@@ -55,10 +55,10 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
         <span className="recording-dot" aria-hidden="true" />
         <div><strong>{t(badges[phase])}</strong><span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(elapsedMs / 1000, lang)}</span></div>
         {phase === "recording" ? <button type="button" aria-label={t("recordPause")} title={t("recordPause")} disabled={busy} onClick={recording.pause}><Icon name="pause" /></button>
-          : (phase === "paused" || phase === "recovering") && <button type="button" aria-label={t("recordResume")} title={t("recordResume")} disabled={busy} onClick={recording.resume}><Icon name="play" /></button>}
+          : (phase === "paused" || phase === "recovering") && <button type="button" aria-label={t("recordResume")} title={t("recordResume")} disabled={busy || !canManage} onClick={recording.resume}><Icon name="play" /></button>}
         <button type="button" aria-label={t("recordStop")} title={t("recordStop")} disabled={busy || phase === "stopping"} onClick={recording.stop}><Icon name="stop" /></button>
       </div>}
-      {recoverable && <button type="button" className="button recover-recording" disabled={busy} onClick={recording.recover}>{t("recordRecover")}</button>}
+      {recoverable && <button type="button" className="button recover-recording" disabled={busy || !canManage} onClick={recording.recover}>{t("recordRecover")}</button>}
     </div>;
   }
   const stopButton = (

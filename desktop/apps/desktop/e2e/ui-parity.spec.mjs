@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { $, $$, browser } from "@wdio/globals";
+
+const output = process.env.ARCA_UI_SHOTS_DIR;
+
+async function snapshot(name) {
+  await browser.executeAsync((done) => { document.fonts.ready.then(() => { document.getAnimations().forEach((a) => a.pause()); window.requestAnimationFrame(() => window.requestAnimationFrame(done)); }); });
+  if (output) { mkdirSync(output, { recursive: true }); await browser.saveScreenshot(join(output, `${name}.png`)); }
+  const overflow = await browser.execute(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }));
+  assert.ok(overflow.scroll <= overflow.width + 1, `${name}: horizontal document overflow`);
+}
+
+it("keeps the Swift layout functional in both languages, appearances and window widths", async function () {
+  this.timeout(120_000);
+  const url = await browser.getUrl();
+  await $(".swift-chat").waitForDisplayed();
+  await browser.setWindowSize(1440, 900);
+  await snapshot("native-signed-out-chat");
+  for (const language of ["en", "ko"]) {
+    for (const appearance of ["light", "dark"]) {
+      await browser.execute((lang, theme) => { window.localStorage.setItem("appLanguage", lang); window.localStorage.setItem("arcaAppearance", theme); }, language, appearance);
+      await browser.url(`${url.split("#")[0]}#ui-fixture`);
+      await browser.refresh();
+      await $('[data-fixture="arca-e2e-ui-fixture"] .swift-chat').waitForDisplayed();
+      await $(".chat-history-list .list-button").waitForDisplayed();
+      await browser.setWindowSize(1440, 900);
+      await snapshot(`${language}-${appearance}-chat-empty-wide`);
+      await $(".chat-history-list .list-button").click();
+      await $("article.swift-chat-thread").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-chat-thread-wide`);
+      const nav = await $$(".primary-nav .nav-button");
+      await nav[1].click();
+      await $(".library-split").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-library-wide`);
+      const meetings = await $$(".meeting-row");
+      if (meetings.length) { await meetings[0].click(); await $(".meeting-detail").waitForDisplayed(); await snapshot(`${language}-${appearance}-meeting-wide`); }
+      await nav[2].click();
+      await $(".actions-split").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-actions-wide`);
+      await nav[3].click();
+      await $(".profile-content").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-profile-wide`);
+      await browser.setWindowSize(900, 700);
+      await snapshot(`${language}-${appearance}-profile-compact`);
+      await nav[0].click();
+      await $(".swift-chat").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-chat-compact`);
+    }
+  }
+});

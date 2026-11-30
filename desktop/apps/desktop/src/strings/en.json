@@ -214,5 +214,7 @@
   "chatTomorrowPrompt": "Plan tomorrow",
   "recordingControls": "Recording controls",
   "closeSearch": "Close search",
-  "recordShortcut": "⌘N"
+  "recordShortcut": "⌘N",
+  "browser": "Browser",
+  "needsYou": "Needs you"
 }

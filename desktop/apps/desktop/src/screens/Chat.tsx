@@ -21,7 +21,8 @@ export function Chat({ data, onRecord }: { data: DesktopData; onRecord?: () => v
   const [searching, setSearching] = useState(false);
   const [retry, setRetry] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
-  const thread = threads !== "error" && threads?.find(({ id }) => id === selected);
+  const selectedThread = threads !== "error" && threads?.find(({ id }) => id === selected);
+  const thread = selectedThread && selectedThread.messages.length > 0 ? selectedThread : undefined;
   useEffect(() => {
     let current = true;
     void data.listChatThreads().then((value) => { if (current) setThreads(value); }, () => { if (current) setThreads("error"); });
@@ -54,7 +55,11 @@ export function Chat({ data, onRecord }: { data: DesktopData; onRecord?: () => v
         <header className="chat-canvas-header">
           <div className="chat-header-leading">{thread && <button type="button" className="button detail-back" onClick={newChat}><Icon name="back" />{t("back")}</button>}</div>
           {thread && <div className="chat-header-identity"><ArcaPet size="avatar" /><span className="name-capsule">{t("product")}</span></div>}
-          <button type="button" className="button new-chat-header" onClick={newChat}>{t("newChat")}</button>
+          <div className="chat-header-tools">
+            <button type="button" className="icon-button" disabled aria-label={t("browser")} title={t("desktopLocalUnavailable")}><Icon name="globe" /></button>
+            {thread && <button type="button" className="button new-chat-header" onClick={newChat}>{t("newChat")}</button>}
+            <button type="button" className="icon-button" disabled aria-label={t("needsYou")} title={t("desktopLocalUnavailable")}><SwiftGlyph name="inspector" /></button>
+          </div>
         </header>
         {thread ? <article className="thread swift-chat-thread"><h2 className="visually-hidden">{thread.title}</h2>
           <ol className="thread-messages">{thread.messages.map((message, i) => {

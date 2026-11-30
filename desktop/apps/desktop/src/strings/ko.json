@@ -214,5 +214,7 @@
   "chatTomorrowPrompt": "내일 계획 세워 줘",
   "recordingControls": "녹음 조작",
   "closeSearch": "검색 닫기",
-  "recordShortcut": "⌘N"
+  "recordShortcut": "⌘N",
+  "browser": "브라우저",
+  "needsYou": "확인이 필요해요"
 }

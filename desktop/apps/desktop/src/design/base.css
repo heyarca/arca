@@ -129,7 +129,7 @@ a { color: var(--link); }
 @media (max-width: 1052px) {
   .shell { grid-template-columns: 76px minmax(0, 1fr); }
   .brand, .nav-button { justify-content: center; padding-inline: 0; }
-  .brand span, .nav-button span { display: none; }
+  .brand span, .nav-button > span:not(.nav-glyph) { display: none; }
 }
 @media (max-width: 410px) {
   .shell { grid-template-columns: 56px minmax(0, 1fr); }

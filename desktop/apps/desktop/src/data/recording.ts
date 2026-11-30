@@ -47,10 +47,11 @@ export function recordingIssue(error: unknown): StringKey | null {
   }
 }
 
-export function useRecording(data: RecordingData = recordingData) {
+export function useRecording(data: RecordingData = recordingData, ownerGeneration?: number) {
   const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
   const [issue, setIssue] = useState<StringKey | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ request: number; generation: number | undefined } | null>(null);
+  const busy = pending !== null && (ownerGeneration === undefined || pending.generation === ownerGeneration);
   const command = useRef(0);
   // Delivery fence: payloads and seed reads from an older sign-in generation
   // than the newest one seen are stale and never reach the state.
@@ -63,13 +64,14 @@ export function useRecording(data: RecordingData = recordingData) {
     let received = false;
     let unsubscribe: (() => void) | undefined;
     const accept = (payload: RecordingStatus) => {
-      if (payload.generation < generation.current) return;
+      if (ownerGeneration !== undefined && payload.generation !== ownerGeneration) return false;
+      if (payload.generation < generation.current) return false;
       generation.current = payload.generation;
       if (current) setState(payload);
+      return current;
     };
     void data.subscribe((change) => {
-      received = true;
-      accept(change);
+      received = accept(change) || received;
     }).then((unlisten) => {
       if (!current) { unlisten(); return; }
       unsubscribe = unlisten;
@@ -87,23 +89,28 @@ export function useRecording(data: RecordingData = recordingData) {
       command.current += 1;
       unsubscribe?.();
     };
-  }, [data]);
+  }, [data, ownerGeneration]);
 
   const run = useCallback(async (action: () => Promise<unknown>) => {
     const requested = ++command.current;
-    setBusy(true);
+    setPending({ request: requested, generation: ownerGeneration });
     setIssue(null);
     try {
       await action();
     } catch (error) {
       if (command.current === requested) setIssue(recordingIssue(error));
     } finally {
-      if (command.current === requested) setBusy(false);
+      if (command.current === requested) setPending(null);
     }
-  }, []);
+  }, [ownerGeneration]);
+
+  const isCurrent = ownerGeneration === undefined || state.generation === ownerGeneration;
+  const visible = isCurrent
+    ? state
+    : { ...state, sessionId: null, recoverable: false, generation: ownerGeneration };
 
   return {
-    state, issue, busy,
+    state: visible, issue, busy, isCurrent,
     start: () => run(() => data.start(true)),
     pause: () => run(data.pause),
     resume: () => run(data.resume),

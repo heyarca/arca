@@ -34,12 +34,13 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
   const [recordRequested, setRecordRequested] = useState(false);
   const { t } = useLanguage();
   const signIn = useSignIn(data);
-  const capture = useRecording(recording);
+  const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
   const openProfile = useCallback(() => { setPlace("profile"); setSettings(false); }, []);
   const openSettings = useCallback(() => { setPlace("profile"); setSettings(true); }, []);
   function selectPlace(next: Place) { setPlace(next); setSettings(false); }
   const startRecording = () => {
+    if (!identity) { openProfile(); return; }
     setPlace("library");
     setRecordRequested(true);
     if (["idle", "finished", "failed"].includes(capture.state.phase)) void capture.start();
@@ -73,7 +74,7 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
             ))}
           </nav>
           <div className="sidebar-bottom">
-            <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} showIssue={recordRequested || capture.state.phase !== "idle"} />
+            <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <div className="device-presence"><span aria-hidden="true" />{t("thisMac")}</div>
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} title={identity?.email || t("profile")}>
               <span className="initial-avatar" aria-hidden="true">{identity?.email.slice(0, 1).toUpperCase() || t("me").slice(0, 1)}</span>

@@ -35,3 +35,10 @@ it("searches actual history and returns from a thread to the welcome view", asyn
   expect(screen.queryByRole("article")).toBeNull();
   expect(await screen.findByRole("button", { name: "Project notes" })).toBeTruthy();
 });
+
+it("shows the welcome instead of a blank transcript for an empty saved conversation", async () => {
+  render(<LanguageProvider><Chat data={fixtureData({ listChatThreads: async () => threads })} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Weekend plan" }));
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.getByRole("button", { name: labels.chatRecordHint })).toBeTruthy();
+});

@@ -15,6 +15,8 @@
 .chat-canvas-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; min-height: 72px; padding: 14px 16px 8px; gap: 8px; }
 .chat-canvas-header:not(:has(.chat-header-identity)) { grid-template-columns: 1fr auto; }
 .chat-header-leading { min-width: 0; }
+.chat-header-tools { display: flex; align-items: center; justify-content: end; gap: 8px; justify-self: end; }
+.chat-header-tools > .icon-button { width: 43px; height: 43px; }
 .chat-header-identity { display: flex; align-items: center; flex-direction: column; }
 .name-capsule { padding: 6px 14px; min-width: 66px; height: 33px; border: 1px solid var(--line); box-shadow: var(--panel-shadow); border-radius: 999px; font: 500 16.5px/22px var(--font); text-align: center; margin-top: -6px; }
 .new-chat-header { justify-self: end; min-height: 43px; padding: 10px 18px; font-size: 15px; background: var(--bg); box-shadow: var(--panel-shadow); }
@@ -41,6 +43,7 @@
 .swift-chat-thread .thread-messages > li { border: 0; background: transparent; padding: 0; display: grid; gap: 12px; width: 100%; max-width: 100%; }
 .swift-chat-thread .thread-messages > li[data-role="user"] { width: 100%; background: transparent; color: var(--ink); }
 .chat-time { color: var(--mute); font: 400 12px/18px var(--font); text-align: center; margin-top: 10px; }
+.swift-chat-thread .thread-messages > li[data-role="user"] .chat-time { color: var(--mute); }
 .chat-bubble { padding: 12px 16px; border-radius: 22px; background: var(--surface); width: fit-content; max-width: 90%; }
 [data-role="user"] .chat-bubble { justify-self: end; color: var(--userInk); background: var(--userBubble); border-bottom-right-radius: 6px; }
 [data-role="assistant"] .chat-bubble { border-bottom-left-radius: 6px; }
