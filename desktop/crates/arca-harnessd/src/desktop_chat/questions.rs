@@ -20,6 +20,64 @@ pub(super) fn pending(projection: &Value) -> impl Iterator<Item = &Value> {
         })
 }
 
+/// One answer per question, the same rule the question card applies: a text answer may be empty
+/// only when the question says `required: false`; a choice list may be empty unless `required: true`.
+fn valid(questions: &[Value], answers: &BTreeMap<String, Value>) -> bool {
+    questions.len() == answers.len()
+        && questions.iter().all(|q| {
+            let Some(value) = q["id"].as_str().and_then(|id| answers.get(id)) else {
+                return false;
+            };
+            let offered = |v: &Value| {
+                q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|o| o.get("value").unwrap_or(&o["label"]) == v)
+            };
+            match value {
+                // An empty optional answer is a skip, not a custom answer.
+                Value::String(s) if s.trim().is_empty() => q["required"] == false,
+                Value::String(_) => offered(value) || q["allowCustomAnswer"] != false,
+                Value::Array(v) => {
+                    q["multiSelect"] == true
+                        && (!v.is_empty() || q["required"] != true)
+                        && v.iter().all(offered)
+                }
+                _ => false,
+            }
+        })
+}
+
+#[cfg(test)]
+mod answer_rule_tests {
+    use super::*;
+
+    fn answers(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_optional_answer_is_accepted_even_without_custom_answers() {
+        let fixed = [
+            json!({"id":"q","required":false,"allowCustomAnswer":false,"options":[{"label":"A"}]}),
+        ];
+        assert!(valid(&fixed, &answers(&[("q", json!(""))])));
+        assert!(valid(&fixed, &answers(&[("q", json!("A"))])));
+        assert!(!valid(&fixed, &answers(&[("q", json!("other"))])));
+        let required = [json!({"id":"q","options":[{"label":"A"}]})];
+        assert!(!valid(&required, &answers(&[("q", json!("  "))])));
+        let multi = [json!({"id":"q","multiSelect":true,"options":[{"label":"A"}]})];
+        assert!(valid(&multi, &answers(&[("q", json!([]))])));
+        let must = [json!({"id":"q","multiSelect":true,"required":true,"options":[{"label":"A"}]})];
+        assert!(!valid(&must, &answers(&[("q", json!([]))])));
+        assert!(!valid(&fixed, &answers(&[])));
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Answer {
     answers: BTreeMap<String, Value>,
@@ -50,32 +108,7 @@ pub(super) async fn respond(
     let questions = item["questions"]
         .as_array()
         .ok_or(Failure("missing questions"))?;
-    if questions.len() != input.answers.len()
-        || !questions.iter().all(|q| {
-            let Some(value) = q["id"].as_str().and_then(|id| input.answers.get(id)) else {
-                return false;
-            };
-            let offered = |v: &Value| {
-                q["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|o| o.get("value").unwrap_or(&o["label"]) == v)
-            };
-            match value {
-                Value::String(s) => {
-                    (offered(value) || q["allowCustomAnswer"] != false)
-                        && (!s.trim().is_empty() || q["required"] == false)
-                }
-                Value::Array(v) => {
-                    q["multiSelect"] == true
-                        && (!v.is_empty() || q["required"] != true)
-                        && v.iter().all(offered)
-                }
-                _ => false,
-            }
-        })
-    {
+    if !valid(questions, &input.answers) {
         return Err(Failure("invalid answers"));
     }
     rpc.unary(

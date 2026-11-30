@@ -3,7 +3,7 @@ import type { ChatProvider, ChatSelection, DesktopData } from "../data/contract"
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
-import { ProviderLogo } from "./ModelPicker";
+import { BILLING_KEYS, ProviderLogo } from "./ModelPicker";
 import "../styles/first-run.css";
 
 // A brand-new Mac with no AI connected: the chat itself asks for one subscription. ChatGPT (Codex)
@@ -224,13 +224,19 @@ export function useQueuedMessage(owner: string) {
 }
 
 /** The waiting message above the composer: send, edit, cancel, or confirm a replacement. */
-export function QueuedCard({ queued, failed, canSend, replacement, onSend, onEdit, onCancel, onReplace, onKeep }: {
+export function QueuedCard({ queued, failed, canSend, replacement, via, onSend, onEdit, onCancel, onReplace, onKeep }: {
   queued: QueuedMessage; failed: boolean; canSend: boolean; replacement: string | null;
+  /** The AI it goes out on and how that is paid for, once one is connected. */
+  via?: { name: string; billing: "subscription" | "metered" | null; connected: boolean } | null;
   onSend: () => void; onEdit: () => void; onCancel: () => void; onReplace: () => void; onKeep: () => void;
 }) {
   const { t } = useLanguage();
   return <div className="first-run-queued" role="group" aria-label={t("queuedTitle")}>
-    <p><span>{t(replacement ? "queuedReplaceAsk" : failed ? "queuedFailed" : canSend ? "queuedReady" : "firstRunQueued")}</span> <q>{queued.text}</q></p>
+    <div className="first-run-queued-text">
+      <p><span>{t(replacement ? "queuedReplaceAsk" : failed ? "queuedFailed" : canSend || via?.connected ? "queuedReady" : "firstRunQueued")}</span> <q>{queued.text}</q></p>
+      {via && <p className="first-run-via" data-billing={via.billing ?? undefined}>{via.billing
+        ? t("queuedVia").replace("{name}", via.name).replace("{billing}", t(BILLING_KEYS[via.billing])) : t("queuedViaName").replace("{name}", via.name)}</p>}
+    </div>
     <div className="first-run-actions">{replacement ? <>
       <button type="button" className="text-button" onClick={onReplace}>{t("queuedReplace")}</button>
       <button type="button" className="text-button" onClick={onKeep}>{t("queuedKeep")}</button>

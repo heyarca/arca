@@ -24,12 +24,17 @@ const BUILTIN_TEXT: Record<BuiltinCommand, [StringKey, StringKey]> = {
   terminal: ["cmdTerminal", "cmdTerminalDetail"], diff: ["cmdDiff", "cmdDiffDetail"], commit: ["cmdCommit", "cmdCommitDetail"],
 };
 const MAX_COMMANDS = 60;
+/** The folder a scope searches: its thread, else its project. Results and picked files carry it. */
+export const workspaceOf = (scope: ComposerScope) => JSON.stringify([scope.threadId ?? null, scope.threadId ? null : scope.projectId ?? null]);
 type Catalog = { commands: ComposerCommands; arca: SkillEntry[] };
 
 /** What the open menu lists. Files come from the engine's workspace search; commands load once per folder and provider. */
 export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: ComposerTrigger | null) {
   const { lang, t } = useLanguage();
-  const [files, setFiles] = useState<{ query: string; entries: ComposerFile[]; truncated: boolean } | "error" | null>(null);
+  const [found, setFiles] = useState<{ workspace: string; query: string; entries: ComposerFile[]; truncated: boolean } | { workspace: string; error: true } | null>(null);
+  const workspace = source ? workspaceOf(source.scope) : "";
+  // Matches from another folder are never offered here.
+  const files = found?.workspace !== workspace ? null : "error" in found ? "error" as const : found;
   const [catalog, setCatalog] = useState<{ key: string; value: Catalog | "error" } | null>(null);
   const scopeKey = source ? JSON.stringify([source.scope.threadId ?? null, source.scope.projectId ?? null, source.scope.provider ?? null]) : "";
   const hasFolder = Boolean(source?.scope.threadId || source?.scope.projectId);
@@ -37,11 +42,12 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   useEffect(() => {
     if (pathQuery === null || !source?.data.composerFiles) return;
     const abort = new AbortController();
+    const asked = workspace;
     // Typing settles before asking; the previous matches stay up meanwhile.
     const timer = setTimeout(() => {
       source.data.composerFiles!(source.scope, pathQuery, abort.signal).then(
-        (found) => { if (!abort.signal.aborted) setFiles({ query: pathQuery, ...found }); },
-        () => { if (!abort.signal.aborted) setFiles("error"); });
+        (result) => { if (!abort.signal.aborted) setFiles({ workspace: asked, query: pathQuery, ...result }); },
+        () => { if (!abort.signal.aborted) setFiles({ workspace: asked, error: true }); });
     }, 70);
     return () => { clearTimeout(timer); abort.abort(); };
     // The scope object is new each render; scopeKey says when it changed.

@@ -337,8 +337,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     focusApp: shell.focusApp,
-    sendFollowUp: async (id, text, dispatchMode, selection, attachments) => {
-      await daemon().json("POST", threadPath(id) + "/messages", { messageId: crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });
+    sendFollowUp: async (id, text, dispatchMode, selection, attachments, messageId) => {
+      await daemon().json("POST", threadPath(id) + "/messages", { messageId: messageId ?? crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),

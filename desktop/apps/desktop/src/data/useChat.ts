@@ -36,7 +36,10 @@ export function useChat(data: DesktopData) {
   const viewGeneration = useRef(0);
   const dispatchReady = useRef<Promise<boolean> | null>(null);
   const snapshotRequest = useRef(0);
-  const [followUpError, setFollowUpError] = useState(false);
+  /** Why the last follow-up did not go out: it failed, or the turn it was to steer had ended. */
+  const [followUpError, setFollowUpError] = useState<false | "failed" | "ended">(false);
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
   const [following, setFollowing] = useState(false);
   const [archived, setArchived] = useState<ChatThread[] | "error" | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
@@ -183,6 +186,14 @@ export function useChat(data: DesktopData) {
   const manage = useCallback((id: string, action: ThreadAction) =>
     changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive"), [data, changeThread]);
   const remove = useCallback((id: string) => changeThread(id, () => data.deleteChatThread(id), true), [data, changeThread]);
+  /** How many runs archiving this thread cancels: the active one and every queued message. */
+  const runsToCancel = useCallback(async (id: string) => {
+    const thread = await data.readChatThread(id);
+    return (thread.activeRunId ? 1 : 0) + thread.messages.filter((m) => m.delivery === "queued").length;
+  }, [data]);
+  /** The server stored a message under this id, so an unclear send went through. */
+  const wasStored = useCallback((id: string, messageId: string) =>
+    data.readChatThread(id).then((thread) => thread.messages.some((m) => m.id === messageId), () => false), [data]);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
     options?: {
@@ -204,27 +215,40 @@ export function useChat(data: DesktopData) {
     if (!trimmed && uploads.length === 0) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
+    // One id from the first submit on: a retry after an unclear result can never post twice.
+    const messageId = options?.messageId ?? crypto.randomUUID();
     if (options?.followUp && data.sendFollowUp) {
       setFollowUpError(false);
+      // ⌘Enter steers the run on screen when it was pressed, never a run that starts later.
+      const pinned = options.followUp === "steer" ? detailRef.current?.activeRunId ?? null : null;
+      let id: string | null = null;
       try {
         // A user can type the next instruction before creation or the first dispatch acknowledges.
         if (dispatchReady.current && !await dispatchReady.current) return false;
-        const id = selectedRef.current;
+        id = selectedRef.current;
         if (!id || !currentView()) return false;
-        const target = options.followUp === "steer" ? (await data.readChatThread(id)).activeRunId : null;
-        if (!currentView()) return false;
-        if (options.followUp === "steer" && !target) throw new Error("turn ended");
-        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection, ...(uploads.length ? [uploads] : []));
-        if (currentView()) {
-          options.onAccepted?.();
-          setFollowing(true);
-          await refresh(id).catch(() => {});
+        let target: string | null = null;
+        if (options.followUp === "steer") {
+          const live = (await data.readChatThread(id)).activeRunId ?? null;
+          if (!currentView()) return false;
+          // Nothing on screen had a run id yet: the turn in flight is the one being viewed.
+          target = pinned ?? live;
+          if (!target || live !== target) { setFollowUpError("ended"); return false; }
         }
-        return true;
+        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection,
+          uploads.length ? uploads : undefined, messageId);
       } catch {
-        if (currentView()) setFollowUpError(true);
-        return false;
+        if (!id || !await wasStored(id, messageId)) {
+          if (currentView()) setFollowUpError("failed");
+          return false;
+        }
       }
+      options.onAccepted?.();
+      if (currentView()) {
+        setFollowing(true);
+        await refresh(id).catch(() => {});
+      }
+      return true;
     }
     if (sendingRef.current) return false;
     setFollowUpError(false);
@@ -235,7 +259,10 @@ export function useChat(data: DesktopData) {
     const fixed = options?.where;
     let creating = !(fixed ? fixed.threadId : selectedRef.current);
     let saved = false;
-    const save = () => { dispatched(true); if (!saved) { saved = true; options?.onSaved?.(); } };
+    // The composer keeps the text and files until the server has the message.
+    const save = () => { dispatched(true); if (!saved) { saved = true; options?.onSaved?.(); options?.onAccepted?.(); } };
+    const bubble = `sending-${messageId}`;
+    let sentIn: string | null = null;
     try {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
@@ -251,11 +278,11 @@ export function useChat(data: DesktopData) {
         selectedRef.current = open;
         if (mounted.current) setSelectedId(open);
       }
-      options?.onAccepted?.();
       const threadId = open;
+      sentIn = open;
       if (currentView()) {
         setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
-          id: `sending-${options?.messageId ?? crypto.randomUUID()}`,
+          id: bubble,
           role: "user",
           markdown: trimmed,
           createdAt: new Date().toISOString(),
@@ -271,7 +298,7 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, options?.messageId, ...(uploads.length ? [uploads] : []));
+      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, messageId, ...(uploads.length ? [uploads] : []));
       save();
       if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
@@ -288,6 +315,10 @@ export function useChat(data: DesktopData) {
       void loadProjects();
       return currentView();
     } catch {
+      // An unclear result: the server may hold it anyway; otherwise the draft stays for a retry.
+      // The reply failed either way; only a message the server never took goes back to the composer.
+      if (!saved && sentIn && await wasStored(sentIn, messageId)) save();
+      if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== bubble) : existing);
       // Creation failures leave the composer and the source thread available for retry.
       if (currentView()) {
         setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
@@ -302,7 +333,7 @@ export function useChat(data: DesktopData) {
         sendingRef.current = false;
       }
     }
-  }, [data, loadThreads, loadProjects, refresh]);
+  }, [data, loadThreads, loadProjects, refresh, wasStored]);
 
   useEffect(() => {
     let version = 0;
@@ -348,7 +379,7 @@ export function useChat(data: DesktopData) {
     threads, loadThreads, running,
     archived, loadArchived, listArchived: Boolean(data.listArchivedChatThreads), actionFailed,
     manage: data.manageChatThread ? manage : undefined,
-    remove,
+    remove, runsToCancel,
     searchMessages: data.searchChatThreads,
     isCurrentView: (generation: number) => mounted.current && viewGeneration.current === generation,
     reloadThreads,
