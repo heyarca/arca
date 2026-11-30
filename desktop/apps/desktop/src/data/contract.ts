@@ -148,6 +148,15 @@ export type SkillEntry = {
   tryPromptKo: string | null; tryPromptEn: string | null;
 };
 
+/** Where the composer's `@` and `/` menus look: the open thread's folder, else the chosen project's. */
+export type ComposerScope = { threadId?: string | null; projectId?: string | null; provider?: string | null };
+export type ComposerFile = { path: string; kind: "file" | "directory" };
+/** A provider's `/` commands and the skills a person may invoke, as the engine scanned them for the folder. */
+export type ComposerCommands = {
+  commands: { name: string; description?: string | null; hint?: string | null }[];
+  skills: { name: string; label: string; description?: string | null }[];
+};
+
 export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
 export type SetupState = {
   phase: string; flowId?: string; authorizationUrl?: string; message?: string;
@@ -210,6 +219,10 @@ export interface DesktopData {
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
+  /** GET /v3/chat/composer/files: files and folders inside the scope's folder matching an `@` query. */
+  composerFiles?(scope: ComposerScope, query: string, signal?: AbortSignal): Promise<{ entries: ComposerFile[]; truncated: boolean }>;
+  /** GET /v3/chat/composer/commands: the provider's slash commands and skills for `/`. */
+  composerCommands?(scope: ComposerScope, signal?: AbortSignal): Promise<ComposerCommands>;
   openInEditor?(threadId: string): Promise<void>;
   revealInFinder?(threadId: string): Promise<void>;
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
