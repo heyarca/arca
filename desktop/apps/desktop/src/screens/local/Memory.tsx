@@ -68,9 +68,6 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
   const dataKey = useMemo(() => JSON.stringify([nodes.map((node) => node.id), edges.map((edge) => edge.id)]), [nodes, edges]);
 
   const layout = useMemo(() => new MemoryLayout(), []);
-  useEffect(() => {
-    layout.load(nodes, edges);
-  }, [layout, dataKey, nodes, edges]);
 
   const kindCounts = useMemo(() => {
     const counts = new Map<MemoryNodeKind, number>();
@@ -182,9 +179,9 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
               </button>
             </div>
           ) : (
-            <MemoryGraphCanvas layout={layout} nodes={visibleNodes} edges={edges} hiddenKinds={hiddenKinds}
-              selectedId={selectedId} onSelect={setSelectedId} search={search} dataKey={dataKey}
-              matches={matchesQuery} />
+            <MemoryGraphCanvas layout={layout} nodes={visibleNodes} allNodes={nodes} edges={edges}
+              hiddenKinds={hiddenKinds} selectedId={selectedId} onSelect={setSelectedId} search={search}
+              dataKey={dataKey} matches={matchesQuery} />
           )}
           {selected && (
             <aside className="local-ui-memory-card" aria-label={selected.label}
@@ -360,6 +357,8 @@ function ContextMenu({ x, y, items, onClose }: MenuState & { onClose: () => void
 
 type CanvasProps = {
   layout: MemoryLayout;
+  /** Full node list (unfiltered) so the layout loads before the first draw. */
+  allNodes: MemoryNode[];
   nodes: { id: string; label: string; kind: MemoryNodeKind }[];
   edges: SimEdge[];
   hiddenKinds: Set<MemoryNodeKind>;
@@ -375,7 +374,7 @@ function themeColor(name: string, fallback: string): string {
   return value || fallback;
 }
 
-function MemoryGraphCanvas({ layout, nodes, edges, hiddenKinds, selectedId, onSelect, search, dataKey, matches }: CanvasProps) {
+function MemoryGraphCanvas({ layout, nodes, allNodes, edges, hiddenKinds, selectedId, onSelect, search, dataKey, matches }: CanvasProps) {
   const matchesRef = useRef(matches);
   matchesRef.current = matches;
   const { t } = useLanguage();
@@ -469,10 +468,17 @@ function MemoryGraphCanvas({ layout, nodes, edges, hiddenKinds, selectedId, onSe
     }
   }, [edges, hiddenKinds, layout, search, selectedId]);
 
+  // Layout must be loaded before any draw, in this component (child effects run
+  // before the parent's, which previously left the first frames empty).
+  useEffect(() => {
+    layout.load(allNodes, edges);
+  }, [layout, dataKey, allNodes, edges]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || canvas.getContext("2d") === null) return;
     let stopped = false;
+    const observerRef: { current: ResizeObserver | null } = { current: null };
     const step = () => {
       if (stopped) return;
       const width = canvas.clientWidth;
@@ -481,10 +487,19 @@ function MemoryGraphCanvas({ layout, nodes, edges, hiddenKinds, selectedId, onSe
       draw();
       frame.current = requestAnimationFrame(step);
     };
+    // Paint synchronously once: WebKit can suppress requestAnimationFrame for
+    // occluded or non-frontmost windows, so waiting for the first frame can
+    // leave the canvas permanently blank. A size change repaints directly too.
+    draw();
+    if (typeof ResizeObserver !== "undefined") {
+      observerRef.current = new ResizeObserver(() => draw());
+      observerRef.current.observe(canvas);
+    }
     frame.current = requestAnimationFrame(step);
     return () => {
       stopped = true;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
+      observerRef.current?.disconnect();
     };
   }, [draw, layout, dataKey]);
 
