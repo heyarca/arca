@@ -101,7 +101,13 @@ impl Backoff {
 
 async fn run(chat: Router, owner: String, lease: watch::Receiver<Option<Lease>>) {
     let url = std::env::var("ARCA_PHONE_RELAY_WSS").unwrap_or_else(|_| DEFAULT_RELAY.into());
-    if !url.starts_with("wss://") {
+    // The opt-in daemon fixture uses workerd on an ephemeral IPv4 loopback port.
+    let loopback = cfg!(all(debug_assertions, feature = "loopback-test"))
+        && url
+            .strip_prefix("ws://127.0.0.1:")
+            .and_then(|s| s.strip_suffix("/host"))
+            .is_some_and(|port| port.parse::<u16>().is_ok());
+    if !url.starts_with("wss://") && !loopback {
         return;
     }
     run_socket(chat, owner, lease, &url).await;
@@ -176,6 +182,7 @@ async fn run_socket(
             let mut awaiting_renewal = false;
             let (tx, mut rx) = mpsc::channel::<Value>(64);
             let mut tasks = JoinSet::new();
+            let mut opened = HashMap::<String, tokio::task::AbortHandle>::new();
             let mut replay = pending
                 .values()
                 .filter(|(_, at)| at.elapsed() < Duration::from_secs(900))
@@ -213,13 +220,19 @@ async fn run_socket(
                                     continue;
                                 }
                                 if msg["type"]=="queued"{pending.remove(&msg["event"].to_string());continue}
+                                let channel = msg["channel"].as_str().unwrap_or_default();
+                                if let Some(watcher) = opened.remove(channel) {
+                                    watcher.abort();
+                                }
                                 if msg["type"]=="leave"{continue}
                                 if tasks.len()>=32{json!({"type":"error","channel":msg["channel"],"request":msg["request"]})}
                                 else{
                                     let chat=chat.clone();let tx=tx.clone();
-                                    tasks.spawn(async move {if respond(&chat,&msg,&tx).await.is_err(){
+                                    let watch_channel = (msg["type"] == "open").then(|| channel.to_owned());
+                                    let task = tasks.spawn(async move {if respond(&chat,&msg,&tx).await.is_err(){
                                         let _=tx.send(json!({"type":"error","channel":msg["channel"],"request":msg["request"]})).await;
                                     }});
+                                    if let Some(channel) = watch_channel {opened.insert(channel, task);}
                                     continue
                                 }
                             },
@@ -293,14 +306,36 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
             frame("threads", json!({"threads":threads}))
         }
         Some("open") => {
-            let row = read_json(chat, &path).await?;
-            let messages = row["messages"]
-                .as_array()
-                .ok_or(())?
-                .iter()
-                .map(|m| json!({"id":m["id"],"role":m["role"],"text":m["markdown"]}))
-                .collect::<Vec<_>>();
-            frame("snapshot", json!({"messages":messages}))
+            // Subscribe before reading so a run finishing during the snapshot cannot be missed.
+            let mut completions = EVENTS.subscribe();
+            let mut row = read_json(chat, &path).await?;
+            let snapshot = |row: &Value| -> Result<Value, ()> {
+                let messages = row["messages"]
+                    .as_array()
+                    .ok_or(())?
+                    .iter()
+                    .map(|m| json!({"id":m["id"],"role":m["role"],"text":m["markdown"]}))
+                    .collect::<Vec<_>>();
+                Ok(frame("snapshot", json!({"messages": messages})))
+            };
+            let initial = snapshot(&row)?;
+            if row["runInProgress"] != true {
+                return tx.send(initial).await.map_err(|_| ());
+            }
+            tx.send(initial).await.map_err(|_| ())?;
+            while row["runInProgress"] == true {
+                // Recheck locally if no foreground follower observed completion (e.g. daemon restart).
+                let _ = tokio::time::timeout(Duration::from_secs(10), async {
+                    while let Ok(event) = completions.recv().await {
+                        if event["thread"] == thread && event["kind"] == "finished" {
+                            break;
+                        }
+                    }
+                })
+                .await;
+                row = read_json(chat, &path).await?;
+            }
+            snapshot(&row)?
         }
         Some("send") => {
             let req = Request::post(format!("{path}/messages"))

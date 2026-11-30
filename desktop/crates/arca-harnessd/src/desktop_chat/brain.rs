@@ -1306,7 +1306,7 @@ async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> 
         if let Ok(mut stream) = rpc
             .subscribe_thread(arca_t3::ThreadId::new(&id), Some(0), true)
             .await
-            && let Ok(last) = turns::follow(&rpc, &mut stream, &id, &mid, None).await
+            && let Ok(last) = turns::follow(&rpc, &mut stream, &id, &mid, None, true).await
         {
             after_turn(
                 app,

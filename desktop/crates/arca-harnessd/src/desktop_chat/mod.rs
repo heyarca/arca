@@ -74,6 +74,12 @@ impl Service {
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
     }
+    fn require_visible(&self, id: &str) -> Result<()> {
+        if self.memory.memory_thread().as_deref() == Some(id) {
+            return Err(Failure("unknown chat thread"));
+        }
+        Ok(())
+    }
     async fn detail(&self, id: &str) -> Result<Value> {
         if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Failure("unknown chat thread"));
@@ -228,9 +234,14 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     }
     let Some(engine) = guard.as_mut() else {
         return match std::fs::read(cache) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Json)
-                .map_err(|_| Failure("invalid thread list cache")),
+            Ok(bytes) => {
+                let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
+                    .map_err(|_| Failure("invalid thread list cache"))?;
+                if let Some(hidden) = s.memory.memory_thread() {
+                    rows.retain(|row| row["id"].as_str() != Some(hidden.as_str()));
+                }
+                Ok(Json(json!(rows)))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Json(json!([]))),
             Err(e) => Err(e.into()),
         };
@@ -312,6 +323,7 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
     }))
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    s.require_visible(&id)?;
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
     let receipts = s
@@ -320,6 +332,13 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
     view["reactions"] = reaction_state(receipts);
+    view["runInProgress"] = json!(
+        p["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(turns::in_progress)
+    );
     Ok(Json(view))
 }
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {

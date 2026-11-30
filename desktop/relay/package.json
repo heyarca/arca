@@ -2,6 +2,12 @@
   "name": "arca-phone-link",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test relay.test.mjs" },
-  "devDependencies": { "miniflare": "4.20260625.0" }
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "pretest": "cargo build --manifest-path ../Cargo.toml --locked -p arca-harnessd --features relay-e2e"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260625.0",
+    "ws": "8.21.0"
+  }
 }
