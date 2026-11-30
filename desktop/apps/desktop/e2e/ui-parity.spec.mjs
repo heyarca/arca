@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { log } from "node:console";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { $, $$, browser } from "@wdio/globals";
@@ -6,7 +7,7 @@ import { $, $$, browser } from "@wdio/globals";
 const output = process.env.ARCA_UI_SHOTS_DIR;
 
 async function snapshot(name) {
-  console.log(`UI-PROOF capture ${name}`);
+  log(`UI-PROOF capture ${name}`);
   await browser.executeAsync((done) => { document.fonts.ready.then(() => { document.getAnimations().forEach((a) => a.pause()); window.requestAnimationFrame(() => window.requestAnimationFrame(done)); }); });
   if (output) { mkdirSync(output, { recursive: true }); await browser.saveScreenshot(join(output, `${name}.png`)); }
   const overflow = await browser.execute(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }));
@@ -26,7 +27,7 @@ it("keeps the Swift layout functional in both languages, appearances and window 
         window.location.hash = "";
       }, language, appearance);
       await $('[data-fixture="arca-e2e-ui-fixture"]').waitForExist({ reverse: true });
-      console.log(`UI-PROOF route ${language} ${appearance}`);
+      log(`UI-PROOF route ${language} ${appearance}`);
       await browser.execute(() => { window.location.hash = "#ui-fixture"; });
       await $('[data-fixture="arca-e2e-ui-fixture"] .swift-chat').waitForDisplayed();
       await $(".chat-history-list .list-button").waitForDisplayed();
