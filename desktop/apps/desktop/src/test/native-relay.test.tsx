@@ -31,9 +31,9 @@ async function openLibrary() {
   }, { timeout: 3000 });
 }
 
-// GitHub attach lives in the Swift-shaped settings detail behind the profile.
+// GitHub attach lives in the Devices & phone section of the settings sheet.
 function openSettings() {
-  fireEvent.click(screen.getByRole("button", { name: labels["profileUi.allSettings"] }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: labels["settingsUi.sections"] })).getByRole("tab", { name: labels["settingsUi.devices"] }));
 }
 
 it("forwards the authoritative relay generation and repository to generated commands", async () => {
@@ -113,7 +113,7 @@ it("can retry local sign-out even when GitHub is offline", async () => {
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   await screen.findByText(labels.syncOn);
-  fireEvent.click(screen.getByRole("button", { name: labels.back }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: labels["settingsUi.sections"] })).getByRole("tab", { name: labels["settingsUi.account"] }));
   fireEvent.click(screen.getByRole("button", { name: labels.signOut }));
   expect(await screen.findByText(labels.signOutRelayError)).toBeTruthy();
   expect(screen.getByText(identity.email, inAccountCard)).toBeTruthy();

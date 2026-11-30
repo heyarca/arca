@@ -79,7 +79,7 @@ describe("desktop shell navigation", () => {
     fireEvent.click(sheet.getByRole("button", { name: labels.closeSheet }));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.keyDown(window, { key: ",", metaKey: true });
-    expect(within(await screen.findByRole("dialog", { name: labels.account })).getByRole("heading", { name: labels.settings })).toBeTruthy();
+    expect(within(await screen.findByRole("dialog", { name: labels.account })).getByRole("heading", { name: labels.settings, level: 1 })).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });

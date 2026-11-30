@@ -34,6 +34,9 @@ const icons = {
   edit: <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16Zm9.5-13.5 4 4" />,
   people: <g><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3c2.1.7 3.5 2.6 3.5 5.7" /></g>,
   forward: <path d="M14 5l7 7-7 7M21 12H9a6 6 0 0 0-6 6v1" />,
+  bell: <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15ZM10 21h4" />,
+  brush: <g><path d="M14.5 4.5 19.5 9.5 11 18l-5-5Z" /><path d="M6 13c-2 0-3.5 1.5-3.5 4v3.5H6c2.5 0 4-1.5 4-3.5" /></g>,
+  info: <g><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></g>,
   bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7Z" />,
 } satisfies Record<string, ReactNode>;
 

@@ -1,46 +1,16 @@
 /*
- * Swift macOS Profile port (MacProfileView.swift, MacSettingsComponents.swift
- * and the shared craft components at b1e13eaa). Geometry and type sizes are the
- * Swift logical points; colors are the shared tokens, which already carry the
- * ArcaTheme pairs.
+ * Shared settings surfaces (from the Swift MacSettingsComponents port): the
+ * account card, surface sections, capsule pickers and buttons. Layout of the
+ * sheet itself lives in settings-sheet.css.
  */
 
 .swift-profile {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   background: var(--bg);
   color: var(--ink);
 }
 
-/* Visually hidden headings keep the document outline without Swift's chrome. */
-.swift-profile-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  clip-path: inset(50%);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-/*
- * Header: identity centered between two flexible wings, Edit capsule trailing
- * (Swift 150pt wings, ArcaHeaderIdentity, ArcaHeaderCapsuleButton 74x42).
- */
-.swift-profile-header {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: start;
-  padding: 14px 16px 8px;
-}
-.swift-profile-header-wing--end { justify-self: end; }
-.swift-profile-identity {
-  display: grid;
-  justify-items: center;
-}
 .swift-profile-avatar {
   display: grid;
   place-items: center;
@@ -55,64 +25,8 @@
   user-select: none;
   box-shadow: 0 0 0 1.5px rgb(255 255 255 / 90%), 0 3px 10px rgb(0 0 0 / 12%);
 }
-.swift-profile-identity-pill {
-  display: grid;
-  place-items: center;
-  width: 66px;
-  height: 33px;
-  margin-top: -6px;
-  border-radius: 16.5px;
-  background: color-mix(in srgb, var(--control) 90%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 4px 14px rgb(0 0 0 / 6%);
-  font-size: 16.5px;
-  line-height: 22px;
-  font-weight: 500;
-  letter-spacing: -.165px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.swift-profile-edit {
-  width: 74px;
-  height: 42px;
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  border-radius: 21px;
-  background: color-mix(in srgb, var(--control) 90%, transparent);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 4px 14px rgb(0 0 0 / 6%);
-  font: 500 17px/22px var(--font);
-  letter-spacing: -.17px;
-  white-space: nowrap;
-}
 
-/*
- * Card board. Wide panes (>=1186 inside the workspace, viewport >=1418 with the
- * 232px rail) use the Swift 394/394/342 columns with 12pt gaps; narrower panes
- * use the adaptive grid (342..394 columns, centered) with the columns unfolded.
- */
-.swift-profile-board {
-  display: grid;
-  gap: 12px;
-  justify-content: center;
-  align-items: start;
-  padding: 8px 16px 16px;
-  grid-template-columns: repeat(auto-fill, minmax(min(342px, 100%), 394px));
-}
-.swift-profile-column {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-  min-width: 0;
-}
-@media (min-width: 1418px) {
-  .swift-profile-board { grid-template-columns: 394px 394px 342px; }
-}
-@media (max-width: 1417.98px) {
-  .swift-profile-column { display: contents; }
-}
-
-/* Cards: ArcaInfoCard / ArcaListCard surface, radius 26. */
+/* Cards: ArcaInfoCard surface, radius 26. */
 .swift-profile-card {
   display: grid;
   align-content: start;
@@ -124,8 +38,6 @@
   background: var(--surface);
   color: var(--ink);
 }
-.swift-profile-card--list { padding-bottom: 6px; }
-.swift-profile-card--growth { padding-bottom: 6px; }
 .swift-profile-card-title {
   display: flex;
   align-items: center;
@@ -135,15 +47,6 @@
   letter-spacing: -.16px;
 }
 .swift-profile-card-title .icon { width: 16px; height: 16px; }
-.swift-profile-card-title--mute { color: var(--mute); font: 500 15px/20px var(--font); letter-spacing: -.15px; }
-.swift-profile-card-title--mute .icon { width: 15px; height: 15px; }
-.swift-profile-card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 6px;
-}
-.swift-profile-card-header .swift-profile-card-title { flex: 1; }
 
 /* Inset identity block (My card) on surface2. */
 .swift-profile-inset {
@@ -160,260 +63,11 @@
   gap: 12px;
   min-width: 0;
 }
-.swift-profile-avatar--card { width: 48px; height: 48px; font-size: 18px; }
+.swift-profile-avatar--card { flex: none; width: 48px; height: 48px; font-size: 18px; }
 .swift-profile-inset-stack { display: grid; gap: 2px; min-width: 0; }
 .swift-profile-inset-name { font: 600 16px/20px var(--font); letter-spacing: -.16px; min-width: 0; overflow-wrap: anywhere; }
 .swift-profile-inset-detail { color: var(--dim); font: 400 13px/16px var(--font); min-width: 0; overflow-wrap: anywhere; }
-.swift-profile-inset-value {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--mute);
-  font: 400 13px/16px var(--font);
-  text-align: end;
-}
 
-/*
- * Settings list rows: ArcaListRow height 44 with inset separators. Disabled
- * rows keep the source anatomy; the shared disabled opacity marks them off.
- */
-.swift-profile-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 18px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: start;
-  font: 400 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-button.swift-profile-row:not(:disabled) { cursor: pointer; }
-.swift-profile-row:not(:last-child) {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 1px;
-}
-.swift-profile-row-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.swift-profile-row-value {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--mute);
-  text-align: end;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.swift-profile-row .icon {
-  flex: 0 0 auto;
-  width: 11px;
-  height: 11px;
-  color: #a3a7b0;
-  stroke-width: 2.4;
-}
-.swift-profile-connect { color: var(--link); }
-:root[data-appearance="dark"] .swift-profile-row .icon { color: #6b6e76; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-appearance="light"]) .swift-profile-row .icon { color: #6b6e76; }
-}
-
-/* The key-cap badge next to the Settings title. */
-.swift-profile-kbd {
-  min-width: 0;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  color: var(--mute);
-  font: 600 11px/14px var(--font);
-  cursor: pointer;
-}
-
-/* Growth card: pet 64pt, level line, 6pt XP track, full-width rows. */
-.swift-profile-growth {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.swift-profile-growth-level {
-  display: grid;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-}
-.swift-profile-growth-label { font: 500 15px/20px var(--font); letter-spacing: -.15px; }
-.swift-profile-progress {
-  display: block;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--progressTrack);
-}
-.swift-profile-progress-note { color: var(--dim); font: 400 13px/16px var(--font); }
-.swift-profile-growth-rows { margin-inline: -18px; }
-
-/* Connected apps brand glyphs, template-recolored like the Swift assets.
-   The mask URL is emitted as a same-origin asset by Vite. */
-.swift-profile-brand {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  background: var(--dim);
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-.swift-profile-brand-glyph {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  color: var(--dim);
-  font-size: 18px;
-  line-height: 18px;
-  text-align: center;
-}
-
-/*
- * Swift ArcaActionCard: mute caption row over one inset action pill
- * (ArcaInsetPill), padding 16/20/16, minHeight 126, maxWidth 342.
- */
-.swift-profile-action {
-  gap: 20px;
-  max-width: 342px;
-  min-height: 126px;
-  padding: 20px 16px 16px;
-}
-.swift-profile-action-caption {
-  display: flex;
-  align-items: center;
-  gap: 7.33px;
-  margin: 0;
-  color: var(--mute);
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-.swift-profile-action-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-}
-.swift-profile-action-symbol .icon { width: 13px; height: 13px; }
-.swift-profile-symbol-asset {
-  display: inline-block;
-  width: 18px;
-  height: 18px;
-  background: var(--mute);
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-/* Swift person.2: two overlapping people in the symbol slot. */
-.swift-profile-people {
-  display: inline-flex;
-  align-items: center;
-}
-.swift-profile-people .icon {
-  width: 11px;
-  height: 11px;
-}
-.swift-profile-people .icon + .icon { margin-inline-start: -3.5px; }
-.swift-profile-pill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  width: 100%;
-  min-height: 50px;
-  padding: 0 16px;
-  border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
-  border-radius: 25px;
-  background: var(--surface2);
-  color: var(--ink);
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-  white-space: nowrap;
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
-}
-.swift-profile-pill-note { color: var(--mute); font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.swift-profile-pill-action { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-:root[data-appearance="dark"] .swift-profile-pill { border-color: transparent; box-shadow: none; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-appearance="light"]) .swift-profile-pill { border-color: transparent; box-shadow: none; }
-}
-
-/* Devices card rows: 6pt presence dot, name, trailing value (32pt rows). */
-.swift-profile-devices-list { gap: 0; padding: 4px 14px; }
-.swift-profile-device {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  min-width: 0;
-  font: 400 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-.swift-profile-device-dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mute);
-}
-.swift-profile-device .swift-profile-row-title { flex: 1; }
-
-/*
- * Settings detail: MacSettingsPage — a 760pt column of surface sections with
- * the inserted back header (MacProfileDestinationModifier). The shared attach
- * card renders first, shaped like a section by the .card overrides below.
- */
-.swift-profile-detail-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px 8px;
-}
-.swift-profile-back {
-  display: grid;
-  place-items: center;
-  width: 43px;
-  height: 43px;
-  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-  border-radius: 21.5px;
-  background: color-mix(in srgb, var(--control) 90%, transparent);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 4px 14px rgb(0 0 0 / 6%);
-  color: var(--ink);
-  cursor: pointer;
-}
-.swift-profile-back .icon { width: 14px; height: 14px; }
-.swift-profile-detail-title {
-  margin: 0;
-  font: 500 17px/22px var(--font);
-  letter-spacing: -.17px;
-}
-.swift-profile-detail {
-  display: grid;
-  gap: 18px;
-  justify-content: center;
-  align-content: start;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 18px;
-}
 .swift-profile-section {
   display: grid;
   gap: 12px;
@@ -447,6 +101,7 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--surface2);
+  color: var(--ink);
   font: 500 15px/20px var(--font);
   letter-spacing: -.15px;
 }
@@ -466,7 +121,7 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   stroke-width: 2.4;
 }
 
-/* RelayAttach keeps its shared .card markup; shape it anywhere on this screen. */
+/* RelayAttach keeps its shared .card markup; shape it like a section. */
 .swift-profile .card {
   gap: 12px;
   padding: 21px 18px 18px;
@@ -478,12 +133,6 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   font: 600 16px/20px var(--font);
   letter-spacing: -.16px;
 }
-.swift-profile .card .button {
-  min-height: 44px;
-  border-radius: 22px;
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
 
 /* MacSettingsButtonStyle: capsule surface2, minHeight 44, medium 15/20. */
 .swift-profile .button {
@@ -492,11 +141,3 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   font: 500 15px/20px var(--font);
   letter-spacing: -.15px;
 }
-
-.swift-profile-glyph-mail { -webkit-mask-image: url("../assets/swift/MacChatMail.svg?no-inline"); mask-image: url("../assets/swift/MacChatMail.svg?no-inline"); }
-
-.swift-profile-glyph-calendar { -webkit-mask-image: url("../assets/swift/MacActionsCalendar.svg?no-inline"); mask-image: url("../assets/swift/MacActionsCalendar.svg?no-inline"); }
-
-.swift-profile-glyph-memory { -webkit-mask-image: url("../assets/swift/MacSidebarMemory.svg?no-inline"); mask-image: url("../assets/swift/MacSidebarMemory.svg?no-inline"); }
-
-.swift-profile-glyph-condition { -webkit-mask-image: url("../assets/swift/MacSidebarCondition.svg?no-inline"); mask-image: url("../assets/swift/MacSidebarCondition.svg?no-inline"); }
