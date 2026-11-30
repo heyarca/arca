@@ -73,7 +73,7 @@ pub fn summaries(
             Some(next) => next.timestamp,
             None => until_apple_seconds,
         };
-        let duration = (next - entry.timestamp).max(0.0).min(MAX_SEGMENT_SECONDS);
+        let duration = (next - entry.timestamp).clamp(0.0, MAX_SEGMENT_SECONDS);
         let bucket = buckets.entry(entry.bundle_id.clone()).or_insert(Bucket {
             name: entry.app_name.clone(),
             seconds: 0.0,

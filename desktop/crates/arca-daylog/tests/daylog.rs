@@ -385,15 +385,19 @@ async fn digest_generator_rejects_invalid_origins_and_keys() {
         "https://user:pass@api.anthropic.com",
         InProcessTransport::new(|_| unreachable!("no request should be sent")),
     );
-    assert_eq!(with_credentials.unwrap_err(), DayLogError::InvalidOrigin);
+    assert!(matches!(
+        with_credentials.unwrap_err(),
+        DayLogError::InvalidOrigin
+    ));
 
     let generator = DayDigestGenerator::with_transport(
         "https://api.anthropic.com",
         InProcessTransport::new(|_| unreachable!("the key check fails first")),
     )
     .unwrap();
+    // HeaderValue accepts non-ASCII (obs-text) but rejects control bytes.
     let error = generator
-        .generate("비밀", DEFAULT_DIGEST_MODEL, "타임라인")
+        .generate("bad\u{0}key", DEFAULT_DIGEST_MODEL, "타임라인")
         .await
         .unwrap_err();
     assert!(matches!(error, DayLogError::InvalidApiKey));
@@ -433,7 +437,7 @@ async fn digest_mock_http_receives_the_swift_request_and_truncates_the_timeline(
             .and_then(|value| value.to_str().ok()),
         Some(ANTHROPIC_VERSION)
     );
-    let body: serde_json::Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+    let body = request.body_json::<serde_json::Value>().unwrap();
     assert_eq!(body["model"], "claude-haiku-test");
     assert_eq!(body["max_tokens"], 2400);
     assert_eq!(
@@ -482,7 +486,7 @@ impl FrontmostSource for FixtureSource {
     }
 }
 
-/// Fixed KST; each `now` call advances by `step` seconds.
+/// Fixed KST; each `now_apple_seconds` call advances by 30 seconds.
 struct FixtureTime {
     seconds: Mutex<f64>,
 }
@@ -493,16 +497,13 @@ impl FixtureTime {
             seconds: Mutex::new(0.0),
         }
     }
-
-    fn now(&self) -> f64 {
-        *self.seconds.lock().unwrap()
-    }
 }
 
 impl TimeContext for FixtureTime {
     fn now_apple_seconds(&self) -> f64 {
+        // 30 s steps keep every call inside the epoch day (2001-01-01 in KST).
         let mut seconds = self.seconds.lock().unwrap();
-        *seconds += 600.0;
+        *seconds += 30.0;
         *seconds
     }
 
@@ -523,7 +524,7 @@ fn tracker_commands_start_stop_and_report_status() {
         }
     );
 
-    let time = Arc::new(FixtureTime::new());
+    let time: Arc<dyn TimeContext> = Arc::new(FixtureTime::new());
     let tracker = ActivityTracker::new(
         Arc::new(FixtureSource::new(vec![fixture_app("a"), fixture_app("b")])),
         Arc::clone(&time),
@@ -550,8 +551,9 @@ fn tracker_commands_start_stop_and_report_status() {
     assert!(!arca_daylog::daylog_status(&state).tracking);
     assert!(!arca_daylog::daylog_stop_tracking(&state).unwrap());
 
-    // The poll recorded a then b, once each, with increasing timestamps.
-    let day = day_for_apple_seconds(time.now(), KST).unwrap();
+    // The poll recorded a then b, once each, with increasing timestamps. The
+    // fixture clock advanced at least three steps (seed plus two polls).
+    let day = folder_date("2001-01-01").unwrap();
     let entries = state.store().read_date(day).unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].bundle_id, "a");
@@ -570,15 +572,16 @@ fn daylog_read_date_parses_dates_and_defaults_to_today() {
         DayLogError::InvalidDate { ref input } if input == "not-a-day"
     ));
 
-    let day = folder_date("2026-11-30").unwrap();
+    // A past day that cannot collide with the machine's today.
+    let day = folder_date("2025-01-15").unwrap();
     state
         .store()
-        .append_on(&day, &entry(1.0, "id", "Pinned"))
+        .append_on(day, &entry(1.0, "id", "Pinned"))
         .unwrap();
-    let pinned = arca_daylog::daylog_read_date(&state, Some("2026-11-30")).unwrap();
+    let pinned = arca_daylog::daylog_read_date(&state, Some("2025-01-15")).unwrap();
     assert_eq!(pinned, vec![entry(1.0, "id", "Pinned")]);
     assert!(
-        arca_daylog::daylog_read_date(&state, Some("2026-11-29"))
+        arca_daylog::daylog_read_date(&state, Some("2025-01-14"))
             .unwrap()
             .is_empty()
     );
@@ -591,7 +594,7 @@ fn daylog_read_date_parses_dates_and_defaults_to_today() {
     let today = day_for_apple_seconds(now_apple, offset).unwrap();
     state
         .store()
-        .append_on(&today, &entry(now_apple, "id", "Today"))
+        .append_on(today, &entry(now_apple, "id", "Today"))
         .unwrap();
     let read_today = arca_daylog::daylog_read_date(&state, None).unwrap();
     assert_eq!(read_today, vec![entry(now_apple, "id", "Today")]);
@@ -604,7 +607,8 @@ async fn daylog_generate_digest_uses_todays_timeline() {
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(digest_response_body()))
         .mount(&server)
         .await;
-    let state = DayLogState::with_generator_origin(tempdir().unwrap(), &server.uri());
+    let dir = tempdir().unwrap();
+    let state = DayLogState::with_generator_origin(dir.path(), &server.uri());
 
     let time = SystemTimeContext;
     let now_apple = time.now_apple_seconds();
@@ -613,7 +617,7 @@ async fn daylog_generate_digest_uses_todays_timeline() {
     state
         .store()
         .append_on(
-            &today,
+            today,
             &entry(now_apple, "com.apple.DayLogTest", "DayLogTest"),
         )
         .unwrap();
@@ -624,8 +628,7 @@ async fn daylog_generate_digest_uses_todays_timeline() {
     assert_eq!(digest.title_suffix, "오늘의 흐름");
 
     let requests = server.received_requests().await.unwrap();
-    let body: serde_json::Value =
-        serde_json::from_slice(requests[0].body.as_deref().unwrap()).unwrap();
+    let body = requests[0].body_json::<serde_json::Value>().unwrap();
     assert_eq!(body["model"], DEFAULT_DIGEST_MODEL);
     let prompt = body["messages"][0]["content"][0]["text"].as_str().unwrap();
     assert!(prompt.contains("오늘의 로컬 타임라인"));

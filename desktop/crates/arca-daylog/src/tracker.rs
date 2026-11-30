@@ -212,9 +212,12 @@ impl Drop for TrackingHandle {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use time::UtcOffset;
 
     use super::*;
+    use crate::store::folder_date;
 
     fn app(bundle_id: &str) -> Option<FrontmostApp> {
         Some(FrontmostApp {
@@ -232,11 +235,9 @@ mod tests {
 
     impl FixtureSource {
         fn new(sequence: Vec<Option<FrontmostApp>>) -> Self {
-            let mut queue: VecDeque<Option<FrontmostApp>> = sequence.into();
-            let current = queue.pop_front().unwrap_or(None);
             Self {
-                sequence: Mutex::new(queue),
-                current: Mutex::new(current),
+                sequence: Mutex::new(VecDeque::from(sequence)),
+                current: Mutex::new(None),
             }
         }
     }
@@ -299,8 +300,8 @@ mod tests {
     async fn start_seeds_today_and_the_thread_debounces() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DayLogStore::new(dir.path()));
-        let time = Arc::new(FixtureTime::new(0.0, 600.0));
-        let offset = time.local_offset().unwrap();
+        // 30 s steps keep every call inside the epoch day (2001-01-01 in KST).
+        let time: Arc<dyn TimeContext> = Arc::new(FixtureTime::new(0.0, 30.0));
 
         // First run: one switch a -> b, then the thread keeps seeing b.
         let first = ActivityTracker::new(
@@ -314,8 +315,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(120));
         first.stop().unwrap();
 
-        let day = day_for_apple_seconds(time.now_apple_seconds(), offset).unwrap();
-        let entries = store.read_date(day).unwrap();
+        let entries = store.read_date(folder_date("2001-01-01").unwrap()).unwrap();
         assert_eq!(entries.len(), 2, "expected a and b only: {entries:?}");
         assert_eq!(entries[0].bundle_id, "a");
         assert_eq!(entries[1].bundle_id, "b");
@@ -333,7 +333,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(120));
         second.stop().unwrap();
 
-        let entries = store.read_date(day).unwrap();
+        let entries = store.read_date(folder_date("2001-01-01").unwrap()).unwrap();
         assert_eq!(entries.len(), 3, "expected a, b, a: {entries:?}");
         assert_eq!(entries[2].bundle_id, "a");
     }

@@ -137,6 +137,7 @@ impl DayLogStore {
                 removed.push(name);
             }
         }
+        removed.sort();
         Ok(removed)
     }
 }
