@@ -133,6 +133,11 @@ pub(crate) fn bindings() -> tauri_specta::Builder<Wry> {
             recording::recording_resume,
             recording::recording_stop,
             recording::recording_recover,
+            crate::chat::chat_create_thread,
+            crate::chat::chat_send_message,
+            crate::chat::chat_list_threads,
+            crate::chat::chat_read_thread,
+            crate::chat::chat_delete_thread,
         ])
         // Harness run event sequences are u64; they stay far below the number precision limit.
         .dangerously_cast_bigints_to_number()

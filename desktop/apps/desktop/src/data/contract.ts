@@ -1,6 +1,7 @@
+import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ChatMessage, ChatStreamFrame, ChatThread, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -21,8 +22,7 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type ChatMessage = { id: string; role: "user" | "assistant"; markdown: string; createdAt: string };
-export type ChatThread = { id: string; title: string; messages: ChatMessage[] };
+export type { ChatMessage, ChatThread } from "../bindings";
 
 export interface DesktopData {
   signInState(): Promise<SignInSnapshot>;
@@ -41,6 +41,10 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   listChatThreads(): Promise<ChatThread[]>;
+  createChatThread(): Promise<ChatThread>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void): Promise<ChatMessage>;
+  readChatThread(threadId: string): Promise<ChatThread>;
+  deleteChatThread(threadId: string): Promise<void>;
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
 }
@@ -67,7 +71,15 @@ export const desktopData: DesktopData = {
   disconnectRelay: (generation) => unwrap(commands.relayDisconnect(generation)),
   listMeetings: () => unwrap(commands.relayListMeetings()),
   readMeeting: (uid) => unwrap(commands.relayReadMeeting(uid)),
-  listChatThreads: () => Promise.resolve([]),
+  listChatThreads: () => unwrap(commands.chatListThreads()),
+  createChatThread: () => unwrap(commands.chatCreateThread()),
+  sendChatMessage: (threadId, text, onDelta) => {
+    const channel = new Channel<ChatStreamFrame>();
+    channel.onmessage = (frame) => { if (frame.type === "delta") onDelta(frame.text); };
+    return unwrap(commands.chatSendMessage(threadId, text, channel));
+  },
+  readChatThread: (threadId) => unwrap(commands.chatReadThread(threadId)),
+  deleteChatThread: async (threadId) => { await unwrap(commands.chatDeleteThread(threadId)); },
   copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
 };

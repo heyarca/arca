@@ -36,6 +36,11 @@
     "allow-recording-resume",
     "allow-recording-stop",
     "allow-recording-recover",
+    "allow-chat-create-thread",
+    "allow-chat-send-message",
+    "allow-chat-list-threads",
+    "allow-chat-read-thread",
+    "allow-chat-delete-thread",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging"

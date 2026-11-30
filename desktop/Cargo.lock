@@ -161,6 +161,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-chat"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "libc",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "arca-core"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +225,7 @@ name = "arca-desktop"
 version = "0.1.0"
 dependencies = [
  "arca-audio",
+ "arca-chat",
  "arca-core",
  "arca-harness",
  "arca-harness-api",

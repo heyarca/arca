@@ -43,6 +43,11 @@ export const commands = {
 	recordingResume: (options?: InvokeOptions) => typedError<RecordingStatus_Serialize, RecordingError>(__TAURI_INVOKE("recording_resume", undefined, options)),
 	recordingStop: (options?: InvokeOptions) => typedError<string | null, RecordingError>(__TAURI_INVOKE("recording_stop", undefined, options)),
 	recordingRecover: (options?: InvokeOptions) => typedError<string, RecordingError>(__TAURI_INVOKE("recording_recover", undefined, options)),
+	chatCreateThread: (options?: InvokeOptions) => typedError<ChatThread, ChatCommandError>(__TAURI_INVOKE("chat_create_thread", undefined, options)),
+	chatSendMessage: (threadId: string, text: string, onDelta: Channel<ChatStreamFrame>, options?: InvokeOptions) => typedError<ChatMessage, ChatCommandError>(__TAURI_INVOKE("chat_send_message", { threadId, text, onDelta }, options)),
+	chatListThreads: (options?: InvokeOptions) => typedError<ChatThread[], ChatCommandError>(__TAURI_INVOKE("chat_list_threads", undefined, options)),
+	chatReadThread: (threadId: string, options?: InvokeOptions) => typedError<ChatThread, ChatCommandError>(__TAURI_INVOKE("chat_read_thread", { threadId }, options)),
+	chatDeleteThread: (threadId: string, options?: InvokeOptions) => typedError<null, ChatCommandError>(__TAURI_INVOKE("chat_delete_thread", { threadId }, options)),
 };
 
 /** Events */
@@ -108,6 +113,46 @@ export type ApprovalSummary = {
 export type ArcaEndpoint = "mintDevice" | "me";
 
 export type ArcaError = { kind: "invalidOrigin" } | { kind: "unsupportedBrowserOrigin" } | { kind: "accountChanged" } | { kind: "signOutWhileSaving" } | { kind: "http"; error: HttpError } | { kind: "server"; endpoint: ArcaEndpoint; status: number } | { kind: "invalidResponse"; endpoint: ArcaEndpoint } | { kind: "invalidCredential" } | { kind: "secretStore"; error: SecretStoreError };
+
+/**
+ *  Typed command error. Only safe metadata crosses IPC: no paths, endpoints,
+ *  or key material.
+ */
+export type ChatCommandError = 
+/**  No model key is provisioned. */
+{ kind: "notConfigured" } | 
+/**  A provisioned key source is broken. */
+{ kind: "keySource" } | 
+/**  The chat service failed to start. */
+{ kind: "unavailable" } | 
+/**  Local storage failed. */
+{ kind: "persistence" } | { kind: "notFound" } | { kind: "invalidInput" } | 
+/**  The model service answered HTTP {status}. */
+{ kind: "api"; status: number } | 
+/**  The model reported an error for this request. */
+{ kind: "provider" } | 
+/**  The model reply could not be understood. */
+{ kind: "invalidResponse" };
+
+export type ChatMessage = {
+	id: string,
+	role: ChatRole,
+	markdown: string,
+	createdAt: string,
+};
+
+export type ChatRole = "user" | "assistant";
+
+/**  One streamed reply piece, in order. */
+export type ChatStreamFrame = { type: "delta"; text: string };
+
+export type ChatThread = {
+	id: string,
+	title: string,
+	createdAt: string,
+	updatedAt: string,
+	messages: ChatMessage[],
+};
 
 export type DesktopError = DesktopError_Serialize | DesktopError_Deserialize;
 
