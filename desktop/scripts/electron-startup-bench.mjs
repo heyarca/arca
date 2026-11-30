@@ -14,6 +14,8 @@ const { values } = NodeUtil.parseArgs({
     runs: { type: "string", default: "7" },
     mode: { type: "string", default: "warm" },
     out: { type: "string" },
+    proof: { type: "string" },
+    theme: { type: "string" },
   },
 });
 const appPath = values.app;
@@ -28,7 +30,11 @@ t3.on("upgrade", (request, socket) => {
   const key = request.headers["sec-websocket-key"];
   if (!key) { socket.destroy(); return; }
   const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const upgrade = () => socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  if (values.proof) {
+    const timer = setTimeout(upgrade, 3000);
+    socket.once("close", () => clearTimeout(timer));
+  } else upgrade();
   sockets.add(socket);
   socket.on("close", () => sockets.delete(socket));
   socket.on("error", () => socket.destroy());
@@ -74,15 +80,18 @@ async function cdp(wsUrl) {
     ws.onerror = rej;
   });
   let id = 0;
+  let onException;
   const pending = new Map();
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
+    if (msg.method === "Runtime.exceptionThrown") onException?.();
     if (msg.id && pending.has(msg.id)) {
       pending.get(msg.id)(msg);
       pending.delete(msg.id);
     }
   };
   return {
+    watchExceptions: (listener) => { onException = listener; },
     send: (method, params = {}) =>
       new Promise((res) => {
         const msgId = ++id;
@@ -147,6 +156,7 @@ async function runOnce(index, mode) {
   let stdout = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; });
   let page = null;
+  let errors = 0;
   const stop = () => child.kill("SIGTERM");
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
@@ -174,6 +184,13 @@ async function runOnce(index, mode) {
         if (t) {
           page = await cdp(t.webSocketDebuggerUrl).catch(() => null);
           pageUrl = t.url;
+          if (page) {
+            page.watchExceptions(() => { errors++; });
+            await page.send("Runtime.enable");
+            if (values.theme) await page.send("Emulation.setEmulatedMedia", {
+              features: [{ name: "prefers-color-scheme", value: values.theme }],
+            });
+          }
         }
       }
       if (page) {
@@ -192,6 +209,25 @@ async function runOnce(index, mode) {
       }
       await sleep(10);
     }
+    if (values.proof && index >= 0 && page && result) {
+      const capture = async (name) => {
+        const shot = await page.send("Page.captureScreenshot", { format: "png" });
+        NodeFS.writeFileSync(`${values.proof}-${name}.png`, Buffer.from(shot.result.data, "base64"));
+      };
+      await capture("first-observed");
+      const focused = await page.send("Runtime.evaluate", {
+        expression: `document.querySelector("#root textarea")?.focus()`,
+      });
+      if (focused.exceptionDetails) throw new Error("could not focus Home input");
+      await page.send("Input.insertText", { text: "Typing before the daemon is ready" });
+      const verify = await page.send("Runtime.evaluate", {
+        expression: `document.querySelector("#root textarea")?.value`, returnByValue: true,
+      });
+      if (verify.result?.result?.value !== "Typing before the daemon is ready" || stdout.includes("[arca-startup] daemon ")) {
+        throw new Error("typing was not verified before daemon readiness");
+      }
+      await capture("home-before-daemon");
+    }
     const phases = {};
     const deadline = Date.now() + 12_000;
     do {
@@ -207,6 +243,7 @@ async function runOnce(index, mode) {
       paint: result?.paint ? Math.round(result.paint - start) : null,
       interactive: result?.interactive ? Math.round(result.interactive - start) : null,
       ...phases,
+      errors,
       daemon: phases.daemon ?? null,
       url: result?.url ?? pageUrl,
       input: result?.input ?? null,

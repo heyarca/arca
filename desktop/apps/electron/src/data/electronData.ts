@@ -254,7 +254,13 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     disconnectRelay: () => notConfigured(),
     listMeetings: () => Promise.resolve(scopedOffline({ kind: "offline", meetings: null } satisfies MeetingList)),
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
+    // The Harness run API has no Chat thread routes. Use the shared Chat
+    // screen's unavailable path instead of a Tauri call or a fabricated reply.
     listChatThreads: () => Promise.resolve([] satisfies ChatThread[]),
+    readChatThread: notConfigured,
+    createChatThread: notConfigured,
+    sendChatMessage: notConfigured,
+    deleteChatThread: notConfigured,
     copyMarkdownCode: async (code) => {
       try {
         await clipboard.writeText(code);

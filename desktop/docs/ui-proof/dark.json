@@ -1,0 +1,83 @@
+{
+  "app": "apps/electron/release/mac-arm64/Arca.app",
+  "mode": "warm",
+  "runs": 1,
+  "summary": {
+    "main": {
+      "p50": 120,
+      "min": 120,
+      "max": 120,
+      "raw": [
+        120
+      ]
+    },
+    "ready": {
+      "p50": 149,
+      "min": 149,
+      "max": 149,
+      "raw": [
+        149
+      ]
+    },
+    "window": {
+      "p50": 212,
+      "min": 212,
+      "max": 212,
+      "raw": [
+        212
+      ]
+    },
+    "paint": {
+      "p50": 309,
+      "min": 309,
+      "max": 309,
+      "raw": [
+        309
+      ]
+    },
+    "interactive": {
+      "p50": 267,
+      "min": 267,
+      "max": 267,
+      "raw": [
+        267
+      ]
+    },
+    "sidecar": {
+      "p50": 215,
+      "min": 215,
+      "max": 215,
+      "raw": [
+        215
+      ]
+    },
+    "daemon": {
+      "p50": 4429,
+      "min": 4429,
+      "max": 4429,
+      "raw": [
+        4429
+      ]
+    }
+  },
+  "rows": [
+    {
+      "run": 0,
+      "mode": "warm",
+      "paint": 309,
+      "interactive": 267,
+      "main": 120,
+      "ready": 149,
+      "window": 212,
+      "sidecar": 215,
+      "daemon": 4429,
+      "errors": 0,
+      "url": "file:///Users/x/work/arca-app-speed/desktop/apps/electron/release/mac-arm64/Arca.app/Contents/Resources/app.asar/dist/renderer/index.html",
+      "input": "textarea",
+      "js": {
+        "files": 0,
+        "kb": 0
+      }
+    }
+  ]
+}

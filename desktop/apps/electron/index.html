@@ -4,8 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Arca</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; background: light-dark(#fff, #101113); }
+      #boot-home { position: fixed; inset: 0; display: grid; grid-template-columns: 72px 280px 1fr; font: 600 18px system-ui; }
+      #boot-home > aside { border-inline-end: 1px solid light-dark(#e8e9ed, #353536); padding: 24px 16px; }
+      #boot-home > section { display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 24px; }
+      #boot-home textarea { box-sizing: border-box; width: min(100%, 680px); padding: 14px 18px; border: 1px solid light-dark(#e8e9ed, #353536); border-radius: 26px; background: Canvas; color: CanvasText; font: 16px system-ui; resize: none; }
+      @media (max-width: 1000px) { #boot-home { grid-template-columns: 72px 200px 1fr; } }
+    </style>
   </head>
   <body>
+    <div id="boot-home">
+      <aside aria-hidden="true"></aside>
+      <aside>Arca</aside>
+      <section><span role="status">Starting Arca…</span><textarea rows="1" aria-label="Talk to Arca" placeholder="Talk to Arca"></textarea></section>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/renderer/main.tsx"></script>
   </body>
