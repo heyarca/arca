@@ -1,0 +1,231 @@
+/* Dossier (Living Dossier) + People list, styled from the shipping tokens
+   like the Swift MacMemoryPane: one document-like page, sections in the
+   RELATIONSHIP-OS.md reading order, every fact with an openable source. */
+
+.dossier-people {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-end: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.dossier-people-header { display: flex; align-items: center; gap: 10px; padding: 14px 14px 14px 20px; }
+.dossier-people-header h1 { flex: 1; font: 700 22px/28px var(--font); letter-spacing: -.35px; }
+.dossier-people-search {
+  margin: 0 16px 10px; padding: 9px 12px; border: 0; border-radius: 999px;
+  background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); min-width: 0;
+}
+.dossier-people-note { padding: 12px 20px; color: var(--mute); font: 400 14px/20px var(--font); display: grid; gap: 12px; }
+.dossier-people-list { display: grid; gap: 2px; padding: 0 12px 24px; overflow: auto; }
+
+.dossier-person-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink);
+  font: 400 14px/20px var(--font); text-align: left;
+}
+.dossier-person-row:hover { background: var(--surface); }
+.dossier-person-row[aria-current] { background: var(--surface3); }
+.dossier-person-avatar {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--surface3); color: var(--dim); font: 600 14px/1 var(--font);
+}
+.dossier-person-main { display: grid; min-width: 0; flex: 1; }
+.dossier-person-name { font: 500 14px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dossier-person-affiliation { color: var(--mute); font: 400 12px/16px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dossier-person-meta { display: grid; justify-items: end; gap: 2px; color: var(--mute); font: 400 12px/16px var(--font); }
+.dossier-person-open { color: var(--o1); font: 500 12px/16px var(--font); }
+
+.dossier {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.dossier-header {
+  display: flex; align-items: center; gap: 12px; min-height: 72px;
+  padding: 14px 16px 8px; border-bottom: 1px solid var(--line);
+}
+.dossier-back {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px;
+  border: 0; border-radius: 999px; background: none; color: var(--dim);
+  font: 500 14px/20px var(--font);
+}
+.dossier-back:hover { background: var(--surface); color: var(--ink); }
+.dossier-identity { display: grid; gap: 4px; min-width: 0; }
+.dossier-identity h1 { font: 700 20px/26px var(--font); letter-spacing: -.3px; }
+.dossier-identity-facts { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+
+.dossier-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 32px; }
+.dossier-page { width: min(100%, 680px); margin-inline: auto; display: grid; gap: 20px; }
+
+.dossier-section { display: grid; gap: 8px; }
+.dossier-section-title {
+  font: 600 13px/18px var(--font); letter-spacing: .2px;
+  color: var(--mute); text-transform: none;
+}
+
+.dossier-cards { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+
+.dossier-card {
+  display: grid; gap: 6px; padding: 12px 14px;
+  background: var(--surface); border-radius: var(--radius-md);
+}
+
+.dossier-card-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dossier-card-label { flex: none; color: var(--mute); font: 400 13px/18px var(--font); }
+.dossier-card-value { color: var(--ink); font: 500 14px/20px var(--font); min-width: 0; overflow-wrap: anywhere; }
+.dossier-card-title { color: var(--ink); font: 500 14px/20px var(--font); min-width: 0; }
+.dossier-card-note { color: var(--dim); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+
+.dossier-times { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; color: var(--mute); font: 400 12px/16px var(--font); }
+
+.dossier-badge {
+  flex: none; padding: 1px 8px; border: 1px solid var(--line2); border-radius: 999px;
+  color: var(--o1); font: 500 11px/16px var(--font); background: var(--surface2);
+}
+.dossier-badge[data-polarity="open"] { color: var(--dim); }
+.dossier-badge[data-polarity="done"] { color: var(--live); }
+.dossier-badge[data-polarity="broken"] { color: var(--o1); }
+.dossier-badge[data-polarity="snoozed"] { color: var(--dim); }
+
+.dossier-source { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; }
+
+.dossier-cite-button {
+  flex: none; justify-self: start; padding: 2px 8px; border: 0; border-radius: 999px;
+  background: none; color: var(--link); font: 400 12px/16px var(--font); text-decoration: underline dotted;
+  cursor: default;
+}
+.dossier-cite-button:hover, .dossier-cite-button:focus-visible { background: var(--surface3); outline: none; }
+
+.dossier-cite-popover {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20;
+  display: grid; gap: 8px; min-width: 260px; max-width: 340px; padding: 10px 12px;
+  border: 1px solid var(--line2); border-radius: var(--radius-sm);
+  background: var(--surface2); box-shadow: var(--panel-shadow);
+}
+.dossier-cite-row { display: grid; gap: 2px; margin: 0; }
+.dossier-cite-quote { margin: 0; color: var(--ink); font: 400 13px/19px var(--font); overflow-wrap: anywhere; }
+.dossier-cite-quote::before { content: "\201C"; }
+.dossier-cite-quote::after { content: "\201D"; }
+.dossier-cite-meta { margin: 0; color: var(--mute); font: 400 12px/16px var(--font); }
+.dossier-cite-meta [data-conflict] { color: var(--o1); font: 500 12px/16px var(--font); }
+
+.dossier-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; flex: 1; min-height: 0; padding: 24px; text-align: center;
+}
+.dossier-empty h2 { font: 700 20px/26px var(--font); letter-spacing: -.3px; }
+.dossier-empty p { margin: 0; color: var(--mute); font: 400 14px/20px var(--font); max-width: 340px; }
+.dossier-cta {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 18px;
+  border: 0; border-radius: 999px; background: var(--primaryButton); color: var(--primaryGlyph);
+  font: 500 14px/20px var(--font);
+}
+.dossier-cta:disabled { opacity: .55; }
+
+.dossier-status-note { color: var(--mute); font: 400 14px/20px var(--font); padding: 12px 20px; display: grid; gap: 12px; }
+.dossier-retry {
+  justify-self: start; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 14px;
+  border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font);
+}
+.dossier-card[data-direction="owedToMe"] { border-inline-start: 3px solid var(--surface3); }
+
+.dossier-link { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; }
+.dossier-link:hover .dossier-card-value { text-decoration: underline; }
+
+/* Right-side drawer: the note, transcript, or chat stays visible and
+   interactive on the left; the drawer slides in over it. */
+.dossier-drawer-root { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.dossier-drawer-root[data-dim] { pointer-events: auto; }
+.dossier-drawer-backdrop { position: absolute; inset: 0; background: rgb(16 17 19 / 25%); }
+.dossier-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  width: min(440px, 92vw);
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--bg); border-left: 1px solid var(--line);
+  box-shadow: var(--panel-shadow); pointer-events: auto;
+}
+@keyframes dossier-drawer-in { from { transform: translateX(24px); opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .dossier-drawer { animation: dossier-drawer-in .18s ease; }
+}
+.dossier-drawer-close {
+  position: absolute; top: 14px; right: 14px; z-index: 1;
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border: 0; border-radius: 50%; background: none; color: var(--dim);
+}
+.dossier-drawer-close:hover { background: var(--surface3); color: var(--ink); }
+.dossier-drawer .dossier { flex: 1; min-height: 0; }
+
+/* Inline editing */
+.dossier-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dossier-name-row h1 { font: 700 20px/26px var(--font); letter-spacing: -.3px; min-width: 0; overflow-wrap: anywhere; }
+.dossier-name-row form { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.dossier-input {
+  min-width: 0; padding: 7px 10px; border: 1px solid var(--line2); border-radius: var(--radius-sm);
+  background: var(--surface2); color: var(--ink); font: 400 14px/20px var(--font);
+}
+.dossier-select { padding-block: 6px; }
+.dossier-mini-button {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 10px;
+  border: 1px solid var(--line2); border-radius: 999px; background: var(--control);
+  color: var(--dim); font: 500 12px/16px var(--font); white-space: nowrap;
+}
+.dossier-mini-button:hover:not(:disabled) { background: var(--surface3); color: var(--ink); }
+.dossier-mini-button:disabled { opacity: .5; }
+.dossier-mini-button--strong { background: var(--primaryButton); color: var(--primaryGlyph); border-color: transparent; }
+.dossier-mini-button--strong:hover:not(:disabled) { background: var(--primaryButton); color: var(--primaryGlyph); opacity: .9; }
+.dossier-icon-button {
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-inline-start: auto;
+  border: 0; border-radius: 50%; background: none; color: var(--mute);
+}
+.dossier-icon-button:hover { background: var(--surface3); color: var(--ink); }
+.dossier-fact-editor { display: grid; gap: 8px; }
+.dossier-date-field { display: grid; gap: 4px; color: var(--mute); font: 400 12px/16px var(--font); }
+.dossier-editor-actions { display: flex; gap: 8px; }
+.dossier-inline-row { display: flex; align-items: center; gap: 8px; }
+.dossier-inline-row .dossier-card-value { flex: 1; min-width: 0; }
+.dossier-inline-row .dossier-input { flex: 1; }
+
+/* Person tokens in note bodies, transcripts, and chat messages. */
+.person-token, .person-token-text {
+  padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; cursor: inherit;
+}
+button.person-token { cursor: pointer; border-bottom: 1px dashed var(--line2); }
+button.person-token:hover { border-bottom-color: var(--link); color: var(--link); }
+
+/* Live-update animation: a committed row flashes in with a new dot that
+   fades; reduced motion keeps the information without the animation. */
+@keyframes dossier-row-fresh {
+  0% { background: var(--surface3); }
+  100% { background: var(--surface); }
+}
+.dossier-card[data-fresh] { animation: dossier-row-fresh 2.4s ease; }
+.dossier-new-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ember);
+}
+@keyframes dossier-dot-fade {
+  0%, 55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.dossier-card[data-fresh] .dossier-new-dot { animation: dossier-dot-fade 2.6s ease forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .dossier-card[data-fresh] { animation: none; }
+  .dossier-card[data-fresh] .dossier-new-dot { animation: none; opacity: .6; }
+}
+
+/* Chat stream card for facts Arca committed mid-conversation. */
+.chat-fact-card {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  width: fit-content; max-width: 90%; padding: 8px 12px; margin-top: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface2); font: 400 13px/18px var(--font);
+}
+.chat-fact-card-change { color: var(--ink); font: 500 13px/18px var(--font); }
+.chat-fact-card-meta { color: var(--mute); font: 400 12px/16px var(--font); }
+.chat-fact-card .dossier-badge { font: 500 10px/14px var(--font); }
