@@ -494,6 +494,8 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
         .list_people()
         .map_err(read)?
         .into_iter()
+        // The owner entity is the user, not someone they met.
+        .filter(|p| p.id != s.memory.owner)
         .map(|p| {
             let open = promises
                 .iter()
