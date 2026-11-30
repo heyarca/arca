@@ -11,6 +11,7 @@
     "allow-sign-out",
     "allow-open-external-link",
     "allow-copy-text",
+    "allow-browser-open-url",
     "allow-relay-start-device-flow",
     "allow-relay-poll-device-flow",
     "allow-relay-cancel-device-flow",

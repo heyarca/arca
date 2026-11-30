@@ -13,7 +13,7 @@ const expectedCsp = new Map([
 
 const appCommands = [
   "app_info", "sign_in_state", "start_sign_in", "check_again", "cancel_sign_in", "sign_out",
-  "open_external_link", "copy_text", "relay_start_device_flow", "relay_poll_device_flow",
+  "open_external_link", "copy_text", "browser_open_url", "relay_start_device_flow", "relay_poll_device_flow",
   "relay_cancel_device_flow", "relay_repositories", "relay_confirm_repository",
   "relay_restore_connection", "relay_disconnect", "relay_list_meetings", "relay_read_meeting",
   "harness_status", "harness_list_runs", "harness_create_run", "harness_get_run",

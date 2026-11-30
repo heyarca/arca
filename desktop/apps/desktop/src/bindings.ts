@@ -14,6 +14,11 @@ export const commands = {
 	signOut: (options?: InvokeOptions) => typedError<SignInState_Serialize, DesktopError_Serialize>(__TAURI_INVOKE("sign_out", undefined, options)),
 	openExternalLink: (url: string, options?: InvokeOptions) => typedError<null, DesktopError_Serialize>(__TAURI_INVOKE("open_external_link", { url }, options)),
 	copyText: (text: string, options?: InvokeOptions) => typedError<null, DesktopError_Serialize>(__TAURI_INVOKE("copy_text", { text }, options)),
+	/**
+	 *  Opens `url` in a dedicated browser window. Only https addresses are
+	 *  accepted. The e2e build records the address instead of loading it.
+	 */
+	browserOpenUrl: (url: string, options?: InvokeOptions) => typedError<null, DesktopError_Serialize>(__TAURI_INVOKE("browser_open_url", { url }, options)),
 	relayStartDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<DeviceAuthorization>, RelayStartError_Serialize>(__TAURI_INVOKE("relay_start_device_flow", { expectedGeneration }, options)),
 	relayPollDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<DevicePoll>, RelayError_Serialize>(__TAURI_INVOKE("relay_poll_device_flow", { expectedGeneration }, options)),
 	relayCancelDeviceFlow: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<null>, RelayError_Serialize>(__TAURI_INVOKE("relay_cancel_device_flow", { expectedGeneration }, options)),
@@ -106,9 +111,9 @@ export type ArcaError = { kind: "invalidOrigin" } | { kind: "unsupportedBrowserO
 
 export type DesktopError = DesktopError_Serialize | DesktopError_Deserialize;
 
-export type DesktopError_Deserialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Deserialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+export type DesktopError_Deserialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Deserialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" } | { kind: "browserWindow" };
 
-export type DesktopError_Serialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Serialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" };
+export type DesktopError_Serialize = { kind: "arca"; error: ArcaError } | { kind: "signOut"; error: ArcaError } | { kind: "signOutRelay"; error: RelayError_Serialize } | { kind: "openBrowser" } | { kind: "invalidLink" } | { kind: "openExternalLink" } | { kind: "clipboardUnavailable" } | { kind: "browserWindow" };
 
 export type DeviceAuthorization = {
 	userCode: string,

@@ -85,6 +85,22 @@ impl SignIn {
     /// Reads the owner bound to this local profile, not the current server claim.
     /// Native cleanup can use it after an account change without accessing the device proof.
     pub async fn stored_owner(&self) -> Result<Option<StoredOwner>, ArcaError> {
+        Ok(self.stored_device().await?.map(|record| record.owner))
+    }
+
+    /// The stored device credential for this local profile, for native clients that
+    /// authenticate other Arca Cloud routes with it. None while the profile is retired
+    /// or another runtime took over the credential slot.
+    pub async fn stored_credential(&self) -> Result<Option<DeviceCredential>, ArcaError> {
+        let stored = self.stored_device().await?;
+        match stored {
+            // Re-parse so a corrupt stored token surfaces as InvalidCredential, not None.
+            Some(record) => DeviceCredential::parse(record.token).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn stored_device(&self) -> Result<Option<StoredDevice>, ArcaError> {
         let active = self.slot.lock().await;
         let is_retired = || {
             matches!(
@@ -99,7 +115,7 @@ impl SignIn {
         if is_retired() {
             return Ok(None);
         }
-        Ok(stored?.map(|record| record.owner))
+        stored
     }
 
     /// Revalidates the saved owner via /me, including when this runtime was already linked.

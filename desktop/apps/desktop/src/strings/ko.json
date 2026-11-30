@@ -473,5 +473,14 @@
   "closeSearch": "검색 닫기",
   "recordShortcut": "⌘N",
   "browser": "브라우저",
+  "browserUi.addressPlaceholder": "주소 또는 검색어",
+  "browserUi.back": "뒤로",
+  "browserUi.forward": "앞으로",
+  "browserUi.go": "이동",
+  "browserUi.opening": "페이지를 여는 중이에요",
+  "browserUi.recent": "최근 페이지",
+  "browserUi.recentEmpty": "연 페이지가 여기에 표시돼요. 각 페이지는 별도 창에서 열려요.",
+  "browserUi.invalidAddress": "https:// 주소만 열 수 있어요.",
+  "browserUi.windowError": "브라우저 창을 열지 못했어요. 다시 시도해 주세요.",
   "needsYou": "확인이 필요해요"
 }
