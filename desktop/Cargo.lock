@@ -367,6 +367,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-skills"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+]
+
+[[package]]
 name = "arca-store"
 version = "0.1.0"
 dependencies = [
