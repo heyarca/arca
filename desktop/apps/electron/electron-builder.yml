@@ -13,11 +13,16 @@ asar: true
 # The daemon is spawned from Contents/Resources/harnessd/arca-harnessd at runtime.
 afterPack: scripts/copy-engine.mjs
 extraResources:
+  - from: resources/whisper
+    to: whisper
   - from: resources/harnessd
     to: harnessd
     filter:
       - arca-harnessd
 mac:
+  extendInfo:
+    NSMicrophoneUsageDescription: Arca records meeting audio on this Mac.
+    NSAudioCaptureUsageDescription: Arca records meeting audio from other apps on this Mac.
   category: public.app-category.productivity
   minimumSystemVersion: "15.0"
   target:

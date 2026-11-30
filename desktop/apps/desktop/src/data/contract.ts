@@ -70,6 +70,7 @@ export type SetupState = {
 } | null;
 
 export interface DesktopData {
+  localMeetings?: import("./localMeetings").LocalMeetings;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;

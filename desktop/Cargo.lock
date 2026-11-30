@@ -351,6 +351,8 @@ dependencies = [
 name = "arca-harnessd"
 version = "0.1.0"
 dependencies = [
+ "arca-audio",
+ "arca-brain",
  "arca-connectors",
  "arca-core",
  "arca-harness",
@@ -380,6 +382,7 @@ dependencies = [
  "tokio-stream",
  "tokio-tungstenite",
  "url",
+ "uuid",
 ]
 
 [[package]]

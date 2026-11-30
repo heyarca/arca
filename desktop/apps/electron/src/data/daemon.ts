@@ -175,6 +175,13 @@ export class DaemonClient {
     return JSON.parse(text) as T;
   }
 
+  async upload<T>(path: string, file: File): Promise<T> {
+    await this.#authorize();
+    const response = await this.#send("POST", path, { "content-type": "audio/wav" }, file, undefined);
+    if (!response.ok) throw errorOf(response.status, await response.text());
+    return response.json();
+  }
+
   async postStream(path: string, body: unknown): Promise<Response> {
     await this.#authorize();
     const headers: Record<string, string> = { accept: "text/event-stream", "content-type": "application/json" };
@@ -218,7 +225,7 @@ export class DaemonClient {
     method: "GET" | "POST",
     path: string,
     headers: Record<string, string>,
-    body: string | undefined,
+    body: BodyInit | undefined,
     signal: AbortSignal | undefined,
   ): Promise<Response> {
     let response: Response;

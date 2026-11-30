@@ -1,0 +1,106 @@
+use super::*;
+use arca_audio::{
+    MonotonicClock, OwnerSessions, Recording,
+    macos::{CoreAudioSystemAudio, CpalMicrophone},
+};
+
+pub(super) struct Active {
+    id: Uuid,
+    recording: Recording,
+}
+fn recorder(system: bool) -> Recording {
+    Recording::new(
+        Box::<CpalMicrophone>::default(),
+        system.then(|| {
+            Box::<CoreAudioSystemAudio>::default() as Box<dyn arca_audio::SystemAudioSource>
+        }),
+        Box::<MonotonicClock>::default(),
+    )
+}
+pub(super) async fn command(
+    State(s): State<MeetingsApp>,
+    Path(action): Path<String>,
+    Json(choice): Json<Choice>,
+) -> Result<Json<Value>> {
+    let mut slot = s.capture.lock().await;
+    let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
+    if action == "start" {
+        if slot.is_some() {
+            return Err(Failure("a recording is already active"));
+        }
+        let id = Uuid::new_v4();
+        let dir = sessions.create(&id.to_string())?;
+        let mut recording = recorder(true);
+        if recording.start(&dir).is_err() {
+            recording = recorder(false);
+            recording
+                .start(&dir)
+                .map_err(|_| Failure("microphone could not start"))?;
+        }
+        *slot = Some(Active { id, recording });
+        let app = s.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let mut guard = app.capture.lock().await;
+                let Some(a) = guard.as_mut().filter(|a| a.id == id) else {
+                    break;
+                };
+                if a.recording.poll().is_err() {
+                    *guard = None;
+                    break;
+                }
+            }
+        });
+    } else if action == "stop" || action == "recover" {
+        let id = if action == "recover" {
+            if slot.is_some() {
+                return Err(Failure("a recording is already active"));
+            }
+            let c = sessions
+                .candidates()?
+                .into_iter()
+                .find(|c| {
+                    !c.finished
+                        || !s
+                            .folder(Uuid::parse_str(&c.session_id).unwrap_or_default())
+                            .join("meeting.json")
+                            .exists()
+                })
+                .ok_or(Failure("no recoverable recording"))?;
+            if !c.finished {
+                let mut r = recorder(false);
+                r.recover(&sessions.open_prepared(&c.session_id)?)?;
+                r.stop()?;
+            }
+            Uuid::parse_str(&c.session_id).map_err(|_| Failure("invalid capture id"))?
+        } else {
+            let mut active = slot.take().ok_or(Failure("no active recording"))?;
+            active.recording.stop()?;
+            active.id
+        };
+        fs::create_dir_all(s.folder(id))?;
+        s.enqueue(id, choice)?;
+        return Ok(Json(json!(id)));
+    } else if action == "pause" || action == "resume" {
+        let a = slot.as_mut().ok_or(Failure("no active recording"))?;
+        if action == "pause" {
+            a.recording.pause()?
+        } else {
+            a.recording.resume()?
+        }
+    } else if action != "status" {
+        return Err(Failure("unknown recording command"));
+    }
+    let state = if let Some(a) = slot.as_ref() {
+        let snap = a.recording.snapshot();
+        json!({"phase":format!("{:?}",snap.phase).to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false})
+    } else {
+        let recoverable = sessions
+            .candidates()?
+            .iter()
+            .any(|c| !c.finished || !s.dir.join(&c.session_id).join("meeting.json").exists());
+        json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable})
+    };
+    Ok(Json(state))
+}

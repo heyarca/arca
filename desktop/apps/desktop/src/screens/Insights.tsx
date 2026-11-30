@@ -1,3 +1,4 @@
+import { LocalInsights } from "./LocalMeetings";
 import { useEffect, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import type { DesktopData } from "../data/contract";
@@ -45,7 +46,8 @@ export function Insights({ data, memory, chat }: {
           <dt>{label}</dt><dd>{value === null ? "—" : new Intl.NumberFormat(lang).format(value)}</dd>
         </div>)}
       </dl>
-      {!memory ? <div className="insights-empty"><ArcaPet size="empty" /><h2>{t("insightsUnavailable")}</h2></div>
+      {data.localMeetings && <LocalInsights api={data.localMeetings} />}
+      {data.localMeetings && insights.length === 0 ? null : !memory ? <div className="insights-empty"><ArcaPet size="empty" /><h2>{t("insightsUnavailable")}</h2></div>
         : insights.length === 0 ? <div className="insights-empty"><ArcaPet size="empty" /><h2>{t("insightsEmpty")}</h2><p>{t("insightsEmptyDetail")}</p></div>
           : <section className="insights-list" aria-label={t("insightsConnections")}>
             <h2>{t("insightsConnections")}</h2>

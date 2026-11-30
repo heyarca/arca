@@ -1,3 +1,4 @@
+import { LocalLibrary } from "./LocalMeetings";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
@@ -126,6 +127,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
       </div>
     </>
   );
+  if (data.localMeetings) return <LocalLibrary api={data.localMeetings} chrome={chrome} query={query} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
   if (relay && connected) {
     return (
       <div className="swiftLib">
