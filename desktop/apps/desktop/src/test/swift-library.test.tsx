@@ -1,0 +1,177 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { Library } from "../screens/Library";
+import type { DesktopData, MeetingList, MeetingSummary } from "../data/contract";
+import type { useRelay } from "../data/useRelay";
+import type { RecordingStatus } from "../data/recording";
+import { catalogs } from "../strings/catalog";
+import { fixtureData, meeting, relayConnection } from "./fixtures";
+
+const labels = catalogs.en;
+beforeEach(() => vi.clearAllMocks());
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const summary = (fields: Partial<MeetingSummary> & { uid: string; title: string }): MeetingSummary => ({
+  createdAt: minutesAgo(30), updatedAt: minutesAgo(30), stateRaw: "ready", sourceRaw: "voiceMemo",
+  duration: 90, meetingApp: null, ...fields,
+});
+const designReview = summary({ uid: "design-review", title: "Design review", sourceRaw: "macMeeting", meetingApp: "Zoom", duration: 600 });
+const standup = summary({ uid: "standup", title: "Weekly standup", createdAt: minutesAgo(30 * 24 * 60 + 30) });
+const withList = (meetings: MeetingSummary[] | null, kind: "ready" | "offline" | "empty" = "ready"): MeetingList =>
+  kind === "offline" ? { kind: "offline", meetings } : kind === "empty" ? { kind: "empty" } : { kind: "ready", meetings: meetings ?? [] };
+
+function relayStub(): ReturnType<typeof useRelay> {
+  return {
+    state: { status: "attached", connection: relayConnection },
+    generation: 3, busy: false, stale: false, configured: true, issue: null,
+    accept: () => true, readFailure: () => false,
+  } as unknown as ReturnType<typeof useRelay>;
+}
+
+function listData(list: MeetingList): DesktopData {
+  return fixtureData({ listMeetings: async () => ({ generation: 3, value: list }) });
+}
+
+function detailData(uid: string, title: string): DesktopData["readMeeting"] {
+  return async () => ({
+    generation: 3,
+    value: { kind: "ready", meeting: { ...meeting, summary: { ...meeting.summary, uid, title } } },
+  });
+}
+
+function renderLibrary(props: {
+  data: DesktopData; onRecord?: () => void; openProfile?: () => void; recording?: RecordingStatus;
+}) {
+  return render(<Library data={props.data} relay={relayStub()} openProfile={props.openProfile ?? (() => {})}
+    onRecord={props.onRecord} recording={props.recording} />);
+}
+
+it("keeps the list column and the empty stage with setup status before sync", () => {
+  const openProfile = vi.fn();
+  render(<Library data={fixtureData()} relay={null} openProfile={openProfile} />);
+  expect(screen.getByRole("heading", { name: labels.library })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.noRepo })).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.setUpSync })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.libraryUiPickRecording })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.record })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: labels.setUpSync }));
+  expect(openProfile).toHaveBeenCalledExactlyOnceWith(expect.anything());
+});
+
+it("starts a recording from the stage only when the action exists", () => {
+  const onRecord = vi.fn();
+  render(<Library data={fixtureData()} relay={null} openProfile={() => {}} onRecord={onRecord} />);
+  fireEvent.click(screen.getByRole("button", { name: labels.record }));
+  expect(onRecord).toHaveBeenCalledExactlyOnceWith(expect.anything());
+});
+
+it("groups recordings by day and searches titles, sources, and apps", async () => {
+  renderLibrary({ data: listData(withList([designReview, standup])) });
+  const row = await screen.findByRole("button", { name: /Design review/ });
+  expect(row.textContent).toContain("Zoom");
+  expect(screen.getByRole("button", { name: /Weekly standup/ }).textContent).toContain("Voice memo");
+  expect(screen.getByRole("heading", { name: new RegExp(`^${labels.today}`) })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: labels.libraryUiSearch }));
+  const field = screen.getByRole("searchbox");
+  fireEvent.change(field, { target: { value: "design" } });
+  expect(screen.queryByRole("button", { name: /Weekly standup/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();
+  fireEvent.change(field, { target: { value: "zoom" } });
+  expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();
+  fireEvent.change(field, { target: { value: "voice memo" } });
+  expect(screen.getByRole("button", { name: /Weekly standup/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Design review/ })).toBeNull();
+  fireEvent.change(field, { target: { value: "zzz-nothing" } });
+  expect(screen.getByText(labels.libraryUiNoMatch)).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.getByRole("button", { name: /Weekly standup/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();
+});
+
+it("keeps a filtered-out meeting on stage and retires it when the list loses it", async () => {
+  const listMeetings = vi.fn<DesktopData["listMeetings"]>()
+    .mockResolvedValueOnce({ generation: 3, value: withList([designReview, standup]) })
+    .mockResolvedValue({ generation: 3, value: withList([standup]) });
+  const data = fixtureData({ listMeetings, readMeeting: detailData(designReview.uid, designReview.title) });
+  const view = renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: labels.libraryUiSearch }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzz" } });
+  expect(screen.getByText(labels.libraryUiNoMatch)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /Design review/ })).toBeTruthy();
+  view.rerender(<Library data={fixtureData({ listMeetings, readMeeting: detailData(designReview.uid, designReview.title) })}
+    relay={relayStub()} openProfile={() => {}} />);
+  expect(await screen.findByRole("heading", { name: labels.libraryUiPickRecording })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: /Design review/ })).toBeNull();
+});
+
+it("shows notes first and the transcript behind its tab", async () => {
+  const live: typeof meeting.segments[number] = {
+    text: "지금 말씀드릴게요.", start: 20, end: 22, channelRaw: "microphone",
+    speakerName: null, speakerKey: "speaker_2", isFinal: false,
+  };
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: async () => ({
+      generation: 3,
+      value: { kind: "ready", meeting: { ...meeting, segments: [meeting.segments[0]!, live] } },
+    }),
+  });
+  renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  expect(await screen.findByRole("heading", { name: labels.meetingNotes })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: labels.transcript })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
+  expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+  expect(screen.getByText("Example colleague")).toBeTruthy();
+  expect(screen.getByText("0:11")).toBeTruthy();
+  expect(screen.getByText("speaker_2")).toBeTruthy();
+  expect(screen.getByText("0:20")).toBeTruthy();
+  expect(screen.getByText(labels.libraryUiLive)).toBeTruthy();
+  expect(screen.getByText("2 speakers")).toBeTruthy();
+});
+
+it("shows the localized missing-transcript state", async () => {
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: async () => ({ generation: 3, value: { kind: "ready", meeting: { ...meeting, segments: [] } } }),
+  });
+  renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
+  expect(await screen.findByText(labels.noTranscript)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: labels.transcript })).toBeNull();
+});
+
+it("marks the running capture from the shell inside the first day group", async () => {
+  const live: RecordingStatus = { phase: "recording", elapsedMs: 3200, sessionId: "s", recoverable: false, generation: 7 };
+  const view = renderLibrary({ data: listData(withList([designReview, standup])), recording: live });
+  expect(await screen.findByText(labels.libraryUiRecordingNow)).toBeTruthy();
+  expect(screen.getByText(labels.libraryUiThisMac)).toBeTruthy();
+  const paused: RecordingStatus = { ...live, phase: "paused" };
+  view.rerender(<Library data={listData(withList([designReview, standup]))} relay={relayStub()}
+    openProfile={() => {}} recording={paused} />);
+  expect(screen.getByText(labels.libraryUiPaused)).toBeTruthy();
+  view.rerender(<Library data={listData(withList([designReview, standup]))} relay={relayStub()}
+    openProfile={() => {}} />);
+  expect(screen.queryByText(labels.libraryUiRecordingNow)).toBeNull();
+});
+
+it("offers the Swift empty-list card with its record pill while the repository is empty", async () => {
+  const onRecord = vi.fn();
+  renderLibrary({ data: listData(withList(null, "empty")), onRecord });
+  const card = within(await screen.findByText(labels.libraryUiEmptyList).then((text) => text.parentElement as HTMLElement));
+  fireEvent.click(card.getByRole("button", { name: labels.record }));
+  expect(onRecord).toHaveBeenCalledExactlyOnceWith(expect.anything());
+  expect(screen.queryByText(labels.emptyMeetings)).toBeNull();
+});
+
+it("keeps the offline cache strip and list together", async () => {
+  renderLibrary({ data: listData(withList([designReview], "offline")) });
+  expect(await screen.findByText(labels.offline)).toBeTruthy();
+  expect(screen.getByText(labels.offlineCached)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();
+});

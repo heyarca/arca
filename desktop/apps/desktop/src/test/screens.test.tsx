@@ -114,7 +114,7 @@ describe("GitHub attach and library", () => {
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
     expect(confirmRepository).toHaveBeenCalledWith(2, relayConnection.account.login, relayConnection.repository.fullName);
     open("library");
-    expect(await screen.findByRole("heading", { name: labels.emptyMeetings })).toBeTruthy();
+    expect(await screen.findByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
   it.each([
@@ -149,10 +149,10 @@ describe("GitHub attach and library", () => {
     fireEvent.click(await button(labels.checkAgain));
     await screen.findByText(labels.syncOn);
     open("library");
-    await screen.findByText(labels.emptyMeetings);
+    await screen.findByText(labels.libraryUiEmptyList);
     await act(async () => { finish({ generation: 3, value: { kind: "ready", meetings: [meeting.summary] } }); });
     expect(screen.queryByText(meeting.summary.title)).toBeNull();
-    expect(screen.getByText(labels.emptyMeetings)).toBeTruthy();
+    expect(screen.getByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
   it("distinguishes an offline empty cache from an empty repository", async () => {
@@ -170,10 +170,11 @@ describe("GitHub attach and library", () => {
     open("library");
     expect(await screen.findByText(labels.offline)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
+    expect(await screen.findByText(/Example notes/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
     expect(await screen.findByRole("heading", { name: labels.transcript })).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.speakerName!)).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.text)).toBeTruthy();
-    expect(screen.getByText(/Example notes/)).toBeTruthy();
     expect(listMeetings).toHaveBeenCalledTimes(1);
   });
 });
