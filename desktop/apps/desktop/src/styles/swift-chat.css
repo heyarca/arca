@@ -41,6 +41,10 @@
 .swift-chat-thread { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: auto; padding: 4px 24px 16px; }
 .swift-chat-thread .thread-messages { width: min(100%, 680px); margin-inline: auto; gap: 12px; }
 .swift-chat-thread .thread-messages > li { border: 0; background: transparent; padding: 0; display: grid; gap: 12px; width: 100%; max-width: 100%; }
+/* In long threads Blink repeatedly rebuilds the scroller's paint record as its
+   cull rectangle moves. A local perspective root keeps each row's 2D content
+   paintable as a unit. No child uses Z translation. */
+.swift-chat-thread .thread-messages:has(> li:nth-child(64)) > li { perspective: 1000px; }
 .swift-chat-thread .thread-messages > li[data-role="user"] { width: 100%; background: transparent; color: var(--ink); }
 .chat-time { color: var(--mute); font: 400 12px/18px var(--font); text-align: center; margin-top: 10px; }
 .swift-chat-thread .thread-messages > li[data-role="user"] .chat-time { color: var(--mute); }
