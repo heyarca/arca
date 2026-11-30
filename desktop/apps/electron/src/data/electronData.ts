@@ -366,8 +366,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
-    sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
+    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
+      onDispatched?.();
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");
       let result: ChatMessage | undefined;

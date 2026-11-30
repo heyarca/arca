@@ -397,6 +397,7 @@ mod tests {
 
     fn service(path: &FsPath) -> MeetingsApp {
         let chat = Arc::new(Service {
+            voice_sessions: Default::default(),
             state: path.to_owned(),
             owner: "local".into(),
             binary: path.join("unused"),

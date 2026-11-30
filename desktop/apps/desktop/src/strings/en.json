@@ -7,7 +7,7 @@
   "talkStop": "Stop Talk",
   "talkMicError": "Allow microphone access in System Settings, then start Talk again.",
   "talkVoiceError": "Local speech is unavailable. Check the model download and installed system voices.",
-  "talkProviderError": "Talk could not send this turn. Check that your selected provider is signed in with a subscription.",
+  "talkProviderError": "Talk could not start or receive a reply. Check your Codex subscription login and app version.",
   "product": "Arca",
   "chat": "Chat",
   "library": "Library",

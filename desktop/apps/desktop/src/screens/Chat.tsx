@@ -59,10 +59,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
   const pinned = useRef(true);
   const [picker, setPicker] = useState(false);
   const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
-  const talk = useTalk(data.talk, chat.viewGeneration, {
-    send: (text, delta) => chat.send(text, { ...selection, subscriptionOnly: true }, delta),
-    interrupt: () => { if (chat.busy) void chat.stop?.().catch(() => {}); },
-  }, chat.busy);
+  const savedEffort = chat.detail?.options?.find(option => /effort|reasoning/i.test(option.id))?.value;
+  const fallback = useMemo(() => chat.detail ? {
+    provider: chat.detail.provider, model: chat.detail.model,
+    reasoningLevel: typeof savedEffort === "string" ? savedEffort : undefined,
+  } : selection, [chat.detail, savedEffort, selection]);
+  const talk = useTalk(data.talk, chat.viewGeneration, (text, callbacks) =>
+    chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true }, undefined, callbacks),
+    chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [reactionEdits, setReactionEdits] = useState<Record<string, ReactionEmoji | null>>({});
   const reactionWrites = useRef(new Set<string>());
