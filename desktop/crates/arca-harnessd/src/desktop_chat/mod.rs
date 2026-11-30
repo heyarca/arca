@@ -59,11 +59,19 @@ struct Service {
     binary: PathBuf,
     git_card_engine: bool,
     voice_sessions: talk::Sessions,
+    turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
 }
 type App = Arc<Service>;
 impl Service {
+    fn admit_turn(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>> {
+        self.turns
+            .clone()
+            .try_read_owned()
+            .map_err(|_| Failure("restarting to update"))
+    }
+
     async fn engine(&self) -> Result<tokio::sync::MappedMutexGuard<'_, Engine>> {
         let mut g = self.engine.lock().await;
         if !g.as_mut().is_some_and(Engine::alive) {
@@ -126,10 +134,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         owner: uid.0.clone(),
         git_card_engine: git::patched_engine(&binary),
         binary,
+        turns: Default::default(),
         engine: Mutex::new(None),
         memory: Arc::new(memory),
         voice_sessions: Mutex::default(),
     });
+    let update_state = app.clone();
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/activity-days", get(activity_days))
@@ -177,6 +187,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let routes = routes
         .clone()
         .merge(arca_relay_link::routes(routes, uid.0.clone()));
+    // The phone relay only receives the public router above. The shell holds this
+    // HTTP response open while Squirrel stages a restart; disconnect releases it.
+    let routes = routes.route(
+        "/desktop-update/reserve",
+        post(reserve_update).with_state(update_state),
+    );
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
@@ -190,6 +206,25 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     println!("listening {}", listener.local_addr()?.port());
     tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{}}
     Ok(())
+}
+async fn reserve_update(State(s): State<App>) -> Result<Response> {
+    let Ok(guard) = s.turns.clone().try_write_owned() else {
+        return Ok(StatusCode::CONFLICT.into_response());
+    };
+    let path = s.state.join("engine/userdata/statev2.sqlite");
+    if tokio::task::spawn_blocking(move || brain::active_chat(&path, None))
+        .await
+        .map_err(|_| Failure("could not check active turns"))??
+    {
+        return Ok(StatusCode::CONFLICT.into_response());
+    }
+    use futures_util::StreamExt;
+    let accepted = futures_util::stream::iter([Ok(String::from("reserved\n"))]);
+    let body = accepted.chain(futures_util::stream::once(async move {
+        let _guard = guard;
+        std::future::pending::<std::result::Result<String, std::convert::Infallible>>().await
+    }));
+    Ok(axum::body::Body::from_stream(body).into_response())
 }
 /// Read only calendar days from the pinned engine projection. World does not
 /// need to launch the engine or transfer every conversation's message bodies.

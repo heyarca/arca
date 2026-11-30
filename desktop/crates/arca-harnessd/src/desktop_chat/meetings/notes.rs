@@ -31,6 +31,7 @@ fn prompt(segments: &[Segment], offset: usize, date: &str) -> String {
 }
 
 pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+    let _turn = s.chat.admit_turn()?;
     let selection = Selection {
         subscription_only: true,
         provider: m.choice.provider.clone(),

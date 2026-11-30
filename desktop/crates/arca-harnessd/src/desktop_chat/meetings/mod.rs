@@ -402,6 +402,7 @@ mod tests {
             owner: "local".into(),
             binary: path.join("unused"),
             git_card_engine: false,
+            turns: Default::default(),
             engine: Mutex::new(None),
             memory: Arc::new(
                 super::super::brain::Memory::open(

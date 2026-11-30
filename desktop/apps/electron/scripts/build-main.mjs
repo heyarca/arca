@@ -7,7 +7,7 @@ import { build } from "esbuild";
 const common = {
   bundle: true,
   platform: "node",
-  external: ["electron"],
+  external: ["electron", "electron-updater"],
   logLevel: "warning",
 };
 
