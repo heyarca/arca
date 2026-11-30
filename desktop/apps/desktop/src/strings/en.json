@@ -571,6 +571,8 @@
   "memoryEmptyBiography": "Your days show up here once you chat or record.",
   "memoryRecentRecordings": "Recent recordings",
   "memorySeeAll": "See all",
+  "memoryNoRecordings": "No recordings yet. Record a meeting and it shows up here.",
+  "memoryRecordingsInLibrary": "Synced meetings and recordings are in Library.",
   "memoryReady": "Ready",
   "memoryProcessing": "Processing",
   "memoryEpisodes": "Episodes",
@@ -716,10 +718,6 @@
   "modelLevelMax": "Max",
   "modelSpeedStandard": "Standard",
   "modelSpeedFast": "Fast",
-  "memoryRecentRecordings": "Recent recordings",
-  "memorySeeAll": "See all",
-  "memoryNoRecordings": "No recordings yet. Record a meeting and it shows up here.",
-  "memoryWikiFromMeetings": "Remembered from your meetings.",
   "connectPeople": "People",
   "connectPeopleEmpty": "No one here yet. People you meet in recorded meetings appear here.",
   "connectNewsLater": "Updates from people who use Arca will show here once Arcas can talk to each other.",
@@ -755,6 +753,5 @@
   "worldTry": "Try it",
   "worldCommunity": "From other Arcas",
   "worldCommunityEmpty": "How other people use Arca will show here once sharing between Arcas is ready.",
-  "insightsOfTotal": "{value} / {total}",
-  "memoryRecordingsInLibrary": "Synced meetings and recordings are in Library."
+  "insightsOfTotal": "{value} / {total}"
 }

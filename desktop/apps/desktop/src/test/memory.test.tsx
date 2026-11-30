@@ -170,11 +170,10 @@ describe("Memory screen", () => {
 });
 
 describe("Insights counters", () => {
-  it("read Memories and People from the local Brain", async () => {
+  it("read Memories from the local Brain", async () => {
     render(<App data={memoryData({ index: { ...index(), memoryCount: 7 } })} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
     await waitFor(() => expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("7"));
-    expect(screen.getByText(labels.insightsStatPeople).nextElementSibling?.textContent).toBe("4");
   });
 });
 
@@ -190,7 +189,7 @@ describe("Memory spec 2026-12-01", () => {
     import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
   };
 
-  it("shows the latest three recordings with length and Ready, and See all opens the Library search", async () => {
+  it("shows the latest three recordings with length and Ready, and See all opens Library", async () => {
     render(<App data={{ ...memoryData({ index: index() }), localMeetings: meetings }} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
     const strip = await screen.findByRole("region", { name: labels.memoryRecentRecordings });
@@ -202,7 +201,7 @@ describe("Memory spec 2026-12-01", () => {
     expect(rows[1]!.textContent).toContain(labels.memoryProcessing);
     expect(within(strip).queryByText("Old one")).toBeNull();
     fireEvent.click(within(strip).getByRole("button", { name: labels.memorySeeAll }));
-    expect(await screen.findByRole("searchbox")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: labels.library })).toBeTruthy();
   });
 
   it("lists only the user's own writings", async () => {

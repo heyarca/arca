@@ -571,6 +571,8 @@
   "memoryEmptyBiography": "대화하거나 녹음하면 하루하루가 여기에 쌓여요.",
   "memoryRecentRecordings": "최근 녹음",
   "memorySeeAll": "전체 보기",
+  "memoryNoRecordings": "아직 녹음이 없어요. 회의를 녹음하면 여기에 보여요.",
+  "memoryRecordingsInLibrary": "동기화된 회의와 녹음은 라이브러리에 있어요.",
   "memoryReady": "준비됨",
   "memoryProcessing": "처리 중",
   "memoryEpisodes": "함께한 일",
@@ -716,10 +718,6 @@
   "modelLevelMax": "최대",
   "modelSpeedStandard": "기본",
   "modelSpeedFast": "빠르게",
-  "memoryRecentRecordings": "최근 녹음",
-  "memorySeeAll": "전체 보기",
-  "memoryNoRecordings": "아직 녹음이 없어요. 회의를 녹음하면 여기에 보여요.",
-  "memoryWikiFromMeetings": "회의에서 기억한 사람이에요.",
   "connectPeople": "사람",
   "connectPeopleEmpty": "아직 아무도 없어요. 녹음한 회의에서 만난 사람이 여기에 보여요.",
   "connectNewsLater": "Arca끼리 이어지면 Arca를 쓰는 사람들의 소식도 여기에 보여요.",
@@ -755,6 +753,5 @@
   "worldTry": "써 보기",
   "worldCommunity": "다른 Arca 사용법",
   "worldCommunityEmpty": "Arca끼리 나눌 수 있게 되면 다른 사람들의 사용법이 여기에 보여요.",
-  "insightsOfTotal": "{value} / {total}",
-  "memoryRecordingsInLibrary": "동기화된 회의와 녹음은 라이브러리에 있어요."
+  "insightsOfTotal": "{value} / {total}"
 }

@@ -148,24 +148,27 @@ function RecentRecordings({ data, onOpenLibrary }: { data: DesktopData; onOpenLi
   useEffect(() => {
     if (!api) return;
     let current = true;
-    const read = () => api.list().then((index) => { if (current) setRows(index.meetings.slice(0, 3)); }, () => undefined);
+    const read = () => api.list().then((index) => { if (current) setRows(index.meetings.slice(0, 3)); }, () => { if (current) setRows((prev) => prev ?? []); });
     void read();
     const timer = setInterval(() => { void read(); }, 5000);
     return () => { current = false; clearInterval(timer); };
   }, [api]);
-  if (!api || !rows || rows.length === 0) return null;
+  // Library has no nav place: this strip is the way in, so it always shows See all.
   return <section className="memory-recent" aria-label={t("memoryRecentRecordings")}>
     <div className="memory-recent-head">
       <h2>{t("memoryRecentRecordings")}</h2>
       {onOpenLibrary && <button type="button" className="memory-inline-link" onClick={() => onOpenLibrary(null)}>{t("memorySeeAll")}</button>}
     </div>
-    <ul>{rows.map((row) => <li key={row.id}>
-      <button type="button" className="memory-recording" onClick={() => onOpenLibrary?.(row.id)}>
-        <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
-        <span className="memory-row-detail">{[day(row.createdAt, lang), row.durationMs ? length(row.durationMs, lang) : null].filter(Boolean).join(" · ")}</span>
-        <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(row.phase === "complete" ? "memoryReady" : "memoryProcessing")}</span>
-      </button>
-    </li>)}</ul>
+    {!api ? <p className="memory-recent-note">{t("memoryRecordingsInLibrary")}</p>
+      : rows === null ? null
+        : rows.length === 0 ? <p className="memory-recent-note">{t("memoryNoRecordings")}</p>
+          : <ul>{rows.map((row) => <li key={row.id}>
+            <button type="button" className="memory-recording" onClick={() => onOpenLibrary?.(row.id)}>
+              <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
+              <span className="memory-row-detail">{[day(row.createdAt, lang), row.durationMs ? length(row.durationMs, lang) : null].filter(Boolean).join(" · ")}</span>
+              <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(row.phase === "complete" ? "memoryReady" : "memoryProcessing")}</span>
+            </button>
+          </li>)}</ul>}
   </section>;
 }
 
