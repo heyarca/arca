@@ -1,0 +1,27 @@
+# Packaging of the Arca Electron shell. The arca-harnessd sidecar binary is
+# expected at resources/harnessd/arca-harnessd before packaging (a universal
+# arca-harnessd build, produced by cargo + lipo; see the report). The path is
+# git-ignored; binaries never enter git.
+appId: com.thezone.arca.desktop.electron
+productName: Arca
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+asar: true
+# The daemon is spawned from Contents/Resources/harnessd/arca-harnessd at runtime.
+extraResources:
+  - from: resources/harnessd
+    to: harnessd
+    filter:
+      - arca-harnessd
+mac:
+  category: public.app-category.productivity
+  minimumSystemVersion: "15.0"
+  target:
+    - target: dmg
+      arch:
+        - universal
+  # Ad-hoc signature for local builds; release signing stays with the integrator.
+  identity: null
