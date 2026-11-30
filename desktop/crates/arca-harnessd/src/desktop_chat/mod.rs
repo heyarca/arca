@@ -370,7 +370,7 @@ pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
     #[serde(skip)]
-    text_only: bool,
+    toolless: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -384,26 +384,14 @@ pub(super) struct Selection {
     /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
     workspace: Option<String>,
 }
-impl Selection {
-    fn verify_tool_policy(&self) -> Result<()> {
-        // T3 8bbdd336 exposes neither built-in nor MCP tool allowlists on
-        // ThreadLaunchInput or message.dispatch. Approval mode permits reads.
-        if self.text_only {
-            return Err(Failure(
-                "this engine cannot run memory jobs with all tools disabled",
-            ));
-        }
-        Ok(())
-    }
-}
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
-    sel.verify_tool_policy()?;
     let mut ps = catalog(rpc).await?;
     // The pin starts background provider probes. Wait only on explicit chat actions.
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
                 && (!sel.subscription_only || picker::subscription(p))
+                && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider
                     .as_ref()

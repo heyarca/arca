@@ -12,10 +12,13 @@ git -C "$scratch" init -q
 git -C "$scratch" fetch -q --depth=1 https://github.com/pingdotgg/t3code.git "$pin"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$scratch" rev-parse HEAD)" == "$pin" ]]
-git -C "$scratch" apply "$resources/../scripts/engine-git-card.patch"
+for patch in engine-git-card.patch engine-toolless.patch; do
+  git -C "$scratch" apply "$resources/../scripts/$patch"
+done
 cd "$scratch"
 pnpm --config.engine-strict=false install --frozen-lockfile
 pnpm -C apps/server test src/git/GitManager.test.ts -t "keeps unselected changes staged after a partial commit"
+pnpm -C apps/server test src/textGeneration/ToollessTurn.test.ts
 pnpm exec vp run --filter t3 build
 node apps/server/scripts/cli.ts build-exe
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
@@ -26,6 +29,7 @@ tar xzf "$scratch/archive/t3-0.1.12-darwin-arm64.tar.gz" --strip-components=1 -C
 cp LICENSE "$staged/"
 echo "$pin" > "$staged/REVISION"
 printf '1\n' > "$staged/ARCA_GIT_CARD"
+printf '1\n' > "$staged/ARCA_TOOLLESS"
 test -x "$staged/t3"
 test -f "$staged/node_modules/node-pty/package.json"
 rm -rf "$resources/engine"

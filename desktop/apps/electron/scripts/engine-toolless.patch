@@ -1,0 +1,642 @@
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 3c05f45c..b0d16799 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -69,6 +69,7 @@ export const RPC_REQUIRED_SCOPES = {
+   [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: AuthOrchestrationReadScope,
+   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
+   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
++  [WS_METHODS.toollessTurn]: AuthOrchestrationOperateScope,
+   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
+   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,
+   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index 33e53f64..2896fb71 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -37,6 +37,7 @@ const RPC_AGGREGATES = {
+   [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: "orchestrationV2",
+   [WS_METHODS.projectsMutate]: "orchestration",
+   [WS_METHODS.serverProbe]: "server",
++  [WS_METHODS.toollessTurn]: "orchestration",
+   [WS_METHODS.serverGetConfig]: "server",
+   [WS_METHODS.serverGetNpmRelease]: "server",
+   [WS_METHODS.serverRefreshProviders]: "server",
+diff --git a/apps/server/src/provider/Drivers/ClaudeDriver.ts b/apps/server/src/provider/Drivers/ClaudeDriver.ts
+index e97a9988..5cca787f 100644
+--- a/apps/server/src/provider/Drivers/ClaudeDriver.ts
++++ b/apps/server/src/provider/Drivers/ClaudeDriver.ts
+@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
+ import { HttpClient } from "effect/http";
+ import { ChildProcessSpawner } from "effect/process";
+ 
++import { refusedTurn, claudeOptions, claudeText } from "../../textGeneration/ToollessTurn.ts";
+ import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+@@ -40,6 +41,7 @@ import {
+ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+ import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+ import {
++  resolveClaudeCatalogApiModelId,
+   resolveClaudeModelCatalog,
+   scopeClaudeUpgradeMessageToChannel,
+ } from "../ClaudeModelCatalog.ts";
+@@ -461,6 +463,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
+           Effect.provideService(Path.Path, path),
+         ),
+       orchestrationAdapter,
++      toollessTurn: Effect.fn("ClaudeDriver.toollessTurn")(
++        function* (model: string, text: string) {
++          const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "arca-toolless-" });
++          const apiModel = resolveClaudeCatalogApiModelId(yield* modelCatalog, {
++            instanceId,
++            model,
++          });
++          const options = claudeOptions(apiModel, cwd, effectiveConfig.binaryPath || "claude", {
++            ...processEnv,
++            CLAUDE_CONFIG_DIR: configDir,
++          });
++          return yield* claudeText(options, text);
++        },
++        Effect.scoped,
++        Effect.mapError(() => refusedTurn(instanceId)),
++      ),
+       textGeneration,
+       consumeResetCredit,
+     } satisfies ProviderInstance;
+diff --git a/apps/server/src/provider/Drivers/CodexDriver.ts b/apps/server/src/provider/Drivers/CodexDriver.ts
+index 2b2842c0..4f17fc8b 100644
+--- a/apps/server/src/provider/Drivers/CodexDriver.ts
++++ b/apps/server/src/provider/Drivers/CodexDriver.ts
+@@ -14,6 +14,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
+ import { ChildProcessSpawner } from "effect/process";
+ 
+ import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
++import { refusedTurn, codexAuthArgs, codexText } from "../../textGeneration/ToollessTurn.ts";
+ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+@@ -427,6 +428,27 @@ export const CodexDriver: ProviderDriver<
+       snapshotForCwd,
+       consumeResetCredit,
+       orchestrationAdapter,
++      toollessTurn: Effect.fn("CodexDriver.toollessTurn")(
++        function* (model: string, text: string) {
++          // Only use app-server as the CLI's auth broker. A normal turn/start
++          // registers built-ins even with read-only sandbox and approvals never.
++          const { client } = yield* withCodexAppServerClient({
++            binaryPath: effectiveConfig.binaryPath || "codex",
++            homePath: effectiveConfig.homePath,
++            cwd: host.paths.providerStatusCacheDir,
++            environment: processEnv,
++            launchArgs: codexAuthArgs,
++          });
++          const auth = yield* client.request("getAuthStatus", { includeToken: true });
++          if (auth.authMethod !== "chatgpt" || !auth.authToken)
++            return yield* refusedTurn(instanceId);
++          const { workspaceId } = (yield* snapshot.getSnapshot).auth;
++          return yield* codexText("cli", auth.authToken, model, text, workspaceId);
++        },
++        Effect.scoped,
++        Effect.mapError(() => refusedTurn(instanceId)),
++        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++      ),
+       textGeneration,
+     } satisfies ProviderInstance;
+   }),
+diff --git a/apps/server/src/provider/Drivers/CodexManagedProvider.ts b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+index f182245f..c1a2779e 100644
+--- a/apps/server/src/provider/Drivers/CodexManagedProvider.ts
++++ b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
+ import * as Stream from "effect/Stream";
+ import * as Option from "effect/Option";
+ import { ChildProcessSpawner } from "effect/process";
++import { refusedTurn, codexText } from "../../textGeneration/ToollessTurn.ts";
+ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+ import { chatGptModels } from "../CodexChatGptModels.ts";
+@@ -302,6 +303,17 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
+     snapshot,
+     orchestrationAdapter,
+     textGeneration,
++    toollessTurn: (model, text) =>
++      runtime.auth.controller.withAccess!(
++        runtime.auth.access.pipe(
++          Effect.flatMap((credentials) =>
++            codexText("sharing", credentials.accessToken, model, text),
++          ),
++        ),
++      ).pipe(
++        Effect.scoped,
++        Effect.mapError(() => refusedTurn(instanceId)),
++      ),
+     auth: runtime.auth.controller,
+     snapshotForCwd: (cwd: string) =>
+       enabled
+diff --git a/apps/server/src/textGeneration/ToollessClaude.fixture.mjs b/apps/server/src/textGeneration/ToollessClaude.fixture.mjs
+new file mode 100755
+index 00000000..8e714a24
+--- /dev/null
++++ b/apps/server/src/textGeneration/ToollessClaude.fixture.mjs
+@@ -0,0 +1,35 @@
++#!/usr/bin/env node
++// A local stream-json peer for the real SDK. Record only synthetic test input.
++import { appendFileSync } from "node:fs";
++import { createInterface } from "node:readline";
++
++const mode = process.env.TOOLLESS_TEST_MODE;
++appendFileSync("wire.jsonl", JSON.stringify({ argv: process.argv.slice(2) }) + "\n");
++const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\n");
++for await (const line of createInterface({ input: process.stdin })) {
++  const message = JSON.parse(line);
++  if (message.type === "control_request") {
++    const response =
++      message.request.subtype === "initialize"
++        ? {
++            account: {
++              apiProvider: "firstParty",
++              tokenSource: mode === "apiKey" ? "apiKey" : "claude.ai",
++              subscriptionType: "max",
++            },
++            commands: [],
++            agents: [],
++            models: [],
++            output_style: "default",
++            available_output_styles: [],
++          }
++        : { mcpServers: mode === "mcp" ? [{ name: "unexpected" }] : [] };
++    send({
++      type: "control_response",
++      response: { subtype: "success", request_id: message.request_id, response },
++    });
++  } else if (message.type === "user") {
++    appendFileSync("wire.jsonl", JSON.stringify(message) + "\n");
++    send({ type: "result", subtype: "success", result: "summary", is_error: false });
++  }
++}
+diff --git a/apps/server/src/textGeneration/ToollessTurn.test.ts b/apps/server/src/textGeneration/ToollessTurn.test.ts
+new file mode 100644
+index 00000000..005504e7
+--- /dev/null
++++ b/apps/server/src/textGeneration/ToollessTurn.test.ts
+@@ -0,0 +1,138 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import * as FileSystem from "effect/FileSystem";
++import { FetchHttpClient } from "effect/http";
++import { fileURLToPath, pathToFileURL } from "node:url";
++import { describe, expect, it, vi } from "vite-plus/test";
++import * as Effect from "effect/Effect";
++import {
++  claudeOptions,
++  claudeText,
++  claudeSubscription,
++  codexAuthArgs,
++  codexBody,
++  codexText,
++} from "./ToollessTurn.ts";
++
++describe("isolated subscription turn", () => {
++  it("Codex sends no registered or hosted tools and forbids tool choice", () => {
++    expect(codexAuthArgs).toContain('sandbox_mode="read-only"');
++    expect(codexAuthArgs).toContain('approval_policy="never"');
++    expect(codexBody("model", "quote")).toMatchObject({
++      tools: [],
++      tool_choice: "none",
++      store: false,
++    });
++  });
++  it("reads only a completed text result, rejecting tool output", async () => {
++    const fetch = vi.fn<typeof globalThis.fetch>();
++    for (const type of ["message", "function_call"]) {
++      const response = {
++        status: "completed",
++        output: [{ type, role: "assistant", content: [{ type: "output_text", text: "answer" }] }],
++      };
++      fetch.mockResolvedValueOnce(
++        new Response("data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n", {
++          headers: { "content-type": "text/event-stream" },
++        }),
++      );
++      const result = Effect.runPromise(
++        codexText("cli", "test-fixture", "model", "quote").pipe(
++          Effect.provideService(FetchHttpClient.Fetch, fetch),
++        ),
++      );
++      if (type === "message") expect(await result).toBe("answer");
++      else await expect(result).rejects.toThrow();
++    }
++    expect(String(fetch.mock.calls[0]?.[0])).toBe(
++      "https://chatgpt.com/backend-api/codex/responses",
++    );
++  });
++  it("accepts Codex item events with a compact completion and rejects lost completions", async () => {
++    const item = {
++      type: "message",
++      role: "assistant",
++      content: [{ type: "output_text", text: "answer" }],
++    };
++    const fetch = vi.fn<typeof globalThis.fetch>();
++    for (const complete of [true, false]) {
++      const events: object[] = [{ type: "response.output_item.done", item }];
++      if (complete) events.push({ type: "response.completed", response: { id: "fixture" } });
++      fetch.mockResolvedValueOnce(
++        new Response(events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""), {
++          headers: { "content-type": "text/event-stream" },
++        }),
++      );
++      const result = Effect.runPromise(
++        codexText("sharing", "test-fixture", "model", "quote").pipe(
++          Effect.provideService(FetchHttpClient.Fetch, fetch),
++        ),
++      );
++      if (complete) expect(await result).toBe("answer");
++      else await expect(result).rejects.toThrow();
++    }
++    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://api.openai.com/v1/responses");
++  });
++  it.each(["ok", "apiKey", "mcp"])("gates Claude SDK stdin and verifies CLI flags (%s)", (mode) =>
++    Effect.runPromise(
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "arca-sdk-test-" });
++        const binary = fileURLToPath(new URL("./ToollessClaude.fixture.mjs", import.meta.url));
++        const options = claudeOptions("fixture", cwd, binary, {
++          HOME: cwd,
++          PATH: fileURLToPath(new URL(".", pathToFileURL(process.execPath))),
++        });
++        const result = yield* Effect.result(
++          claudeText(
++            { ...options, env: { ...options.env, TOOLLESS_TEST_MODE: mode } },
++            "quoted text",
++          ),
++        );
++        if (mode === "ok") expect(result).toMatchObject({ _tag: "Success", success: "summary" });
++        else expect(result._tag).toBe("Failure");
++        const [start, ...messages] = (yield* fs.readFileString(cwd + "/wire.jsonl"))
++          .trim()
++          .split("\n");
++        const argv: string[] = JSON.parse(start!).argv;
++        expect(argv).toContain("--tools=");
++        expect(argv).toContain("--strict-mcp-config");
++        expect(argv).toContain("--permission-mode=dontAsk");
++        expect(messages).toHaveLength(mode === "ok" ? 1 : 0);
++        if (mode === "ok")
++          expect(JSON.parse(messages[0]!)).toMatchObject({
++            message: { content: "quoted text" },
++            client_composed: true,
++          });
++      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++    ),
++  );
++  it("Claude disables built-ins, user and cloud MCP, hooks and ambient API routes", () => {
++    const options = claudeOptions("model", "/tmp/example", "claude", {
++      ANTHROPIC_API_KEY: "fixture",
++      ANTHROPIC_BASE_URL: "https://example.invalid",
++    });
++    expect(options).toMatchObject({
++      tools: [],
++      allowedTools: [],
++      disallowedTools: ["*"],
++      permissionMode: "dontAsk",
++      mcpServers: {},
++      strictMcpConfig: true,
++      settingSources: [],
++      plugins: [],
++      skills: [],
++      settings: { disableAllHooks: true },
++      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
++    });
++    expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
++    expect(options.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
++    const paid = {
++      apiProvider: "firstParty",
++      subscriptionType: "max",
++      tokenSource: "oauth",
++    } as const;
++    expect(claudeSubscription(paid)).toBe(true);
++    expect(claudeSubscription({ ...paid, apiKeySource: "apiKeyHelper" })).toBe(false);
++    expect(claudeSubscription({ ...paid, apiProvider: "gateway" })).toBe(false);
++  });
++});
+diff --git a/apps/server/src/textGeneration/ToollessTurn.ts b/apps/server/src/textGeneration/ToollessTurn.ts
+new file mode 100644
+index 00000000..8339eeec
+--- /dev/null
++++ b/apps/server/src/textGeneration/ToollessTurn.ts
+@@ -0,0 +1,221 @@
++import {
++  query,
++  type AccountInfo,
++  type Options,
++  type SDKUserMessage,
++} from "@anthropic-ai/claude-agent-sdk";
++import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
++import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
++import { isObject } from "effect/Predicate";
++import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as Stream from "effect/Stream";
++
++class ToollessTurnError extends Schema.TaggedError<ToollessTurnError>()("ToollessTurnError", {}) {}
++export const refusedTurn = (instanceId: ProviderInstanceId) =>
++  new ProviderSetupError({
++    instanceId,
++    operation: "toollessTurn",
++    detail: "A signed-in subscription provider with tools disabled is required.",
++  });
++
++// Agent sessions can retain tools, hooks and work from an earlier turn. This RPC
++// never starts or resumes an agent thread, including when the caller retries.
++export const codexAuthArgs =
++  '-c sandbox_mode="read-only" -c approval_policy="never" -c forced_login_method="chatgpt"';
++export const codexBody = (model: string, input: string) => ({
++  model,
++  input: [{ role: "user", content: [{ type: "input_text", text: input }] }],
++  instructions: "Respond to the user's text.",
++  tools: [],
++  tool_choice: "none",
++  parallel_tool_calls: false,
++  store: false,
++  stream: true,
++});
++const OutputItem = Schema.Union([
++  Schema.Struct({ type: Schema.Literal("reasoning") }),
++  Schema.Struct({
++    type: Schema.Literal("message"),
++    role: Schema.Literal("assistant"),
++    content: Schema.Array(
++      Schema.Struct({ type: Schema.Literal("output_text"), text: Schema.String }),
++    ),
++  }),
++]);
++const decodeItem = Schema.decodeUnknownOption(OutputItem);
++function itemText(item: unknown) {
++  const result = decodeItem(item);
++  if (result._tag === "None") return Effect.fail(new ToollessTurnError());
++  const value = result.value;
++  return Effect.succeed(
++    value.type === "message" ? value.content.map((part) => part.text).join("") : "",
++  );
++}
++
++export function codexText(
++  route: "cli" | "sharing",
++  token: string,
++  model: string,
++  prompt: string,
++  workspaceId?: string,
++) {
++  // Sharing uses the same subscription OAuth audience as CodexManagedRuntime.
++  // Never consult a configurable base URL, credential helper or API key.
++  const endpoint =
++    route === "sharing"
++      ? "https://api.openai.com/v1/responses"
++      : "https://chatgpt.com/backend-api/codex/responses";
++  return Effect.gen(function* () {
++    const http = yield* HttpClient.HttpClient;
++    const request = yield* HttpClientRequest.post(endpoint).pipe(
++      HttpClientRequest.bearerToken(token),
++      HttpClientRequest.accept("text/event-stream"),
++      HttpClientRequest.setHeaders(workspaceId ? { "ChatGPT-Account-Id": workspaceId } : {}),
++      HttpClientRequest.bodyJson(codexBody(model, prompt)),
++    );
++    const response = yield* http
++      .execute(request)
++      .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
++    const web = HttpClientResponse.toWeb(response);
++    if (web._tag === "None") return yield* new ToollessTurnError();
++    if (!web.value.ok) {
++      yield* discardResponseBody(web.value);
++      return yield* new ToollessTurnError();
++    }
++    // Codex may send the output only in output_item.done, then a compact completion.
++    let finished = false;
++    let text = "";
++    yield* responsePayloads(web.value, () => new ToollessTurnError()).pipe(
++      Stream.takeUntil((event) => isObject(event) && event.type === "response.completed"),
++      Stream.runForEach((event) =>
++        Effect.gen(function* () {
++          if (!isObject(event)) return yield* new ToollessTurnError();
++          if (event.type === "response.output_item.done") text += yield* itemText(event.item);
++          if (
++            event.type === "response.failed" ||
++            event.type === "response.incomplete" ||
++            event.type === "error"
++          )
++            return yield* new ToollessTurnError();
++          if (event.type === "response.completed") {
++            const response = event.response;
++            if (
++              !isObject(response) ||
++              (response.status !== undefined && response.status !== "completed")
++            )
++              return yield* new ToollessTurnError();
++            if (response.output !== undefined && !Array.isArray(response.output))
++              return yield* new ToollessTurnError();
++            if (Array.isArray(response.output) && response.output.length)
++              text = (yield* Effect.forEach(response.output, itemText)).join("");
++            finished = true;
++          }
++        }),
++      ),
++    );
++    return finished && text.trim() ? text : yield* new ToollessTurnError();
++  }).pipe(Effect.provide(FetchHttpClient.layer));
++}
++
++export function claudeOptions(
++  model: string,
++  cwd: string,
++  binary: string,
++  source: NodeJS.ProcessEnv,
++): Options {
++  const env: NodeJS.ProcessEnv = {};
++  for (const key of [
++    "HOME",
++    "PATH",
++    "TMPDIR",
++    "LANG",
++    "CLAUDE_CONFIG_DIR",
++    "CLAUDE_CODE_OAUTH_TOKEN",
++  ]) {
++    if (source[key]) env[key] = source[key];
++  }
++  return {
++    model,
++    cwd,
++    pathToClaudeCodeExecutable: binary,
++    maxTurns: 1,
++    persistSession: false,
++    tools: [],
++    allowedTools: [],
++    disallowedTools: ["*"],
++    permissionMode: "dontAsk",
++    canUseTool: async () => ({ behavior: "deny", message: "Tools disabled" }),
++    strictMcpConfig: true,
++    mcpServers: {},
++    plugins: [],
++    skills: [],
++    settingSources: [],
++    settings: { disableAllHooks: true },
++    extraArgs: { "disable-slash-commands": null },
++    env: {
++      ...env,
++      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
++      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
++      CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
++      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
++    },
++  };
++}
++
++export function claudeSubscription(account: AccountInfo) {
++  return (
++    account.apiProvider === "firstParty" &&
++    /^(?:oauth|oauth[_-]?token|claude[._-]?ai|claude[_-]?code[_-]?oauth[_-]?token)$/i.test(
++      account.tokenSource ?? "",
++    ) &&
++    (!account.apiKeySource || account.apiKeySource === "none") &&
++    /^(?:pro|max(?:5|20)?|team|enterprise|claude_(?:pro|max(?:_5x|_20x)?|team|enterprise)_subscription)$/i.test(
++      account.subscriptionType ?? "",
++    )
++  );
++}
++
++export const claudeText = (options: Options, text: string) =>
++  Effect.tryPromise({
++    try: async (signal) => {
++      const abortController = new AbortController();
++      const stop = () => abortController.abort();
++      signal.addEventListener("abort", stop, { once: true });
++      const gate = Promise.withResolvers<boolean>();
++      async function* prompt(): AsyncGenerator<SDKUserMessage> {
++        if (await gate.promise)
++          yield {
++            type: "user",
++            message: { role: "user", content: text },
++            parent_tool_use_id: null,
++            client_composed: true,
++          };
++      }
++      const session = query({ options: { ...options, abortController }, prompt: prompt() });
++      try {
++        const account = await session.accountInfo();
++        if (!claudeSubscription(account) || (await session.mcpServerStatus()).length > 0) {
++          throw new Error("A subscription session with no MCP servers is required");
++        }
++        gate.resolve(true);
++        for await (const message of session) {
++          if (
++            message.type === "result" &&
++            message.subtype === "success" &&
++            !message.is_error &&
++            message.result.trim()
++          )
++            return message.result;
++        }
++        throw new Error("No completed text response");
++      } finally {
++        gate.resolve(false);
++        signal.removeEventListener("abort", stop);
++        stop();
++        session.close();
++      }
++    },
++    catch: () => new ToollessTurnError(),
++  });
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 645942fb..82b73805 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -2890,6 +2890,27 @@ export const layerWsRpc = (
+         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
+         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
++        [WS_METHODS.toollessTurn]: Effect.fnUntraced(function* (input) {
++          const instance = yield* providerInstances.getInstance(input.instanceId);
++          const refused = () =>
++            new ProviderSetupError({
++              instanceId: input.instanceId,
++              operation: "toollessTurn",
++              detail: "A signed-in subscription provider with tools disabled is required.",
++            });
++          if (!instance?.enabled || !instance.toollessTurn) return yield* refused();
++          const snapshot = yield* instance.snapshot.getSnapshot;
++          if (
++            snapshot.auth.status !== "authenticated" ||
++            snapshot.auth.endpoint ||
++            !snapshot.models.some((model) => model.slug === input.model)
++          )
++            return yield* refused();
++          const text = yield* instance
++            .toollessTurn(input.model, input.text)
++            .pipe(Effect.timeout("180 seconds"), Effect.mapError(refused));
++          return { text };
++        }),
+         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
+         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
+         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index f10819d2..8ebd273d 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -636,6 +636,7 @@ export const WS_METHODS = {
+   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
+   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
+   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
++  toollessTurn: "orchestration.toollessTurn",
+   serverListTextGeneratorModels: "server.listTextGeneratorModels",
+   serverPrepareTriage: "server.prepareTriage",
+   serverSignalProcess: "server.signalProcess",
+@@ -1179,6 +1180,18 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
+   error: EnvironmentAuthorizationError,
+ });
+ 
++const WsToollessTurnRpc = Rpc.make(WS_METHODS.toollessTurn, {
++  payload: Schema.Struct({
++    instanceId: ProviderInstanceId,
++    model: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
++    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(131072)),
++    toolless: Schema.Literal(true),
++    subscriptionOnly: Schema.Literal(true),
++  }),
++  success: Schema.Struct({ text: Schema.String }),
++  error: Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]),
++});
++
+ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
+   payload: ListTextGeneratorModelsInput,
+   success: ListTextGeneratorModelsResult,
+@@ -2574,6 +2587,7 @@ export const WsRpcGroup = RpcGroup.make(
+   WsServerGetResourceTelemetryHistoryRpc,
+   WsServerRetryResourceTelemetryRpc,
+   WsServerCheckOtlpEndpointRpc,
++  WsToollessTurnRpc,
+   WsServerListTextGeneratorModelsRpc,
+   WsServerPrepareTriageRpc,
+   WsServerGetUsageSummaryRpc,
+diff --git a/packages/provider-core/src/server/driver.ts b/packages/provider-core/src/server/driver.ts
+index 192a1497..b81d0d11 100644
+--- a/packages/provider-core/src/server/driver.ts
++++ b/packages/provider-core/src/server/driver.ts
+@@ -1,5 +1,6 @@
+ // Context tags are runtime singletons; drivers need multiple instances.
+ import type {
++  ProviderSetupError,
+   ProviderConsumeResetCreditOutcome,
+   AcpRegistryListSessionsResult,
+   AcpRegistryListProvidersResult,
+@@ -72,6 +73,10 @@ export interface ProviderInstance {
+     creditId: string | undefined,
+   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
++  readonly toollessTurn?: (
++    model: string,
++    text: string,
++  ) => Effect.Effect<string, ProviderSetupError>;
+   readonly textGeneration: ProviderTextGeneration;
+   readonly auth?: ProviderAuthController;
+   readonly acpSessionManagement?: {
