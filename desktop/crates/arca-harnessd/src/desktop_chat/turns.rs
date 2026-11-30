@@ -24,11 +24,12 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    s.require_visible(&id)?;
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
-        match follow(&rpc, &mut stream, &id, &mid, Some(&tx)).await {
+        match follow(&rpc, &mut stream, &id, &mid, Some(&tx), true).await {
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 emit(&tx, "done", reply).await;
@@ -132,7 +133,8 @@ pub(super) async fn background(
     selection: Selection,
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
-    follow(&rpc, &mut stream, id, &mid, None).await
+    let visible = s.memory.memory_thread().as_deref() != Some(id);
+    follow(&rpc, &mut stream, id, &mid, None, visible).await
 }
 
 pub(super) async fn follow(
@@ -141,6 +143,7 @@ pub(super) async fn follow(
     id: &str,
     mid: &str,
     tx: Option<&Frames>,
+    notify_phone: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
@@ -167,6 +170,9 @@ pub(super) async fn follow(
             {
                 last = reply.clone();
             }
+            if notify_phone {
+                arca_relay_link::observe("run.updated", id, active);
+            }
             match active["status"].as_str() {
                 Some("completed") if !last.is_null() => return Ok(message(&last)),
                 Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back") => {
@@ -190,7 +196,9 @@ pub(super) async fn follow(
             continue;
         }
         let p = event.payload;
-        arca_relay_link::observe(&event.event_type, id, &p);
+        if notify_phone {
+            arca_relay_link::observe(&event.event_type, id, &p);
+        }
         match event.event_type.as_str() {
             "run.created" | "run.updated" if p["userMessageId"] == mid => {
                 run = p["id"]
@@ -247,15 +255,23 @@ async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn in_progress(run: &Value) -> bool {
+    matches!(
+        run["status"].as_str(),
+        Some("preparing" | "queued" | "starting" | "running" | "waiting")
+    )
+}
+
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;
-    if let Some(run) = p["runs"].as_array().into_iter().flatten().rev().find(|r| {
-        matches!(
-            r["status"].as_str(),
-            Some("preparing" | "queued" | "starting" | "running" | "waiting")
-        )
-    }) {
+    if let Some(run) = p["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|run| in_progress(run))
+    {
         let tag = if run["status"] == "queued" {
             "queued-run.cancel"
         } else {

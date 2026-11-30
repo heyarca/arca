@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+relay-e2e = ["arca-relay-link/loopback-test"]
+
 [dependencies]
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tempfile = "3"
