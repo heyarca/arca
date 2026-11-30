@@ -10,6 +10,7 @@ mod questions;
 mod setup;
 mod talk;
 mod terminal;
+mod threads;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
 use arca_harness_api::{ServiceIdentity, UserId};
@@ -90,7 +91,7 @@ impl Service {
         Ok(())
     }
     async fn detail(&self, id: &str) -> Result<Value> {
-        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
         let v = self
@@ -171,6 +172,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             get(turns::attachment),
         )
         .route("/v3/chat/threads/{id}/delete", post(delete))
+        .route("/v3/chat/threads/{id}/manage", post(threads::manage))
+        .route("/v3/chat/archived", get(threads::archived))
+        .route("/v3/chat/search", get(threads::search))
         .route("/v3/gestures", post(gesture))
         .route("/v3/brain/people", get(people))
         .route("/v3/brain/promises", get(promise_counts))
@@ -301,23 +305,29 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         };
     };
     let v = engine.read("/api/orchestration/shell").await?;
-    let hidden = s.memory.memory_thread();
-    let rows = v["threads"]
+    let rows = shell_rows(&v["threads"], s.memory.memory_thread().as_deref())?;
+    let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
+    let tmp = cache.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, cache)?;
+    Ok(Json(json!(rows)))
+}
+fn valid_thread_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// Sidebar rows from engine thread shells, without the private memory thread.
+fn shell_rows(threads: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
+    Ok(threads
         .as_array()
         .ok_or(Failure("invalid thread list"))?
         .iter()
         .filter(|t| {
             t["id"]
                 .as_str()
-                .is_some_and(|id| id.len() == 64 && hidden.as_deref() != Some(id))
+                .is_some_and(|id| id.len() == 64 && hidden != Some(id))
         })
         .map(|t| thread(t, &Value::Null))
-        .collect::<Vec<_>>();
-    let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
-    let tmp = cache.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, cache)?;
-    Ok(Json(json!(rows)))
+        .collect())
 }
 fn turn_status<'a>(t: &'a Value, p: &'a Value) -> &'a str {
     active_run(p)
@@ -392,7 +402,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
+    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
@@ -450,6 +460,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
             .collect::<Vec<_>>()
     );
     view["reactions"] = reaction_state(receipts);
+    view["plan"] = threads::active_plan(&p);
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()
@@ -503,6 +514,12 @@ pub(super) struct Selection {
     project: Option<String>,
     /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
     workspace: Option<String>,
+    /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
+    #[serde(rename = "interactionMode")]
+    interaction: Option<String>,
+    /// The proposed plan this turn carries out ("Run this plan").
+    #[serde(rename = "sourcePlanId")]
+    source_plan: Option<String>,
 }
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
@@ -548,6 +565,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     }))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
+    let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
     let (project, strategy) = projects::workspace(
@@ -558,7 +576,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     )
     .await?;
     let id = random_id();
-    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":strategy,"creationSource":"web"})).await?;
+    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
     let _rows = list(State(s)).await?;
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
 }

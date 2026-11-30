@@ -39,3 +39,25 @@
 .thread-group-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-group-head[data-current] .thread-group-title { color: var(--ink); }
 .thread-group-head[data-current] .thread-group-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: #e8572a; vertical-align: 1px; }
+
+/* Thread management: context menu, inline rename, delete confirm, the Archived section. */
+.thread-menu { position: fixed; z-index: 40; min-width: 176px; padding: 5px; display: grid; gap: 1px; border: 1px solid var(--line2); border-radius: 12px; background: var(--surface2); box-shadow: 0 12px 32px rgb(0 0 0 / 18%); }
+.thread-menu [role="menuitem"] { padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: start; font: 500 13px/18px var(--font); }
+.thread-menu [role="menuitem"]:hover, .thread-menu [role="menuitem"]:focus-visible { background: var(--surface); outline: none; }
+.thread-menu [data-danger] { color: var(--rec); }
+.thread-rename { width: calc(100% - 8px); margin: 4px; padding: 9px 12px; border: 1px solid #e8572a; border-radius: 12px; background: var(--control); color: var(--ink); font: 600 14px/19px var(--font); }
+.thread-confirm { margin: 2px 4px 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface); font: 400 13px/18px var(--font); color: var(--ink); }
+.thread-confirm p { margin: 0 0 8px; }
+.thread-confirm div { display: flex; justify-content: flex-end; gap: 6px; }
+.thread-confirm .button.danger { border-color: transparent; background: var(--rec); color: #fff; }
+.thread-meta[data-snippet] { color: var(--dim); }
+.thread-row[data-archived] .thread-title { color: var(--dim); }
+/* One scroll area for pinned, project groups and Archived, so nothing slides under the sidebar's bottom bar. */
+.thread-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.thread-scroll .thread-rows { overflow: visible; }
+.thread-pinned { margin-bottom: 6px; }
+.thread-archived { margin-top: 6px; }
+.thread-archived-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; padding-inline: 10px 6px; border: 0; background: transparent; color: var(--mute); font: 600 11px/16px var(--font); letter-spacing: .04em; text-transform: uppercase; text-align: start; }
+.thread-archived-toggle .icon { width: 11px; height: 11px; transition: transform .18s ease; }
+.thread-archived-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .thread-archived-toggle .icon { transition: none; } }

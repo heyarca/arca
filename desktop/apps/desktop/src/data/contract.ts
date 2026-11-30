@@ -42,6 +42,11 @@ export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
 export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob };
 /** A file stored with a sent message (T3 ChatAttachment); `previewUrl` is the local copy before the server has it. */
 export type ChatAttachment = { id: string; type: string; name: string; mimeType: string; sizeBytes: number; previewUrl?: string };
+/** A plan the agent proposed in plan mode and is waiting to run. */
+export type ProposedPlan = { id: string; runId?: string | null; markdown: string };
+export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" };
+/** A thread whose message text matches a search (the engine's bounded thread search). */
+export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[] };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
@@ -62,6 +67,11 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   changes?: { path: string; additions: number; deletions: number }[];
   /** Set when the thread runs in its own worktree. */
   worktreePath?: string | null;
+  interactionMode?: "default" | "plan";
+  pinned?: boolean;
+  archived?: boolean;
+  /** The newest proposed plan still waiting to run (thread detail only). */
+  plan?: ProposedPlan | null;
 };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
@@ -103,6 +113,10 @@ export type ChatSelection = {
   /** New chats only: the project folder to work in, and whether in the folder or a new worktree. */
   projectId?: string;
   workspace?: "folder" | "worktree";
+  /** "plan" asks for a plan first; the thread keeps the mode until it changes. */
+  interactionMode?: "default" | "plan";
+  /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
+  sourcePlanId?: string;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -210,6 +224,11 @@ export interface DesktopData {
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
   deleteChatThread(threadId: string): Promise<void>;
+  /** Rename, pin or archive a thread through the engine's thread commands. */
+  manageChatThread?(threadId: string, action: ThreadAction): Promise<void>;
+  listArchivedChatThreads?(): Promise<ChatThread[]>;
+  /** Message text search across threads (at least 2 characters). */
+  searchChatThreads?(query: string): Promise<ThreadSearchHit[]>;
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
   memoryGraph(): Promise<MemoryGraph>;

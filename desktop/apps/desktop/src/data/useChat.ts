@@ -1,6 +1,6 @@
 import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, QueueAction } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, QueueAction, ThreadAction } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
@@ -38,6 +38,8 @@ export function useChat(data: DesktopData) {
   const snapshotRequest = useRef(0);
   const [followUpError, setFollowUpError] = useState(false);
   const [following, setFollowing] = useState(false);
+  const [archived, setArchived] = useState<ChatThread[] | "error" | null>(null);
+  const [actionFailed, setActionFailed] = useState(false);
   const refresh = useCallback(async (id: string) => {
     if (id !== selectedRef.current) throw new Error("chat view changed");
     const generation = viewGeneration.current;
@@ -160,6 +162,27 @@ export function useChat(data: DesktopData) {
     setPending(null);
     sendingRef.current = false;
   }, []);
+
+  const loadArchived = useCallback(async () => {
+    if (!data.listArchivedChatThreads) return;
+    try {
+      const value = await data.listArchivedChatThreads();
+      if (mounted.current) setArchived(value);
+    } catch {
+      if (mounted.current) setArchived("error");
+    }
+  }, [data]);
+  /// Rename, pin, archive or delete through the engine; the list reloads from the engine after.
+  const changeThread = useCallback(async (id: string, change: () => Promise<void>, leaves: boolean) => {
+    setActionFailed(false);
+    try { await change(); } catch { if (mounted.current) setActionFailed(true); return false; }
+    if (leaves && selectedRef.current === id) newChat();
+    await Promise.all([loadThreads(), archived === null ? undefined : loadArchived()]);
+    return true;
+  }, [loadThreads, loadArchived, archived, newChat]);
+  const manage = useCallback((id: string, action: ThreadAction) =>
+    changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive"), [data, changeThread]);
+  const remove = useCallback((id: string) => changeThread(id, () => data.deleteChatThread(id), true), [data, changeThread]);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
     options?: {
@@ -323,6 +346,10 @@ export function useChat(data: DesktopData) {
 
   return {
     threads, loadThreads, running,
+    archived, loadArchived, listArchived: Boolean(data.listArchivedChatThreads), actionFailed,
+    manage: data.manageChatThread ? manage : undefined,
+    remove,
+    searchMessages: data.searchChatThreads,
     isCurrentView: (generation: number) => mounted.current && viewGeneration.current === generation,
     reloadThreads,
     viewGeneration: viewGeneration.current,

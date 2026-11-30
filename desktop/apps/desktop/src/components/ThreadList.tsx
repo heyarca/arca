@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChatThread } from "../data/contract";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { ChatThread, ThreadSearchHit } from "../data/contract";
 import type { ChatThreadList, useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import { ArcaPet } from "./ArcaPet";
@@ -11,8 +12,9 @@ import "../styles/thread-list.css";
 // thread without them still renders as a plain Arca chat on this Mac.
 type ThreadExtras = {
   project?: unknown; projectId?: unknown; projectName?: unknown; provider?: unknown; model?: unknown; status?: unknown; lastActivity?: unknown;
-  pinned?: unknown; isMain?: unknown; kind?: unknown; role?: unknown; device?: unknown;
+  isMain?: unknown; kind?: unknown; role?: unknown; device?: unknown;
 };
+type Chat = ReturnType<typeof useChat>;
 
 const text = (value: unknown): string | null => {
   if (typeof value === "string") return value.trim() || null;
@@ -28,7 +30,7 @@ const MAIN_TITLES = ["메인 관제", "main control", "main control tower"];
 /** The main control thread: flagged by the engine, or titled that way. */
 export function isMainThread(thread: ChatThread) {
   const extra = thread as ChatThread & ThreadExtras;
-  if (extra.isMain === true || extra.pinned === true || text(extra.kind) === "main" || text(extra.role) === "main") return true;
+  if (extra.isMain === true || text(extra.kind) === "main" || text(extra.role) === "main") return true;
   const title = thread.title.trim().toLocaleLowerCase();
   return MAIN_TITLES.some((name) => title === name || title.startsWith(`${name} `) || title.startsWith(`${name}(`));
 }
@@ -44,11 +46,12 @@ function isRunning(thread: ChatThread) {
   return status === "running" || status === "working" || status === "streaming" || status === "busy" || status === "starting" || status === "pending";
 }
 
-/** List order: the main control thread pinned first, then the rest as the store returns them. */
+/** List order: the main control thread, then pinned threads, then the rest as the store returns them. */
 export function threadOrder(threads: ChatThreadList): string[] {
   if (!Array.isArray(threads)) return [];
   const main = threads.filter(isMainThread);
-  return [...main, ...threads.filter((thread) => !main.includes(thread))].map(({ id }) => id);
+  const pinned = threads.filter((thread) => thread.pinned && !main.includes(thread));
+  return [...main, ...pinned, ...threads.filter((thread) => !main.includes(thread) && !pinned.includes(thread))].map(({ id }) => id);
 }
 
 // A small, stable glyph per project, like T3 Code's sidebar rows: the first letter on a tint drawn
@@ -70,14 +73,59 @@ function relative(iso: string, lang: string) {
   return format.format(-Math.round(hours / 24), "day");
 }
 
+/** Message hits from the engine search for a query of at least 2 characters, debounced. */
+function useMessageSearch(search: Chat["searchMessages"], query: string) {
+  const [hits, setHits] = useState<{ query: string; hits: ThreadSearchHit[] } | null>(null);
+  const needle = query.trim();
+  useEffect(() => {
+    if (!search || needle.length < 2) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      search(needle).then((found) => { if (current) setHits({ query: needle, hits: found }); },
+        () => { if (current) setHits({ query: needle, hits: [] }); });
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [search, needle]);
+  if (!search || needle.length < 2) return { hits: new Map<string, string>(), searching: false };
+  return {
+    hits: new Map((hits?.query === needle ? hits.hits : []).map((hit) => [hit.threadId, hit.snippet])),
+    searching: hits?.query !== needle,
+  };
+}
+
+type Menu = { id: string; x: number; y: number };
+type RowState = {
+  menu: Menu | null; setMenu: (menu: Menu | null) => void;
+  renaming: string | null; setRenaming: (id: string | null) => void;
+  confirming: string | null; setConfirming: (id: string | null) => void;
+};
+
 export function ThreadList({ chat, active, onOpen }: {
-  chat: ReturnType<typeof useChat>; active: boolean; onOpen: (id: string | null) => void;
+  chat: Chat; active: boolean; onOpen: (id: string | null) => void;
 }) {
   const { lang, t } = useLanguage();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const rowState: RowState = { menu, setMenu, renaming, setRenaming, confirming, setConfirming };
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (searching) searchInput.current?.focus(); }, [searching]);
+  // ⌘F searches chats (T3), here and in message text.
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      setSearching(true);
+      searchInput.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+  const messageSearch = useMessageSearch(chat.searchMessages, query);
   const threads = Array.isArray(chat.threads) ? chat.threads : [];
   const order = threadOrder(chat.threads);
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
@@ -85,19 +133,26 @@ export function ThreadList({ chat, active, onOpen }: {
   const needle = query.trim().toLocaleLowerCase(lang);
   const rows = order.map((id) => byId.get(id)!).filter((thread) => {
     if (!needle) return true;
+    if (messageSearch.hits.has(thread.id)) return true;
     const extra = thread as ChatThread & ThreadExtras;
     const projectTitle = thread.projectId ? projectTitles.get(thread.projectId) : undefined;
     return [thread.title || t("newChat"), projectTitle ?? text(extra.project) ?? text(extra.projectName) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
   });
+  const groupProps = { chat, order, active, onOpen, lang, rowState, snippets: messageSearch.hits };
+  const pinned = rows.filter((r) => isMainThread(r) || r.pinned);
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
       <header className="thread-list-header">
         <h2>{t("chats")}</h2>
-        <button type="button" className="icon-button subtle" aria-label={t(searching ? "closeSearch" : "searchChats")} title={t(searching ? "closeSearch" : "searchChats")}
+        <button type="button" className="icon-button subtle" aria-label={t(searching ? "closeSearch" : "searchChats")} title={searching ? t("closeSearch") : `${t("searchChats")} ${t("searchShortcut")}`}
           onClick={() => { setSearching(!searching); setQuery(""); }}><Icon name={searching ? "close" : "search"} /></button>
         <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
           onClick={() => { setQuery(""); onOpen(null); }}><Icon name="plus" /></button>
       </header>
+      <div className="thread-scroll">
+      {pinned.length > 0 && <section className="thread-group thread-pinned" aria-label={t("pinnedThread")}>
+        <ol className="thread-rows">{pinned.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
+      </section>}
       <div className="project-head">
         <h3>{t("projects")}</h3>
         <button type="button" className="icon-button subtle" aria-label={t(chat.addProject ? "addProject" : "addProjectUnavailable")}
@@ -105,63 +160,153 @@ export function ThreadList({ chat, active, onOpen }: {
           onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="plus" /></button>
       </div>
       {searching && <input ref={searchInput} type="search" className="thread-search" aria-label={t("searchChatsPlaceholder")}
-        placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />}
+        placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} />}
+      {searching && messageSearch.searching && <p className="thread-note" role="status">{t("searchMessagesHint")}</p>}
+      {chat.actionFailed && <p className="thread-note" role="alert">{t("threadActionError")}</p>}
       {chat.threads === null ? <p className="thread-note" role="status">{t("loading")}</p>
         : chat.threads === "error" ? <div className="thread-note" role="alert"><p>{t("loadError")}</p>
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
           : rows.length === 0 && chat.projects.length === 0 ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
-            : <ThreadGroups chat={chat} rows={rows} order={order} active={active} onOpen={onOpen} lang={lang} />}
+            : <ThreadGroups {...groupProps} rows={rows.filter((r) => !pinned.includes(r))} />}
+      {chat.listArchived && !needle && <section className="thread-archived" aria-label={t("archivedChats")}>
+        <button type="button" className="thread-archived-toggle" aria-expanded={showArchived}
+          onClick={() => { if (!showArchived) void chat.loadArchived(); setShowArchived(!showArchived); }}>
+          <Icon name="chevron" />{t("archivedChats")}
+        </button>
+        {showArchived && (chat.archived === null ? <p className="thread-note" role="status">{t("loading")}</p>
+          : chat.archived === "error" ? <p className="thread-note" role="alert">{t("loadError")}</p>
+            : chat.archived.length === 0 ? <p className="thread-note">{t("archivedEmpty")}</p>
+              : <ol className="thread-rows">{chat.archived.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} archived />)}</ol>)}
+      </section>}
+      </div>
+      {menu && <ThreadMenu chat={chat} menu={menu} rowState={rowState} />}
     </section>
   );
 }
 
-type GroupProps = { chat: ReturnType<typeof useChat>; rows: ChatThread[]; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string };
+type GroupProps = { chat: Chat; rows: ChatThread[]; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; rowState: RowState; snippets: Map<string, string> };
 
-/// Threads under their project folders (T3's sidebar), Scratch chats last.
-function ThreadGroups({ chat, rows, order, active, onOpen, lang }: GroupProps) {
+/// Unpinned threads under their project folders (T3's sidebar), Scratch chats last.
+function ThreadGroups({ rows: rest, ...props }: GroupProps) {
+  const { chat } = props;
   const { t } = useLanguage();
   const known = new Set(chat.projects.map(({ id }) => id));
   const groups = [
-    ...chat.projects.map((p) => ({ id: p.id as string | null, title: p.title, path: p.workspaceRoot, rows: rows.filter((r) => r.projectId === p.id) })),
-    { id: null, title: t("projectScratch"), path: "", rows: rows.filter((r) => !r.projectId || !known.has(r.projectId)) },
+    ...chat.projects.map((p) => ({ id: p.id as string | null, title: p.title, path: p.workspaceRoot, rows: rest.filter((r) => r.projectId === p.id) })),
+    { id: null, title: t("projectScratch"), path: "", rows: rest.filter((r) => !r.projectId || !known.has(r.projectId)) },
   ];
-  return <div className="thread-groups">{groups.map((g) => {
-    const chosen = chat.target.projectId === g.id;
-    return <section key={g.id ?? "scratch"} className="thread-group" aria-label={g.title}>
-      <div className="thread-group-head" data-current={chosen || undefined}>
-        <span className="thread-group-title" title={g.path || undefined}>{g.title}</span>
-        <button type="button" className="icon-button subtle" aria-label={t("newChatInProject").replace("{project}", g.title)}
-          title={t("newChatInProject").replace("{project}", g.title)} onClick={() => { chat.newChatIn(g.id); onOpen(null); }}><Icon name="plus" /></button>
-      </div>
-      {g.rows.length > 0 && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} thread={thread} chat={chat} order={order} active={active} onOpen={onOpen} lang={lang} grouped={g.id !== null} />)}</ol>}
-    </section>;
-  })}</div>;
+  return <div className="thread-groups">
+    {groups.map((g) => {
+      const chosen = chat.target.projectId === g.id;
+      return <section key={g.id ?? "scratch"} className="thread-group" aria-label={g.title}>
+        <div className="thread-group-head" data-current={chosen || undefined}>
+          <span className="thread-group-title" title={g.path || undefined}>{g.title}</span>
+          <button type="button" className="icon-button subtle" aria-label={t("newChatInProject").replace("{project}", g.title)}
+            title={t("newChatInProject").replace("{project}", g.title)} onClick={() => { chat.newChatIn(g.id); props.onOpen(null); }}><Icon name="plus" /></button>
+        </div>
+        {g.rows.length > 0 && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} {...props} thread={thread} grouped={g.id !== null} />)}</ol>}
+      </section>;
+    })}
+  </div>;
 }
 
-function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped }: { thread: ChatThread; chat: ReturnType<typeof useChat>; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; grouped: boolean }) {
+function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowState, snippets, archived = false }: Omit<GroupProps, "rows"> & { thread: ChatThread; grouped: boolean; archived?: boolean }) {
   const { t } = useLanguage();
   const extra = thread as ChatThread & ThreadExtras;
   const main = isMainThread(thread);
   const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
   const running = isRunning(thread);
-  const index = order.indexOf(thread.id);
+  const index = archived ? -1 : order.indexOf(thread.id);
   const title = main && !thread.title.trim() ? t("mainControl") : thread.title || t("newChat");
   const when = relative(text(extra.lastActivity) ?? thread.updatedAt, lang);
-  const meta = [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
+  const snippet = snippets.get(thread.id);
+  const meta = snippet ?? [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
     text(extra.model) ?? text(extra.provider), running ? null : when].filter(Boolean).join(" · ");
+  const manageable = Boolean(chat.manage) && !main;
+  const openMenu = (x: number, y: number) => { if (manageable) rowState.setMenu({ id: thread.id, x, y }); };
+  if (rowState.renaming === thread.id) return <li><RenameField title={thread.title}
+    onDone={(next) => { rowState.setRenaming(null); if (next && next !== thread.title) void chat.manage?.(thread.id, { action: "rename", title: next }); }} /></li>;
   return <li>
     <button type="button" className="thread-row" aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
-      aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined}>
+      aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined} data-archived={archived || undefined}
+      aria-haspopup={manageable ? "menu" : undefined}
+      onContextMenu={(event) => { if (!manageable) return; event.preventDefault(); openMenu(event.clientX, event.clientY); }}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+        if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
+        event.preventDefault();
+        const box = event.currentTarget.getBoundingClientRect();
+        openMenu(box.left + 24, box.bottom);
+      }}>
       <span className="thread-avatar" aria-hidden="true" style={project && !main ? { background: projectTint(project) } : undefined}>
         {main || !project ? <ArcaPet size="nav" /> : project.slice(0, 1).toUpperCase()}
         {running && <span className="thread-live" />}
       </span>
       <span className="thread-stack">
-        <span className="thread-project">{main ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}</span>
-        <span className="thread-title">{title}</span>
-        <span className="thread-meta">{meta}</span>
+        <span className="thread-project">{main || thread.pinned ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}</span>
+        <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
+        <span className="thread-meta" data-snippet={snippet ? true : undefined}>{meta}</span>
       </span>
-      {index < 9 && <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
+      {index >= 0 && index < 9 && <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
     </button>
+    {rowState.confirming === thread.id && <div className="thread-confirm" role="alertdialog" aria-label={t("threadDelete")}>
+      <p>{t("threadDeleteConfirm").replace("{title}", title)}</p>
+      <div>
+        <button type="button" className="button" onClick={() => rowState.setConfirming(null)}>{t("cancel")}</button>
+        <button type="button" className="button danger" autoFocus onClick={() => { rowState.setConfirming(null); void chat.remove(thread.id); }}>{t("threadDelete")}</button>
+      </div>
+    </div>}
   </li>;
+}
+
+function RenameField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const { t } = useLanguage();
+  const done = useRef(false);
+  const finish = (value: string | null) => { if (done.current) return; done.current = true; onDone(value?.trim() || null); };
+  return <input className="thread-rename" aria-label={t("threadRenameLabel")} defaultValue={title} autoFocus maxLength={80}
+    onFocus={(event) => event.currentTarget.select()}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Enter") { event.preventDefault(); finish(event.currentTarget.value); }
+      if (event.key === "Escape") { event.preventDefault(); finish(null); }
+    }}
+    onBlur={(event) => finish(event.currentTarget.value)} />;
+}
+
+function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; rowState: RowState }) {
+  const { t } = useLanguage();
+  const ref = useRef<HTMLDivElement>(null);
+  const thread = (Array.isArray(chat.threads) ? chat.threads : []).find(({ id }) => id === menu.id)
+    ?? (Array.isArray(chat.archived) ? chat.archived : []).find(({ id }) => id === menu.id);
+  const close = rowState.setMenu;
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    const onPointer = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) close(null); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); close(null); } };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
+  }, [close]);
+  if (!thread) return null;
+  const pick = (run: () => void) => () => { close(null); run(); };
+  const items = thread.archived
+    ? [{ key: "threadUnarchive" as const, run: () => void chat.manage?.(thread.id, { action: "unarchive" }) }]
+    : [
+      { key: "threadRename" as const, run: () => rowState.setRenaming(thread.id) },
+      { key: thread.pinned ? "threadUnpin" as const : "threadPin" as const, run: () => void chat.manage?.(thread.id, { action: thread.pinned ? "unpin" : "pin" }) },
+      { key: "threadArchive" as const, run: () => void chat.manage?.(thread.id, { action: "archive" }) },
+    ];
+  // Arrow keys move between items (WAI-ARIA menu).
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(at + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+  };
+  return <div ref={ref} className="thread-menu" role="menu" aria-label={t("threadActions").replace("{title}", thread.title || t("newChat"))} onKeyDown={onKeyDown}
+    style={{ top: Math.min(menu.y, window.innerHeight - 180), left: Math.min(menu.x, window.innerWidth - 200) }}>
+    {items.map((item) => <button key={item.key} type="button" role="menuitem" onClick={pick(item.run)}>{t(item.key)}</button>)}
+    <button type="button" role="menuitem" data-danger="true" onClick={pick(() => rowState.setConfirming(thread.id))}>{t("threadDelete")}</button>
+  </div>;
 }

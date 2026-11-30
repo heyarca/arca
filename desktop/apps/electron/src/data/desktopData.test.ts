@@ -44,6 +44,27 @@ describe("electronDesktopData", () => {
     expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ kind: "push", branch: "fix" });
   });
 
+  it("sends thread rename, pin, archive, archived list and message search to the chat endpoint", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json([]));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.manageChatThread!("a/b", { action: "rename", title: "Ship" });
+    await data.manageChatThread!("a/b", { action: "pin" });
+    await data.manageChatThread!("a/b", { action: "archive" });
+    await data.listArchivedChatThreads!();
+    await data.searchChatThreads!("release & notes");
+    await data.deleteChatThread("a/b");
+    const calls = transport.mock.calls;
+    expect(calls.map(([url, init]) => [String(url), init?.method, init?.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/manage", "POST", { action: "rename", title: "Ship" }],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/manage", "POST", { action: "pin" }],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/manage", "POST", { action: "archive" }],
+      ["http://127.0.0.1:1234/v3/chat/archived", "GET", undefined],
+      ["http://127.0.0.1:1234/v3/chat/search?q=release%20%26%20notes", "GET", undefined],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/delete", "POST", {}],
+    ]);
+  });
+
   it("delegates the sign-in commands to the controller", async () => {
     const start = vi.fn(async () => ({ status: "waiting" as const }));
     const signOut = vi.fn(async () => ({ status: "idle" as const }));
