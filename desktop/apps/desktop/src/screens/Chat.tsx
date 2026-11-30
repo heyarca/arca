@@ -30,6 +30,7 @@ import { useLanguage } from "../strings/language";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
 
+const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => ({ default: m.PreviewPanel })));
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then(m => ({ default: m.MarkdownPanel })));
 const NO_WORK: ChatActivity[] = [];
@@ -115,7 +116,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     return current.filter((item) => item.key !== key);
   }), []);
   const [mdFile, setMdFile] = useState<string | null>(null);
-  useEffect(() => { setMdFile(null); }, [chat.selectedId]);
+  useEffect(() => { setMdFile(null); setPreview(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -184,6 +185,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const project = chat.projects.find((p) => p.id === projectId);
   const waitingForWorktree = !chat.selectedId && chat.target.workspace === "worktree";
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
+  const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
+  const terminalContext = JSON.stringify([owner, terminalId]);
+  const openPreview = (url: string) => { setMdFile(null); setPreview({ context: terminalContext, url }); };
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
   const live: ChatMessage[] = streaming && chat.pending && !chat.following
@@ -364,9 +368,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
         {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
-      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
+      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
+    {preview?.context === terminalContext && !mdFile && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }
