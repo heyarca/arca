@@ -14,6 +14,7 @@ import { useLanguage } from "../strings/language";
 import type { LanguageChoice, StringKey } from "../strings/catalog";
 import { Account } from "./Account";
 import { RelayAttach } from "./RelayAttach";
+import { ChatColorSection } from "../components/ChatColorSection";
 
 // MacProfileView.swift: centered identity with the Edit capsule over the exact
 // three-column board (My card + Settings | Arca + Connected apps | People you
@@ -265,6 +266,7 @@ function SettingsDetail({ relay, onBack }: {
       <div className="swift-profile-detail">
         {relay && <RelayAttach relay={relay} />}
         <AppearanceSection />
+        <ChatColorSection />
         <LanguageSection />
         <details className="licenses">
           <summary>{t("fontLicenses")}</summary>
