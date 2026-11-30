@@ -17,10 +17,13 @@ function fixture() {
   const data = fixtureData({
     signInState: async () => snapshot({ status: "linked", identity }, { relayGeneration: 3, ownerGeneration: 1 }),
     restoreRelay: async () => ({ generation: 3, value: relayConnection }),
-    listChatThreads: async () => [{ id: "fixture-chat", title: "Prepare the release", messages: [
-      { id: "m1", role: "user", markdown: "Help me plan the next Arca release.", createdAt: "2026-11-26T13:00:00Z" },
-      { id: "m2", role: "assistant", markdown: "## Release checklist\n1. Review the recording controls.\n2. Confirm account isolation.\n3. Share the signed build.\n\nThe design handoff is ready for review.", createdAt: "2026-11-26T13:00:02Z" },
-    ] }, { id: "fixture-chat-2", title: "Notes from the design meeting", messages: [] }],
+    listChatThreads: async () => [
+      { id: "fixture-chat", title: "Prepare the release", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:02Z", messages: [
+        { id: "m1", role: "user", markdown: "Help me plan the next Arca release.", createdAt: "2026-11-26T13:00:00Z" },
+        { id: "m2", role: "assistant", markdown: "## Release checklist\n1. Review the recording controls.\n2. Confirm account isolation.\n3. Share the signed build.\n\nThe design handoff is ready for review.", createdAt: "2026-11-26T13:00:02Z" },
+      ] },
+      { id: "fixture-chat-2", title: "Notes from the design meeting", createdAt: "2026-11-25T09:00:00Z", updatedAt: "2026-11-25T09:00:00Z", messages: [] },
+    ],
     listMeetings: async () => ({ generation: 3, value: { kind: "ready", meetings: [meetingOne.summary, meetingTwo.summary] } }),
     readMeeting: async (id) => ({ generation: 3, value: { kind: "ready", meeting: id === meetingTwo.summary.uid ? meetingTwo : meetingOne } }),
   });

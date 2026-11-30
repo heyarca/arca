@@ -25,7 +25,7 @@ export function snapshot(state: SignInState = { status: "idle" }, fields: Partia
 
 export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
   let current = snapshot();
-  return {
+  const merged: DesktopData = {
     signInState: async () => current,
     subscribeSignIn: async () => () => {},
     startSignIn: async () => ({ status: "waiting" }),
@@ -47,8 +47,25 @@ export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
     listMeetings: async () => ({ generation: 3, value: { kind: "empty" } }),
     readMeeting: async () => ({ generation: 3, value: { kind: "missing" } }),
     listChatThreads: async () => [],
+    createChatThread: async () => ({ id: "fixture-thread", title: "", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:00Z", messages: [] }),
+    sendChatMessage: async (_threadId, _text, onDelta) => {
+      onDelta("Fixture reply.");
+      return { id: "fixture-reply", role: "assistant", markdown: "Fixture reply.", createdAt: "2026-11-26T13:01:00Z" };
+    },
+    readChatThread: async (threadId) => ({ id: threadId, title: "", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:01:00Z", messages: [] }),
+    deleteChatThread: async () => {},
     copyMarkdownCode: async () => {},
     openMarkdownLink: async () => {},
     ...overrides,
+  };
+  // Without an explicit reader, read the thread back out of the (possibly
+  // overridden) thread list, the way the native store round-trips it.
+  return {
+    ...merged,
+    readChatThread: overrides.readChatThread ?? (async (threadId) => {
+      const threads = await merged.listChatThreads();
+      return threads.find(({ id }) => id === threadId)
+        ?? { id: threadId, title: "", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:00Z", messages: [] };
+    }),
   };
 }

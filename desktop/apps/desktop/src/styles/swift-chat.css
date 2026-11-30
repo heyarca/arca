@@ -37,7 +37,8 @@
 .composer textarea:disabled { color: var(--mute); -webkit-text-fill-color: var(--mute); opacity: 1; }
 .composer .send-button { display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px; flex: 0 0 36px; padding: 0; border: 0; border-radius: 50%; color: var(--primaryGlyph); background: var(--primaryButton); }
 .composer .send-button .icon { width: 19px; height: 19px; }
-.read-only-note { color: var(--mute); font: 400 12px/17px var(--font); text-align: center; }
+.chat-thinking { color: var(--mute); font: 400 14px/20px var(--font); }
+.chat-send-error { color: var(--mute); font: 400 13px/18px var(--font); text-align: center; }
 .swift-chat-thread { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: auto; padding: 4px 24px 16px; }
 .swift-chat-thread .thread-messages { width: min(100%, 680px); margin-inline: auto; gap: 12px; }
 .swift-chat-thread .thread-messages > li { border: 0; background: transparent; padding: 0; display: grid; gap: 12px; width: 100%; max-width: 100%; }
