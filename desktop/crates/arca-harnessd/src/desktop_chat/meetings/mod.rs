@@ -260,7 +260,7 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
                 }
             }
         }
-        rows.push(json!({"id":id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"provider":m.provider,"model":m.model}));
+        rows.push(json!({"id":id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model}));
     }
     rows.sort_by_key(|v| std::cmp::Reverse(v["createdAt"].as_i64()));
     if !open.is_empty() {

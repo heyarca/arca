@@ -1,5 +1,5 @@
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
-export interface MeetingRow { id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; provider: string | null; model: string | null }
+export interface MeetingRow { id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   segments: { startMs: number; endMs: number; text: string; channel: string | null }[];

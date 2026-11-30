@@ -47,13 +47,14 @@ type DossierSnapshot =
 // Every fact carries an openable source citation, both time axes (effectivity
 // vs. when Arca learned it), and inline editing that writes new claim versions
 // through the brain commands.
-export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeeting, onOpenThread }: {
+export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeeting, onOpenThread, onOpenMeeting }: {
   brain: BrainData;
   personId: string | null;
   onBack: () => void;
   onOpenEntity?: (entityId: string) => void;
   onAddFromMeeting?: () => void;
   onOpenThread?: (threadId: string) => void;
+  onOpenMeeting?: (meetingId: string) => void;
 }) {
   const editable = !brain.readOnly;
   const { lang, t } = useLanguage();
@@ -187,9 +188,9 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
               </DossierSection>
             )}
             {dossier.conversations.length > 0 && (
-              <DossierSection title={brainLabel("sectionConversations", lang)}>
+              <DossierSection title={brainLabel(editable ? "sectionConversations" : "sectionEpisodes", lang)}>
                 {dossier.conversations.map((conversation) => (
-                  <ConversationRow key={conversation.eventId} conversation={conversation} onOpenThread={onOpenThread} />
+                  <ConversationRow key={conversation.eventId} conversation={conversation} onOpenThread={onOpenThread} onOpenMeeting={onOpenMeeting} />
                 ))}
               </DossierSection>
             )}
@@ -390,9 +391,12 @@ function TaskRow({ task }: { task: DossierTask }) {
   );
 }
 
-function ConversationRow({ conversation, onOpenThread }: { conversation: RecentConversation; onOpenThread?: (threadId: string) => void }) {
+function ConversationRow({ conversation, onOpenThread, onOpenMeeting }: {
+  conversation: RecentConversation; onOpenThread?: (threadId: string) => void; onOpenMeeting?: (meetingId: string) => void;
+}) {
   const { lang } = useLanguage();
-  const threadId = conversation.threadId;
+  const { threadId, meetingId } = conversation;
+  const open = meetingId && onOpenMeeting ? () => onOpenMeeting(meetingId) : threadId && onOpenThread ? () => onOpenThread(threadId) : null;
   const main = <>
     <span className="dossier-card-title">{conversation.title}</span>
     <span className="dossier-card-note">
@@ -401,8 +405,8 @@ function ConversationRow({ conversation, onOpenThread }: { conversation: RecentC
   </>;
   return (
     <li className="dossier-card" data-event-id={conversation.eventId}>
-      {threadId && onOpenThread
-        ? <button type="button" className="dossier-card-main dossier-link" onClick={() => onOpenThread(threadId)}
+      {open
+        ? <button type="button" className="dossier-card-main dossier-link" onClick={open}
           aria-label={`${brainLabel("conversationOpen", lang)}: ${conversation.title}`}>{main}</button>
         : <div className="dossier-card-main">{main}</div>}
       {conversation.quote && <p className="dossier-card-note">{conversation.quote}</p>}

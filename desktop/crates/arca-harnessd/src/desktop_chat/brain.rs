@@ -50,6 +50,9 @@ fn brain_err(e: BrainError) -> Failure {
 pub(super) struct Memory {
     pub store: BrainStore,
     pub owner: String,
+    /// Local meetings (`<profile>/meetings/<id>/meeting.json`), for episode titles.
+    meetings: PathBuf,
+    biography: PathBuf,
     /// One extraction at a time on the shared memory thread.
     extracting: Mutex<()>,
     thread_file: PathBuf,
@@ -119,6 +122,9 @@ struct GestureTarget {
     end_byte: i64,
     #[serde(default)]
     quote: String,
+    /// Who wrote the highlighted message: "user" text is the user's own writing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
 }
 
 pub(super) enum GestureOutcome {
@@ -165,9 +171,12 @@ impl Memory {
             .create_entity(&commit("owner", "me"), EntityKind::Person, "Me")?
             .value
             .id;
+        let profile = thread_file.parent().map(PathBuf::from).unwrap_or_default();
         Ok(Self {
             store,
             owner,
+            meetings: profile.join("meetings"),
+            biography: profile.join("biography"),
             extracting: Mutex::new(()),
             thread_file,
         })
@@ -598,7 +607,12 @@ TURN>>>"#,
                 slot_key: slot,
                 predicate,
                 object_entity_id: None,
-                value: Some(text_value(quote)),
+                value: Some(match g.target.author.as_deref() {
+                    Some(author @ ("user" | "assistant")) => {
+                        json!({"text": quote, "author": author})
+                    }
+                    _ => text_value(quote),
+                }),
                 valid_from: None,
                 confidence: 1.0,
                 provenance: Provenance::User,
@@ -778,11 +792,11 @@ TURN>>>"#,
             .filter(|c| c.recorded_to.is_some() || c.valid_to.is_some())
             .map(|c| self.claim_json(c))
             .collect();
-        let events: Vec<Value> = d
-            .recent_events
+        let events: Vec<Value> = self
+            .store
+            .entity_episodes(id, 40)?
             .iter()
-            .map(|e| json!({"eventId": e.event.id, "channel": e.event.channel.as_str(), "occurredAt": e.event.occurred_at,
-                            "threadId": e.event.source_ref["threadId"], "title": e.event.source_ref["title"]}))
+            .map(|e| self.episode_json(e))
             .collect();
         let links: Vec<Value> = self
             .store
@@ -799,6 +813,186 @@ TURN>>>"#,
                   "owedTo": d.open_promises_as_beneficiary.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
                   "events": events, "links": links}),
         )
+    }
+
+    /// One event as a link to its source: a chat thread or a local meeting.
+    fn episode_json(&self, e: &arca_brain::Event) -> Value {
+        let meeting = e.source_ref["meetingId"].as_str().and_then(|id| {
+            let path = self.meetings.join(id).join("meeting.json");
+            let m: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+            Some((id.to_owned(), m))
+        });
+        let (meeting_id, title, duration, tldr) = match &meeting {
+            Some((id, m)) => (
+                Some(id.clone()),
+                m["notes"]["title"].as_str().map(str::to_owned),
+                m["durationMs"].as_i64(),
+                m["notes"]["tldr"].as_str().map(str::to_owned),
+            ),
+            None => (
+                None,
+                e.source_ref["title"].as_str().map(str::to_owned),
+                None,
+                None,
+            ),
+        };
+        json!({"eventId": e.id, "channel": e.channel.as_str(), "occurredAt": e.occurred_at,
+               "threadId": e.source_ref["threadId"], "meetingId": meeting_id, "title": title,
+               "durationMs": duration, "tldr": tldr})
+    }
+
+    /// The user's own words saved with Remember, newest first. No AI output.
+    pub fn writings_json(&self) -> std::result::Result<Value, BrainError> {
+        let rows: Vec<Value> = self
+            .store
+            .claims_by_predicate(ClaimPredicate::Note)?
+            .iter()
+            .filter(|c| c.value.as_ref().is_some_and(|v| v["author"] == "user"))
+            .map(|c| self.claim_json(c))
+            .collect();
+        Ok(json!({"writings": rows}))
+    }
+
+    fn day_file(&self, day: &str) -> PathBuf {
+        self.biography.join(format!("{day}.json"))
+    }
+
+    /// Daily entries, newest first, for days before `before`: what happened
+    /// (episodes), who you met, promises made and decisions taken that day,
+    /// plus the generated summary when it is current for the day's events.
+    pub fn days_json(
+        &self,
+        offset: i64,
+        before: Option<&str>,
+        limit: i64,
+    ) -> std::result::Result<Value, BrainError> {
+        let index = self.store.memory_index()?;
+        let ledger = self.store.list_promises(None)?;
+        let mut days = Vec::new();
+        for (day, events) in self.store.activity_days(offset, before, limit)? {
+            let ids: std::collections::BTreeSet<&str> =
+                events.iter().map(|e| e.id.as_str()).collect();
+            let mut people = std::collections::BTreeMap::new();
+            let mut person = |id: &str| {
+                if id == self.owner || people.contains_key(id) {
+                    return;
+                }
+                if let Some(e) = index
+                    .entries
+                    .iter()
+                    .find(|e| e.entity.id == id && e.entity.kind == EntityKind::Person)
+                {
+                    people.insert(id.to_owned(), e.entity.display_name.clone());
+                }
+            };
+            for e in &events {
+                for linked in self.store.event_entities(&e.id).unwrap_or_default() {
+                    person(&linked.id);
+                }
+            }
+            let promises: Vec<Value> = ledger
+                .iter()
+                .filter(|p| ids.contains(p.source_event_id.as_str()))
+                .inspect(|p| {
+                    person(&p.promisor_id);
+                    person(&p.beneficiary_id);
+                })
+                .map(|p| self.promise_json(p))
+                .collect();
+            let decisions: Vec<Value> = index
+                .decisions
+                .iter()
+                .filter(|d| {
+                    self.store
+                        .claim_evidence(&d.claim.id)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|ev| ids.contains(ev.event_id.as_str()))
+                })
+                .map(|d| {
+                    let mut v = self.claim_json(&d.claim);
+                    v["replacedBy"] = json!(d.replaced_by);
+                    v
+                })
+                .collect();
+            let key = day_key(&events);
+            let summary = std::fs::read(self.day_file(&day))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .filter(|v| v["key"] == key)
+                .and_then(|v| v["text"].as_str().map(str::to_owned));
+            days.push(json!({"day": day, "key": key, "summary": summary,
+                "episodes": events.iter().map(|e| self.episode_json(e)).collect::<Vec<_>>(),
+                "people": people.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
+                "promises": promises, "decisions": decisions}));
+        }
+        Ok(json!({"days": days}))
+    }
+
+    /// The material and prompt for one day's summary, or `None` when the day
+    /// has no events or its summary is already current.
+    pub fn day_prompt(
+        &self,
+        day: &str,
+        offset: i64,
+        lang: &str,
+    ) -> std::result::Result<Option<(String, String)>, BrainError> {
+        let next = next_day(day);
+        let Some((_, events)) = self
+            .store
+            .activity_days(offset, next.as_deref(), 1)?
+            .into_iter()
+            .find(|(d, _)| d == day)
+        else {
+            return Ok(None);
+        };
+        let key = day_key(&events);
+        let current = std::fs::read(self.day_file(day))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        if current.is_some_and(|v| v["key"] == key) {
+            return Ok(None);
+        }
+        let mut material = String::new();
+        for e in events.iter().rev() {
+            let ep = self.episode_json(e);
+            let body = self.store.event_text(&e.id)?.unwrap_or_default();
+            let text = match ep["tldr"].as_str() {
+                Some(tldr) => format!("Meeting \"{}\": {tldr}", ep["title"].as_str().unwrap_or("")),
+                None => body.chars().take(1500).collect(),
+            };
+            if !text.trim().is_empty() {
+                material.push_str(&format!(
+                    "- [{}] {}\n",
+                    e.channel.as_str(),
+                    text.replace('\n', " ")
+                ));
+            }
+            if material.len() > 24_000 {
+                break;
+            }
+        }
+        if material.trim().is_empty() {
+            return Ok(None);
+        }
+        let language = if lang == "ko" {
+            "Korean (해요체 is wrong here; write plain diary style, 했다체)"
+        } else {
+            "English"
+        };
+        Ok(Some((
+            key,
+            format!(
+                "Write the user's diary entry for {day} from the material below. Write in {language}, first person, 2 to 4 short sentences: what happened, who they met, what they promised or decided. Use only the material. No headings, no lists, no emoji, no quotes around the reply. Reply with the entry only.\n<<<DAY\n{material}DAY>>>"
+            ),
+        )))
+    }
+
+    pub fn save_day(&self, day: &str, key: &str, text: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.biography)?;
+        let tmp = self.day_file(day).with_extension("tmp");
+        std::fs::write(&tmp, json!({"key": key, "text": text}).to_string())?;
+        std::fs::rename(tmp, self.day_file(day))
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
@@ -828,6 +1022,19 @@ TURN>>>"#,
             .map(|s| s.trim().to_owned())
             .filter(|s| s.len() == 64)
     }
+}
+
+/// Identity of one day's material: its sorted event ids.
+fn day_key(events: &[arca_brain::Event]) -> String {
+    let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
+    ids.sort_unstable();
+    hash(&ids.join(","))
+}
+/// The calendar day after `YYYY-MM-DD`, for an exclusive upper bound.
+fn next_day(day: &str) -> Option<String> {
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    let date = time::Date::parse(day, format).ok()?.next_day()?;
+    date.format(format).ok()
 }
 
 fn head(s: &str, n: usize) -> String {
@@ -948,6 +1155,25 @@ pub(super) fn after_turn(s: App, thread: String, message: String, user: String, 
     });
 }
 
+/// The hidden thread every memory turn (extraction, day summaries) runs in.
+async fn memory_thread(s: &App) -> Result<String> {
+    if let Some(id) = s.memory.memory_thread()
+        && s.detail(&id).await.is_ok()
+    {
+        return Ok(id);
+    }
+    let t = super::create(State(s.clone()), Json(approval(Some("Arca memory".into()))))
+        .await?
+        .0;
+    let id = t["id"]
+        .as_str()
+        .ok_or(Failure("invalid memory thread"))?
+        .to_owned();
+    std::fs::write(&s.memory.thread_file, &id)?;
+    let _rows = super::list(State(s.clone())).await;
+    Ok(id)
+}
+
 async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
     let _one = s.memory.extracting.lock().await;
     let memory = s.memory.clone();
@@ -956,21 +1182,7 @@ async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
         .await
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;
-    let thread = match s.memory.memory_thread() {
-        Some(id) if s.detail(&id).await.is_ok() => id,
-        _ => {
-            let t = super::create(State(s.clone()), Json(approval(Some("Arca memory".into()))))
-                .await?
-                .0;
-            let id = t["id"]
-                .as_str()
-                .ok_or(Failure("invalid memory thread"))?
-                .to_owned();
-            std::fs::write(&s.memory.thread_file, &id)?;
-            let _rows = super::list(State(s.clone())).await;
-            id
-        }
-    };
+    let thread = memory_thread(s).await?;
     let last = turns::background(s, &thread, prompt, approval(None)).await?;
     let Some(x) = parse_extraction(last["markdown"].as_str().unwrap_or("")) else {
         return Err(Failure("extraction reply was not JSON"));
@@ -983,6 +1195,72 @@ async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
         .map_err(brain_err)?;
     eprintln!("Arca memory: turn extracted");
     Ok(())
+}
+
+#[derive(Deserialize)]
+pub(super) struct DaysQuery {
+    #[serde(default)]
+    offset: i64,
+    before: Option<String>,
+}
+pub(super) async fn days(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<DaysQuery>,
+) -> Response {
+    let m = s.memory.clone();
+    read(move || m.days_json(q.offset, q.before.as_deref(), 7)).await
+}
+pub(super) async fn writings(State(s): State<App>) -> Response {
+    let m = s.memory.clone();
+    read(move || m.writings_json()).await
+}
+#[derive(Deserialize)]
+pub(super) struct SummaryRequest {
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    lang: String,
+}
+/// Write one missing day's entry on the subscription engine, like meeting notes.
+pub(super) async fn summarize_day(
+    State(s): State<App>,
+    Path(day): Path<String>,
+    Json(r): Json<SummaryRequest>,
+) -> Response {
+    if next_day(&day).is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"code":"badRequest","message":"day must be YYYY-MM-DD"})),
+        )
+            .into_response();
+    }
+    let _one = s.memory.extracting.lock().await;
+    let m = s.memory.clone();
+    let d = day.clone();
+    let prompt =
+        match tokio::task::spawn_blocking(move || m.day_prompt(&d, r.offset, &r.lang)).await {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => return brain_err(e).into_response(),
+            Err(_) => return Failure("memory store failed").into_response(),
+        };
+    let Some((key, prompt)) = prompt else {
+        return Json(json!({"day": day, "generated": false})).into_response();
+    };
+    let result = async {
+        let thread = memory_thread(&s).await?;
+        let last = turns::background(&s, &thread, prompt, approval(None)).await?;
+        let text = last["markdown"].as_str().unwrap_or("").trim().to_owned();
+        if text.is_empty() {
+            return Err(Failure("empty day summary"));
+        }
+        s.memory.save_day(&day, &key, &text)?;
+        Ok(text)
+    }
+    .await;
+    match result {
+        Ok(text) => Json(json!({"day": day, "generated": true, "summary": text})).into_response(),
+        Err(f) => f.into_response(),
+    }
 }
 
 pub(super) async fn index(State(s): State<App>) -> Response {
@@ -1201,5 +1479,91 @@ mod tests {
             m.gesture(&highlight("shout", "cmd-y", "x")).unwrap(),
             GestureOutcome::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn writings_hold_only_the_users_own_words() {
+        let m = memory();
+        let mut mine = highlight("remember", "w-1", "My own plan for the launch");
+        mine.target.author = Some("user".into());
+        let mut theirs = highlight("remember", "w-2", "Arca suggested this wording");
+        theirs.target.author = Some("assistant".into());
+        done(m.gesture(&mine).unwrap());
+        done(m.gesture(&theirs).unwrap());
+        let writings = m.writings_json().unwrap();
+        let rows = writings["writings"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["value"], "My own plan for the launch");
+    }
+
+    #[test]
+    fn biography_groups_a_day_with_people_promises_decisions_and_caches_its_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = Memory::with_store(
+            BrainStore::open_in_memory().unwrap(),
+            dir.path().join("memory-thread"),
+        )
+        .unwrap();
+        // 2026-11-30 10:00 and 2026-12-01 09:00 KST, read with a +09:00 offset.
+        let (day1, day2) = (1_796_000_400_000, 1_796_083_200_000);
+        let (e1, b1) = m
+            .ingest_turn(
+                "t1",
+                "m1",
+                "Met Hana Kim. I'll send her the estimate. We decided to ship Friday.",
+                "ok",
+                day1,
+            )
+            .unwrap();
+        m.apply(&e1, &b1, parse_extraction(r#"{"people":[{"name":"Hana Kim"}],
+            "promises":[{"from":"me","to":"Hana Kim","action":"Send the estimate","quote":"I'll send her the estimate."}],
+            "decisions":[{"key":"ship","text":"We decided to ship Friday.","quote":"We decided to ship Friday."}]}"#).unwrap()).unwrap();
+        m.ingest_turn("t2", "m2", "Quiet morning", "ok", day2)
+            .unwrap();
+        let days = m.days_json(540, None, 7).unwrap();
+        let days = days["days"].as_array().unwrap();
+        assert_eq!(
+            days.iter()
+                .map(|d| d["day"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["2026-12-01", "2026-11-30"]
+        );
+        let busy = &days[1];
+        assert_eq!(busy["people"][0]["name"], "Hana Kim");
+        assert_eq!(busy["promises"][0]["action"], "Send the estimate");
+        assert_eq!(busy["decisions"][0]["value"], "We decided to ship Friday.");
+        assert_eq!(busy["episodes"][0]["threadId"], "t1");
+        assert!(busy["summary"].is_null());
+        let (key, prompt) = m.day_prompt("2026-11-30", 540, "en").unwrap().unwrap();
+        assert!(prompt.contains("Met Hana Kim"));
+        assert!(
+            !prompt.contains("Quiet morning"),
+            "only that day's material"
+        );
+        m.save_day("2026-11-30", &key, "I met Hana and promised the estimate.")
+            .unwrap();
+        assert!(
+            m.day_prompt("2026-11-30", 540, "en").unwrap().is_none(),
+            "a current entry is not regenerated"
+        );
+        let again = m.days_json(540, Some("2026-12-01"), 7).unwrap();
+        assert_eq!(
+            again["days"][0]["summary"],
+            "I met Hana and promised the estimate."
+        );
+        let hana = m.index_json().unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "Hana Kim")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let page = m.entity_json(&hana).unwrap();
+        assert_eq!(
+            page["events"][0]["threadId"], "t1",
+            "episodes include the person's events"
+        );
     }
 }

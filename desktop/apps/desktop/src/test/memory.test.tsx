@@ -111,7 +111,7 @@ describe("Memory screen", () => {
     render(<App data={memoryData({ index: index() })} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual([labels.memoryPeople, labels.memoryProjects, labels.memoryPromises, labels.memoryDecisions]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual([labels.memoryPeople, labels.memoryProjects, labels.memoryWritings, labels.memoryBiography]);
     const pinned = (await screen.findByRole("heading", { name: labels.memoryNeedsYou })).closest("section")!;
     expect(within(pinned).getAllByRole("button").map((b) => b.querySelector(".memory-row-title")?.textContent)).toEqual(["Late Lee", "Soon Seo"]);
     expect(within(pinned).getByText("2 promises").getAttribute("data-overdue")).toBe("true");
@@ -121,8 +121,10 @@ describe("Memory screen", () => {
   it("reads decisions as declarations and strikes the replaced one through with a link forward", async () => {
     render(<App data={memoryData({ index: index() })} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
-    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryDecisions }));
-    fireEvent.click(await screen.findByRole("button", { name: /launch on Monday/ }));
+    // Decisions live inside the project page.
+    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryProjects }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Pilot/ }));
+    fireEvent.click(await within(screen.getByRole("article")).findByRole("button", { name: /launch on Monday/ }));
     const page = screen.getByRole("article");
     const declaration = page.querySelector(".memory-declaration")!;
     expect(declaration.textContent).toBe("We decided to launch on Monday.");
@@ -148,7 +150,8 @@ describe("Memory screen", () => {
     data.readChatThread = async (id) => { opened.push(id); return { id, title: "Pilot planning", createdAt: "", updatedAt: "", messages: [] } as never; };
     render(<App data={data} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
-    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryPromises }));
+    // Promises surface through search and the pages; the promise page keeps its source span.
+    fireEvent.change(await screen.findByRole("searchbox", { name: labels.memorySearch }), { target: { value: "p-soon" } });
     fireEvent.click(await screen.findByRole("button", { name: /Action p-soon/ }));
     const page = screen.getByRole("article");
     expect(within(page).getByText("I'll send Hana the estimate").tagName).toBe("MARK");
@@ -172,5 +175,86 @@ describe("Insights counters", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
     await waitFor(() => expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("7"));
     expect(screen.getByText(labels.insightsStatPeople).nextElementSibling?.textContent).toBe("4");
+  });
+});
+
+describe("Memory spec 2026-12-01", () => {
+  const meetings = {
+    list: async () => ({ meetings: [
+      { id: "m3", createdAt: at(-1), phase: "complete" as const, title: "Pilot planning", tldr: null, durationMs: 32 * 60_000, provider: null, model: null },
+      { id: "m2", createdAt: at(-2), phase: "transcribing" as const, title: null, tldr: null, provider: null, model: null },
+      { id: "m1", createdAt: at(-3), phase: "complete" as const, title: "Weekly sync", tldr: null, durationMs: 60_000, provider: null, model: null },
+      { id: "m0", createdAt: at(-4), phase: "complete" as const, title: "Old one", tldr: null, provider: null, model: null },
+    ], promises: [] }),
+    detail: async () => { throw new Error("not used"); },
+    import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
+  };
+
+  it("shows the latest three recordings with length and Ready, and See all opens the Library search", async () => {
+    render(<App data={{ ...memoryData({ index: index() }), localMeetings: meetings }} />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+    const strip = await screen.findByRole("region", { name: labels.memoryRecentRecordings });
+    await within(strip).findByText("Pilot planning");
+    const rows = within(strip).getAllByRole("button").filter((b) => b.className === "memory-recording");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.textContent).toContain("32");
+    expect(rows[0]!.textContent).toContain(labels.memoryReady);
+    expect(rows[1]!.textContent).toContain(labels.memoryProcessing);
+    expect(within(strip).queryByText("Old one")).toBeNull();
+    fireEvent.click(within(strip).getByRole("button", { name: labels.memorySeeAll }));
+    expect(await screen.findByRole("searchbox")).toBeTruthy();
+  });
+
+  it("lists only the user's own writings", async () => {
+    const data = { ...memoryData({ index: index() }), memoryWritings: async () => ({ writings: [{ ...decision("w1", "My plan for the week", at(-1)), predicate: "note" as const, provenance: "user" as const }] }) };
+    render(<App data={data} />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryWritings }));
+    fireEvent.click(await screen.findByRole("button", { name: /My plan for the week/ }));
+    expect((await within(screen.getByRole("article")).findByText("My plan for the week")).className).toBe("memory-writing");
+  });
+
+  it("shows Biography as day cards, newest first, and writes a missing day once", async () => {
+    const summarized: string[] = [];
+    const days = [
+      { day: "2026-11-30", key: "k2", summary: null, episodes: [{ eventId: "e1", channel: "t3" as const, occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" }],
+        people: [{ id: "late", name: "Late Lee" }], promises: [promise("p-late", "late", "me", at(-1))], decisions: [decision("d-new", "We decided to launch on Friday.", at(-2))] },
+      { day: "2026-11-29", key: "k1", summary: "Quiet day.", episodes: [{ eventId: "e0", channel: "recording" as const, occurredAt: at(-2), threadId: null, meetingId: "m1", title: "Weekly sync" }],
+        people: [], promises: [], decisions: [] },
+    ];
+    const data = { ...memoryData({ index: index() }),
+      memoryDays: async (before: string | null) => ({ days: before ? [] : days }),
+      summarizeDay: async (day: string) => { summarized.push(day); return { generated: true, summary: "I met Late and promised the estimate." }; } };
+    render(<App data={data} />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryBiography }));
+    await screen.findByText("Quiet day.");
+    const titles = Array.from(document.querySelectorAll(".memory-day-title")).map((h) => h.textContent ?? "");
+    expect(titles).toHaveLength(2);
+    expect(titles[0]).toContain("30");
+    expect(titles[1]).toContain("29");
+    expect(await screen.findByText("I met Late and promised the estimate.")).toBeTruthy();
+    expect(screen.getByText("Quiet day.")).toBeTruthy();
+    expect(summarized).toEqual(["2026-11-30"]);
+    expect(screen.getByText("We decided to launch on Friday.").className).toContain("memory-declaration");
+    expect(screen.getByRole("button", { name: "Late Lee" })).toBeTruthy();
+  });
+
+  it("lists a person's episodes newest first and opens the meeting in Library", async () => {
+    const data = { ...memoryData({ index: index() }), localMeetings: meetings };
+    data.memoryEntity = async (id: string) => ({ entity: { id, kind: "person", name: "Late Lee" }, facts: [], history: [], owedBy: [], owedTo: [], links: [],
+      events: [
+        { eventId: "e2", channel: "recording", occurredAt: at(-1), threadId: null, meetingId: "m3", title: "Pilot planning", tldr: "Agreed the pilot scope." },
+        { eventId: "e1", channel: "t3", occurredAt: at(-5), threadId: "thread-1", title: "Estimate follow-up" },
+      ] });
+    render(<App data={data} />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Late Lee/ }));
+    const page = screen.getByRole("article");
+    expect(await within(page).findByRole("heading", { name: "Episodes" })).toBeTruthy();
+    const episodes = within(page).getAllByRole("button", { name: /Pilot planning|Estimate follow-up/ });
+    expect(episodes[0]!.textContent).toContain("Pilot planning");
+    fireEvent.click(episodes[0]!);
+    expect(await screen.findByText(labels.meetingImport)).toBeTruthy();
   });
 });

@@ -398,6 +398,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     memoryIndex: () => daemon().json("GET", "/v3/memory"),
     memoryEntity: (id) => daemon().json("GET", "/v3/memory/entities/" + encodeURIComponent(id)),
     memorySearch: (query) => daemon().json("GET", "/v3/memory/search?q=" + encodeURIComponent(query)),
+    memoryWritings: () => daemon().json("GET", "/v3/memory/writings"),
+    memoryDays: (before, offset) => daemon().json("GET", `/v3/memory/days?offset=${offset}` + (before ? `&before=${before}` : "")),
+    summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang }),
     // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
     memoryGraph: notConfigured,
     cloudProfile: notConfigured,

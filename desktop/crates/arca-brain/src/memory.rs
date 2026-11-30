@@ -8,7 +8,8 @@ use rusqlite::{OptionalExtension, params};
 use crate::claims::{CLAIM_COLUMNS, claim_from_row};
 use crate::entities::{ENTITY_COLUMNS, entity_from_row};
 use crate::error::BrainError;
-use crate::model::{Claim, Entity, Promise};
+use crate::events::{EVENT_COLUMNS, event_from_row};
+use crate::model::{Claim, Entity, Event, Promise};
 use crate::promises::{PROMISE_COLUMNS, promise_from_row};
 use crate::store::BrainStore;
 
@@ -165,6 +166,85 @@ impl BrainStore {
                      ORDER BY kind, display_name, id"
                 ))?
                 .query_map(params![event_id], entity_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Every unrevoked event tied to an entity, newest first: events it is
+    /// linked to, events that are evidence for its claims, and the sources
+    /// of promises it owes or is owed.
+    pub fn entity_episodes(&self, entity_id: &str, limit: i64) -> Result<Vec<Event>, BrainError> {
+        self.with_tx(|tx, _| {
+            let rows = tx
+                .prepare(&format!(
+                    "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (
+                       SELECT event_id FROM event_entities WHERE entity_id = ?1
+                       UNION SELECT ce.event_id FROM claim_evidence ce
+                         JOIN claims c ON c.id = ce.claim_id
+                         WHERE (c.subject_id = ?1 OR c.object_entity_id = ?1) AND ce.polarity = 'supports'
+                       UNION SELECT source_event_id FROM promises
+                         WHERE promisor_id = ?1 OR beneficiary_id = ?1)
+                       AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
+                     ORDER BY occurred_at DESC, id LIMIT ?2"
+                ))?
+                .query_map(params![entity_id, limit], event_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Unrevoked events grouped by local calendar day (`offset_minutes` east
+    /// of UTC), newest day first, for days strictly before `before`
+    /// (`YYYY-MM-DD`) when given. Each day carries its events, newest first.
+    // ponytail: one fixed UTC offset for every day, so days across a DST change shift by an hour; pass a zone-aware offset per day if that matters.
+    pub fn activity_days(
+        &self,
+        offset_minutes: i64,
+        before: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<(String, Vec<Event>)>, BrainError> {
+        self.with_tx(|tx, _| {
+            let day_expr = "date((occurred_at / 1000) + ?1 * 60, 'unixepoch')";
+            let days: Vec<String> = tx
+                .prepare(&format!(
+                    "SELECT DISTINCT {day_expr} AS day FROM events
+                     WHERE NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
+                       AND channel <> 'legacy'
+                       AND (?2 IS NULL OR {day_expr} < ?2)
+                     ORDER BY day DESC LIMIT ?3"
+                ))?
+                .query_map(params![offset_minutes, before, limit], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = Vec::with_capacity(days.len());
+            for day in days {
+                let events = tx
+                    .prepare(&format!(
+                        "SELECT {EVENT_COLUMNS} FROM events
+                         WHERE {day_expr} = ?2 AND channel <> 'legacy'
+                           AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
+                         ORDER BY occurred_at DESC, id"
+                    ))?
+                    .query_map(params![offset_minutes, day], event_from_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                out.push((day, events));
+            }
+            Ok(out)
+        })
+    }
+
+    /// Visible current claims of one predicate, newest first.
+    pub fn claims_by_predicate(
+        &self,
+        predicate: crate::ClaimPredicate,
+    ) -> Result<Vec<Claim>, BrainError> {
+        self.with_tx(|tx, _| {
+            let rows = tx
+                .prepare(&format!(
+                    "SELECT {CLAIM_COLUMNS} FROM claims WHERE predicate = ?1 AND {VISIBLE}
+                     ORDER BY valid_from DESC, id"
+                ))?
+                .query_map(params![predicate.as_str()], claim_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })

@@ -4,7 +4,7 @@ import { commands, events } from "../bindings";
 import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 import type { GestureReceipt, GestureRequest } from "./brain";
-import type { MemoryClaim, MemoryIndex, MemoryPage } from "./memory";
+import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -123,6 +123,9 @@ export interface DesktopData {
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
+  memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  memoryDays?(before: string | null, offsetMinutes: number): Promise<{ days: MemoryDay[] }>;
+  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean }>;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;

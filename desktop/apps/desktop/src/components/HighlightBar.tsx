@@ -33,11 +33,17 @@ export function readHighlightSelection(container: HTMLElement): HighlightSelecti
     threadId: scopedDataset(host, container, "threadId") ?? "",
     messageId: host.dataset.messageId ?? "",
     sourceRevision: scopedDataset(host, container, "sourceRevision") ?? "",
+    ...authorOf(host, container),
     text,
     start,
     end,
     quote: text.slice(start, end),
   };
+}
+
+function authorOf(host: HTMLElement, container: HTMLElement): { author?: "user" | "assistant" } {
+  const role = scopedDataset(host, container, "role");
+  return role === "user" || role === "assistant" ? { author: role } : {};
 }
 
 function messageHost(node: Node, container: HTMLElement): HTMLElement | null {

@@ -153,6 +153,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         )
         .route("/v3/memory", get(brain::index))
         .route("/v3/memory/search", get(brain::search))
+        .route("/v3/memory/writings", get(brain::writings))
+        .route("/v3/memory/days", get(brain::days))
+        .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/memory/entities/{id}", get(brain::entity))
         .with_state(app.clone())
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
