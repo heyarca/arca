@@ -10,12 +10,12 @@ import type { BrowserData } from "../../../desktop/src/data/browser";
 import { desktopData } from "../../../desktop/src/data/contract";
 import { nativeHarnessData } from "../../../desktop/src/data/harness";
 import { recordingData } from "../../../desktop/src/data/recording";
-import type { DesktopData } from "../../../desktop/src/data/contract";
+import type { ChatSelection, DesktopData } from "../../../desktop/src/data/contract";
 import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
-import { DaemonClient } from "./daemon";
+import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
@@ -138,6 +138,29 @@ export async function createElectronRuntime(
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
+        openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),
+        closeChat: (id: string) => local.json<void>("POST", `/v3/chat/talk/sessions/${encodeURIComponent(id)}/close`),
+        voiceTurn: async (id: string, text: string, delta: (text: string) => void, summaryLanguage?: string) => {
+          const response = await local.postStream(`/v3/chat/talk/sessions/${encodeURIComponent(id)}/messages`, { text, summaryLanguage });
+          const reader = response.body?.getReader();
+          if (!reader) throw new Error("Missing Talk stream");
+          let outcome: "done" | "work" | undefined;
+          const parser = createSseParser(event => {
+            if (event.name === "failure") throw new Error("Voice turn failed");
+            if (event.name === "text") delta(JSON.parse(event.data));
+            if (event.name === "done" || event.name === "work") outcome = event.name;
+          });
+          try {
+            for (;;) {
+              const part = await reader.read();
+              if (part.done) break;
+              parser.push(part.value);
+            }
+            parser.flush();
+            if (!outcome) throw new Error("Incomplete Talk stream");
+            return outcome;
+          } finally { await reader.cancel().catch(() => undefined); }
+        },
         prepare: () => local.json<void>("POST", "/v3/talk/prepare"),
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,

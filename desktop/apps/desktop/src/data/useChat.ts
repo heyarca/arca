@@ -137,7 +137,7 @@ export function useChat(data: DesktopData) {
   }, []);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
-    options?: { onAccepted?: () => void }) => {
+    options?: { onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void }) => {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return false;
     const generation = viewGeneration.current;
@@ -169,7 +169,7 @@ export function useChat(data: DesktopData) {
           createdAt: new Date().toISOString(),
         }]);
       }
-      await data.sendChatMessage(threadId, trimmed, (delta) => {
+      const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
         if (currentView()) {
           onDelta?.(delta);
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
@@ -178,7 +178,8 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      });
+      }, () => { if (currentView()) options?.onDispatched?.(); });
+      if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);

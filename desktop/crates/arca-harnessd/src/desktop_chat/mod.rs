@@ -7,6 +7,7 @@ mod meetings;
 mod picker;
 mod projects;
 mod setup;
+mod talk;
 mod terminal;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
@@ -57,6 +58,7 @@ struct Service {
     owner: String,
     binary: PathBuf,
     git_card_engine: bool,
+    voice_sessions: talk::Sessions,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
 }
@@ -120,10 +122,14 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         binary,
         engine: Mutex::new(None),
         memory: Arc::new(memory),
+        voice_sessions: Mutex::default(),
     });
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/activity-days", get(activity_days))
+        .route("/v3/chat/talk/sessions", post(talk::open))
+        .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
+        .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
         .route("/v3/chat/providers", get(providers))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
