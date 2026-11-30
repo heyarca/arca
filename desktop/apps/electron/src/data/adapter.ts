@@ -1,9 +1,9 @@
-// The single import seam between the two desktop hosts. The React UI keeps its
-// imports unchanged; the Electron build points them at this module (a vite
-// alias over `src/data/contract`, `src/data/harness` and `src/data/recording`)
-// and receives the HTTP-backed implementations whenever the renderer actually
-// runs inside Electron. Inside Tauri everything falls through to the shared
-// Tauri IPC implementations, so the same bundled module runs in both shells.
+// The single import seam between the two desktop hosts. The Electron renderer
+// entry awaits `createElectronRuntime` before its first render and passes the
+// resulting data/harness/recording faces to the shared `App`; every Electron
+// screen therefore runs on the HTTP-backed implementations. Inside Tauri the
+// same module falls through to the shared Tauri IPC implementations, so the
+// same bundled code runs in both shells.
 
 import { desktopData } from "../../../desktop/src/data/contract";
 import { nativeHarnessData } from "../../../desktop/src/data/harness";
@@ -17,27 +17,26 @@ import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
 
 /// What the Electron preload must expose on `window.arca` through
-/// contextBridge. `config` is a plain value: the preload reads the daemon base
-/// URL and the cloud origin synchronously at load time (from its own launch
-/// arguments or a main-process handshake), while the secrets stay behind
-/// asynchronous IPC. The harness bearer is the caller secret the main process
-/// provisioned for its sidecar (0600 file or Keychain via safeStorage); the
-/// sign-in record is the safeStorage-encrypted device credential. The renderer
-/// never sees either outside these calls.
+/// contextBridge. The daemon base URL is the shell's loopback proxy, resolved
+/// asynchronously through the `harnessEndpoint` IPC at runtime construction -
+/// a synchronous `config` cannot call IPC. The proxy injects the daemon's
+/// caller secret into every request, so the renderer never holds the harness
+/// bearer and this contract deliberately has no way to ask for it; the proxy
+/// is the auth boundary. The sign-in record is the safeStorage-encrypted
+/// device credential the main process stores under userData; it crosses only
+/// as an opaque string.
 export interface ArcaElectronBridge {
-  config: { daemonBaseUrl: string; cloudOrigin?: string };
+  /// The proxy base URL, or null while the shell has not finished starting.
+  harnessEndpoint(): Promise<{ baseUrl: string } | null>;
   openExternal(url: string): Promise<void>;
-  harnessBearer(): Promise<string>;
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
   deleteSignInRecord(): Promise<void>;
 }
 
-declare global {
-  interface Window {
-    arca?: ArcaElectronBridge;
-  }
-}
+// The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
+// the full preload contract); ArcaElectronBridge is the subset this module
+// consumes, and ArcaBridge is structurally assignable to it.
 
 export function isElectronRuntime(): boolean {
   return typeof navigator !== "undefined" && /Electron\/\d/.test(navigator.userAgent);
@@ -59,12 +58,26 @@ export interface ElectronRuntime {
   dispose(): void;
 }
 
-/// Builds the HTTP-backed stack from a preload bridge: the sign-in device flow
-/// against the cloud origin, a DaemonClient fenced to the signed-in identity,
-/// and the harness over `http://127.0.0.1:4733/v3/...` (or the configured base).
-export function createElectronRuntime(bridge?: ArcaElectronBridge): ElectronRuntime {
+/// Builds the HTTP-backed stack from a preload bridge: the config resolution
+/// asks the shell for the proxy base URL, then the sign-in device flow runs
+/// against the cloud origin and a DaemonClient without any credential - the
+/// proxy authenticates every request before the daemon sees it. `config` is
+/// the resolution step's knobs: `daemonBaseUrl` always comes from the bridge
+/// (the proxy URL), `cloudOrigin` optionally overrides the default Arca
+/// deployment for embedders that run against another environment. The React
+/// app calls this once at startup, before the first render.
+export async function createElectronRuntime(
+  bridge?: ArcaElectronBridge,
+  config?: { cloudOrigin?: string },
+): Promise<ElectronRuntime> {
   const resolved = bridgeOf(bridge);
-  const cloudOrigin = resolved.config.cloudOrigin ?? DEFAULT_ARCA_ORIGIN;
+  const endpoint = await resolved.harnessEndpoint();
+  if (endpoint === null) {
+    throw new Error("the Electron shell did not report a harness proxy endpoint");
+  }
+  // The renderer talks to the loopback proxy only, never to the daemon port.
+  const daemonBaseUrl = endpoint.baseUrl;
+  const cloudOrigin = config?.cloudOrigin ?? DEFAULT_ARCA_ORIGIN;
   const signIn = createElectronSignIn({
     origin: cloudOrigin,
     shell: { openExternal: (url) => resolved.openExternal(url) },
@@ -75,19 +88,20 @@ export function createElectronRuntime(bridge?: ArcaElectronBridge): ElectronRunt
     },
   });
   const client = new DaemonClient({
-    baseUrl: resolved.config.daemonBaseUrl,
-    bearer: () => resolved.harnessBearer(),
-    // The daemon's provisioned identity must be the signed-in owner, exactly
-    // like the native socket client verifies its peer before the first call.
+    baseUrl: daemonBaseUrl,
+    // No bearer here: the proxy is the auth boundary and injects the caller
+    // secret in the main process. The renderer-side server-proof check is
+    // impossible without the secret (the proof is HMAC-keyed with it) and
+    // unnecessary - the proxy holds the secret in the same process that owns
+    // the sidecar.
     expectedIdentity: async () => {
       const snapshot = signIn.snapshot();
       return snapshot.state.status === "linked"
         ? { issuer: cloudOrigin, userId: snapshot.state.identity.userId }
         : null;
     },
-    verifyServer: true,
   });
-  const runtime: ElectronRuntime = {
+  const built: ElectronRuntime = {
     signIn,
     data: electronDesktopData({
       signIn,
@@ -98,20 +112,29 @@ export function createElectronRuntime(bridge?: ArcaElectronBridge): ElectronRunt
     recording: electronRecordingData,
     dispose: () => signIn.dispose(),
   };
-  return runtime;
+  runtime = built;
+  return built;
 }
 
 let runtime: ElectronRuntime | null = null;
 
-/// The process-wide stack; built on first use so importing this module in the
-/// Tauri shell stays free of Electron work.
+/// The process-wide stack after `createElectronRuntime` has completed. The
+/// config resolution is asynchronous (the proxy URL arrives over IPC), so
+/// there is no build-on-first-use anymore: the React app awaits
+/// `createElectronRuntime` at startup before the first render, and every later
+/// reader - including the `select*` accessors below - gets the built stack.
 export function electronRuntime(): ElectronRuntime {
-  if (runtime === null) runtime = createElectronRuntime();
+  if (runtime === null) {
+    throw new Error("createElectronRuntime() has not completed; call it before the first render");
+  }
   return runtime;
 }
 
-export function createElectronData(bridge?: ArcaElectronBridge): DesktopData {
-  return createElectronRuntime(bridge).data;
+export async function createElectronData(
+  bridge?: ArcaElectronBridge,
+  config?: { cloudOrigin?: string },
+): Promise<DesktopData> {
+  return (await createElectronRuntime(bridge, config)).data;
 }
 
 export function selectDesktopData(): DesktopData {

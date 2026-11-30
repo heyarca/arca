@@ -1,8 +1,9 @@
 // The Electron data layer over the arca-harnessd sidecar. The same React UI
 // and the same DesktopData/HarnessData/RecordingData interfaces as the Tauri
-// app, one HTTP transport: Harness v3 calls go to `http://127.0.0.1:4733/v3/...`
-// with the caller secret as the bearer, the run event stream is Server-Sent
-// Events read through fetch, and sign-in talks to the Arca cloud device flow.
+// app, one HTTP transport: Harness v3 calls go to the shell's loopback proxy
+// (which injects the daemon's caller secret - this layer sends no credential),
+// the run event stream is Server-Sent Events read through fetch, and sign-in
+// talks to the Arca cloud device flow.
 //
 // Surfaces the daemon does not serve yet degrade the way the shared UI models
 // them instead of throwing blind errors:

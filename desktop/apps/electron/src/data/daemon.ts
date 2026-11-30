@@ -8,11 +8,15 @@ export type ErrorBodyLike = { code: string; message: string };
 export type ServiceIdentityLike = { issuer: string; userId: string };
 
 export interface DaemonClientOptions {
-  /// Loopback base of the sidecar, e.g. "http://127.0.0.1:4733".
+  /// Loopback base of the sidecar, e.g. "http://127.0.0.1:4733". In the
+  /// Electron renderer this is the shell's loopback proxy, which injects the
+  /// caller secret into every request - the proxy is the auth boundary.
   baseUrl: string;
-  /// The caller secret of the tcp endpoint, provisioned by the Electron main
-  /// process from a 0600 file or the Keychain through safeStorage.
-  bearer: () => Promise<string>;
+  /// The caller secret of the tcp endpoint. Optional: the Electron renderer
+  /// never holds it, so it constructs the client without one and sends no
+  /// Authorization header at all; the main-process proxy authenticates every
+  /// request. Direct daemon callers (tests, native tools) pass it here.
+  bearer?: () => Promise<string>;
   /// The signed-in owner the daemon must serve (issuer + userId of the cloud
   /// identity). While it returns an identity, GET /v3/identity must match
   /// before the first authenticated request; null (unlinked) disables the fence.
@@ -153,6 +157,9 @@ export class DaemonClient {
   #verified: Promise<void> | null = null;
 
   constructor(options: DaemonClientOptions) {
+    if (options.verifyServer && !options.bearer) {
+      throw new Error("verifyServer needs the caller secret; the renderer proxy client must not enable it");
+    }
     this.#options = options;
     this.#fetchImpl = options.fetch ?? fetch.bind(globalThis);
   }
@@ -161,7 +168,8 @@ export class DaemonClient {
   /// the daemon answer, or `{code: "unavailable"}` when the transport failed.
   async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     await this.#authorize();
-    const headers: Record<string, string> = { authorization: `Bearer ${await this.#options.bearer()}` };
+    const headers: Record<string, string> = {};
+    if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     const text = await this.#read(method, path, headers, body === undefined ? undefined : JSON.stringify(body), undefined);
     return JSON.parse(text) as T;
@@ -171,10 +179,8 @@ export class DaemonClient {
   /// Non-2xx answers throw `HttpFailure`; the caller decides the page.
   async openEvents(path: string, lastEventId: number | null, signal: AbortSignal): Promise<Response> {
     await this.#authorize();
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${await this.#options.bearer()}`,
-      accept: "text/event-stream",
-    };
+    const headers: Record<string, string> = { accept: "text/event-stream" };
+    if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
     if (lastEventId !== null) headers["last-event-id"] = String(lastEventId);
     const response = await this.#send("GET", path, headers, undefined, signal);
     if (!response.ok) {
@@ -240,8 +246,13 @@ export class DaemonClient {
 
   /// The unauthenticated challenge proof of the tcp endpoint: hex HMAC-SHA256
   /// over the "harnessd-server" prefix and the challenge as sent, keyed with
-  /// the caller secret. A listener that cannot produce it never sees the bearer.
+  /// the caller secret. A listener that cannot produce it never sees the
+  /// bearer. A client without a bearer must not enable this check - it cannot
+  /// key the HMAC, and in the Electron renderer the proxy in the main process
+  /// owns the secret instead.
   async #verifyServerProof(): Promise<void> {
+    const bearer = this.#options.bearer;
+    if (!bearer) throw new Error("verifyServer needs the caller secret");
     const nonce = [...crypto.getRandomValues(new Uint8Array(32))]
       .map((byte) => byte.toString(16).padStart(2, "0"))
       .join("");
@@ -258,7 +269,7 @@ export class DaemonClient {
     } catch {
       // A non-JSON proof answer fails the comparison below.
     }
-    const expected = await hmacHex(await this.#options.bearer(), `harnessd-server${nonce}`);
+    const expected = await hmacHex(await bearer(), `harnessd-server${nonce}`);
     if (!constantTimeEquals(proof, expected)) {
       throw { code: "identityMismatch", message: "the daemon failed the challenge proof" };
     }
@@ -269,7 +280,10 @@ export class DaemonClient {
   async #checkIdentity(): Promise<void> {
     const expected = await this.#options.expectedIdentity?.() ?? null;
     if (expected === null) return;
-    const headers = { authorization: `Bearer ${await this.#options.bearer()}` };
+    // Without a bearer the proxy adds its own Authorization header upstream;
+    // the fence still compares the daemon's answer to the signed-in owner.
+    const headers: Record<string, string> = {};
+    if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
     const response = await this.#send("GET", "/v3/identity", headers, undefined, undefined);
     const text = await response.text().catch(() => "");
     if (!response.ok) throw errorOf(response.status, text);
