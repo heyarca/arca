@@ -11,6 +11,7 @@ import { LanguageProvider } from "../strings/language";
 import { fixtureData, identity, relayConnection, snapshot } from "./fixtures";
 
 const labels = catalogs.en;
+const UNKNOWN = "—";
 type Section = "profile" | "settings";
 
 // The screen runs on the native sign-in and relay hooks; the harness mirrors
@@ -47,17 +48,35 @@ function renderProfile({ data, initialSection }: { data?: DesktopData; initialSe
 }
 
 function rowButton(name: string) {
-  return screen.findByRole("button", { name: (accessible) => accessible.startsWith(name) });
+  return screen.findByRole<HTMLButtonElement>("button", { name: (accessible) => accessible.startsWith(name) });
 }
 
+function row(name: string) {
+  return screen.findByRole<HTMLButtonElement>("button", { name: (accessible) => accessible.includes(name) });
+}
+
+const boardTitles = [
+  "profileUi.myCard", "settings", "product", "profileUi.connectedApps",
+  "profileUi.peopleYouMet", "profileUi.memory", "profileUi.condition", "profileUi.devices",
+] as const;
+
 describe("Swift profile board", () => {
-  it("renders the centered identity header with initials and the fallback name", async () => {
+  it("renders the source card order and the centered identity header", async () => {
     renderProfile();
     await screen.findByText(labels["profileUi.myCard"]);
+    const board = document.querySelector(".swift-profile-board");
+    const titles = Array.from(board?.querySelectorAll("h2") ?? []).map((h2) => h2.textContent);
+    expect(titles).toEqual(boardTitles.map((key) => labels[key]));
     const header = document.querySelector(".swift-profile-header");
-    expect(header).toBeTruthy();
     expect(within(header as HTMLElement).getByText(labels.me)).toBeTruthy();
     expect(document.querySelector(".swift-profile-avatar")?.textContent).toBe("M");
+  });
+
+  it("shows the Edit capsule visibly disabled with an unavailable reason", async () => {
+    renderProfile();
+    const edit = await screen.findByRole<HTMLButtonElement>("button", { name: labels["profileUi.edit"] });
+    expect(edit.disabled).toBe(true);
+    expect(edit.title).toBe(labels["profileUi.unavailable"]);
   });
 
   it("keeps the native sign-in flow inside the My card", async () => {
@@ -69,41 +88,75 @@ describe("Swift profile board", () => {
     expect(screen.getByRole("button", { name: labels.signOut })).toBeTruthy();
   });
 
-  it("lists Swift-only settings as unavailable rows without controls", async () => {
+  it("keeps unwired settings rows in source anatomy with unknown values", async () => {
     renderProfile();
-    await screen.findByText(labels["profileUi.myCard"]);
     for (const key of ["profileUi.notchArca", "profileUi.floatingArca", "profileUi.autonomy", "profileUi.storage"] as const) {
-      expect(screen.getByText(labels[key])).toBeTruthy();
-      expect(screen.queryByRole("button", { name: (accessible) => accessible.startsWith(labels[key]) })).toBeNull();
+      const disabled = await rowButton(labels[key]);
+      expect(disabled.disabled).toBe(true);
+      expect(disabled.title).toBe(labels["profileUi.unavailable"]);
+      expect(disabled.textContent).toContain(UNKNOWN);
     }
-    expect(screen.getAllByText(labels["profileUi.unavailable"]).length).toBe(4);
+    const language = await rowButton(labels.language);
+    expect(language.disabled).toBe(false);
   });
 
-  it("explains local recordings versus the read-only synced library without metrics", async () => {
+  it("renders the Arca growth anatomy with unknown level values", async () => {
     renderProfile();
-    await screen.findByText(labels["profileUi.thisMac"]);
-    expect(screen.getByText(labels["profileUi.localRecordings"])).toBeTruthy();
-    expect(screen.getByText(labels["profileUi.localOnly"])).toBeTruthy();
-    expect(screen.getByText(labels["profileUi.syncedLibrary"])).toBeTruthy();
-    expect(screen.getByText(labels["profileUi.readOnly"])).toBeTruthy();
-    expect(screen.getByText(labels.syncReadOnly)).toBeTruthy();
-    const card = screen.getByText(labels["profileUi.thisMac"]).closest("section");
-    expect(card?.textContent).not.toMatch(/\d/);
+    const growth = screen.getByText(labels.product).closest("section");
+    expect(growth?.querySelector(".arca-pet")).toBeTruthy();
+    expect(growth?.querySelector(".swift-profile-progress")).toBeTruthy();
+    expect(screen.getByText("Level —")).toBeTruthy();
+    expect(screen.getByText("— / — XP to level —")).toBeTruthy();
+    for (const key of ["profileUi.skills", "profileUi.coats"] as const) {
+      const growthRow = await rowButton(labels[key]);
+      expect(growthRow.disabled).toBe(true);
+      expect(growthRow.textContent).toContain(UNKNOWN);
+    }
   });
 
-  it("renders the shared companion pet without invented level metrics", async () => {
+  it("lists the three connectors with disabled Connect controls and no connected claims", async () => {
     renderProfile();
-    await screen.findByText(labels["profileUi.myCard"]);
-    expect(document.querySelector(".swift-profile-companion .arca-pet")).toBeTruthy();
+    for (const key of ["profileUi.gmail", "profileUi.googleCalendar", "profileUi.slack"] as const) {
+      const connector = await row(labels[key]);
+      expect(connector.disabled).toBe(true);
+      expect(connector.textContent).toContain(labels["profileUi.connect"]);
+      expect(connector.textContent).not.toContain("Connected");
+    }
+    expect(document.querySelector(".swift-profile-brand--mail")).toBeTruthy();
+    expect(document.querySelector(".swift-profile-brand--calendar")).toBeTruthy();
+  });
+
+  it("keeps People, Memory and Condition pills with unknown metrics", async () => {
+    renderProfile();
     const board = document.querySelector(".swift-profile-board");
-    expect(board?.textContent).not.toMatch(/XP|Level|Readiness|Gmail|Slack/);
+    const pills = Array.from(board?.querySelectorAll(".swift-profile-pill") ?? []) as HTMLButtonElement[];
+    expect(pills.length).toBe(3);
+    for (const pill of pills) expect(pill.disabled).toBe(true);
+    expect(within(pills[0] as HTMLElement).getByText(labels["profileUi.seeEveryone"])).toBeTruthy();
+    expect(pills[1]?.textContent).toBe("— memories · Open the graph");
+    expect(pills[2]?.textContent).toBe("Readiness — · See today");
   });
 
-  it("shows the attached GitHub relay through the shared attach flow", async () => {
+  it("shows only the This Mac device row without invented peers or presence", async () => {
+    renderProfile();
+    const devices = screen.getByText(labels["profileUi.devices"]).closest("section");
+    expect(devices?.textContent).toContain(labels["profileUi.thisMac"]);
+    const rows = devices?.querySelectorAll(".swift-profile-device");
+    expect(rows?.length).toBe(1);
+    expect(devices?.querySelector(".swift-profile-device")?.textContent).toContain(UNKNOWN);
+    const board = document.querySelector(".swift-profile-board");
+    expect(board?.textContent).not.toMatch(/\d/);
+    expect(board?.textContent).not.toMatch(/XP \d|Level \d|Readiness \d/);
+  });
+
+  it("moves the GitHub attach flow into the settings detail", async () => {
     renderProfile({ data: fixtureData({
       signInState: async () => snapshot({ status: "linked", identity }, { relayGeneration: 1 }),
       restoreRelay: async () => ({ generation: 1, value: relayConnection }),
     }) });
+    await screen.findByText(identity.email);
+    expect(screen.queryByText(labels.syncOn)).toBeNull();
+    fireEvent.click(await rowButton(labels["profileUi.allSettings"]));
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
     expect(screen.getByText(relayConnection.repository.fullName)).toBeTruthy();
   });
