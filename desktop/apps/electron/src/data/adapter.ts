@@ -43,6 +43,8 @@ export interface ArcaElectronBridge {
   saveSignInRecord(record: string): Promise<void>;
   deleteSignInRecord(): Promise<void>;
   onLinked?(listener: () => void): () => void;
+  pickFolder?: ArcaBridge["pickFolder"];
+  revealPath?: ArcaBridge["revealPath"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -129,8 +131,9 @@ export async function createElectronRuntime(
     data: {
       ...electronDesktopData({
         client: local ?? client,
+        baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
         signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
+        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

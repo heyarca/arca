@@ -171,6 +171,11 @@ async fn follow(
                 }
                 last = p;
             }
+            "turn-item.updated" if !run.is_empty() && p["runId"] == run => {
+                if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
+                    emit(tx, "activity", row).await;
+                }
+            }
             "runtime-request.created" | "runtime-request.updated"
                 if p["status"] == "pending" && p["responseCapability"]["type"] == "live" =>
             {

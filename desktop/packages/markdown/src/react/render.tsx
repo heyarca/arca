@@ -5,7 +5,8 @@ import type {
   BlockNode, InlineNode, MarkdownDocument, MarkdownVariant, ProjectionKey, SourceNode, TextRun,
 } from "../core/index.js";
 import { projectMarks, SelectableRun } from "./highlight.js";
-import { MarkdownLink } from "./link.js";
+import { FileLink, MarkdownLink } from "./link.js";
+import { markdownFilePath } from "../core/index.js";
 import { PreserveSelection } from "./preserve-selection.js";
 import { ScrollRegion } from "./scroll-region.js";
 import { mountedRoots } from "./selection.js";
@@ -37,7 +38,7 @@ function Markdown({ document, variant, hooks }: {
     };
   }, [document, mapping, rootRef, variant]);
 
-  const { labels, onCopyCode, onOpenLink } = hooks;
+  const { labels, onCopyCode, onOpenLink, onOpenFile, resolveImage, highlightCode } = hooks;
   const renderRun = (run: TextRun) => (
     <SelectableRun run={run} marks={marks?.get(run.id)} label={highlights?.label} />
   );
@@ -49,17 +50,25 @@ function Markdown({ document, variant, hooks }: {
 
   function inline(node: InlineNode): ReactNode {
     switch (node.kind) {
+      case "imageAlt": {
+        const src = document.imageSources?.[node.run.id];
+        const url = src && resolveImage ? resolveImage(src) : null;
+        return url ? <img className="arca-markdown-image" src={url} alt={node.run.text} loading="lazy" /> : renderRun(node.run);
+      }
       case "text":
       case "html":
-      case "imageAlt":
       case "math":
       case "break": return renderRun(node.run);
-      case "inlineCode": return <code>{renderRun(node.run)}</code>;
+      case "inlineCode": {
+        const path = onOpenFile ? markdownFilePath(node.run.text.trim()) : null;
+        const code = <code>{renderRun(node.run)}</code>;
+        return path && onOpenFile ? <FileLink path={path} open={onOpenFile}>{code}</FileLink> : code;
+      }
       case "emphasis": return <em>{inlines(node.children)}</em>;
       case "strong": return <strong>{inlines(node.children)}</strong>;
       case "strike": return <del>{inlines(node.children)}</del>;
       case "link": return (
-        <MarkdownLink target={node.target} open={onOpenLink}>{inlines(node.children)}</MarkdownLink>
+        <MarkdownLink target={node.target} open={onOpenLink} openFile={onOpenFile}>{inlines(node.children)}</MarkdownLink>
       );
     }
   }
@@ -137,7 +146,7 @@ function Markdown({ document, variant, hooks }: {
             </div>
           )}
           <ScrollRegion className="arca-markdown-code-scroll" label={labels.code}>
-            <pre><code>{renderRun(node.run)}</code></pre>
+            <pre><code>{highlightCode?.(node.run.text, node.info) ?? renderRun(node.run)}</code></pre>
           </ScrollRegion>
         </div>
       );

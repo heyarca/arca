@@ -29,6 +29,8 @@ export interface MarkdownDocument {
   readonly source: string;
   readonly profile: MarkdownProfile;
   readonly blocks: readonly BlockNode[];
+  /** Image destinations as written, by the alt run id; outside the block contract. */
+  readonly imageSources?: Readonly<Record<string, string>>;
 }
 
 export interface SourceNode {
@@ -48,7 +50,8 @@ export interface TextRun {
 }
 
 export type InlineNode = SourceNode & (
-  | { readonly kind: "text" | "html" | "imageAlt" | "math" | "inlineCode" | "break"; readonly run: TextRun }
+  | { readonly kind: "text" | "html" | "math" | "inlineCode" | "break"; readonly run: TextRun }
+  | { readonly kind: "imageAlt"; readonly run: TextRun }
   | { readonly kind: "emphasis" | "strong" | "strike"; readonly children: readonly InlineNode[] }
   | { readonly kind: "link"; readonly target: MarkdownLinkTarget; readonly children: readonly InlineNode[] }
 );
@@ -58,7 +61,13 @@ export interface ExternalMarkdownLink {
   readonly url: string;
 }
 
-export type MarkdownLinkTarget = ExternalMarkdownLink | { readonly kind: "rejected" };
+/** A path to a Markdown file. Opens only through a host that checks it (RenderHooks.onOpenFile). */
+export interface FileMarkdownLink {
+  readonly kind: "file";
+  readonly path: string;
+}
+
+export type MarkdownLinkTarget = ExternalMarkdownLink | FileMarkdownLink | { readonly kind: "rejected" };
 
 /** Constructed only by the host from access-checked app data, not from Markdown. */
 export type AppLinkTarget =

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ChatSelection, ChatThread, DesktopData } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, DesktopData } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
 
 export type PendingReply = {
   markdown: string;
+  /** Work-log rows of the turn in flight, in arrival order (updates replace by id). */
+  activity: ChatActivity[];
   createdAt: string;
   failed: boolean;
 } | null;
@@ -19,6 +21,13 @@ export function useChat(data: DesktopData) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatThreadMessages>(null);
   const [pending, setPending] = useState<PendingReply>(null);
+  const [activity, setActivity] = useState<ChatActivity[]>([]);
+  const [detail, setDetail] = useState<ChatThread | null>(null);
+  const [projects, setProjects] = useState<ChatProject[]>([]);
+  /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
+  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree" }>({ projectId: null, workspace: "folder" });
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const mounted = useRef(true);
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
@@ -40,6 +49,26 @@ export function useChat(data: DesktopData) {
   }, [data]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
+  const loadProjects = useCallback(async () => {
+    if (!data.listProjects) return;
+    // The engine starts on first use; a cold start can refuse the first read, so try a few times.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      // A read sent while the engine is still starting can hang; give each try 8 seconds.
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000));
+      try { const value = await Promise.race([data.listProjects(), timeout]); if (mounted.current) setProjects(value); return; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 1000)); }
+    }
+  }, [data]);
+  useEffect(() => { void loadProjects(); }, [loadProjects]);
+  // Threads reload after every turn and owner change; the project list follows.
+  useEffect(() => { if (Array.isArray(threads)) void loadProjects(); }, [threads, loadProjects]);
+  const addProject = useCallback(async () => {
+    const added = await data.addProject?.();
+    if (!added) return null;
+    await loadProjects();
+    if (mounted.current) setTarget({ projectId: added.id, workspace: "folder" });
+    return added;
+  }, [data, loadProjects]);
 
   const reloadThreads = useCallback(() => {
     setThreads(null);
@@ -55,7 +84,7 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
     try {
       const thread = await data.readChatThread(id);
-      if (mounted.current && selectedRef.current === id) setMessages(thread.messages);
+      if (mounted.current && selectedRef.current === id) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
@@ -66,6 +95,8 @@ export function useChat(data: DesktopData) {
     selectedRef.current = null;
     setSelectedId(null);
     setMessages(null);
+    setActivity([]);
+    setDetail(null);
     setPending(null);
     sendingRef.current = false;
   }, []);
@@ -76,11 +107,12 @@ export function useChat(data: DesktopData) {
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
-    setPending({ markdown: "", createdAt: new Date().toISOString(), failed: false });
+    setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
     try {
       let open = selectedRef.current;
       if (!open) {
-        const created = await data.createChatThread({ title: trimmed, ...selection });
+        const where = targetRef.current.projectId ? { projectId: targetRef.current.projectId, workspace: targetRef.current.workspace } : {};
+        const created = await data.createChatThread({ title: trimmed, ...selection, ...where });
         if (!currentView()) { void loadThreads(); return false; }
         open = created.id;
         selectedRef.current = open;
@@ -100,11 +132,20 @@ export function useChat(data: DesktopData) {
           onDelta?.(delta);
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
         }
-      }, selection);
+      }, selection, (row) => {
+        if (currentView()) {
+          setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
+        }
+      });
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
-        if (currentView() && selectedRef.current === threadId) setMessages(thread.messages);
+        if (currentView() && selectedRef.current === threadId) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
+        // The engine captures the turn's checkpoint just after the run settles; read the changed files once more.
+        setTimeout(() => {
+          if (!currentView() || selectedRef.current !== threadId) return;
+          data.readChatThread(threadId).then((later) => { if (currentView() && selectedRef.current === threadId) setDetail(later); }, () => undefined);
+        }, 2500);
       }
       if (currentView()) setPending(null);
       void loadThreads();
@@ -112,7 +153,7 @@ export function useChat(data: DesktopData) {
     } catch {
       // The user message is saved; only the reply failed.
       if (currentView()) {
-        setPending((current) => (current ? { ...current, failed: true } : { markdown: "", createdAt: new Date().toISOString(), failed: true }));
+        setPending((current) => (current ? { ...current, failed: true } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
       return false;
@@ -129,10 +170,26 @@ export function useChat(data: DesktopData) {
     openThread,
     newChat,
     messages,
+    activity,
+    detail,
+    projects,
+    addProject: data.addProject ? addProject : undefined,
+    target,
+    /// Opens a new chat in this project (null: Scratch).
+    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder" }); },
+    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace })),
     pending,
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
     /// One turn at a time; a failed turn still accepts a retry.
     busy: pending !== null && !pending.failed,
   };
+}
+
+function upsert(rows: ChatActivity[], row: ChatActivity): ChatActivity[] {
+  const index = rows.findIndex(({ id }) => id === row.id);
+  if (index < 0) return [...rows, row];
+  const next = rows.slice();
+  next[index] = row;
+  return next;
 }

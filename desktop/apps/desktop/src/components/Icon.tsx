@@ -30,6 +30,11 @@ const icons = {
   mic: <g><path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" /></g>,
   pin: <path d="M9 4h6l-1 6 3 3v1H7v-1l3-3ZM12 14v6" />,
   sidebarRight: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></g>,
+  terminal: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M12 15h5" /></g>,
+  edit: <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16Zm9.5-13.5 4 4" />,
+  people: <g><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3c2.1.7 3.5 2.6 3.5 5.7" /></g>,
+  forward: <path d="M14 5l7 7-7 7M21 12H9a6 6 0 0 0-6 6v1" />,
+  bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7Z" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

@@ -8,8 +8,10 @@ import type { DesktopData } from "../data/contract";
 import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 
-export function MarkdownContent({ source, variant, contentLanguage, rootRef, data }: {
+export function MarkdownContent({ source, variant, contentLanguage, rootRef, data, onOpenFile }: {
   source: string;
+  /** Opens a linked Markdown file (the side-panel viewer). */
+  onOpenFile?: (path: string) => void;
   variant: MarkdownVariant;
   contentLanguage?: string | null;
   data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
@@ -40,6 +42,7 @@ export function MarkdownContent({ source, variant, contentLanguage, rootRef, dat
         },
         onCopyCode: (payload) => run(() => data.copyMarkdownCode(payload), "copyError"),
         onOpenLink: (url) => run(() => data.openMarkdownLink(url), "linkError"),
+        ...(onOpenFile ? { onOpenFile } : {}),
       })}
       {error && <p role="alert">{t(error)}</p>}
     </>

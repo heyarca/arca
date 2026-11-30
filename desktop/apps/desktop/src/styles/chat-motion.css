@@ -1,0 +1,102 @@
+/* Chat motion: typing eyes, working row, bubble entry, Arca's reaction, streaming fade, work log.
+   Every animation sits behind prefers-reduced-motion: no-preference. */
+
+.typing-eyes { position: relative; display: inline-block; flex: 0 0 auto; }
+.typing-eyes img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* Eye centres measured on the 512px art: left (200, 255), right (345, 255). */
+.typing-eye { position: absolute; top: 40.8%; width: 9.4%; height: 18%; border-radius: 999px; background: #fff; transform-origin: 50% 50%; }
+.typing-eye--left { left: 34.4%; }
+.typing-eye--right { left: 62.7%; }
+
+.typing-bubble { display: inline-flex; align-items: center; gap: 4px; padding: 9px 12px; border-radius: 16px 16px 16px 6px; background: var(--surface); }
+.typing-bubble i { width: 6px; height: 6px; border-radius: 50%; background: var(--mute); opacity: .5; }
+
+.working-row { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--mute); font: 500 13px/18px var(--font); }
+.working-label { color: var(--dim); }
+.working-clock { font-variant-numeric: tabular-nums; }
+
+/* Arca's reaction on the person's message, tucked under the bubble's corner. */
+.arca-reaction { justify-self: end; margin-top: -18px; margin-inline-end: 10px; display: inline-grid; place-items: center; min-width: 28px; height: 26px; padding: 0 6px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); font-size: 14px; line-height: 1; z-index: 1; }
+
+/* The last line of a streaming reply fades in, so new words arrive softly. */
+.chat-bubble[data-streaming="true"] .arca-markdown { mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), rgb(0 0 0 / 45%)); }
+
+.assistant-actions { display: flex; min-height: 0; }
+.assistant-actions .gesture-reaction-bar { margin-top: -6px; }
+
+/* Work log (T3 style): compact rows between a request and its reply. */
+.work-log { display: grid; gap: 2px; width: min(100%, 640px); padding: 6px 10px; border-radius: 14px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.work-log-head { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0; border: 0; background: none; color: var(--dim); font: 600 12px/16px var(--font); text-align: start; cursor: pointer; }
+.work-log-head .work-chevron { transition: transform .2s ease; }
+.work-log-head[aria-expanded="true"] .work-chevron { transform: rotate(90deg); }
+.work-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 26px; color: var(--dim); font: 400 13px/18px var(--font); }
+.work-row > button.work-row-main { display: contents; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.work-row-icon { display: grid; place-items: center; width: 18px; height: 18px; color: var(--mute); }
+.work-row-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.work-row-text b { font-weight: 600; color: var(--ink); margin-inline-end: 6px; }
+.work-row-text code { font: 400 12px/18px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--dim); }
+.work-row-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+.work-row-meta .add { color: #2f9e5b; } .work-row-meta .del { color: #d64545; }
+.work-status { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
+.work-status[data-status="running"], .work-status[data-status="pending"], .work-status[data-status="waiting"] { background: #e8572a; }
+.work-status[data-status="completed"] { background: #2f9e5b; }
+.work-status[data-status="failed"], .work-status[data-status="interrupted"], .work-status[data-status="cancelled"] { background: #d64545; }
+.work-output { grid-column: 2 / -1; margin: 2px 0 6px; padding: 8px 10px; max-height: 180px; overflow: auto; border-radius: 10px; background: var(--surface2); color: var(--dim); font: 400 12px/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-open { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); background: var(--control); color: var(--ink); font: 500 12px/16px var(--font); }
+.work-more { justify-self: start; padding: 2px 0; border: 0; background: none; color: var(--link, var(--dim)); font: 500 12px/16px var(--font); cursor: pointer; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .typing-eye { animation: eye-look 3.2s cubic-bezier(.45, 0, .55, 1) infinite, eye-blink 3.2s ease-in-out infinite; }
+  .typing-eye--right { animation-delay: .03s; }
+  .typing-bubble i { animation: typing-dot 1.2s ease-in-out infinite; }
+  .typing-bubble i:nth-child(2) { animation-delay: .15s; }
+  .typing-bubble i:nth-child(3) { animation-delay: .3s; }
+  .thread-messages > li[data-fresh="true"] { animation: bubble-in .42s cubic-bezier(.34, 1.36, .64, 1) both; }
+  .thread-messages > li[data-fresh="true"][data-role="user"] { transform-origin: 100% 100%; }
+  .thread-messages > li[data-fresh="true"][data-role="assistant"] { transform-origin: 0 100%; }
+  .arca-reaction[data-fresh="true"] { animation: reaction-pop .5s cubic-bezier(.34, 1.8, .64, 1) .25s both; }
+  .working-row, .work-row { animation: fade-up .28s ease-out both; }
+  .chat-notice { animation: fade-up .24s ease-out both; }
+}
+@keyframes eye-look {
+  0%, 18% { translate: 0 0; } 24%, 44% { translate: -38% -6%; } 50%, 70% { translate: 34% -2%; } 76%, 100% { translate: 0 0; }
+}
+@keyframes eye-blink { 0%, 86%, 100% { scale: 1 1; } 90% { scale: 1.08 .12; } 94% { scale: 1 1; } }
+@keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
+@keyframes bubble-in { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes reaction-pop { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: none; } }
+@keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* Changed files and diff (T3's diff panel, inline). */
+.changed-files { width: min(100%, 680px); margin: 4px auto 12px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); font: 400 13px/18px var(--font); }
+.changed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--dim); }
+.changed-head b { color: var(--ink); font-weight: 600; }
+.changed-files .add { color: #2f9e5b; font-variant-numeric: tabular-nums; } .changed-files .del { color: #d64545; font-variant-numeric: tabular-nums; }
+.changed-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.changed-action { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line2); background: var(--control); color: var(--ink); font: 500 12px/16px var(--font); }
+.changed-action:hover { background: var(--surface3); }
+.changed-list { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; }
+.changed-list li { display: flex; gap: 8px; min-width: 0; }
+.changed-list code { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 12px/18px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--dim); }
+.changed-note { margin: 6px 0 0; color: var(--mute); }
+.diff-view { margin: 8px 0 0; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--surface2); font: 400 12px/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre; }
+.diff-view [data-line="add"] { color: #2f9e5b; background: color-mix(in srgb, #2f9e5b 10%, transparent); }
+.diff-view [data-line="del"] { color: #d64545; background: color-mix(in srgb, #d64545 10%, transparent); }
+.diff-view [data-line="hunk"] { color: var(--mute); }
+.runs-in { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font: 500 13px/18px var(--font); }
+.runs-in b { color: var(--ink); font-weight: 600; }
+.runs-in [role="radiogroup"] { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.runs-in [role="radio"] { padding: 3px 10px; border: 0; border-radius: 999px; background: none; color: var(--dim); font: inherit; }
+.runs-in [role="radio"][aria-checked="true"] { background: var(--control); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+
+/* Bottom terminal (T3): the engine's PTY in the thread's folder. */
+.terminal-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); height: clamp(180px, 34vh, 420px); border-top: 1px solid var(--line); background: var(--surface); }
+.terminal-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 14px; color: var(--dim); font: 500 12px/16px var(--font); }
+.terminal-head b { color: var(--ink); font-weight: 600; }
+.terminal-folder { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--mute); }
+.terminal-host { min-height: 0; padding: 4px 4px 6px 12px; }
+.terminal-host .xterm { height: 100%; }
+.terminal-note { margin: 12px 14px; color: var(--mute); font: 400 13px/18px var(--font); }
+@media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
+.changed-file-open { flex: 1; min-width: 0; display: flex; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.changed-file-open code { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }

@@ -1,15 +1,15 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, systemPreferences } from "electron";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
@@ -105,6 +105,16 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   }
   ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => changeOwner(() => signInStore.save(record)));
   ipcMain.handle("arca:sign-in-record:delete", () => changeOwner(() => signInStore.delete()));
+  ipcMain.handle("arca:pick-folder", async (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    const picked = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
+    return picked.canceled ? null : picked.filePaths[0] ?? null;
+  });
+  ipcMain.handle("arca:reveal-path", (event, path: unknown) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    if (typeof path !== "string" || !isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) throw new Error("not a folder");
+    shell.showItemInFolder(path);
+  });
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }
 

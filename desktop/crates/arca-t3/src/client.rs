@@ -314,6 +314,20 @@ impl T3Client {
         }
     }
 
+    /// Opens any streaming RPC and yields its raw chunks.
+    pub async fn stream(
+        &self,
+        tag: &str,
+        payload: &Value,
+    ) -> Result<crate::stream::RpcStream, T3Error> {
+        let (request_id, events) = self.send_request(tag, payload).await?;
+        Ok(crate::stream::RpcStream::new(
+            self.shared.commands.clone(),
+            request_id,
+            events,
+        ))
+    }
+
     /// Subscribes to one thread's event stream. `after_sequence` is exclusive;
     /// an invalid, pruned or oversized replay answers a snapshot instead, and
     /// `synchronized` arrives only when `request_completion_marker` is true.

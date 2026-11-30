@@ -35,6 +35,33 @@ export type ChatThread = NativeChatThread & {
   lastActivity?: string;
   options?: { id: string; value: string | boolean }[];
   accessMode?: string;
+  /** The thread's work log: commands, file edits, searches, tools and sub-agents. */
+  activity?: ChatActivity[];
+  /** Files the agent changed in this thread. */
+  changes?: { path: string; additions: number; deletions: number }[];
+  /** Set when the thread runs in its own worktree. */
+  worktreePath?: string | null;
+};
+export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
+/** A folder the chat works in (a T3 project). */
+export type ChatProject = { id: string; title: string; workspaceRoot: string };
+export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
+/** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
+export type ChatActivity = {
+  id: string;
+  runId?: string | null;
+  type: "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "subagent" | "todo_list";
+  title?: string | null;
+  status?: string | null;
+  detail?: string | number | null;
+  output?: string | null;
+  exitCode?: number | null;
+  additions?: number | null;
+  deletions?: number | null;
+  childThreadId?: string | null;
+  result?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
 };
 export type ChatSelection = {
   provider?: string;
@@ -44,6 +71,9 @@ export type ChatSelection = {
   reasoningLevel?: string;
   speed?: string;
   accessMode?: string;
+  /** New chats only: the project folder to work in, and whether in the folder or a new worktree. */
+  projectId?: string;
+  workspace?: "folder" | "worktree";
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -94,7 +124,23 @@ export interface DesktopData {
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection): Promise<ChatMessage>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void): Promise<ChatMessage>;
+  listProjects?(): Promise<ChatProject[]>;
+  /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
+  addProject?(): Promise<ChatProject | null>;
+  threadDiff?(threadId: string): Promise<ChatDiff>;
+  openInEditor?(threadId: string): Promise<void>;
+  revealInFinder?(path: string): Promise<void>;
+  /** The thread's terminal (the engine's PTY) in its folder; "scratch" when no chat is open. */
+  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void): TerminalSession;
+  /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
+  readMarkdownFile?(path: string, threadId: string | null): Promise<{ path: string; markdown: string; mtimeMs: number }>;
+  /** A loadable URL for an image a Markdown file shows (served from the agent folders). */
+  markdownImageUrl?(src: string, filePath: string): string | null;
+  /** Opens one file in the first editor found on this Mac. */
+  openFileInEditor?(path: string): Promise<void>;
+  /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
+  dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
   deleteChatThread(threadId: string): Promise<void>;
   copyMarkdownCode(code: string): Promise<void>;

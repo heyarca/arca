@@ -24,6 +24,8 @@ import type {
   MeetingRead,
   ChatThread,
   ChatMessage,
+  ChatActivity,
+  ChatProject,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -228,8 +230,10 @@ function parseJson<T>(text: string): T | null {
 
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
+  /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
+  baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(path: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -271,7 +275,50 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
-    sendChatMessage: async (id, text, onDelta, selection) => {
+    listProjects: () => daemon().json("GET", "/v3/chat/projects"),
+    ...(shell.pickFolder ? { addProject: async () => {
+      const path = await shell.pickFolder!();
+      return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
+    } } : {}),
+    threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
+    openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
+    ...(shell.revealPath ? { revealInFinder: (path: string) => shell.revealPath!(path) } : {}),
+    openTerminal: (id, size, onOutput) => {
+      const path = "/v3/chat/terminal/" + encodeURIComponent(id);
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}`, null, controller.signal);
+          const reader = response.body?.getReader();
+          if (!reader) return;
+          const parser = createSseParser((event) => {
+            if (event.name !== "terminal") return;
+            const frame = parseJson<{ type: string; data?: string; snapshot?: { history?: string } }>(event.data);
+            if (frame?.type === "output" && frame.data) onOutput(frame.data);
+            else if (frame?.type === "snapshot" && frame.snapshot?.history) onOutput(frame.snapshot.history);
+          });
+          for (;;) { const part = await reader.read(); if (part.done) break; parser.push(part.value); }
+        } catch { /* closed or the engine stopped */ }
+      })();
+      // Keystrokes keep their order: each write waits for the one before it.
+      let queue = Promise.resolve();
+      return {
+        write: (data) => { queue = queue.then(() => daemon().json("POST", `${path}/write`, { data })).then(() => undefined, () => undefined); },
+        resize: (cols, rows) => { void daemon().json("POST", `${path}/resize`, { cols, rows }).catch(() => undefined); },
+        close: () => controller.abort(),
+      };
+    },
+    readMarkdownFile: (path, threadId) => daemon().json("GET", `/v3/chat/files/markdown?path=${encodeURIComponent(path)}${threadId ? `&threadId=${encodeURIComponent(threadId)}` : ""}`),
+    ...(options.baseUrl ? { markdownImageUrl: (src: string, filePath: string) => {
+      if (/^https:\/\//i.test(src)) return src;
+      if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return null;
+      const dir = filePath.slice(0, filePath.lastIndexOf("/") + 1);
+      const absolute = src.startsWith("/") ? src : dir + src.replace(/^\.\//, "");
+      return `${options.baseUrl}/v3/chat/files/image?path=${encodeURIComponent(absolute)}`;
+    } } : {}),
+    openFileInEditor: async (path) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path }); },
+    dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
+    sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");
@@ -279,6 +326,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       let previous = "";
       const parser = createSseParser((event) => {
         if (event.name === "failure") throw new Error("provider turn failed");
+        if (event.name === "activity") { const row = parseJson<ChatActivity>(event.data); if (row && typeof row.id === "string") onActivity?.(row); return; }
         if (event.name !== "reply" && event.name !== "done") return;
         const message = parseJson<ChatMessage>(event.data);
         if (!message || message.role !== "assistant" || typeof message.markdown !== "string") throw new Error("invalid chat frame");

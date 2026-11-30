@@ -358,6 +358,7 @@ mod tests {
     fn service(path: &FsPath) -> MeetingsApp {
         let chat = Arc::new(Service {
             state: path.to_owned(),
+            owner: "local".into(),
             binary: path.join("unused"),
             engine: Mutex::new(None),
         });

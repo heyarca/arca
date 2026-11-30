@@ -144,3 +144,6 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.arca-markdown-image { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 10px; }
+.arca-markdown-file { cursor: pointer; }

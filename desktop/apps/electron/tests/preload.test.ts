@@ -36,6 +36,8 @@ const members = [
   "onSpeaking",
   "harnessEndpoint",
   "openExternal",
+  "pickFolder",
+  "revealPath",
   "loadSignInRecord",
   "saveSignInRecord",
   "deleteSignInRecord",

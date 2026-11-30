@@ -177,30 +177,57 @@ fn cli_path(home: &Path) -> std::ffi::OsString {
     std::env::join_paths(paths).unwrap_or(inherited)
 }
 
+/// The reply-language rule. User-level memory and hooks the providers load can pin a reply
+/// language or a name; the chat follows the person's own message instead. No apostrophes: the
+/// Codex form sits inside a single-quoted TOML string.
+const LANGUAGE_RULE: &str = "Reply in the same language as the latest user message: English gets English, Korean gets Korean. This overrides any reply-language, honorific or name preference from memory files, hooks or earlier context. Do not address the user by a name or title they did not use in this chat.";
+
+fn language_args(driver: &str) -> String {
+    match driver {
+        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE}\"'"),
+        _ => format!("--append-system-prompt \"{LANGUAGE_RULE}\""),
+    }
+}
+
+/// Adds the language rule to an instance whose launch arguments are unset or an earlier Arca
+/// rule. Launch arguments someone wrote themselves stay untouched.
+fn ensure_language(settings: &mut Value) {
+    for driver in ["codex", "claudeAgent"] {
+        let instance = &mut settings["providerInstances"][driver];
+        if instance.is_null() {
+            *instance = json!({"driver":driver});
+        }
+        let current = instance["config"]["launchArgs"].as_str().unwrap_or("");
+        if current.trim().is_empty() || current.contains("Reply in the same language") {
+            instance["config"]["launchArgs"] = json!(language_args(driver));
+        }
+    }
+}
+
 fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
     let path = dir.join("userdata/settings.json");
     let mut settings = if path.exists() {
         let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)
             .map_err(|_| Failure("invalid engine settings"))?;
-        // Only migrate the previous Arca seed. Subsequent starts respect user choices.
+        // Migrate the previous Arca seed. Other launch arguments are user choices.
         if settings["providerInstances"]["codex"]["config"]["launchArgs"]
-            != "-c model_provider=openai -c forced_login_method=chatgpt"
+            == "-c model_provider=openai -c forced_login_method=chatgpt"
         {
-            return Ok(());
-        }
-        if let Some(config) = settings["providerInstances"]["codex"]["config"].as_object_mut() {
-            config.remove("launchArgs");
-        }
-        if settings["providerInstances"]["claudeAgent"]
-            == json!({"driver":"claudeAgent","enabled":false})
-        {
-            settings["providerInstances"]["claudeAgent"]["enabled"] = json!(true);
+            if let Some(config) = settings["providerInstances"]["codex"]["config"].as_object_mut() {
+                config.remove("launchArgs");
+            }
+            if settings["providerInstances"]["claudeAgent"]
+                == json!({"driver":"claudeAgent","enabled":false})
+            {
+                settings["providerInstances"]["claudeAgent"]["enabled"] = json!(true);
+            }
         }
         settings
     } else {
         json!({"providerInstances":{"codex":{"driver":"codex","config":{"setupMode":"existing"}}},
             "continueThreadsAfterServerUpdate":false,"autoResumeLimitedThreads":false})
     };
+    ensure_language(&mut settings);
     let codex = home.join(".npm-global/bin/codex");
     if codex.is_file() && settings["providerInstances"]["codex"]["config"]["binaryPath"].is_null() {
         settings["providerInstances"]["codex"]["config"]["binaryPath"] = json!(codex);
@@ -215,4 +242,39 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
     write!(f, "{settings}")?;
     fs::rename(tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_rule_fills_unset_and_keeps_user_launch_args() {
+        let mut settings = json!({"providerInstances":{
+            "codex":{"driver":"codex","config":{"setupMode":"existing"}},
+            "claudeAgent":{"driver":"claudeAgent","config":{"launchArgs":"--model opus"}}}});
+        ensure_language(&mut settings);
+        let codex = settings["providerInstances"]["codex"]["config"]["launchArgs"]
+            .as_str()
+            .unwrap();
+        assert!(codex.starts_with("-c 'developer_instructions=\""));
+        assert!(!LANGUAGE_RULE.contains('\''));
+        assert_eq!(
+            settings["providerInstances"]["claudeAgent"]["config"]["launchArgs"],
+            "--model opus"
+        );
+        // An earlier Arca rule is replaced; a missing instance is created.
+        let mut fresh = json!({"providerInstances":{"codex":{"driver":"codex","config":{"launchArgs":"-c 'developer_instructions=\"Reply in the same language old\"'"}}}});
+        ensure_language(&mut fresh);
+        assert_eq!(
+            fresh["providerInstances"]["codex"]["config"]["launchArgs"],
+            language_args("codex")
+        );
+        assert!(
+            fresh["providerInstances"]["claudeAgent"]["config"]["launchArgs"]
+                .as_str()
+                .unwrap()
+                .starts_with("--append-system-prompt")
+        );
+    }
 }

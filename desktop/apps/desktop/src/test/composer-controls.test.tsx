@@ -86,13 +86,13 @@ describe("composer controls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
-    const bar = within(await screen.findByRole("toolbar"));
+    const bar = within(await screen.findByRole("toolbar", { name: "Selection actions" }));
     expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute"]);
     fireEvent.click(bar.getByRole("button", { name: /Remember/ }));
     expect((await screen.findByRole("alert")).textContent).toBe(labels.highlightFailed.replace("{action}", "Remember"));
   });
 
-  it("sends the highlight through dispatchGesture when the engine provides it", async () => {
+  it("sends Remember and Taste through dispatchGesture and confirms with a toast", async () => {
     const sent: unknown[] = [];
     const data = { ...fixtureData({ listChatThreads: async () => threads }),
       dispatchGesture: async (request: unknown) => { sent.push(request); return { gestureId: "g", acceptedSeq: 1, status: "accepted" }; } } as DesktopData;
@@ -100,9 +100,31 @@ describe("composer controls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
-    fireEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: /Execute/ }));
-    expect((await screen.findByRole("status")).textContent).toBe(labels.highlightSaved.replace("{action}", "Execute"));
-    expect(sent).toMatchObject([{ kind: "highlight", action: "execute", target: { threadId: "one", messageId: "m1", quote: "the rel" } }]);
+    fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selection actions" })).getByRole("button", { name: /Taste/ }));
+    expect((await screen.findByRole("status")).textContent).toBe(labels.highlightSaved.replace("{action}", "Taste"));
+    expect(sent).toMatchObject([{ kind: "highlight", action: "taste", target: { threadId: "one", messageId: "m1", quote: "the rel" } }]);
+  });
+
+  it("turns Execute on a highlight into a new running task with the message as context", async () => {
+    const created: unknown[] = [];
+    const prompts: string[] = [];
+    const data = fixtureData({
+      listChatThreads: async () => threads,
+      createChatThread: async (selection) => { created.push(selection); return { id: "task", title: "task", createdAt: at, updatedAt: at, messages: [] }; },
+      sendChatMessage: (_id, text) => { prompts.push(text); return new Promise(() => {}); },
+    });
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    await act(async () => selectText("Keep the release notes short"));
+    fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selection actions" })).getByRole("button", { name: /Execute/ }));
+    await waitFor(() => expect(prompts).toHaveLength(1));
+    expect(prompts[0]).toContain("> the rel");
+    expect(prompts[0]).toContain("Keep the release notes short");
+    expect(created).toHaveLength(1);
+    // The new task is open and visibly running.
+    expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
+    expect(screen.getByText(labels.executeStarted)).toBeTruthy();
   });
 });
 
@@ -123,5 +145,106 @@ describe("stop", () => {
     fireEvent.click(await screen.findByRole("button", { name: labels.chatStop }));
     await waitFor(() => expect(stopped).toEqual(["one"]));
     expect(await screen.findByRole("button", { name: labels.send })).toBeTruthy();
+  });
+});
+
+describe("chat motion and work", () => {
+  it("reacts to the person's message, shows the eyes while working and lists work rows", async () => {
+    let finish!: () => void;
+    const data = fixtureData({
+      listChatThreads: async () => threads,
+      sendChatMessage: (_id, _text, onDelta, _selection, onActivity) => new Promise((resolve) => {
+        onActivity?.({ id: "w1", runId: "r", type: "command_execution", status: "running", detail: "ls -la" });
+        finish = () => { onDelta("Done"); resolve({ id: "r", role: "assistant", markdown: "Done", createdAt: at }); };
+      }),
+    });
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "yo" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByRole("img", { name: labels.chatReacted.replace("{emoji}", "👋") })).toBeTruthy();
+    expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
+    expect(document.querySelector(".typing-eyes")).toBeTruthy();
+    expect(await screen.findByText("ls -la")).toBeTruthy();
+    await act(async () => finish());
+  });
+});
+
+describe("projects", () => {
+  it("adds a folder from Projects +, starts the next chat in it, and offers a worktree", async () => {
+    const projects: { id: string; title: string; workspaceRoot: string }[] = [];
+    const created: unknown[] = [];
+    const data = { ...fixtureData({
+      listChatThreads: async () => threads,
+      createChatThread: async (selection) => { created.push(selection); return { id: "p1", title: "x", createdAt: at, updatedAt: at, messages: [] }; },
+    }),
+      listProjects: async () => projects,
+      addProject: async () => { const p = { id: "proj", title: "demo-repo", workspaceRoot: "/Users/me/demo-repo" }; projects.push(p); return p; },
+    } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.addProject }));
+    expect(await screen.findByRole("region", { name: "demo-repo" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("radio", { name: labels.runInWorktree }));
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "run the tests" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    await waitFor(() => expect(created).toMatchObject([{ projectId: "proj", workspace: "worktree" }]));
+  });
+
+  it("shows changed files with counts, the diff on demand, and editor actions", async () => {
+    const opened: string[] = [];
+    const changed = { ...threads[0], projectId: "proj", changes: [{ path: "src/app.ts", additions: 4, deletions: 1 }] } as ChatThread;
+    const data = { ...fixtureData({ listChatThreads: async () => [changed], readChatThread: async () => changed }),
+      listProjects: async () => [{ id: "proj", title: "demo-repo", workspaceRoot: "/r" }],
+      threadDiff: async () => ({ diff: "@@ -1 +1 @@\n-old\n+new", repositories: [] }),
+      openInEditor: async (id: string) => { opened.push(id); },
+    } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    const files = within(await screen.findByRole("region", { name: labels.changedFiles }));
+    expect(files.getByText("src/app.ts")).toBeTruthy();
+    fireEvent.click(files.getByRole("button", { name: labels.viewDiff }));
+    expect(await files.findByText("+new", { exact: false })).toBeTruthy();
+    fireEvent.click(files.getByRole("button", { name: labels.openInEditor }));
+    await waitFor(() => expect(opened).toEqual(["one"]));
+  });
+});
+
+describe("terminal and documents", () => {
+  it("toggles the thread terminal with the button and ⌘J", async () => {
+    // jsdom has no matchMedia; xterm reads it for the device pixel ratio.
+    window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    const opened: string[] = [];
+    const data = { ...fixtureData({ listChatThreads: async () => threads }),
+      openTerminal: (id: string) => { opened.push(id); return { write() {}, resize() {}, close() {} }; } } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    fireEvent.click(screen.getByRole("button", { name: labels.terminalToggle }));
+    expect(await screen.findByRole("region", { name: labels.terminal })).toBeTruthy();
+    expect(opened).toEqual(["one"]);
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    await waitFor(() => expect(screen.queryByRole("region", { name: labels.terminal })).toBeNull());
+  });
+
+  it("opens a linked .md file in the side panel, rendered, with a Source toggle and live reload", async () => {
+    let body = "# Plan\n\n- [x] Ship it\n\n| A | B |\n|---|---|\n| 1 | 2 |";
+    let mtime = 1;
+    const linked: ChatThread[] = [{ ...threads[0]!, messages: [{ id: "m1", role: "assistant", markdown: "Wrote [the plan](docs/plan.md).", createdAt: at }] }];
+    const data = { ...fixtureData({ listChatThreads: async () => linked }),
+      readMarkdownFile: async (path: string) => ({ path: `/repo/${path}`, markdown: body, mtimeMs: mtime }) } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    fireEvent.click(await screen.findByText("the plan"));
+    const panel = within(await screen.findByRole("complementary", { name: `${labels.mdPanel}: plan.md` }));
+    expect(await panel.findByRole("heading", { name: "Plan" })).toBeTruthy();
+    expect(panel.getByRole("table")).toBeTruthy();
+    expect(panel.queryByRole("textbox")).toBeNull();
+    fireEvent.click(panel.getByRole("radio", { name: labels.mdSource }));
+    expect(panel.getByText(/# Plan/)).toBeTruthy();
+    fireEvent.click(panel.getByRole("radio", { name: labels.mdRendered }));
+    body = "# Plan v2"; mtime = 2;
+    expect(await panel.findByRole("heading", { name: "Plan v2" }, { timeout: 4000 })).toBeTruthy();
   });
 });
