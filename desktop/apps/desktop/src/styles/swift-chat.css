@@ -110,3 +110,31 @@
 .queue-controls { justify-self: end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--mute); font: 400 12px/18px var(--font); }
 .queue-controls button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .queue-controls textarea { font: inherit; background: var(--surface); color: var(--ink); }
+/* Attachments: the strip above the composer, a drop target over the chat, thumbnails on sent messages. */
+.attach-strip { display: flex; gap: 8px; margin: 0; padding: 2px 4px; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.attach-tile { position: relative; flex: 0 0 auto; height: 64px; border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.attach-tile[data-kind=image] { width: 64px; overflow: hidden; }
+.attach-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.attach-file { display: flex; align-items: center; gap: 8px; height: 100%; max-width: 220px; padding: 0 30px 0 12px; }
+.attach-file .icon { flex: 0 0 18px; width: 18px; height: 18px; color: var(--mute); }
+.attach-file > span { display: grid; min-width: 0; }
+.attach-file strong { overflow: hidden; font: 500 13px/17px var(--font); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.attach-file small { font: 400 12px/16px var(--font); color: var(--mute); }
+.attach-remove { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; min-height: 22px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 55%); transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background-color .18s ease; }
+.attach-remove:hover { background: rgb(0 0 0 / 75%); }
+.attach-remove:active { transform: scale(.9); }
+.attach-remove .icon { width: 12px; height: 12px; }
+.chat-drop { position: absolute; inset: 12px; z-index: 30; display: grid; place-items: center; border: 2px dashed var(--o1); border-radius: 24px; background: color-mix(in srgb, var(--o1) 10%, transparent); pointer-events: none; }
+.chat-drop span { padding: 8px 16px; border-radius: 999px; background: var(--surface2); color: var(--ink); font: 500 15px/20px var(--font); box-shadow: var(--panel-shadow); }
+.message-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0 0 4px; padding: 0; list-style: none; justify-self: end; max-width: 80%; }
+[data-role=assistant] .message-attachments { justify-content: flex-start; justify-self: start; }
+.message-attachments > li[data-kind=file] { height: 52px; border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.message-attachments .attach-file { padding-right: 12px; }
+.message-image { display: block; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: var(--surface); cursor: zoom-in; transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+.message-image:active { transform: scale(.97); }
+.message-image img { display: block; max-width: 240px; max-height: 180px; object-fit: cover; }
+.image-preview { max-width: min(92vw, 1200px); max-height: 92vh; padding: 0; border: 0; border-radius: 18px; background: transparent; overflow: visible; }
+.image-preview::backdrop { background: rgb(0 0 0 / 60%); }
+.image-preview img { display: block; max-width: min(92vw, 1200px); max-height: 92vh; border-radius: 18px; object-fit: contain; }
+.image-preview-close { position: absolute; top: 10px; right: 10px; color: #fff; background: rgb(0 0 0 / 50%); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .attach-tile { animation: popover-in .22s cubic-bezier(.2, .9, .3, 1.15); } }

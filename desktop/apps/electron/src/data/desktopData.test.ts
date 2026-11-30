@@ -99,6 +99,36 @@ describe("electronDesktopData", () => {
     }
   });
 
+  it("uploads each attachment's bytes, then names them on the message and follow-up", async () => {
+    const calls: { url: string; type: string | null; body: unknown }[] = [];
+    const transport = vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url);
+      const body = init?.body;
+      calls.push({ url: path, type: new Headers(init?.headers).get("content-type"),
+        body: body instanceof Blob ? new Uint8Array(await body.arrayBuffer()) : JSON.parse(String(body ?? "null")) });
+      if (path.includes("/v3/chat/attachments")) {
+        const q = new URL(path).searchParams;
+        return Response.json({ id: "pending-" + q.get("name"), type: q.get("type"), name: q.get("name"), mimeType: q.get("mimeType"), sizeBytes: 3 });
+      }
+      return Response.json(null);
+    });
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }), baseUrl: "http://127.0.0.1:9",
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    const file = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+    await data.sendFollowUp!("t", "", { type: "queue_after_active" }, undefined, [{ type: "image", name: "Screenshot 1.png", mimeType: "image/png", file }]);
+    expect(calls.map(c => [c.url, c.type])).toEqual([
+      ["http://127.0.0.1:1234/v3/chat/attachments?type=image&name=Screenshot+1.png&mimeType=image%2Fpng", "application/octet-stream"],
+      ["http://127.0.0.1:1234/v3/chat/threads/t/messages", "application/json"],
+    ]);
+    expect(calls[0]!.body).toEqual(new Uint8Array([1, 2, 3]));
+    expect(calls[1]!.body).toMatchObject({ text: "", dispatchMode: { type: "queue_after_active" },
+      attachments: [{ id: "pending-Screenshot 1.png", type: "image", name: "Screenshot 1.png", mimeType: "image/png", sizeBytes: 3 }] });
+    // Without files the message body carries an empty list, as before.
+    await data.sendFollowUp!("t", "hi", { type: "queue_after_active" });
+    expect(calls.at(-1)!.body).toMatchObject({ text: "hi", attachments: [] });
+    expect(data.attachmentUrl!("t", "t-1")).toBe("http://127.0.0.1:9/v3/chat/threads/t/attachments/t-1");
+  });
+
   it("keeps chat threads empty like the native implementation", async () => {
     const data = electronDesktopData({
       signIn: signIn(),

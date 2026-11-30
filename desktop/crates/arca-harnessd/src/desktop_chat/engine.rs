@@ -154,6 +154,12 @@ impl Engine {
             bearer,
         })
     }
+    /// A request to an engine route, built so the caller sends it after releasing the engine lock.
+    pub fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .post(format!("{}{path}", self.origin))
+            .bearer_auth(&self.bearer)
+    }
     pub async fn read(&self, path: &str) -> Result<Value> {
         self.http
             .get(format!("{}{path}", self.origin))

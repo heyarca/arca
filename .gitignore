@@ -10,6 +10,7 @@ uploads/
 data/
 # source directories named data/ carry tracked TypeScript, not runtime data
 !desktop/apps/electron/src/data/
+!desktop/apps/desktop/src/data/
 *.log
 .vercel
 apps/arca/ArcaVoice/Support/BundledKeys.plist

@@ -1,5 +1,5 @@
 use super::*;
-use arca_t3::{DispatchMode, ThreadId, ThreadItem, ThreadStream};
+use arca_t3::{ChatAttachment, DispatchMode, ThreadId, ThreadItem, ThreadStream};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use std::convert::Infallible;
 use tokio::sync::mpsc;
@@ -13,6 +13,169 @@ pub(super) struct Send {
     selection: Option<Selection>,
     #[serde(rename = "messageId")]
     message_id: String,
+    /// Files this desktop uploaded for the message (`POST /v3/chat/attachments`).
+    #[serde(default)]
+    attachments: Vec<ChatAttachment>,
+}
+
+// T3 packages/contracts/src/chatAttachment.ts limits.
+const MAX_ATTACHMENTS: usize = 100;
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES: u64 = 80 * 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const IMAGE_TYPES: [(&str, &str); 4] = [
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/gif", "gif"),
+    ("image/webp", "webp"),
+];
+
+fn image_extension(mime: &str) -> Option<&'static str> {
+    IMAGE_TYPES
+        .iter()
+        .find(|(m, _)| *m == mime)
+        .map(|(_, e)| *e)
+}
+
+/// One attachment's kind, type, name and size, as the engine accepts them.
+fn acceptable(a: &ChatAttachment) -> bool {
+    let named = !a.name.trim().is_empty() && a.name.chars().count() <= 255;
+    let sized = match a.r#type.as_str() {
+        "image" => image_extension(&a.mime_type).is_some() && a.size_bytes <= MAX_IMAGE_BYTES,
+        "file" => (1..=MAX_FILE_BYTES).contains(&a.size_bytes),
+        _ => false,
+    };
+    named && sized && a.source.is_none() && !a.mime_type.is_empty() && a.mime_type.len() <= 100
+}
+
+/// An id the engine issued for a fresh upload. The engine copies only these into the thread at
+/// dispatch; a stored id would point at another thread's file.
+fn pending_id(id: &str) -> bool {
+    let Some((uuid, ext)) = id
+        .strip_prefix("pending-")
+        .and_then(|rest| rest.split_at_checked(36))
+    else {
+        return false;
+    };
+    uuid::Uuid::try_parse(uuid).is_ok()
+        && (ext.is_empty()
+            || ext.strip_prefix('-').is_some_and(|e| {
+                (1..=10).contains(&e.len())
+                    && e.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            }))
+}
+
+fn check_attachments(list: &[ChatAttachment]) -> Result<()> {
+    let images: u64 = list
+        .iter()
+        .filter(|a| a.r#type == "image")
+        .map(|a| a.size_bytes)
+        .sum();
+    if list.len() > MAX_ATTACHMENTS
+        || images > MAX_TOTAL_IMAGE_BYTES
+        || !list.iter().all(|a| pending_id(&a.id) && acceptable(a))
+    {
+        return Err(Failure("invalid attachment"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub(super) struct UploadQuery {
+    r#type: String,
+    name: String,
+    #[serde(rename = "mimeType")]
+    mime_type: String,
+}
+
+/// Stores one picked, pasted or dropped file in the engine (T3's signed upload) and returns the
+/// pending attachment the next message carries. The body is the only file content read.
+pub(super) async fn upload(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<UploadQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<ChatAttachment>> {
+    let _turn = s.admit_turn()?;
+    let mut attachment = ChatAttachment {
+        r#type: q.r#type,
+        id: String::new(),
+        name: q.name,
+        mime_type: q.mime_type.to_ascii_lowercase(),
+        size_bytes: body.len() as u64,
+        source: None,
+    };
+    if !acceptable(&attachment) {
+        return Err(Failure("invalid attachment"));
+    }
+    let signed = s
+        .rpc()
+        .await?
+        .unary(
+            "attachments.createUploadUrl",
+            &json!({"type":attachment.r#type,"name":attachment.name,"mimeType":attachment.mime_type,"sizeBytes":attachment.size_bytes}),
+        )
+        .await?;
+    let (Some(id), Some(path)) = (
+        signed["attachmentId"].as_str().filter(|id| pending_id(id)),
+        signed["relativeUrl"]
+            .as_str()
+            .filter(|p| p.starts_with("/api/attachments/upload/")),
+    ) else {
+        return Err(Failure("incompatible engine response"));
+    };
+    attachment.id = id.to_owned();
+    let request = s.engine().await?.post(path);
+    let stored = request
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| Failure("engine upload unavailable"))?;
+    if !stored.status().is_success() {
+        return Err(Failure("engine refused the upload"));
+    }
+    Ok(Json(attachment))
+}
+
+/// One image sent in this thread, read from the engine's attachment store.
+pub(super) async fn attachment(
+    State(s): State<App>,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response> {
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let ext = p["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["attachments"].as_array().into_iter().flatten())
+        .find(|a| a["id"] == file.as_str() && a["type"] == "image")
+        .and_then(|a| image_extension(a["mimeType"].as_str()?))
+        .filter(|_| {
+            file.len() <= 128
+                && file
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .ok_or(Failure("unknown attachment"))?;
+    let kind = IMAGE_TYPES.iter().find(|(_, e)| *e == ext).unwrap().0;
+    let bytes = std::fs::read(
+        s.state
+            .join("engine/userdata/attachments")
+            .join(format!("{file}.{ext}")),
+    )?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, kind),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox",
+            ),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 type Frames = mpsc::Sender<std::result::Result<Event, Infallible>>;
 async fn emit(tx: &Frames, kind: &str, data: Value) {
@@ -82,7 +245,7 @@ pub(super) async fn send(
         .into_response())
 }
 async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
-    if input.text.trim().is_empty()
+    if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
         || input.message_id.len() != 36
         || !input
@@ -92,6 +255,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     {
         return Err(Failure("invalid chat message"));
     }
+    check_attachments(&input.attachments)?;
     let p = s.detail(id).await?;
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
@@ -138,7 +302,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     .await
     .map_err(|_| Failure("thread subscription timed out"))??;
     let mid = input.message_id;
-    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":[],"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"})).await?;
+    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"})).await?;
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
@@ -234,6 +398,7 @@ pub(super) async fn start(
             selection: Some(selection),
             dispatch_mode: DispatchMode::StartImmediately,
             message_id: uuid::Uuid::new_v4().to_string(),
+            attachments: Vec::new(),
         },
     )
     .await
@@ -570,6 +735,93 @@ mod dispatch_mode_tests {
         assert_eq!(reply["markdown"], "second answer");
         drop(stream);
         engine.await.unwrap();
+    }
+
+    fn image(id: &str, size: u64) -> ChatAttachment {
+        ChatAttachment {
+            r#type: "image".into(),
+            id: id.into(),
+            name: "Screenshot.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes: size,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn only_fresh_uploads_within_t3_limits_are_sent() {
+        let id = "pending-0b3e8f0c-6a4f-4f5e-9d61-2f8b1d2c3a4b";
+        assert!(check_attachments(&[image(id, 10 * 1024 * 1024)]).is_ok());
+        assert!(check_attachments(&[]).is_ok());
+        let pdf = ChatAttachment {
+            r#type: "file".into(),
+            id: format!("{id}-pdf"),
+            mime_type: "application/pdf".into(),
+            name: "plan.pdf".into(),
+            ..image(id, 50 * 1024 * 1024)
+        };
+        assert!(check_attachments(std::slice::from_ref(&pdf)).is_ok());
+        let refused = [
+            // A stored id belongs to some thread; only the engine's fresh uploads are claimable.
+            image(&"a".repeat(64), 1),
+            image("pending-not-a-uuid", 1),
+            image(&format!("{id}-PNG"), 1),
+            image(&format!("{id}/../x"), 1),
+            image(id, 10 * 1024 * 1024 + 1),
+            ChatAttachment {
+                mime_type: "image/heic".into(),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                name: " ".into(),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                r#type: "video".into(),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                size_bytes: 0,
+                ..pdf.clone()
+            },
+            ChatAttachment {
+                size_bytes: 50 * 1024 * 1024 + 1,
+                ..pdf.clone()
+            },
+            ChatAttachment {
+                source: Some(json!({"kind":"snap-shot"})),
+                ..image(id, 1)
+            },
+        ];
+        for a in refused {
+            assert!(
+                check_attachments(std::slice::from_ref(&a)).is_err(),
+                "{a:?}"
+            );
+        }
+        assert!(check_attachments(&vec![image(id, 1); 101]).is_err());
+        assert!(check_attachments(&vec![image(id, 9 * 1024 * 1024); 9]).is_err());
+        assert!(check_attachments(&vec![image(id, 1); 100]).is_ok());
+    }
+
+    #[test]
+    fn a_send_carries_attachments_and_older_bodies_carry_none() {
+        let old: Send =
+            serde_json::from_value(json!({"text":"hello", "messageId":"unused"})).unwrap();
+        assert!(old.attachments.is_empty());
+        let id = "pending-0b3e8f0c-6a4f-4f5e-9d61-2f8b1d2c3a4b";
+        let new: Send = serde_json::from_value(json!({"text":"", "messageId":"unused",
+            "dispatchMode":{"type":"queue_after_active"},
+            "attachments":[{"type":"image","id":id,"name":"a.png","mimeType":"image/png","sizeBytes":3}]}))
+        .unwrap();
+        assert_eq!(
+            new.attachments,
+            vec![ChatAttachment {
+                name: "a.png".into(),
+                ..image(id, 3)
+            }]
+        );
+        assert_eq!(json!(new.attachments)[0]["mimeType"], "image/png");
     }
 
     #[test]

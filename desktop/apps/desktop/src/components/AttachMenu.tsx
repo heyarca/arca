@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-// The composer's plus button. The chat contract sends text only, so the file and image entry is
-// shown with the reason it cannot attach yet instead of pretending to; it turns on when the
-// engine adds attachments to sendChatMessage.
-export function AttachMenu() {
+// The composer's plus button: the system file picker. Only the files picked here are read.
+export function AttachMenu({ onFiles }: { onFiles?: (files: File[]) => void }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -23,10 +22,16 @@ export function AttachMenu() {
       <button ref={button} type="button" className="composer-round" aria-label={t("attachMenu")} title={t("attachMenu")}
         aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
       {open && <div className="attach-popover" role="menu" aria-label={t("attachMenu")}>
-        <button type="button" role="menuitem" className="attach-item" aria-disabled="true" disabled>
-          <Icon name="note" /><span><strong>{t("attachFiles")}</strong><small>{t("attachUnavailable")}</small></span>
+        <button type="button" role="menuitem" className="attach-item" disabled={!onFiles} onClick={() => picker.current?.click()}>
+          <Icon name="note" /><span><strong>{t("attachFiles")}</strong><small>{t(onFiles ? "attachHint" : "attachUnavailable")}</small></span>
         </button>
       </div>}
+      <input ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(event) => {
+        const files = [...(event.currentTarget.files ?? [])];
+        event.currentTarget.value = "";
+        setOpen(false);
+        if (files.length) onFiles?.(files);
+      }} />
     </div>
   );
 }

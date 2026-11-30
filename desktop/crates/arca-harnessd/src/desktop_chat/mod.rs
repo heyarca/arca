@@ -160,6 +160,16 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             post(questions::answer),
         )
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route(
+            "/v3/chat/attachments",
+            post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(
+                turns::MAX_FILE_BYTES as usize,
+            )),
+        )
+        .route(
+            "/v3/chat/threads/{id}/attachments/{file}",
+            get(turns::attachment),
+        )
         .route("/v3/chat/threads/{id}/delete", post(delete))
         .route("/v3/gestures", post(gesture))
         .route("/v3/brain/people", get(people))
@@ -385,7 +395,14 @@ fn thread(t: &Value, p: &Value) -> Value {
     json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]})
+    let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    if let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) {
+        row["attachments"] = files
+            .iter()
+            .map(|a| json!({"id":a["id"],"type":a["type"],"name":a["name"],"mimeType":a["mimeType"],"sizeBytes":a["sizeBytes"]}))
+            .collect();
+    }
+    row
 }
 /// One compact work-log row (T3's work log): commands, file edits, searches, tools and
 /// sub-agents. Conversation text and reasoning are not work rows.

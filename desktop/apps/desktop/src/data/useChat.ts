@@ -1,6 +1,6 @@
 import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, DesktopData, QueueAction } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, QueueAction } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
@@ -173,9 +173,12 @@ export function useChat(data: DesktopData) {
       /** The server took the message (called even after the view moved on). */
       onSaved?: () => void;
       followUp?: "queue" | "steer";
+      /** Files sent with the message; `previewUrl` shows an image before the server has it. */
+      attachments?: (ChatUpload & { previewUrl?: string })[];
     }) => {
     const trimmed = text.trim();
-    if (!trimmed) return false;
+    const uploads = options?.attachments ?? [];
+    if (!trimmed && uploads.length === 0) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     if (options?.followUp && data.sendFollowUp) {
@@ -188,7 +191,7 @@ export function useChat(data: DesktopData) {
         const target = options.followUp === "steer" ? (await data.readChatThread(id)).activeRunId : null;
         if (!currentView()) return false;
         if (options.followUp === "steer" && !target) throw new Error("turn ended");
-        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection);
+        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection, ...(uploads.length ? [uploads] : []));
         if (currentView()) {
           options.onAccepted?.();
           setFollowing(true);
@@ -214,7 +217,7 @@ export function useChat(data: DesktopData) {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
         options?.onCreated?.(created.id);
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
@@ -233,6 +236,7 @@ export function useChat(data: DesktopData) {
           role: "user",
           markdown: trimmed,
           createdAt: new Date().toISOString(),
+          ...(uploads.length ? { attachments: uploads.map((u, i) => ({ id: `sending-${i}`, type: u.type, name: u.name, mimeType: u.mimeType, sizeBytes: u.file.size, previewUrl: u.previewUrl })) } : {}),
         }]);
       }
       const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
@@ -244,7 +248,7 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, options?.messageId);
+      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, options?.messageId, ...(uploads.length ? [uploads] : []));
       save();
       if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
