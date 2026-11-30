@@ -8,7 +8,7 @@ const output = process.env.ARCA_UI_SHOTS_DIR;
 
 async function snapshot(name) {
   log(`UI-PROOF capture ${name}`);
-  await browser.executeAsync((done) => { document.fonts.ready.then(() => { document.getAnimations().forEach((a) => a.pause()); window.requestAnimationFrame(() => window.requestAnimationFrame(done)); }); });
+  await browser.executeAsync((done) => { document.fonts.ready.then(() => { document.getAnimations().forEach((a) => a.pause()); done(); }); });
   if (output) { mkdirSync(output, { recursive: true }); await browser.saveScreenshot(join(output, `${name}.png`)); }
   const overflow = await browser.execute(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }));
   assert.ok(overflow.scroll <= overflow.width + 1, `${name}: horizontal document overflow`);
