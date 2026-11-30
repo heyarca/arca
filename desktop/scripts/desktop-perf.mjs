@@ -4,6 +4,7 @@
 // No system-wide page-cache purge. All idle samples precede fixture injection.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { once } from "node:events";
@@ -124,7 +125,12 @@ async function measure(home, mode, pair) {
   const start = epoch();
   const child = spawn(binary, ["--remote-debugging-pipe", "--arca-startup-bench", "--user-data-dir=" + profile], {
     env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home + "/", PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" },
-    stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "ignore", "pipe", "pipe"],
+  });
+  const startupMs = {};
+  createInterface({ input: child.stdout }).on("line", line => {
+    const mark = /^\[arca-startup\] (main|ready|window) (\d+)$/.exec(line);
+    if (mark) startupMs[mark[1]] = Math.round(Number(mark[2]) - start);
   });
   const exit = once(child, "exit");
   const cdp = debuggerPipe(child);
@@ -165,7 +171,7 @@ async function measure(home, mode, pair) {
     await sleep(6000);
     const visible = await evaluate('document.visibilityState === "visible" && !document.querySelector("dialog[open]")');
     if (!visible) throw new Error("Unattended Home was not visible");
-    const row = { pair, mode, interactiveMs: Math.round(interactive - start), engineMs: Math.round(engineReady - start) };
+    const row = { pair, mode, startupMs, interactiveMs: Math.round(interactive - start), engineMs: Math.round(engineReady - start) };
     if (mode === "warm") {
       row.idle = await idle(child.pid);
       await send("Page.enable");
