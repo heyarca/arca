@@ -1,0 +1,55 @@
+{
+  "day": "2026-11-30",
+  "scores": {
+    "readiness": 72,
+    "stress": 30,
+    "sleep": 77,
+    "liveFocus": null,
+    "drivers": ["Slept 7h 10m"]
+  },
+  "sleep": {
+    "asleepMinutes": 430,
+    "bedtime": "2026-11-29T23:05:00Z",
+    "wakeTime": "2026-11-30T07:15:00Z",
+    "deepMinutes": 90,
+    "remMinutes": 60,
+    "coreMinutes": 280,
+    "awakenings": 2
+  },
+  "focusWindows": [
+    { "hour": 9, "score": 0.9, "minutesObserved": 140 },
+    { "hour": 14, "score": 0.45, "minutesObserved": 30 }
+  ],
+  "meals": [
+    {
+      "at": "2026-11-30T12:20:00Z",
+      "label": "Bibimbap",
+      "calories": 620.0,
+      "proteinGrams": 24.0,
+      "carbsGrams": 80.0,
+      "fatGrams": 18.0,
+      "writtenToHealth": false
+    }
+  ],
+  "calories": {
+    "loggedCalories": 620.0,
+    "healthCalories": null,
+    "burnedCalories": 310.0
+  },
+  "deepMeasures": [
+    {
+      "startedAt": "2026-11-30T10:00:00Z",
+      "seconds": 180,
+      "focusDepth": 71,
+      "meanHR": 62.0,
+      "minHR": 54.0,
+      "maxHR": 71.0,
+      "hrvSDNN": null,
+      "hasBeatIntervalSD": true
+    }
+  ],
+  "phone": {
+    "relayedAt": "2026-11-30T07:20:00Z",
+    "phoneSeen": true
+  }
+}
