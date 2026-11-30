@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../data/visiblePolling";
 import { useEffect, useRef, useState } from "react";
 import characterBody from "../assets/character/arca-character-body.png";
 import { useLanguage } from "../strings/language";
@@ -61,7 +62,7 @@ export function WorkingRow({ since }: { since: string }) {
   const { t } = useLanguage();
   const start = new Date(since).getTime();
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  useEffect(() => pollWhileVisible(() => setNow(Date.now()), 1000, false), []);
   return (
     <div className="working-row" role="status" aria-live="polite">
       <TypingEyes />

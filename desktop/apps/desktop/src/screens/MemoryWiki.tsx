@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../data/visiblePolling";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
@@ -72,9 +73,8 @@ function useMemoryIndex(memory: MemoryData | null) {
         if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null }));
       } finally { reading = false; }
     };
-    void read();
-    const timer = setInterval(() => { void read(); }, REFRESH_MS);
-    return () => { current = false; clearInterval(timer); };
+    const stop = pollWhileVisible(read, REFRESH_MS);
+    return () => { current = false; stop(); };
   }, [memory]);
   return state;
 }
@@ -159,9 +159,8 @@ function RecentRecordings({ data, onOpenLibrary }: { data: DesktopData; onOpenLi
     if (!api) return;
     let current = true;
     const read = () => (api.recent ? api.recent() : api.list().then(({ meetings }) => meetings.slice(0, 3))).then((recent) => { if (current) setRows(recent); }, () => { if (current) setRows((prev) => prev ?? "error"); });
-    void read();
-    const timer = setInterval(() => { void read(); }, 5000);
-    return () => { current = false; clearInterval(timer); };
+    const stop = pollWhileVisible(read, 5000);
+    return () => { current = false; stop(); };
   }, [api]);
   // Library has no nav place: this strip is the way in, so it always shows See all.
   return <section className="memory-recent" aria-label={t("memoryRecentRecordings")}>
@@ -255,9 +254,8 @@ function useWritings(memory: MemoryData | null) {
       } catch { if (current) setRows((prev) => prev ?? []); }
       finally { pending = false; }
     };
-    void load();
-    const timer = setInterval(() => { void load(); }, REFRESH_MS);
-    return () => { current = false; clearInterval(timer); };
+    const stop = pollWhileVisible(load, REFRESH_MS);
+    return () => { current = false; stop(); };
   }, [memory]);
   return rows;
 }
