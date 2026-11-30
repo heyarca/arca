@@ -21,10 +21,51 @@ pub(super) enum Action {
     },
 }
 
-async fn checkout(s: &App, id: &str) -> Result<(T3Client, String, Value)> {
-    let p = s.detail(id).await?;
-    let cwd = projects::folder(s, &p).await?;
-    Ok((s.rpc().await?, cwd, p["thread"]["projectId"].clone()))
+pub(super) fn patched_engine(binary: &std::path::Path) -> bool {
+    std::fs::read_to_string(binary.with_file_name("ARCA_GIT_CARD"))
+        .is_ok_and(|version| version.trim() == "1")
+}
+
+async fn git_output(cwd: &str, args: &[&str]) -> Result<Vec<u8>> {
+    let out = tokio::process::Command::new("git")
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .await?;
+    if !out.status.success() {
+        return Err(Failure("could not inspect git checkout"));
+    }
+    Ok(out.stdout)
+}
+
+async fn repo_prefix(cwd: &str) -> Result<String> {
+    let bytes = git_output(cwd, &["rev-parse", "--show-prefix"]).await?;
+    let path = String::from_utf8(bytes).map_err(|_| Failure("invalid git prefix"))?;
+    Ok(path.strip_suffix('\n').unwrap_or(&path).to_owned())
+}
+
+async fn other_files_staged(cwd: &str, files: &[Value]) -> Result<bool> {
+    let staged = git_output(
+        cwd,
+        &[
+            "-c",
+            "diff.relative=false",
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "-z",
+        ],
+    )
+    .await?;
+    let selected: std::collections::HashSet<_> = files
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::as_bytes)
+        .collect();
+    Ok(staged
+        .split(|&b| b == 0)
+        .any(|p| !p.is_empty() && !selected.contains(p)))
 }
 
 fn web_url(v: &Value) -> Option<&str> {
@@ -47,14 +88,16 @@ async fn read(rpc: &T3Client, cwd: &str, local_only: bool) -> Result<Value> {
 }
 
 pub(super) async fn status(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    let (rpc, cwd, _) = checkout(&s, &id).await?;
-    let v = read(&rpc, &cwd, false).await?;
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let v = read(&s.rpc().await?, &cwd, false).await?;
     if v["isRepo"] == false {
         return Ok(Json(Value::Null));
     }
     if v["isRepo"] != true {
         return Err(Failure("invalid git status"));
     }
+    let prefix = repo_prefix(&cwd).await?;
     let head = tokio::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .current_dir(&cwd)
@@ -67,12 +110,18 @@ pub(super) async fn status(State(s): State<App>, Path(id): Path<String>) -> Resu
     Ok(Json(
         json!({"branch":v["refName"],"head":head,"remote":v["hasPrimaryRemote"],"isDefault":v["isDefaultRef"],
         "upstream":v["hasUpstream"],"ahead":v["aheadCount"],"behind":v["behindCount"],
-        "files":v["workingTree"]["files"].as_array().into_iter().flatten().filter_map(|f|f["path"].as_str()).collect::<Vec<_>>(),
+        "prText":s.git_card_engine,
+        "files":v["workingTree"]["files"].as_array().into_iter().flatten().filter_map(|f|f["path"].as_str()?.strip_prefix(&prefix)).collect::<Vec<_>>(),
         "pr":(v["pr"]["state"] == "open").then(||web_url(&v["pr"]["url"])).flatten()}),
     ))
 }
 
-fn input(action: Action, state: &Value) -> std::result::Result<Value, &'static str> {
+fn input(
+    action: Action,
+    state: &Value,
+    prefix: &str,
+    patched: bool,
+) -> std::result::Result<Value, &'static str> {
     let branch = match &action {
         Action::Commit { branch, .. }
         | Action::Push { branch }
@@ -98,6 +147,7 @@ fn input(action: Action, state: &Value) -> std::result::Result<Value, &'static s
             if live.is_empty() {
                 return Err("nothing");
             }
+            let files: Vec<_> = files.iter().map(|path| format!("{prefix}{path}")).collect();
             if files.is_empty() || files.iter().any(|f| !live.contains(f.as_str())) {
                 return Err("filesChanged");
             }
@@ -113,6 +163,9 @@ fn input(action: Action, state: &Value) -> std::result::Result<Value, &'static s
             input["action"] = json!("push");
         }
         Action::CreatePr { title, body, .. } => {
+            if !patched {
+                return Err("updateRequired");
+            }
             if title.trim().is_empty()
                 || title.chars().count() > 256
                 || body.chars().count() > 60000
@@ -132,10 +185,26 @@ fn input(action: Action, state: &Value) -> std::result::Result<Value, &'static s
 fn issue(message: &str) -> &'static str {
     let m = message.to_ascii_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
-    if has(&["branch changed", "base branch", "detached head"]) {
+    if has(&["branch changed", "detached head"]) {
         "branchChanged"
     } else if has(&[
-        "authentication",
+        "github cli is not installed",
+        "github cli not installed",
+        "gh: command not found",
+        "gh: not found",
+        "spawn gh enoent",
+        "githubclimissingerror",
+        "install the github cli",
+        "gh is not installed",
+    ]) {
+        "ghMissing"
+    } else if has(&[
+        "authentication failed",
+        "could not read username",
+        "publickey",
+    ]) {
+        "credentials"
+    } else if has(&[
         "not logged",
         "gh auth",
         "not authenticated",
@@ -150,9 +219,8 @@ fn issue(message: &str) -> &'static str {
     } else if has(&[
         "non_fast_forward",
         "non-fast-forward",
-        "fetch first",
-        "rejected",
-        "remote contains work",
+        "remote rejected",
+        "push rejected",
     ]) {
         "rejected"
     } else if has(&[
@@ -191,7 +259,7 @@ fn action_result(event: &Value) -> Value {
             if result["pr"]["status"] == "created"
                 || result["pr"]["status"] == "opened_existing" =>
         {
-            json!({"kind":"pr","url":web_url(&result["pr"]["url"])})
+            json!({"kind":"pr","status":result["pr"]["status"],"url":web_url(&result["pr"]["url"])})
         }
         _ => json!({"error":"failed"}),
     }
@@ -202,16 +270,32 @@ pub(super) async fn act(
     Path(id): Path<String>,
     Json(action): Json<Action>,
 ) -> Result<Json<Value>> {
-    let (rpc, cwd, project) = checkout(&s, &id).await?;
+    let p = s.detail(&id).await?;
+    if matches!(turn_status(&p["thread"], &p), "running" | "starting") {
+        return Ok(Json(json!({"error":"busy"})));
+    }
+    let cwd = projects::folder(&s, &p).await?;
+    let rpc = s.rpc().await?;
     let state = read(&rpc, &cwd, true).await?;
-    let mut payload = match input(action, &state) {
+    let prefix = if matches!(action, Action::Commit { .. }) && state["isRepo"] == true {
+        repo_prefix(&cwd).await?
+    } else {
+        String::new()
+    };
+    let mut payload = match input(action, &state, &prefix, s.git_card_engine) {
         Ok(v) => v,
         Err(code) => return Ok(Json(json!({"error":code}))),
     };
+    if !s.git_card_engine
+        && let Some(files) = payload["filePaths"].as_array()
+        && other_files_staged(&cwd, files).await?
+    {
+        return Ok(Json(json!({"error":"otherStaged"})));
+    }
     payload["cwd"] = json!(cwd);
     payload["actionId"] = json!(random_id());
     payload["threadId"] = json!(id);
-    payload["projectId"] = project;
+    payload["projectId"] = p["thread"]["projectId"].clone();
     let mut stream = rpc.stream("git.runStackedAction", &payload).await?;
     let mut outcome = None;
     while let Some(item) = stream.next().await {
@@ -248,18 +332,23 @@ mod tests {
             files: vec![path.into()],
             feature_branch: false,
         };
-        let p = input(commit("work", "visible"), &state).unwrap();
+        let p = input(commit("work", "visible"), &state, "", true).unwrap();
         assert_eq!(p["filePaths"], json!(["visible"]));
         assert_eq!(p["commitMessage"], "Fix menu");
         assert_eq!(
-            input(commit("main", "visible"), &state),
+            input(commit("main", "visible"), &state, "", true),
             Err("branchChanged")
         );
-        assert_eq!(input(commit("work", "gone"), &state), Err("filesChanged"));
+        assert_eq!(
+            input(commit("work", "gone"), &state, "", true),
+            Err("filesChanged")
+        );
         assert_eq!(
             input(
                 commit("work", "visible"),
-                &json!({"isRepo":true,"refName":"work"})
+                &json!({"isRepo":true,"refName":"work"}),
+                "",
+                true
             ),
             Err("nothing")
         );
@@ -272,10 +361,11 @@ mod tests {
             body: "Line one\nLine two".into(),
         };
         let mut status = json!({"isRepo":true,"refName":"work","hasPrimaryRemote":false});
-        assert_eq!(input(request(), &status), Err("noRemote"));
+        assert_eq!(input(request(), &status, "", true), Err("noRemote"));
+        assert_eq!(input(request(), &status, "", false), Err("updateRequired"));
         status["hasPrimaryRemote"] = json!(true);
         assert_eq!(
-            input(request(), &status).unwrap()["pullRequestText"],
+            input(request(), &status, "", true).unwrap()["pullRequestText"],
             json!({"title":"Fix menu","body":"Line one\nLine two"})
         );
         assert_eq!(issue("GitHub CLI not authenticated: gh auth login"), "auth");
@@ -284,7 +374,69 @@ mod tests {
             action_result(
                 &json!({"result":{"action":"create_pr","pr":{"status":"created","url":"file:///tmp/x"}}})
             ),
-            json!({"kind":"pr","url":null})
+            json!({"kind":"pr","status":"created","url":null})
         );
+    }
+    #[test]
+    fn provider_rejection_is_not_a_push_rejection() {
+        assert_eq!(issue("Provider rejected generation"), "failed");
+        assert_eq!(issue("Cannot find PR base branch"), "failed");
+        assert_eq!(issue("remote rejected the update"), "rejected");
+        assert_eq!(issue("push rejected"), "rejected");
+        assert_eq!(
+            issue("fatal: Authentication failed for https://example.com"),
+            "credentials"
+        );
+        assert_eq!(
+            issue(
+                "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`."
+            ),
+            "ghMissing"
+        );
+    }
+
+    #[tokio::test]
+    async fn nested_checkpoint_selects_only_the_file_in_the_project() {
+        let repo = tempfile::tempdir().unwrap();
+        let nested = repo.path().join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        let cwd = nested.to_str().unwrap();
+        git_output(repo.path().to_str().unwrap(), &["init", "-q"])
+            .await
+            .unwrap();
+        std::fs::write(nested.join("main.rs"), "selected").unwrap();
+        std::fs::write(repo.path().join("other"), "staged").unwrap();
+        git_output(repo.path().to_str().unwrap(), &["add", "other"])
+            .await
+            .unwrap();
+        let prefix = repo_prefix(cwd).await.unwrap();
+        let state = json!({"isRepo":true,"refName":"work","workingTree":{"files":[{"path":"sub/main.rs"}]}});
+        let action = Action::Commit {
+            branch: "work".into(),
+            message: "Fix".into(),
+            files: vec!["main.rs".into()],
+            feature_branch: false,
+        };
+        let payload = input(action, &state, &prefix, false).unwrap();
+        assert_eq!(payload["filePaths"], json!(["sub/main.rs"]));
+        let files = payload["filePaths"].as_array().unwrap();
+        assert!(other_files_staged(cwd, files).await.unwrap());
+        git_output(repo.path().to_str().unwrap(), &["rm", "--cached", "other"])
+            .await
+            .unwrap();
+        git_output(cwd, &["add", "main.rs"]).await.unwrap();
+        assert!(!other_files_staged(cwd, files).await.unwrap());
+    }
+
+    #[test]
+    fn bundled_marker_must_match_the_supported_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("t3");
+        let marker = dir.path().join("ARCA_GIT_CARD");
+        assert!(!patched_engine(&binary));
+        std::fs::write(&marker, "0\n").unwrap();
+        assert!(!patched_engine(&binary));
+        std::fs::write(marker, "1\n").unwrap();
+        assert!(patched_engine(&binary));
     }
 }

@@ -6,14 +6,14 @@ import { Icon } from "./Icon";
 
 /// What the agent changed in this thread: files with +/- counts, the patch on demand, and the
 /// folder in an editor or Finder.
-export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: DesktopData; thread: ChatThread; folder: string | null; onOpenFile?: (path: string) => void }) {
+export function ChangedFiles({ data, thread, folder, onOpenFile, streaming = false }: { data: DesktopData; thread: ChatThread; streaming?: boolean; folder: string | null; onOpenFile?: (path: string) => void }) {
   const { t } = useLanguage();
   const [diff, setDiff] = useState<ChatDiff | "loading" | "error" | null>(null);
   const [error, setError] = useState(false);
   const files = thread.changes ?? [];
   const git = folder && data.threadGit && data.runGit && (files.length > 0 || thread.messages.some((m) => m.role === "assistant"))
-    ? <GitCard data={data} thread={thread} standalone={!files.length && !thread.missingChanges} /> : null;
-  if (files.length === 0 && !thread.missingChanges) return git;
+    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} /> : null;
+  const showFiles = files.length > 0 || !!thread.missingChanges;
   const add = files.reduce((n, f) => n + f.additions, 0);
   const del = files.reduce((n, f) => n + f.deletions, 0);
   const toggle = async () => {
@@ -23,8 +23,10 @@ export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: Deskt
     try { setDiff(await data.threadDiff(thread.id)); } catch { setDiff("error"); }
   };
   const patch = diff && typeof diff === "object" ? [diff.diff, ...diff.repositories.map((r) => r.diff)].filter(Boolean).join("\n") : "";
+  if (!showFiles && !git) return null;
   return (
-    <section className="changed-files" aria-label={t("changedFiles")}>
+    <div className={showFiles ? "changed-files" : undefined} role={showFiles ? "region" : undefined} aria-label={showFiles ? t("changedFiles") : undefined}>
+      {showFiles && <>
       <div className="changed-head">
         <Icon name="edit" />
         <b>{t("changedFiles")}</b>
@@ -46,7 +48,8 @@ export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: Deskt
       {diff && typeof diff === "object" && (patch ? <pre className="diff-view">{patch.split("\n").map((line, i) =>
         <span key={i} data-line={line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : line.startsWith("@@") ? "hunk" : undefined}>{`${line}\n`}</span>)}</pre>
         : <p className="changed-note">{t("diffEmpty")}</p>)}
+      </>}
       {git}
-    </section>
+    </div>
   );
 }

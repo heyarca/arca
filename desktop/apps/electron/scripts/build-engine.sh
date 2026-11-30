@@ -15,6 +15,7 @@ git -C "$scratch" checkout -q --detach FETCH_HEAD
 git -C "$scratch" apply "$resources/../scripts/engine-git-card.patch"
 cd "$scratch"
 pnpm --config.engine-strict=false install --frozen-lockfile
+pnpm -C apps/server test src/git/GitManager.test.ts -t "keeps unselected changes staged after a partial commit"
 pnpm exec vp run --filter t3 build
 node apps/server/scripts/cli.ts build-exe
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml

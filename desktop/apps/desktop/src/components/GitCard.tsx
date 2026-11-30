@@ -4,6 +4,11 @@ import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 
 const issues = {
+  busy: "gitBusy",
+  updateRequired: "gitUpdateRequired",
+  otherStaged: "gitOtherStaged",
+  ghMissing: "gitGhMissing",
+  credentials: "gitCredentials",
   nothing: "gitNothing",
   filesChanged: "gitFilesChanged",
   branchChanged: "gitBranchChanged",
@@ -19,10 +24,12 @@ export function GitCard({
   data,
   thread,
   standalone,
+  turnBusy,
 }: {
   data: DesktopData;
   thread: ChatThread;
   standalone: boolean;
+  turnBusy: boolean;
 }) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -33,8 +40,8 @@ export function GitCard({
   const [notice, setNotice] = useState<{ key: StringKey; sha?: string; error?: boolean } | null>(null);
   const [created, setCreated] = useState<{ branch: string; url: string } | null>(null);
   const [draft, setDraft] = useState<
-    | { kind: "commit"; message: string; featureBranch: boolean }
-    | { kind: "pr"; title: string; body: string }
+    | { kind: "commit"; branch: string; message: string; featureBranch: boolean }
+    | { kind: "pr"; branch: string; title: string; body: string }
     | null
   >(null);
   const inFlight = useRef(false);
@@ -43,7 +50,10 @@ export function GitCard({
   const subject = (summary.split("\n").find((line) => line.trim()) || thread.title)
     .replace(/^[#*\s-]+|\*+$/g, "")
     .slice(0, 120);
+  const updatedAt = turnBusy ? null : thread.updatedAt;
+  const replyId = turnBusy ? null : reply?.id;
   useEffect(() => {
+    if (turnBusy) return;
     const controller = new AbortController();
     setReading(true);
     data.threadGit?.(thread.id, controller.signal).then(
@@ -62,12 +72,7 @@ export function GitCard({
       },
     );
     return () => controller.abort();
-  }, [data, thread.id, thread.updatedAt, reply?.id, revision]);
-  useEffect(() => {
-    setDraft(null);
-    setNotice(null);
-    setCreated(null);
-  }, [thread.id, reply?.id]);
+  }, [data, thread.id, turnBusy, updatedAt, replyId, revision]);
   const open = async (url: string) => {
     try {
       await data.openMarkdownLink(url);
@@ -76,7 +81,8 @@ export function GitCard({
     }
   };
   const run = async (action: GitAction) => {
-    if (inFlight.current || !data.runGit || reading || readError) return;
+    if (turnBusy || inFlight.current || !data.runGit || reading || readError) return;
+    if (action.kind === "createPr" && !status?.prText) return;
     inFlight.current = true;
     setBusy(action.kind);
     setNotice(null);
@@ -88,10 +94,11 @@ export function GitCard({
         if (result.kind === "committed") setNotice({ key: "gitCommitted", sha: result.sha.slice(0, 8) });
         if (result.kind === "pushed") setNotice({ key: "gitPushed" });
         if (result.kind === "pr") {
+          if (result.status === "opened_existing") setNotice({ key: "gitExistingPr" });
           if (result.url) {
             setCreated({ branch: action.branch, url: result.url });
             await open(result.url);
-          } else setNotice({ key: "gitPrCreated" });
+          } else if (result.status === "created") setNotice({ key: "gitPrCreated" });
         }
       }
     } catch {
@@ -104,14 +111,11 @@ export function GitCard({
     }
   };
   const branch = status?.branch;
-  useEffect(() => {
-    setDraft(null);
-  }, [branch]);
   const changes = new Set(thread.changes?.map((f) => f.path));
   const files = status?.files.filter((p) => changes.has(p)) ?? [];
   const pr = status?.pr || (created && created.branch === branch ? created.url : null);
   if (!status && !readError) return null;
-  const disabled = !!busy || reading || readError;
+  const disabled = turnBusy || !!busy || reading || readError;
   const content = (
     <>
       {readError && (
@@ -146,6 +150,7 @@ export function GitCard({
             onClick={() => {
               setDraft({
                 kind: "commit",
+                branch,
                 message: subject,
                 featureBranch: status.isDefault && !thread.worktreePath,
               });
@@ -179,10 +184,10 @@ export function GitCard({
               type="button"
               className="changed-action"
               disabled={
-                disabled || !status.remote || status.isDefault || !status.upstream || status.ahead > 0
+                disabled || !status.prText || !status.remote || status.isDefault || !status.upstream || status.ahead > 0
               }
               onClick={() => {
-                setDraft({ kind: "pr", title: subject, body: summary.slice(0, 60000) });
+                setDraft({ kind: "pr", branch, title: subject, body: summary.slice(0, 60000) });
                 setNotice(null);
               }}
             >
@@ -191,11 +196,13 @@ export function GitCard({
           )}
         </div>
       )}
-      {draft && branch && status && (
+      {branch && status && !status.prText && !pr && <p>{t("gitUpdateRequired")}</p>}
+      {draft && branch && status && (draft.kind === "commit" || status.prText) && (
         <form
           className="git-form"
           onSubmit={(e) => {
             e.preventDefault();
+            if (draft.branch !== branch) return;
             void run(
               draft.kind === "commit"
                 ? {
@@ -254,12 +261,13 @@ export function GitCard({
               </label>
             </>
           )}
+          {draft.branch !== branch && <p role="alert">{t("gitBranchChanged")}</p>}
           <div className="git-buttons">
             <button
               className="changed-action git-primary"
               type="submit"
               disabled={
-                disabled ||
+                disabled || draft.branch !== branch ||
                 (draft.kind === "commit" ? !draft.message.trim() || !files.length : !draft.title.trim())
               }
             >
@@ -284,7 +292,7 @@ export function GitCard({
           {t("gitRefresh")}
         </button>
       )}
-      {notice && (
+      {notice && (!reading || notice.error) && (
         <p className="changed-note" role={notice.error ? "alert" : "status"}>
           {t(notice.key)} {notice.sha && <code>{notice.sha}</code>}
         </p>

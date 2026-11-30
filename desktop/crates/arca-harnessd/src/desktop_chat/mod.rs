@@ -56,6 +56,7 @@ struct Service {
     state: PathBuf,
     owner: String,
     binary: PathBuf,
+    git_card_engine: bool,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
 }
@@ -111,10 +112,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let memory = arca_brain::BrainStore::open_for_owner(&brain_path, &uid.0)
         .and_then(|store| brain::Memory::with_store(store, state.join("memory-thread")))
         .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
+    let binary = PathBuf::from(binary);
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
-        binary: PathBuf::from(binary),
+        git_card_engine: git::patched_engine(&binary),
+        binary,
         engine: Mutex::new(None),
         memory: Arc::new(memory),
     });
@@ -244,6 +247,13 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     std::fs::rename(tmp, cache)?;
     Ok(Json(json!(rows)))
 }
+fn turn_status<'a>(t: &'a Value, p: &'a Value) -> &'a str {
+    t["status"]
+        .as_str()
+        .or_else(|| p["runs"].as_array()?.last()?["status"].as_str())
+        .unwrap_or("idle")
+}
+
 fn thread(t: &Value, p: &Value) -> Value {
     let messages = p["messages"]
         .as_array()
@@ -258,7 +268,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})

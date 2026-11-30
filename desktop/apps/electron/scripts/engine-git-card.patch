@@ -70,3 +70,36 @@ index 2faf0ffb..157d16c7 100644
 +    body: Schema.String.check(Schema.isMaxLength(60_000)),
 +  })),
    featureBranch: Schema.optional(Schema.Boolean),
+diff --git a/apps/server/src/git/GitManager.test.ts b/apps/server/src/git/GitManager.test.ts
+index 0abee129..9e625836 100644
+--- a/apps/server/src/git/GitManager.test.ts
++++ b/apps/server/src/git/GitManager.test.ts
+@@ -4024,3 +4024,28 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
++  it.effect("keeps unselected changes staged after a partial commit", () =>
++    Effect.gen(function* () {
++      const cwd = yield* makeTempDir("t3code-git-manager-");
++      yield* initRepo(cwd);
++      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "staged\n");
++      yield* runGit(cwd, ["add", "other.txt"]);
++      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "working copy\n");
++      NodeFS.writeFileSync(NodePath.join(cwd, "selected.txt"), "selected\n");
++
++      const { manager } = yield* makeManager();
++      const result = yield* runStackedAction(manager, {
++        cwd,
++        action: "commit",
++        commitMessage: "Save selected file",
++        filePaths: ["selected.txt"],
++      });
++
++      expect(result.commit.status).toBe("created");
++      expect((yield* runGit(cwd, ["show", "--format=", "--name-only", "HEAD"])).stdout.trim()).toBe("selected.txt");
++      expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe("other.txt");
++      expect((yield* runGit(cwd, ["show", ":other.txt"])).stdout.trim()).toBe("staged");
++      expect(NodeFS.readFileSync(NodePath.join(cwd, "other.txt"), "utf8")).toBe("working copy\n");
++    }),
++  );
++
+   it.effect("commits only selected files when filePaths is provided", () =>
+     Effect.gen(function* () {
+       const repoDir = yield* makeTempDir("t3code-git-manager-");
