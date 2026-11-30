@@ -139,6 +139,14 @@
 /* The wiki segment stays visible but inert until a corpus backend exists. */
 .swiftLib-segment:disabled { cursor: default; opacity: 1; }
 
+/* Note tabs: the same glass capsule chrome as the list segments. */
+.swiftLib-tabs {
+  display: flex;
+  align-self: flex-start;
+  padding: 4px;
+  border-radius: 22px;
+}
+
 .swiftLib-tabs .swiftLib-segment { flex: 0 0 auto; padding: 0 18px; }
 
 .swiftLib-listScroll {
@@ -616,7 +624,7 @@
   list-style: none;
 }
 
-.swiftLib-segment {
+.swiftLib-turn {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -669,7 +677,7 @@
   font: 600 .6875rem/1.2727 var(--font);
 }
 
-.swiftLib-segment p {
+.swiftLib-turn p {
   font: 400 .9375rem/1.3333 var(--font);
   letter-spacing: -.01em;
   color: var(--ink);

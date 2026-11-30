@@ -264,3 +264,21 @@ it("copies the note card markdown and the Swift transcript format", async () => 
     .toHaveBeenCalledWith("# Synthetic planning session\n\n**Example colleague**: 범위를 확인했어요."));
   expect(screen.queryByText(labels.copyError)).toBeNull();
 });
+
+// The tabs died once before as full-width rows because the transcript rows
+// reused the segment class; the stylesheet keeps them split.
+it("keeps the tablist a capsule row and the transcript turns separate", async () => {
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const stylesheet = await fs.readFile(path.resolve(process.cwd(), "src/styles/swift-library.css"), "utf8");
+  expect(stylesheet).toMatch(/\.swiftLib-tabs\s*\{[^}]*display:\s*flex/);
+  expect(stylesheet).toMatch(/\.swiftLib-turn\s*\{/);
+  expect(stylesheet.match(/^\.swiftLib-segment \{/gm)).toHaveLength(1);
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: detailData(designReview.uid, designReview.title),
+  });
+  renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  expect((await screen.findByRole("tablist")).className).toContain("swiftLib-tabs");
+});
