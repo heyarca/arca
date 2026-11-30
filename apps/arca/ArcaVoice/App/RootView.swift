@@ -14,6 +14,8 @@ struct RootView: View {
     @State private var services = AppServices.shared
     #if os(iOS)
     @AppStorage("onboarded") private var onboarded = false
+    @State private var phoneRelay = PhoneRelay.shared
+    @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
     @State private var selectedTab: ArcaPhoneTab = .chat
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
@@ -68,6 +70,8 @@ struct RootView: View {
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
         .environment(\.isReadingScreenshot, readingShot)
+        .sheet(item: $phoneRelay.destination) { route in PhoneRelayChat(route: route).id(route.id) }
+        .task(id: relayAccount) { if !SidebarFixtureMode.isActive { await phoneRelay.refresh() } }
         .fullScreenCover(isPresented: Binding(get: { !SidebarFixtureMode.isActive && !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }
         }
@@ -101,7 +105,7 @@ struct RootView: View {
             await NowCardSync.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-            if !SidebarFixtureMode.isActive { Task { await NowCardSync.refresh(reset: true) } }
+            if !SidebarFixtureMode.isActive { Task { await phoneRelay.refresh(); await NowCardSync.refresh(reset: true) } }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.userDidTakeScreenshotNotification)) { _ in

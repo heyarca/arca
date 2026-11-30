@@ -1,3 +1,6 @@
+#if os(iOS)
+import UserNotifications
+#endif
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
@@ -337,7 +340,25 @@ private final class SidebarFixtureURLProtocol: URLProtocol {
 /// callback. Without this, transcription uploads that finished in the background
 /// would never be acknowledged and iOS would stop granting the app background
 /// time for them.
-final class ArcaAppDelegate: NSObject, UIApplicationDelegate {
+final class ArcaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PhoneRelay.shared.receivedToken(deviceToken)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                             withCompletionHandler completion: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        if let host = info["host"] as? String, let thread = info["thread"] as? String, let account = info["account"] as? String {
+            Task { @MainActor in PhoneRelay.shared.tapped(host: host, thread: thread, account: account) }
+        }
+        completion()
+    }
+
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {

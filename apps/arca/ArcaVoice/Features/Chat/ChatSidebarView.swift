@@ -50,6 +50,9 @@ struct ChatSidebarView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     newChatRow
+                    #if os(iOS)
+                    PhoneRelayHosts()
+                    #endif
                     let index = visible
                     if index.isEmpty && !appliedQuery.isEmpty {
                         Text(L("찾는 대화가 없어요", "No chats match"))

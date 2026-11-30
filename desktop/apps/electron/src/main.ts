@@ -2,6 +2,7 @@
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
 import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
+import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { existsSync } from "node:fs";
@@ -161,6 +162,7 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
     const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
+    attachPhoneLink(store, backend);
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url };
   }

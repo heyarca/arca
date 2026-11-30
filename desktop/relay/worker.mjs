@@ -1,0 +1,176 @@
+import { notification, deliver } from "./push.mjs";
+
+const id = value => typeof value === "string" && /^[\w.-]{1,128}$/.test(value);
+const result = (status, value = {}) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
+const object = (namespace, key) => namespace.get(namespace.idFromName(key));
+const ttl = 300_000;
+const limit = 256 * 1024;
+const routes = new Map([
+  ["/hosts", "GET"], ["/host", "GET"], ["/phone", "GET"], ["/push", "PUT"],
+  ["/unregister", "DELETE"], ["/revoke", "DELETE"], ["/identity", "GET"]
+]);
+
+export async function authenticate(request, env, lookup = (...args) => fetch(...args)) {
+  const credential = request.headers.get("x-arca-device");
+  if (!credential || !/^d1\.[\w-]{1,128}\.[\w-]{1,128}$/.test(credential)) return null;
+  const response = await lookup(env.IDENTITY_ORIGIN + "/api/arca/me", {
+    headers: { "x-arca-device": credential, "cache-control": "no-store" }, redirect: "manual"
+  });
+  if (!response.ok) return null;
+  const identity = await response.json();
+  if (identity.linked !== true || !id(identity.userId) || identity.deviceId !== credential.split(".")[1]) return null;
+  return { account: identity.userId, device: identity.deviceId };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health" && request.method === "GET") return result(200, { service: "Arca phone link" });
+    if (routes.get(url.pathname) !== request.method) return result(404);
+    const owner = await authenticate(request, env).catch(() => null);
+    if (!owner) return result(401);
+    const expected = request.headers.get("x-expected-account");
+    if (expected && expected !== owner.account) return result(403);
+    const headers = new Headers({ "x-owner-device": owner.device, "x-owner-account": owner.account });
+    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") headers.set("Upgrade", "websocket");
+    return object(env.ACCOUNTS, owner.account).fetch(new Request(url, { method: request.method, headers, body: request.body }));
+  }
+};
+
+export class Account {
+  constructor(ctx, env) { this.ctx = ctx; this.env = env; }
+  peers(tag) {
+    return this.ctx.getWebSockets(tag).filter(ws => ws.readyState === 1 && ws.deserializeAttachment().until > Date.now());
+  }
+  async fetch(req) {
+    const url = new URL(req.url);
+    const device = req.headers.get("x-owner-device");
+    const account = req.headers.get("x-owner-account");
+    if (await this.ctx.storage.get("revoked:" + device)) return result(403);
+    if (url.pathname === "/identity") return result(200, { account, device });
+    if (url.pathname === "/hosts") return result(200, this.peers("hosts").map(ws => ws.deserializeAttachment().device));
+    if (url.pathname === "/unregister" || url.pathname === "/revoke") {
+      const target = url.pathname === "/revoke" ? url.searchParams.get("device") ?? device : device;
+      if (!id(target)) return result(400);
+      if (url.pathname === "/revoke") await this.ctx.storage.put("revoked:" + target, true);
+      for (const ws of this.ctx.getWebSockets("device:" + target)) ws.close(1008, "Device disconnected");
+      for (const ws of this.ctx.getWebSockets("to:" + target)) ws.close(1001, "Mac offline");
+      await this.ctx.storage.delete("push:" + target);
+      return result(200);
+    }
+    if (url.pathname === "/push") {
+      const reader = req.body?.getReader();
+      if (!reader) return result(400);
+      let text = "";
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        if (text.length > 1024) { await reader.cancel(); return result(413); }
+      }
+      let body;
+      try { body = JSON.parse(text); } catch { return result(400); }
+      if (!body || typeof body.token !== "string" || !/^(?:[a-f0-9]{2}){16,128}$/.test(body.token) || typeof body.sandbox !== "boolean") return result(400);
+      const owner = { account, device };
+      await object(this.env.INSTALLS, body.token).fetch("https://internal/claim", { method: "POST", body: JSON.stringify(owner) });
+      await this.ctx.storage.put("push:" + device, { ...owner, token: body.token, sandbox: body.sandbox, registered: Date.now() });
+      return result(200);
+    }
+    if (req.headers.get("Upgrade") !== "websocket") return result(426);
+    const host = url.pathname === "/host" ? device : url.searchParams.get("host");
+    if (!id(host)) return result(400);
+    const isHost = url.pathname === "/host";
+    if (!isHost && !this.peers("host:" + host).length) return result(404);
+    if (isHost) for (const ws of this.ctx.getWebSockets("host:" + host)) ws.close(1000, "Replaced");
+    const [client, server] = Object.values(new WebSocketPair());
+    const channel = crypto.randomUUID();
+    this.ctx.acceptWebSocket(server, ["device:" + device, ...(isHost ? ["hosts", "host:" + host] : ["to:" + host, "channel:" + channel])]);
+    server.serializeAttachment({ device, account, host, channel, isHost, until: Date.now() + ttl });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  async webSocketMessage(ws, raw) {
+    const peer = ws.deserializeAttachment();
+    if (Date.now() >= peer.until || await this.ctx.storage.get("revoked:" + peer.device)) return ws.close(1008, "Renew sign-in");
+    if (typeof raw !== "string" || raw.length > limit) return ws.close(1009, "Frame too large");
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return ws.close(1003, "Invalid JSON"); }
+    if (!msg || typeof msg !== "object") return ws.close(1003, "Invalid message");
+    if (peer.isHost && msg.type === "event") {
+      if (!["finished", "approval"].includes(msg.kind) || !id(msg.thread) || !id(msg.event)) return ws.close(1003, "Invalid event");
+      const key = "job:" + peer.device + ":" + msg.event;
+      const now = Date.now();
+      if (!await this.ctx.storage.get(key)) {
+        const devices = [...(await this.ctx.storage.list({ prefix: "push:" })).values()].map(p => p.device);
+        await this.ctx.storage.put(key, { devices, payload: notification(msg.kind, peer.host, msg.thread, peer.account), event: crypto.randomUUID(), expires: now + 900000, tries: 0 });
+      }
+      const scheduled = await this.ctx.storage.getAlarm();
+      if (scheduled === null || scheduled > now + 100) await this.ctx.storage.setAlarm(now + 100);
+      ws.send(JSON.stringify({ type: "queued", event: msg.event }));
+    } else if (peer.isHost) {
+      if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads"].includes(msg.type)) return ws.close(1003, "Invalid response");
+      const phone = this.peers("channel:" + msg.channel)[0];
+      if (phone?.deserializeAttachment().host === peer.host) phone.send(raw);
+    } else {
+      if (!id(msg.request) || !["list", "open", "send"].includes(msg.type) || (msg.type !== "list" && !id(msg.thread)) ||
+          (msg.type === "send" && (typeof msg.text !== "string" || !msg.text.trim() || msg.text.length > 32000))) return ws.close(1003, "Invalid request");
+      const host = this.peers("host:" + peer.host)[0];
+      if (!host) return ws.close(1001, "Mac offline");
+      host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, thread: msg.thread, text: msg.text }));
+    }
+  }
+  webSocketClose(ws, code) {
+    if (ws.readyState !== 3) ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    const peer = ws.deserializeAttachment();
+    if (peer && !peer.isHost) {
+      this.peers("host:" + peer.host)[0]?.send(JSON.stringify({ type: "leave", channel: peer.channel }));
+    }
+    if (peer?.isHost && !this.peers("host:" + peer.host).length) {
+      for (const phone of this.ctx.getWebSockets("to:" + peer.host)) phone.close(1001, "Mac offline");
+    }
+  }
+  async alarm() {
+    const jobs = await this.ctx.storage.list({ prefix: "job:" });
+    let next = Infinity;
+    for (const [key, job] of jobs) {
+      if (job.expires <= Date.now()) { await this.ctx.storage.delete(key); continue; }
+      next = Math.min(next, job.expires);
+      if (!job.devices.length) continue;
+      const retry = [];
+      for (const device of job.devices) {
+        const registration = await this.ctx.storage.get("push:" + device);
+        if (!registration) continue;
+        const response = await object(this.env.INSTALLS, registration.token).fetch("https://internal/send", {
+          method: "POST", body: JSON.stringify({ registration, payload: job.payload, event: job.event })
+        }).then(r => r.json()).catch(() => ({ retry: true }));
+        if (response.retry) retry.push(device);
+        if (response.invalid) {
+          const current = await this.ctx.storage.get("push:" + device);
+          if (current?.token === registration.token && current.registered === registration.registered &&
+              (!response.timestamp || registration.registered <= response.timestamp)) await this.ctx.storage.delete("push:" + device);
+        }
+      }
+      await this.ctx.storage.put(key, { ...job, devices: retry, tries: job.tries + 1 });
+      if (retry.length) next = Math.min(next, Date.now() + Math.min(60000, 2000 * 2 ** job.tries));
+    }
+    if (Number.isFinite(next)) {
+      const scheduled = await this.ctx.storage.getAlarm();
+      await this.ctx.storage.setAlarm(Math.min(scheduled ?? next, next));
+    }
+  }
+}
+
+// Serializes ownership changes for a single APNs token, including cross-account switches.
+export class Install {
+  constructor(ctx, env) { this.ctx = ctx; this.env = env; }
+  async fetch(req) {
+    const body = await req.json();
+    if (new URL(req.url).pathname === "/claim") {
+      await this.ctx.storage.put("owner", body);
+      return result(200);
+    }
+    const owner = await this.ctx.storage.get("owner");
+    if (owner?.account !== body.registration.account || owner.device !== body.registration.device) return result(200, {});
+    return result(200, await deliver(this.env, body.registration, body.payload, body.event));
+  }
+}
