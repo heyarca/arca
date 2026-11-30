@@ -395,6 +395,13 @@ mod tests {
         });
         let (stream, _) = listener.accept().await.unwrap();
         let mut server = tokio_tungstenite::accept_async(stream).await.unwrap();
+        // Wait until the host finished its handshake and reads frames, otherwise the
+        // 10 s connect timeout fires once simulated time jumps ahead.
+        server.send(Message::Ping("ready".into())).await.unwrap();
+        assert_eq!(
+            server.next().await.unwrap().unwrap(),
+            Message::Pong("ready".into())
+        );
         tokio::time::pause();
         tokio::task::yield_now().await;
 
