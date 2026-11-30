@@ -22,7 +22,7 @@ const PROOF_HEADER: &str = "x-arca-proof";
 const RESPONSE_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// Cloud profile reads and writes, authenticated with the device token.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ProfileClient {
     origin: Url,
     relay: Url,
@@ -69,7 +69,7 @@ impl ProfileClient {
     pub fn new(origin: &str, relay: &str) -> Result<Self, ProfileError> {
         let transport = ReqwestTransport::new()?;
         Ok(Self::with_transport(
-            parse_cloud_origin(origin)?,
+            parse_cloud_origin(origin).map_err(|_| ProfileError::InvalidOrigin)?,
             Url::parse(relay.trim()).map_err(|_| ProfileError::InvalidOrigin)?,
             transport,
         ))

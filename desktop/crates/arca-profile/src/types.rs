@@ -148,3 +148,14 @@ pub enum ProfileError {
     #[error("This device is not signed in to an Arca account.")]
     SignInRequired,
 }
+
+impl std::fmt::Display for ProfileEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Profile => write!(f, "profile"),
+            Self::ConnectProof => write!(f, "connect/proof"),
+            Self::ConnectCards => write!(f, "connect/cards"),
+            Self::People => write!(f, "people"),
+        }
+    }
+}
