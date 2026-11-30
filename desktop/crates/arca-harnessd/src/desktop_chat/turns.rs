@@ -47,7 +47,8 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     {
         return Err(Failure("invalid chat message"));
     }
-    let p = s.detail(id).await?;
+    let snapshot = s.thread_snapshot(id).await?;
+    let p = &snapshot["projection"];
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
@@ -80,7 +81,12 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if p["thread"]["runtimeMode"] != mode {
         rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
     }
-    let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
+    // We already read this snapshot to resolve the saved model and access mode.
+    // Resume after it; T3 replays intervening events or sends a fresh snapshot.
+    let cursor = snapshot["snapshotSequence"].as_u64();
+    let mut stream = rpc
+        .subscribe_thread(ThreadId::new(id), cursor, true)
+        .await?;
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(item) = stream.next().await {
             if matches!(item?, ThreadItem::Synchronized) {
@@ -187,7 +193,8 @@ async fn follow(
     ))
 }
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    let p = s.detail(&id).await?;
+    let snapshot = s.thread_snapshot(&id).await?;
+    let p = &snapshot["projection"];
     let rpc = s.rpc().await?;
     if let Some(run) = p["runs"].as_array().into_iter().flatten().rev().find(|r| {
         matches!(

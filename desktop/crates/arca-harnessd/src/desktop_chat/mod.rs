@@ -65,7 +65,7 @@ impl Service {
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
     }
-    async fn detail(&self, id: &str) -> Result<Value> {
+    async fn thread_snapshot(&self, id: &str) -> Result<Value> {
         if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Failure("unknown chat thread"));
         }
@@ -74,11 +74,10 @@ impl Service {
             .await?
             .read(&format!("/api/orchestration/threads/{id}"))
             .await?;
-        let p = &v["projection"];
-        if p["thread"]["id"] != id {
+        if v["projection"]["thread"]["id"] != id {
             return Err(Failure("unknown chat thread"));
         }
-        Ok(p.clone())
+        Ok(v)
     }
 }
 pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
@@ -180,11 +179,12 @@ fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"]})
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    let p = s.detail(&id).await?;
-    Ok(Json(thread(&p["thread"], &p)))
+    let snapshot = s.thread_snapshot(&id).await?;
+    let p = &snapshot["projection"];
+    Ok(Json(thread(&p["thread"], p)))
 }
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    s.detail(&id).await?;
+    s.thread_snapshot(&id).await?;
     s.rpc()
         .await?
         .unary(
