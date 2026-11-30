@@ -8,7 +8,7 @@ import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
 import { CHARACTER_STORAGE_KEY, characterTables } from "../design/characterColor";
 import { SWATCHES } from "../design/chatColor";
-import type { ChatProvider, ChatThread } from "../data/contract";
+import type { ChatMessage, ChatProvider, ChatSelection, ChatThread } from "../data/contract";
 import type { HarnessData, RunSummary } from "../data/harness";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
@@ -121,33 +121,55 @@ describe("desktop shell navigation", () => {
     warn.mockRestore();
   });
 
-  it("opens Connect your AI on a first run with nothing signed in, never when a provider is connected", async () => {
-    const provider = (available: boolean) => ({ id: "codex", name: "Codex", available, authStatus: available ? "authenticated" : "unauthenticated", models: [], accessModes: [] }) as ChatProvider;
-    const connected = render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [provider(true)] })} />);
-    await screen.findByText(labels.emptyChats);
-    await waitFor(() => expect(localStorage.getItem("arcaAiSetupSeen")).toBe("1"));
-    expect(document.querySelector("dialog.ai-welcome")).toBeNull();
-    connected.unmount();
-    localStorage.clear();
-    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [provider(false)] })} />);
-    await waitFor(() => expect(document.querySelector("dialog.ai-welcome")).not.toBeNull());
+  const ai = (driver: string, state: ChatProvider["state"], available = state === "ready"): ChatProvider => ({
+    id: driver, driver, name: driver, available, state, authStatus: available ? "authenticated" : state === "signIn" ? "unauthenticated" : "unknown",
+    models: [{ id: `${driver}-m`, name: `${driver} model`, reasoningLevels: [], speedTiers: [] }], accessModes: ["full-access"], defaultMode: "full-access",
   });
 
-  it("waits for checking, recognizes an offline signed-in provider and reopens after sign-out", async () => {
-    let provider: ChatProvider = { id: "p", name: "P", available: false, authStatus: "unknown", state: "checking", models: [], accessModes: [] };
-    const list = vi.fn(async () => [provider]);
-    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: list })} />);
-    await screen.findByText(labels.emptyChats);
-    expect(document.querySelector(".ai-welcome")).toBeNull();
-    provider = { ...provider, authStatus: "authenticated", state: "attention" };
-    await act(async () => window.dispatchEvent(new Event("arca:providers-changed")));
-    expect(document.querySelector(".ai-welcome")).toBeNull();
-    provider = { ...provider, authStatus: "unauthenticated", state: "signIn" };
-    await act(async () => window.dispatchEvent(new Event("arca:providers-changed")));
-    expect(await screen.findByRole("heading", { name: labels.aiConnect })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: labels.aiSkip }));
+  it("goes straight to the chat with suggestions when this Mac is already signed in, with no setup step", async () => {
+    const sent = vi.fn<(id: string, text: string, onDelta: (d: string) => void, selection?: ChatSelection) => Promise<ChatMessage>>(async (_id, text, onDelta) => { onDelta("Here is a plan."); return { id: "r", role: "assistant", markdown: text, createdAt: at }; });
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [ai("codex", "ready"), ai("claudeAgent", "signIn")], sendChatMessage: sent })} />);
+    const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
+    await waitFor(() => expect(chip.disabled).toBe(false));
+    fireEvent.click(chip);
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    expect(sent.mock.calls[0]![1]).toBe(labels.firstChipPlanPrompt);
+    expect(sent.mock.calls[0]![3]).toMatchObject({ provider: "codex", accessMode: "full-access" });
+    expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("on a Mac with nothing signed in, connects ChatGPT from the chat and returns to it by itself", async () => {
+    let codex = ai("codex", "signIn");
+    const loginInTerminal = vi.fn(async () => {});
+    const focusApp = vi.fn(async () => {});
+    const providerAction = vi.fn(async () => null);
+    const sendChatMessage = vi.fn(async () => ({ id: "r", role: "assistant" as const, markdown: "Hi", createdAt: at }));
+    render(<App data={fixtureData({ providerAction, loginInTerminal, focusApp, sendChatMessage, listChatProviders: async () => [codex, ai("claudeAgent", "signIn")] })} />);
+    const panel = async () => within(await screen.findByRole("region", { name: labels.firstRunTitle }));
+    expect((await panel()).getByRole("button", { name: labels.firstRunConnectClaude })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.firstChipPlan })).toBeNull();
+    // A first message typed now waits for the connection instead of failing.
+    const composer = screen.getByRole("textbox", { name: labels.talkToArca });
+    fireEvent.change(composer, { target: { value: "hello" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(await (await panel()).findByText("hello")).toBeTruthy();
+    fireEvent.click((await panel()).getByRole("button", { name: labels.firstRunConnectChatGPT }));
+    await waitFor(() => expect(loginInTerminal).toHaveBeenCalledWith("codex"));
+    expect(await (await panel()).findByText(labels.firstRunWaiting.replace("{name}", labels.firstRunChatGPT))).toBeTruthy();
+    codex = ai("codex", "ready");
     await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(document.querySelector(".ai-welcome")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull());
+    expect(focusApp).toHaveBeenCalled();
+    // The waiting message went out on the new provider.
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith("fixture-thread", "hello", expect.any(Function),
+      expect.objectContaining({ provider: "codex" }), expect.any(Function), expect.any(Function)));
+  });
+
+  it("says it is checking while the engine probes, and offers nothing to click yet", async () => {
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [ai("codex", "checking")] })} />);
+    expect(await screen.findByText(labels.firstRunChecking)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
   });
 
   it("puts recent recordings on Memory and opens Library from See all", async () => {

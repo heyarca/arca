@@ -95,7 +95,9 @@ export function useChat(data: DesktopData) {
     projectRequest.current?.controller.abort();
     projectRequest.current = null;
     await loadProjects();
-    if (mounted.current) setTarget({ projectId: added.id, workspace: "folder" });
+    // The ref too, so a send right after picking the folder already runs there.
+    targetRef.current = { projectId: added.id, workspace: "folder" };
+    if (mounted.current) setTarget(targetRef.current);
     return added;
   }, [data, loadProjects]);
 

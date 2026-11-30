@@ -35,6 +35,7 @@ export interface ArcaElectronBridge {
   stopVoice?: ArcaBridge["stopVoice"];
   onSpeaking?: ArcaBridge["onSpeaking"];
   loginInTerminal?: ArcaBridge["loginInTerminal"];
+  focusApp?: ArcaBridge["focusApp"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
   harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string } | null>;
@@ -134,7 +135,7 @@ export async function createElectronRuntime(
         client: local ?? client,
         baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
         signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
+        shell: { loginInTerminal: resolved.loginInTerminal, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

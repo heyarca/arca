@@ -15,6 +15,8 @@ export type ArcaBridge = {
   onSpeaking(listener: () => void): () => void;
   deviceRequest(operation: DeviceOperation, token?: string): Promise<DeviceResponse>;
   loginInTerminal(driver: string): Promise<void>;
+  // Brings the Arca window forward, e.g. once a provider sign-in finished elsewhere.
+  focusApp(): Promise<void>;
   appInfo(): Promise<ArcaAppInfo>;
   harnessEndpoint(): Promise<HarnessEndpointInfo | null>;
   // Opens a web URL through the OS; the main process refuses non-http(s)

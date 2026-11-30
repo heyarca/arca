@@ -129,7 +129,7 @@ export function LocalLibrary({
               <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)}>
                 <strong>{row.title || t("meetingUntitled")}</strong>
                 <small>
-                  {new Date(row.createdAt).toLocaleString(lang)} · {t(phases[row.phase])}
+                  {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
                 </small>
               </button>
             ))}
@@ -160,7 +160,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
       <header className="swiftLib-noteHeading">
         <h2 className="swiftLib-noteTitle">{notes?.title || t("meetingUntitled")}</h2>
         <p className="swiftLib-noteDate">
-          {new Date(m.createdAt).toLocaleString(lang)} · {stamp(m.durationMs)}
+          {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
       <div className="swiftLib-tabs swiftLib-glass" role="tablist">
@@ -183,7 +183,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
             <>
               <progress value={value.downloaded} max={value.total} />
               <small>
-                {Math.floor(value.downloaded / 1e6)} / {Math.ceil(value.total / 1e6)} MB
+                {t("meetingDownloadProgress").replace("{done}", String(Math.floor(value.downloaded / 1e6))).replace("{total}", String(Math.ceil(value.total / 1e6)))}
               </small>
             </>
           )}
@@ -208,7 +208,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
       )}
       {m.provider && (
         <small>
-          {m.provider} · {m.model}
+          {m.provider}{t("actionsUi.separator")}{m.model}
         </small>
       )}
       {tab === "transcript" ? (
@@ -216,7 +216,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
           {m.segments.map((s, i) => (
             <p key={i} id={"segment-" + i}>
               <small>
-                {stamp(s.startMs)} – {stamp(s.endMs)}{" "}
+                {stamp(s.startMs)}{t("rangeSeparator")}{stamp(s.endMs)}{" "}
                 {s.channel && t(s.channel === "mic" ? "meetingMic" : "meetingSystem")}
               </small>
               <br />
@@ -248,10 +248,10 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                   const span = m.segments[p.segment];
                   return (
                     <p key={i}>
-                      <strong>{p.who}</strong> · {p.what}
+                      <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
-                        {p.due ?? t("meetingNoDue")} ·{" "}
+                        {p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
                         {span && (
                           <button
                             className="meeting-citation"
@@ -264,7 +264,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                               );
                             }}
                           >
-                            {stamp(span.startMs)} – {stamp(span.endMs)}
+                            {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
                           </button>
                         )}
                       </small>
@@ -298,7 +298,7 @@ export function LocalInsights({ api }: { api: LocalMeetings }) {
         {promises.length ? (
           promises.map(({ id, promise: p }, i) => (
             <article className="insights-card" key={id + i}>
-              <strong>{p.who}</strong> · {p.what}
+              <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
               <small>{p.due ?? t("meetingNoDue")}</small>
             </article>
           ))
@@ -314,7 +314,7 @@ export function LocalInsights({ api }: { api: LocalMeetings }) {
               <h3>{row.title}</h3>
               <p>{row.tldr}</p>
               <small>
-                {row.provider} · {row.model}
+                {row.provider}{t("actionsUi.separator")}{row.model}
               </small>
             </article>
           ))

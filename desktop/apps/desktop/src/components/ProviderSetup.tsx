@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatProvider, DesktopData, ProviderAction, SetupState } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { ArcaPet } from "./ArcaPet";
+import { Icon } from "./Icon";
 import { markFor, ProviderLogo } from "./ModelPicker";
 import "../styles/provider-setup.css";
 
@@ -14,7 +15,7 @@ const installGuides: Record<string, string> = {
   pi: "https://pi.dev/", opencode: "https://opencode.ai/docs/", fx: "https://fx.sh/",
 };
 
-export function ProviderSetup({ data, onDone }: { data: DesktopData; onDone?: () => void }) {
+export function ProviderSetup({ data }: { data: DesktopData }) {
   const { t } = useLanguage();
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [error, setError] = useState(false);
@@ -23,8 +24,6 @@ export function ProviderSetup({ data, onDone }: { data: DesktopData; onDone?: ()
   const [active, setActive] = useState<{ id: string; kind: "auth-status" | "install-status" } | null>(null);
   const [flow, setFlow] = useState<SetupState>(null);
   const form = useRef<HTMLFormElement>(null);
-  const firstButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (onDone) firstButton.current?.focus(); }, [onDone]);
   useEffect(() => {
     let current = true;
     async function read() {
@@ -93,7 +92,7 @@ export function ProviderSetup({ data, onDone }: { data: DesktopData; onDone?: ()
         {state !== "ready" && state !== "checking" && hasAction && <button type="button" disabled={locked}
           onClick={() => void run(p, action)}>{t(action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : "aiLogin")}</button>}
         {p.state !== "disabled" && data.providerAction && <button type="button" disabled={locked} className="ai-refresh"
-          aria-label={t("aiRefresh") + " " + p.name} title={t("aiRefresh")} onClick={() => void run(p, "refresh", { models: true })}>↻</button>}
+          aria-label={t("aiRefresh") + " " + p.name} title={t("aiRefresh")} onClick={() => void run(p, "refresh", { models: true })}><Icon name="sync" /></button>}
       </li>;
     })}</ul>
     {target && <div className="ai-flow">
@@ -122,6 +121,5 @@ export function ProviderSetup({ data, onDone }: { data: DesktopData; onDone?: ()
     </div>}
     {!active && flow?.message && <p role="status">{flow.message}</p>}
     {error && <p role="alert">{t("aiFailed")} <button onClick={() => { setError(false); setRevision(v => v + 1); }}>{t("aiRefresh")}</button></p>}
-    {onDone && <footer><button ref={firstButton} type="button" onClick={onDone}>{t(providers.some(p => p.available) ? "aiContinue" : "aiSkip")}</button></footer>}
   </section>;
 }
