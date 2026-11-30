@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
@@ -14,12 +18,25 @@
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "baseUrl": ".",
     "paths": {
-      "@arca/desktop/src/*": ["../desktop/src/*"]
+      "@arca/desktop/src/*": [
+        "../desktop/src/*"
+      ]
     }
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts", "../desktop/src"],
-  "exclude": ["../desktop/src/test"]
+  "include": [
+    "src",
+    "tests",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "eslint.config.mjs",
+    "../desktop/src"
+  ],
+  "exclude": [
+    "../desktop/src/test"
+  ]
 }
