@@ -20,6 +20,15 @@ function log(line: string): void {
   console.log(`[arca] ${line}`);
 }
 
+function markStartup(phase: string): void {
+  if (process.argv.includes("--arca-startup-bench")) {
+    console.log(`[arca-startup] ${phase} ${Date.now()}`);
+  }
+}
+
+markStartup("main");
+if (process.argv.includes("--arca-startup-bench")) process.on("SIGTERM", () => app.quit());
+
 let sidecar: ChildProcess | null = null;
 let proxy: HarnessProxy | null = null;
 let endpointInfo: HarnessEndpointInfo | null = null;
@@ -59,6 +68,7 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  markStartup("window");
   guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -104,6 +114,7 @@ app.on("before-quit", (event) => {
 });
 
 app.whenReady().then(async () => {
+  markStartup("ready");
   const configPath = resolveConfigPath(process.env);
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;
@@ -135,7 +146,9 @@ app.whenReady().then(async () => {
     log(binaryPath ? "no harnessd config; the sidecar will not start" : "no sidecar binary; run a daemon separately or set ARCA_HARNESSD_BIN");
   }
 
+  markStartup("sidecar");
   const ready = await waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS });
+  if (ready) markStartup("daemon");
   log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms; the UI will show unavailable until it does`);
 
   proxy = await startHarnessProxy({ target, bearer });
