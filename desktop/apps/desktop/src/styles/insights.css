@@ -45,3 +45,5 @@
 .insights > .insights-list > section > h2 { font: 600 15px/20px var(--font); letter-spacing: -.15px; }
 .insights > .insights-list > section > p { color: var(--mute); font: 400 14px/20px var(--font); }
 .insights > .insights-list > section .insights-card { background: var(--surface2); }
+.insights-sample-progress { display: grid; gap: 12px; }
+.insights > .insights-list--sample { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
