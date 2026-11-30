@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { ProviderSetup } from "./components/ProviderSetup";
 import { AccountSheet } from "./components/AccountSheet";
 import { ArcaPet } from "./components/ArcaPet";
 import { Icon } from "./components/Icon";
@@ -49,6 +50,10 @@ export function App({ data = desktopData, harness, recording, localViews }: {
 type Sheet = { section: "profile" | "settings"; entry: number } | null;
 
 function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
+  const [welcome, setWelcome] = useState(() => !!data.providerAction && !localStorage.getItem("arcaAiSetupSeen"));
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (welcome) dialog.current?.showModal(); }, [welcome]);
+  const closeWelcome = useCallback(() => { localStorage.setItem("arcaAiSetupSeen", "1"); setWelcome(false); }, []);
   const [place, setPlace] = useState<Place>("chat");
   const [memoryView, setMemoryView] = useState<"pages" | "graph">("pages");
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -74,6 +79,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   }, [signIn.ownerGeneration, newChat, reloadThreads]);
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
+  useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
   function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") setMemoryView("pages"); }
   const openChat = useCallback((id: string | null) => {
     setPlace("chat");
@@ -91,7 +97,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const order = threadOrder(chat.threads);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
+      if (welcome || !(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
       if (event.shiftKey) return;
@@ -107,9 +113,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order]);
+  }, [openSettings, openProfile, openChat, sheet, order, welcome]);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
+      {welcome && <dialog ref={dialog} className="ai-welcome" onCancel={closeWelcome}><ProviderSetup data={data} onDone={closeWelcome}/></dialog>}
       <div className="shell swift-shell">
         <div className="window-drag-strip" data-tauri-drag-region="true" />
         <aside className="sidebar">
@@ -178,7 +185,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
               : place === "marketplace" ? <Marketplace />
                 : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} />}
     </Suspense>
-    {sheet && <AccountSheet key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
+    {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
       onClose={props.closeSheet} onOpenMemory={props.openMemoryGraph} />}
   </>;
 }

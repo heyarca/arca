@@ -1,3 +1,5 @@
+import { ProviderSetup } from "../components/ProviderSetup";
+import type { DesktopData } from "../data/contract";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import "../styles/swift-profile.css";
@@ -29,16 +31,17 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function Profile({ signIn, relay, cloudProfile, initialSection = "profile", onNavigate }: {
+export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
   cloudProfile?: CloudProfile | null;
+  data?: DesktopData;
   initialSection?: "profile" | "settings";
   onNavigate?: (place: "memory") => void;
 }) {
   const [section, setSection] = useState(initialSection);
-  if (section === "settings") return <SettingsDetail relay={relay} onBack={() => setSection("profile")} />;
+  if (section === "settings") return <SettingsDetail data={data} relay={relay} onBack={() => setSection("profile")} />;
   return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
 }
 
@@ -251,7 +254,8 @@ function DevicesCard() {
 }
 
 // MacSettingsPage: Sync (shared attach flow), then Appearance and Language.
-function SettingsDetail({ relay, onBack }: {
+function SettingsDetail({ data, relay, onBack }: {
+  data?: DesktopData;
   relay: ReturnType<typeof useRelay> | null;
   onBack: () => void;
 }) {
@@ -266,6 +270,7 @@ function SettingsDetail({ relay, onBack }: {
       </header>
       <div className="swift-profile-detail">
         {relay && <RelayAttach relay={relay} />}
+        {data?.providerAction && <ProviderSetup data={data} />}
         <AppearanceSection />
         <ChatColorSection />
         <LanguageSection />

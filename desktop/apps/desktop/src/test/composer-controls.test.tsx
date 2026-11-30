@@ -50,7 +50,9 @@ describe("composer controls", () => {
     const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
-    expect(picker.queryByRole("button", { name: "Gemini" })).toBeNull();
+    fireEvent.click(picker.getByRole("button", { name: "Gemini" }));
+    expect(picker.getByText(labels.aiSignInNeeded)).toBeTruthy();
+    expect(picker.queryByRole("option")).toBeNull();
     fireEvent.click(picker.getByRole("button", { name: "Codex" }));
     expect(picker.getByText("GPT-6.2 Sol")).toBeTruthy();
     fireEvent.click(picker.getByRole("button", { name: "Claude" }));

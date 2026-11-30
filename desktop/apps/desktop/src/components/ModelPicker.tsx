@@ -1,7 +1,8 @@
+import { checkProviderModels } from "../data/checkProviderModels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER_MARKS } from "../assets/providerMarks";
 import type { ProviderMark } from "../assets/providerMarks";
-import type { ChatSelection, DesktopData } from "../data/contract";
+import type { ChatProvider, ChatSelection, ChatThread, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { Icon } from "./Icon";
@@ -11,24 +12,18 @@ import "../styles/model-picker.css";
 // ⌘1…⌘9 while open, favourites, reasoning level, speed and access mode. Everything comes from the
 // engine's `listChatProviders()` (GET /v3/chat/providers); labels are the engine's own option names,
 // defaults its `isDefault`, and nothing is shown that the engine did not report.
-type Option = { id: string; name: string; isDefault: boolean };
-export type PickerModel = { id: string; name: string; reasoning: Option[]; speeds: Option[] };
-export type PickerProvider = { id: string; name: string; mark: ProviderMark | null; models: PickerModel[]; access: string[] };
+type Option = { id: string; name: string; isDefault?: boolean };
+export type PickerModel = { id: string; name: string; isDefault?: boolean; reasoning: Option[]; speeds: Option[] };
+type PickerProvider = ChatProvider & { mark: ProviderMark | null; access: string[] };
+type ProviderModels = Omit<PickerProvider, "models"> & { models: PickerModel[] };
 export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string };
 
-const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull" };
+const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull", "auto": "aiAuto", "auto-accept-edits": "aiAutoEdits" };
 const FAVOURITES_KEY = "arcaModelFavourites";
 const choiceKey = (threadId: string | null) => `arcaThreadModel:${threadId ?? "new"}`;
-const str = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
-const options = (value: unknown): Option[] => Array.isArray(value) ? value.flatMap((item): Option[] => {
-  if (!item || typeof item !== "object") return [];
-  const row = item as Record<string, unknown>;
-  const id = str(row.id);
-  return id ? [{ id, name: str(row.name) ?? id, isDefault: row.isDefault === true }] : [];
-}) : [];
-
-function markFor(id: string, name: string): ProviderMark | null {
-  const key = `${id} ${name}`.toLowerCase();
+export function markFor(driver: string): ProviderMark | null {
+  const key = driver.toLowerCase();
+  if (Object.hasOwn(PROVIDER_MARKS, key)) return key as ProviderMark;
   if (key.includes("claude")) return "claude";
   if (key.includes("anthropic")) return "anthropic";
   if (key.includes("openai") || key.includes("codex") || key.includes("gpt")) return "openai";
@@ -39,37 +34,25 @@ function markFor(id: string, name: string): ProviderMark | null {
   return null;
 }
 
-/** Normalises the engine's provider rows; signed-out, unavailable or malformed rows are dropped. */
-export function readProviders(raw: unknown): PickerProvider[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry): PickerProvider[] => {
-    if (!entry || typeof entry !== "object") return [];
-    const row = entry as Record<string, unknown>;
-    const id = str(row.id);
-    if (!id || row.available === false || row.authStatus === "unauthenticated") return [];
-    const name = str(row.name) ?? id;
-    const models = (Array.isArray(row.models) ? row.models : []).flatMap((model): PickerModel[] => {
-      if (!model || typeof model !== "object") return [];
-      const m = model as Record<string, unknown>;
-      const modelId = str(m.id);
-      return modelId ? [{ id: modelId, name: str(m.name) ?? modelId, reasoning: options(m.reasoningLevels), speeds: options(m.speedTiers) }] : [];
-    });
-    if (models.length === 0) return [];
-    const access = Array.isArray(row.accessModes) ? row.accessModes.filter((mode): mode is string => typeof mode === "string") : [];
-    return [{ id, name, mark: markFor(id, name), models, access }];
-  });
+export function readProviders(rows: ChatProvider[]): ProviderModels[] {
+  return rows.map(p => ({
+    ...p, mark: markFor(p.driver ?? p.id), access: p.accessModes,
+    available: p.available && p.authStatus !== "unauthenticated",
+    models: p.models.map(m => ({ ...m, reasoning: m.reasoningLevels, speeds: m.speedTiers })),
+  }));
 }
 
 const pickDefault = (list: Option[], wanted: string | undefined) =>
   list.find(({ id }) => id === wanted) ?? list.find(({ isDefault }) => isDefault) ?? list[0];
 
 /** The choice to send with a turn: only what the engine advertised for that model. */
-export function selectionFor(providers: PickerProvider[], choice: ModelChoice | null) {
-  const provider = providers.find(({ id }) => id === choice?.provider) ?? providers[0];
-  const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models[0];
+export function selectionFor(providers: ProviderModels[], choice: ModelChoice | null) {
+  const ready = providers.filter(p => p.available && p.models.length);
+  const provider = ready.find(({ id }) => id === choice?.provider) ?? ready[0];
+  const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models.find(m => m.isDefault) ?? provider?.models[0];
   if (!provider || !model) return null;
   return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed),
-    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.access[0] };
+    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.defaultMode ?? provider.access[0] };
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -81,18 +64,19 @@ function write(key: string, value: unknown) {
 
 export function ProviderLogo({ mark, size = 16 }: { mark: ProviderMark | null; size?: number }) {
   if (!mark) return <span className="provider-logo provider-logo--none" style={{ width: size, height: size }} aria-hidden="true" />;
-  const { path, color } = PROVIDER_MARKS[mark];
-  return <svg className="provider-logo" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false"
-    style={color ? { color } : undefined}><path d={path} fill="currentColor" /></svg>;
+  const artwork = PROVIDER_MARKS[mark];
+  const { path, color } = artwork;
+  return <svg className="provider-logo" width={size} height={size} viewBox={"viewBox" in artwork ? artwork.viewBox : "0 0 24 24"} aria-hidden="true" focusable="false"
+    style={color ? { color } : undefined}><path d={path} fillRule={mark === "kiro" || mark === "pi" ? "evenodd" : undefined} fill="currentColor" /></svg>;
 }
 
-export function ModelPicker({ data, threadId, open, onOpenChange, onSelection }: {
-  data: DesktopData; threadId: string | null; open: boolean; onOpenChange: (open: boolean) => void;
+export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection }: {
+  data: DesktopData; threadId: string | null; thread?: ChatThread; open: boolean; onOpenChange: (open: boolean) => void;
   /** What the next turn should run on, in the contract's ChatSelection shape. */
   onSelection?: (selection: ChatSelection | undefined) => void;
 }) {
   const { t } = useLanguage();
-  const [providers, setProviders] = useState<PickerProvider[] | null>(null);
+  const [providers, setProviders] = useState<ProviderModels[] | null>(null);
   const [choice, setChoice] = useState<ModelChoice | null>(() => read(choiceKey(threadId), null));
   const [favourites, setFavourites] = useState<string[]>(() => read(FAVOURITES_KEY, []));
   const [rail, setRail] = useState<string>("favourites");
@@ -103,29 +87,34 @@ export function ModelPicker({ data, threadId, open, onOpenChange, onSelection }:
   // The engine can start after the first paint, so an empty or failed read is retried when the
   // picker opens and when the window regains focus.
   const [reads, setReads] = useState(0);
-  const empty = providers === null || providers.length === 0;
+
+  const waiting = providers === null || !providers.some(p => p.available);
   useEffect(() => {
-    if (!empty) return;
-    const again = () => setReads((value) => value + 1);
+    const again = () => setReads(v => v + 1);
     window.addEventListener("focus", again);
-    const timer = setTimeout(again, 3000);
-    return () => { window.removeEventListener("focus", again); clearTimeout(timer); };
-  }, [empty, reads]);
-  useEffect(() => { if (open && empty) setReads((value) => value + 1); }, [open]); // reread on open
+    window.addEventListener("arca:providers-changed", again);
+    const timer = open || waiting ? setInterval(again, 4000) : undefined;
+    return () => { clearInterval(timer); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
+  }, [open, waiting]);
   useEffect(() => {
     let current = true;
     if (!data.listChatProviders) { setProviders([]); return; }
     void Promise.resolve().then(() => data.listChatProviders!()).then(
-      (raw) => { if (current) setProviders((previous) => { const next = readProviders(raw); return next.length === 0 && previous?.length ? previous : next; }); },
-      () => { if (current) setProviders((previous) => previous?.length ? previous : []); },
+      (raw) => { if (current) setProviders(readProviders(raw)); },
+      () => { if (current) setProviders([]); },
     );
     return () => { current = false; };
-  }, [data, reads]);
-  const all = useMemo(() => (providers ?? []).flatMap((provider) => provider.models.map((model) => ({ provider, model }))), [providers]);
-  const resolved = selectionFor(providers ?? [], choice);
+  }, [data, reads, open]);
+  useEffect(() => {
+    if (open && providers) checkProviderModels(data, providers);
+  }, [open, data, providers]);
+  const all = useMemo(() => (providers ?? []).filter(p => p.available).flatMap((provider) => provider.models.map((model) => ({ provider, model }))), [providers]);
+  const saved = thread?.provider && thread.model ? { provider: thread.provider, model: thread.model, access: thread.accessMode } : null;
+  const resolved = selectionFor(providers ?? [], choice ?? saved);
   const selected = resolved ? { provider: resolved.provider, model: resolved.model } : null;
   const favouriteRows = all.filter(({ provider, model }) => favourites.includes(`${provider.id}/${model.id}`));
-  const activeRail = rail === "favourites" && favouriteRows.length === 0 ? (providers?.[0]?.id ?? "favourites") : rail;
+  const activeRail = rail === "favourites" && favouriteRows.length === 0 ? (selected?.provider.id ?? providers?.[0]?.id ?? "favourites") : rail;
+  const activeProvider = providers?.find(p => p.id === activeRail);
   const needle = query.trim().toLowerCase();
   const rows = (needle ? all : activeRail === "favourites" ? favouriteRows : all.filter(({ provider }) => provider.id === activeRail))
     .filter(({ provider, model }) => !needle || `${provider.name} ${model.name}`.toLowerCase().includes(needle));
@@ -179,14 +168,14 @@ export function ModelPicker({ data, threadId, open, onOpenChange, onSelection }:
               <button type="button" className="model-rail-item" aria-current={activeRail === "favourites" || undefined}
                 aria-label={t("modelFavourites")} title={t("modelFavourites")} onClick={() => setRail("favourites")}><span className="model-star" data-on=""><Icon name="star" /></span></button>
               {(providers ?? []).map((provider) => <button key={provider.id} type="button" className="model-rail-item"
-                aria-current={activeRail === provider.id || undefined} aria-label={provider.name} title={provider.name}
+                aria-current={activeRail === provider.id || undefined} aria-label={provider.name} title={provider.message ?? provider.name} data-unavailable={!provider.available || undefined}
                 onClick={() => { setRail(provider.id); setQuery(""); }}><ProviderLogo mark={provider.mark} size={18} /></button>)}
             </nav>
             <div className="model-list-column">
               <label className="model-search"><Icon name="search" />
                 <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("modelSearch")} aria-label={t("modelSearch")} /></label>
-              {rows.length === 0 ? <p className="model-note">{t(activeRail === "favourites" ? "modelNoFavourites" : "modelNoMatches")}</p>
+              {activeProvider && !activeProvider.available && !needle ? <div className="model-note"><strong>{activeProvider.name}</strong><p>{activeProvider.message || t("aiSignInNeeded")}</p><button type="button" onClick={() => { onOpenChange(false); window.dispatchEvent(new Event("arca:provider-settings")); }}>{t("aiConnect")}</button></div> : rows.length === 0 ? <p className="model-note">{t(activeRail === "favourites" ? "modelNoFavourites" : "modelNoMatches")}</p>
                 : <ul className="model-list" role="listbox" aria-label={t("modelPicker")}>{rows.map(({ provider, model }, index) => {
                   const key = `${provider.id}/${model.id}`;
                   const isSelected = selected?.provider.id === provider.id && selected.model.id === model.id;

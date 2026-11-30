@@ -45,16 +45,29 @@ export type ChatSelection = {
   accessMode?: string;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
-export type ChatModel = { id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
+export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
 export type ChatProvider = {
   id: string;
   name: string;
   available: boolean;
   authStatus: "authenticated" | "unauthenticated" | "unknown";
   models: ChatModel[];
+  driver?: string;
+  state?: "ready" | "disabled" | "install" | "signIn" | "checking" | "attention";
+  message?: string;
+  defaultMode?: string;
+  setup?: { canAuthenticate: boolean; canInstall: boolean; documentationUrl?: string };
   reportedRuntimeModes?: string[];
   accessModes: string[];
 };
+
+export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
+export type SetupState = {
+  phase: string; flowId?: string; authorizationUrl?: string; message?: string;
+  methods?: { id: string; name: string }[];
+  interaction?: { type: string; id: string; url?: string; userCode?: string; output?: string;
+    requiresConsent?: boolean; acceptsCallback?: boolean; fields?: { name: string; label: string; secret: boolean }[] };
+} | null;
 
 export interface DesktopData {
   signInState(): Promise<SignInSnapshot>;
@@ -73,6 +86,8 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   listChatThreads(): Promise<ChatThread[]>;
+  providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
+  loginInTerminal?(driver: string): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;

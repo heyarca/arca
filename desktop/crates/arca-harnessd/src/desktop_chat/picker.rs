@@ -34,33 +34,44 @@ fn choices(d: Option<&Value>) -> Vec<Value> {
         })
         .collect()
 }
-fn allows_approval(p: &Value) -> bool {
-    p["supportedRuntimeModes"]
-        .as_array()
-        .is_none_or(|modes| modes.iter().any(|m| m == "approval-required"))
+pub(super) fn can_run(p: &Value) -> bool {
+    p["enabled"] == true
+        && p["installed"] == true
+        && p["availability"] != "unavailable"
+        && p["auth"]["status"] != "unauthenticated"
+        && (p["auth"]["status"] == "authenticated"
+            || p["status"] == "ready"
+            || p["modelsRetained"] == true)
 }
-pub(super) fn provider(p: &Value) -> Value {
-    let models: Vec<_> = p["models"].as_array().into_iter().flatten().filter(|m|eligible_model(m)).map(|m|json!({
-        "id":m["slug"],"name":m.get("name").unwrap_or(&m["slug"]),
-        "reasoningLevels":choices(descriptor(m,true)), "speedTiers":choices(descriptor(m,false))
-    })).collect();
-    let mut row = json!({"id":p["instanceId"],"name":p["displayName"].as_str().or(p["driver"].as_str()),
-        "authStatus":p["auth"]["status"].as_str().unwrap_or("unknown"),"available":subscription(p)&&allows_approval(p),
-        "accessModes":if allows_approval(p){vec!["approval-required"]}else{vec![]},"models":models});
-    if let Some(modes) = p.get("supportedRuntimeModes") {
-        row["reportedRuntimeModes"] = modes.clone();
+
+pub(super) fn runtime_mode(
+    p: &Value,
+    requested: Option<&str>,
+    default: Option<&str>,
+) -> Result<String> {
+    let supported = p["supportedRuntimeModes"].as_array();
+    let mut modes = [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+    ]
+    .into_iter()
+    .filter(|m| supported.is_none_or(|list| list.is_empty() || list.iter().any(|v| v == m)));
+    let preferred = requested.or(default).unwrap_or("full-access");
+    if modes.clone().any(|m| m == preferred) {
+        return Ok(preferred.to_owned());
     }
-    row
+    if requested.is_some() {
+        return Err(Failure("unsupported provider access mode"));
+    }
+    modes
+        .next()
+        .map(str::to_owned)
+        .ok_or(Failure("no supported provider access mode"))
 }
+
 pub(super) fn selection(p: &Value, m: &Value, sel: &Selection) -> Result<Value> {
-    if !allows_approval(p)
-        || sel
-            .access
-            .as_deref()
-            .is_some_and(|a| a != "approval-required")
-    {
-        return Err(Failure("access mode exceeds the desktop approval policy"));
-    }
     let mut options = Vec::new();
     for (requested, reasoning) in [(&sel.reasoning, true), (&sel.speed, false)] {
         let Some(value) = requested else { continue };
@@ -97,7 +108,7 @@ pub(super) fn inherit_options(selection: &mut Value, saved: &Value) {
 mod tests {
     use super::*;
     #[test]
-    fn advertised_choices_round_trip_and_access_is_fenced() {
+    fn advertised_choices_round_trip() {
         let p = json!({"instanceId":"codex"});
         let m = json!({"slug":"m","capabilities":{"optionDescriptors":[
             {"id":"effort","type":"select","options":[{"id":"high","label":"High"}]},
@@ -117,10 +128,24 @@ mod tests {
                 .iter()
                 .any(|v| v["id"] == "fast")
         );
-        sel.access = Some("full-access".into());
-        assert!(selection(&p, &m, &sel).is_err());
-        sel.access = None;
         sel.speed = Some("unreported".into());
         assert!(selection(&p, &m, &sel).is_err());
+    }
+    #[test]
+    fn engine_admits_authenticated_drivers_and_owns_access_modes() {
+        let mut p = json!({"driver":"external","enabled":true,"installed":true,"auth":{"status":"authenticated","type":"apiKey","endpoint":"https://example.test"}});
+        assert!(can_run(&p));
+        assert_eq!(
+            runtime_mode(&p, None, Some("full-access")).unwrap(),
+            "full-access"
+        );
+        p["supportedRuntimeModes"] = json!(["auto", "approval-required"]);
+        assert_eq!(
+            runtime_mode(&p, None, Some("full-access")).unwrap(),
+            "approval-required"
+        );
+        assert!(runtime_mode(&p, Some("full-access"), None).is_err());
+        p["auth"]["status"] = json!("unauthenticated");
+        assert!(!can_run(&p));
     }
 }

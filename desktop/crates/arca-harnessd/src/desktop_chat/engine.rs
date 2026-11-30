@@ -41,18 +41,17 @@ impl Engine {
         fs::create_dir_all(&workspace)?;
         fs::create_dir_all(dir.join("userdata"))?;
         let home = std::env::home_dir().ok_or(Failure("missing user home"))?;
-        seed_settings(&dir, &home).await?;
+        seed_settings(&dir, &home)?;
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))?
             .local_addr()?
             .port();
         let origin = format!("http://127.0.0.1:{port}");
         let readiness = random_id();
         let credential = random_id();
-        let envelope = json!({"mode":"desktop","port":port,"host":"127.0.0.1","t3Home":dir,"noBrowser":true,"desktopBootstrapToken":credential,"desktopReadinessSecret":readiness,"shellEnvironmentPrepared":true,"tailscaleServeEnabled":false,"tailscaleServePort":443});
+        let envelope = json!({"mode":"desktop","port":port,"host":"127.0.0.1","t3Home":dir,"noBrowser":true,"desktopBootstrapToken":credential,"desktopReadinessSecret":readiness,"shellEnvironmentPrepared":false,"tailscaleServeEnabled":false,"tailscaleServePort":443});
         let mut cmd = Command::new(binary);
         cmd.args(["--bootstrap-fd", "0"])
             .current_dir(&workspace)
-            .env_clear()
             .env("HOME", &home)
             .env("PATH", cli_path(&home))
             .env("LANG", "en_US.UTF-8")
@@ -61,11 +60,6 @@ impl Engine {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        for key in ["TMPDIR", "USER", "LOGNAME"] {
-            if let Some(v) = std::env::var_os(key) {
-                cmd.env(key, v);
-            }
-        }
         let mut child = cmd.spawn()?;
         let mut stdin = child
             .stdin
@@ -176,59 +170,49 @@ impl Engine {
     }
 }
 fn cli_path(home: &Path) -> std::ffi::OsString {
-    std::env::join_paths([
-        home.join(".npm-global/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        home.join(".local/bin"),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-    ])
-    .unwrap()
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![home.join(".local/bin"), home.join(".npm-global/bin")];
+    paths.extend(std::env::split_paths(&inherited));
+    paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    std::env::join_paths(paths).unwrap_or(inherited)
 }
 
-async fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
-    // Ask the official CLI which login it is using before the SDK can start a
-    // capability probe. In particular, an apiKeyHelper is not a subscription.
-    let status = Command::new("claude")
-        .args(["auth", "status", "--json"])
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", cli_path(home))
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let claude = match tokio::time::timeout(Duration::from_secs(4), status).await {
-        Ok(Ok(out)) if out.status.success() => serde_json::from_slice::<Value>(&out.stdout)
-            .ok()
-            .is_some_and(|v| {
-                v["loggedIn"] == true
-                    && matches!(v["authMethod"].as_str(), Some("claude.ai" | "oauth"))
-                    && v["subscriptionType"].is_string()
-            }),
-        _ => false,
+fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
+    let path = dir.join("userdata/settings.json");
+    let mut settings = if path.exists() {
+        let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)
+            .map_err(|_| Failure("invalid engine settings"))?;
+        // Only migrate the previous Arca seed. Subsequent starts respect user choices.
+        if settings["providerInstances"]["codex"]["config"]["launchArgs"]
+            != "-c model_provider=openai -c forced_login_method=chatgpt"
+        {
+            return Ok(());
+        }
+        if let Some(config) = settings["providerInstances"]["codex"]["config"].as_object_mut() {
+            config.remove("launchArgs");
+        }
+        if settings["providerInstances"]["claudeAgent"]
+            == json!({"driver":"claudeAgent","enabled":false})
+        {
+            settings["providerInstances"]["claudeAgent"]["enabled"] = json!(true);
+        }
+        settings
+    } else {
+        json!({"providerInstances":{"codex":{"driver":"codex","config":{"setupMode":"existing"}}},
+            "continueThreadsAfterServerUpdate":false,"autoResumeLimitedThreads":false})
     };
-
-    let p = dir.join("userdata/settings.json");
-    let tmp = p.with_extension("tmp");
+    let codex = home.join(".npm-global/bin/codex");
+    if codex.is_file() && settings["providerInstances"]["codex"]["config"]["binaryPath"].is_null() {
+        settings["providerInstances"]["codex"]["config"]["binaryPath"] = json!(codex);
+    }
+    let tmp = path.with_extension("tmp");
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&tmp)?;
-    let executable = home.join(".npm-global/bin/codex");
-    let binary = if executable.is_file() {
-        executable.to_string_lossy().into_owned()
-    } else {
-        "codex".into()
-    };
-    let providers = json!({"codex":{"driver":"codex","enabled":true,"config":{"setupMode":"existing","binaryPath":binary,"launchArgs":"-c model_provider=openai -c forced_login_method=chatgpt"}},"claudeAgent":{"driver":"claudeAgent","enabled":claude},"antigravity":{"driver":"antigravity","enabled":true},"grok":{"driver":"grok","enabled":true},"kiro":{"driver":"kiro","enabled":true}});
-    write!(
-        f,
-        "{}",
-        json!({"providerInstances":providers,"continueThreadsAfterServerUpdate":false,"autoResumeLimitedThreads":false})
-    )?;
-    fs::rename(tmp, p)?;
+    write!(f, "{settings}")?;
+    fs::rename(tmp, path)?;
     Ok(())
 }

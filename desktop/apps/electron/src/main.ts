@@ -4,6 +4,8 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -49,6 +51,15 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
+  ipcMain.handle("arca:provider-login", async (event, driver: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    const commands = new Map([["claudeAgent", "claude auth login"], ["codex", "codex login"], ["grok", "grok login"],
+      ["kiro", "kiro-cli login"], ["fx", "fx login"], ["muse", "muse login"], ["cursor", "cursor-agent login"],
+      ["opencode", "opencode auth login"], ["pi", "pi"]]);
+    const command = typeof driver === "string" && commands.get(driver);
+    if (!command) throw new Error("unknown login command");
+    await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
+  });
   ipcMain.handle("arca:device-request", (event, operation, token) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
     return deviceRequest(operation, token);

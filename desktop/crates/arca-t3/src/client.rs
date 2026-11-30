@@ -266,6 +266,24 @@ impl T3Client {
         }
     }
 
+    /// Reads the initial snapshot of a setup subscription and releases the stream.
+    pub async fn first_snapshot(&self, tag: &str, input: &Value) -> Result<Value, T3Error> {
+        let (request_id, mut events) = self.send_request(tag, input).await?;
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv()).await;
+        let frame = serde_json::to_string(&ClientFrame::Interrupt { request_id })
+            .map_err(|_| T3Error::protocol(tag, "invalid interrupt"))?;
+        let _ = self
+            .shared
+            .commands
+            .send(ConnectionCommand::Send(frame))
+            .await;
+        match event {
+            Ok(Some(ServerEvent::Value(value))) => Ok(value),
+            Ok(Some(ServerEvent::Failed(error))) => Err(error),
+            _ => Err(T3Error::protocol(tag, "missing setup snapshot")),
+        }
+    }
+
     /// Sends the launch RPC and returns the created or resumed thread.
     pub async fn launch_thread(
         &self,

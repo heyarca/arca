@@ -52,7 +52,10 @@ pub(super) async fn send(
                 .to_owned(),
         );
     }
-    let mut selection = choose(&rpc, &requested).await?;
+    if requested.access.is_none() && requested.provider.as_deref() == Some(original_provider) {
+        requested.access = p["thread"]["runtimeMode"].as_str().map(str::to_owned);
+    }
+    let (mut selection, mode) = choose(&rpc, &requested).await?;
     if selection["model"] == saved["model"] && selection["instanceId"] == saved["instanceId"] {
         picker::inherit_options(&mut selection, saved);
     }
@@ -60,6 +63,9 @@ pub(super) async fn send(
         rpc.unary("orchestration.dispatchCommand", &json!({
             "type":"thread.model-selection.set","threadId":id,"commandId":random_id(),"modelSelection":selection
         })).await?;
+    }
+    if p["thread"]["runtimeMode"] != mode {
+        rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
     }
     let mut stream = rpc.subscribe_thread(ThreadId::new(&id), None, true).await?;
     tokio::time::timeout(Duration::from_secs(15), async {

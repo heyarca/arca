@@ -29,6 +29,7 @@ import "../src/preload";
 
 const members = [
   "deviceRequest",
+  "loginInTerminal",
   "appInfo",
   "harnessEndpoint",
   "openExternal",

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { CloudProfile } from "../data/contract";
+import type { CloudProfile, DesktopData } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { Profile } from "../screens/Profile";
@@ -9,7 +9,8 @@ import "../styles/account-sheet.css";
 
 // Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
 // This is the only way into Settings.
-export function AccountSheet({ section, signIn, relay, cloudProfile, onClose, onOpenMemory }: {
+export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenMemory }: {
+  data: DesktopData;
   section: "profile" | "settings";
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
@@ -33,7 +34,7 @@ export function AccountSheet({ section, signIn, relay, cloudProfile, onClose, on
       <div ref={panel} className="account-sheet" role="dialog" aria-modal="true" aria-label={t("account")} tabIndex={-1}>
         <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <div className="account-sheet-body">
-          <Profile signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
+          <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
             onNavigate={(place) => { if (place === "memory") onOpenMemory(); }} />
         </div>
       </div>

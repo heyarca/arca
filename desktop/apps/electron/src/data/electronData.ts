@@ -16,6 +16,7 @@
 //   "not implemented" refusal.
 
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
+import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
 import { isExternalLink } from "../externalLinks";
 import type {
   DesktopData,
@@ -228,7 +229,7 @@ function parseJson<T>(text: string): T | null {
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
   signIn: ElectronSignIn;
-  shell: { openExternal(url: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -265,7 +266,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
-    listChatProviders: () => daemon().json("GET", "/v3/chat/providers"),
+    listChatProviders: async () => normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers")),
+    providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
+    loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
     sendChatMessage: async (id, text, onDelta, selection) => {

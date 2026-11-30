@@ -11,6 +11,7 @@ export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string };
 
 export type ArcaBridge = {
   deviceRequest(operation: DeviceOperation, token?: string): Promise<DeviceResponse>;
+  loginInTerminal(driver: string): Promise<void>;
   appInfo(): Promise<ArcaAppInfo>;
   harnessEndpoint(): Promise<HarnessEndpointInfo | null>;
   // Opens a web URL through the OS; the main process refuses non-http(s)

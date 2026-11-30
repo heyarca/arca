@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod engine;
 mod picker;
+mod setup;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
 use arca_harness_api::{ServiceIdentity, UserId};
@@ -72,7 +73,7 @@ impl Service {
             .read(&format!("/api/orchestration/threads/{id}"))
             .await?;
         let p = &v["projection"];
-        if p["thread"]["id"] != id || p["thread"]["runtimeMode"] != "approval-required" {
+        if p["thread"]["id"] != id {
             return Err(Failure("unknown chat thread"));
         }
         Ok(p.clone())
@@ -106,6 +107,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/providers", get(providers))
+        .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
         .route("/v3/chat/threads/{id}/messages", post(turns::send))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
@@ -148,10 +150,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         .as_array()
         .ok_or(Failure("invalid thread list"))?
         .iter()
-        .filter(|t| {
-            t["id"].as_str().is_some_and(|id| id.len() == 64)
-                && t["runtimeMode"] == "approval-required"
-        })
+        .filter(|t| t["id"].as_str().is_some_and(|id| id.len() == 64))
         .map(|t| thread(t, &Value::Null))
         .collect::<Vec<_>>();
     let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
@@ -168,7 +167,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
         .map(message)
         .collect::<Vec<_>>();
-    json!({"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["providerInstanceId"],"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    json!({"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"]})
@@ -189,60 +188,17 @@ async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     let _rows = list(State(s)).await?;
     Ok(Json(Value::Null))
 }
-fn subscription(p: &Value) -> bool {
-    if p["auth"]["status"] != "authenticated"
-        || p["enabled"] != true
-        || p["installed"] != true
-        || !p["auth"]["endpoint"].is_null()
-    {
-        return false;
-    }
-    let auth = p["auth"]["type"]
-        .as_str()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match p["driver"].as_str() {
-        Some("codex") => auth == "chatgpt",
-        Some("claudeAgent") => matches!(
-            auth.as_str(),
-            "pro"
-                | "max"
-                | "max5"
-                | "max20"
-                | "team"
-                | "enterprise"
-                | "claude_max_subscription"
-                | "claude_pro_subscription"
-                | "claude_team_subscription"
-                | "claude_enterprise_subscription"
-                | "claude_max_5x_subscription"
-                | "claude_max_20x_subscription"
-        ),
-        Some("antigravity") => matches!(auth.as_str(), "oauth-personal" | "oauth-business"),
-        Some("grok") => auth == "cached_token",
-        Some("kiro") => {
-            auth.is_empty()
-                && p["auth"]["label"] == "Kiro account"
-                && p["auth"]["email"].is_string()
-        }
-        _ => false,
-    }
-}
-async fn catalog(rpc: &T3Client) -> Result<Vec<Value>> {
+async fn catalog(rpc: &T3Client) -> Result<Value> {
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
-    cfg["providers"]
-        .as_array()
-        .cloned()
-        .ok_or(Failure("invalid provider catalog"))
+    if !cfg["providers"].is_array() {
+        return Err(Failure("invalid provider catalog"));
+    }
+    Ok(
+        json!({"providers":cfg["providers"],"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
+    )
 }
 async fn providers(State(s): State<App>) -> Result<Json<Value>> {
-    let catalog = catalog(&s.rpc().await?).await?;
-    Ok(Json(Value::Array(
-        catalog.iter().map(picker::provider).collect(),
-    )))
-}
-fn eligible_model(m: &Value) -> bool {
-    m["isCustom"] != true && m["slug"].as_str().is_some_and(|v| !v.contains('/'))
+    Ok(Json(catalog(&s.rpc().await?).await?))
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {
@@ -255,12 +211,12 @@ pub(super) struct Selection {
     #[serde(rename = "accessMode")]
     access: Option<String>,
 }
-async fn choose(rpc: &T3Client, sel: &Selection) -> Result<Value> {
+async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
     // The pin starts background provider probes. Wait only on explicit chat actions.
     for _ in 0..12 {
-        for p in ps.iter().filter(|p| {
-            subscription(p)
+        for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
+            picker::can_run(p)
                 && sel
                     .provider
                     .as_ref()
@@ -271,9 +227,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<Value> {
                 .ok_or(Failure("provider has no models"))?;
             let pick = models
                 .iter()
-                .filter(|m| {
-                    eligible_model(m) && sel.model.as_ref().is_none_or(|id| m["slug"] == **id)
-                })
+                .filter(|m| sel.model.as_ref().is_none_or(|id| m["slug"] == **id))
                 .collect::<Vec<_>>();
             let pick = pick
                 .iter()
@@ -281,35 +235,25 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<Value> {
                 .find(|m| m["isDefault"] == true)
                 .or_else(|| pick.first().copied());
             if let Some(m) = pick {
-                return picker::selection(p, m, sel);
+                let mode = picker::runtime_mode(
+                    p,
+                    sel.access.as_deref(),
+                    ps["defaultRuntimeMode"].as_str(),
+                )?;
+                return Ok((picker::selection(p, m, sel)?, mode));
             }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
         ps = catalog(rpc).await?;
     }
-    Err(Failure("no matching subscription login and model"))
+    Err(Failure("no matching ready provider and model"))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
     let rpc = s.rpc().await?;
-    let model = choose(&rpc, &sel).await?;
+    let (model, mode) = choose(&rpc, &sel).await?;
     let project = rpc.unary("projects.ensureScratch", &json!({})).await?;
     let id = random_id();
-    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project["projectId"],"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":"approval-required","interactionMode":"default","workspaceStrategy":{"type":"root"},"creationSource":"web"})).await?;
+    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project["projectId"],"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":{"type":"root"},"creationSource":"web"})).await?;
     let _rows = list(State(s)).await?;
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn subscription_admission_requires_known_auth() {
-        let mut p = json!({"enabled":true,"installed":true,"driver":"codex","auth":{"status":"authenticated","type":"chatgpt"}});
-        assert!(subscription(&p));
-        p["auth"]["type"] = json!("apiKey");
-        assert!(!subscription(&p));
-        p["auth"]["type"] = json!("chatgpt");
-        p["auth"]["endpoint"] = json!("https://example.test");
-        assert!(!subscription(&p));
-    }
 }

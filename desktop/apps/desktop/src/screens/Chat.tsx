@@ -102,7 +102,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
         <Composer onSend={(text) => { void chat.send(text, selection); }} disabled={chat.busy}
           leading={<AttachMenu />}
           trailing={<>
-            <ModelPicker data={data} threadId={chat.selectedId} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />

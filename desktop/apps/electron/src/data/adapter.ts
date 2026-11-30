@@ -30,6 +30,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  loginInTerminal?: ArcaBridge["loginInTerminal"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
   harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string } | null>;
@@ -120,7 +121,7 @@ export async function createElectronRuntime(
     data: electronDesktopData({
       client: endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : client,
       signIn,
-      shell: { openExternal: (url) => resolved.openExternal(url) },
+      shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
       clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
     }),
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration() }),
