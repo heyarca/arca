@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
+import { Sample } from "../components/Sample";
 import { PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
 import type { MeetingRow } from "../data/localMeetings";
@@ -10,6 +11,7 @@ import {
   buildSection, decisionHistory, entityName, hasMemory, isOverdue, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
 import type { MemoryClaim, MemoryData, MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
+import { samples } from "../data/samples";
 import { locale } from "../strings/catalog";
 import type { Language, StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
@@ -22,7 +24,9 @@ import "../styles/memory-wiki.css";
 // People and Projects open with "Needs you" pinned: promises surface there,
 // and decisions live in Projects and Biography as declaration lines. Typing in
 // search swaps the list for results grouped across everything, promises and
-// decisions included. Orgs and topics open from links and search.
+// decisions included. Orgs and topics open from links and search. An empty
+// list shows a tagged, inert sample of what it will hold (data/samples.ts);
+// the first real row replaces it.
 
 export type MemorySegment = "people" | "projects" | "writings" | "biography";
 type Selection = { kind: "entity" | "promise" | "decision" | "writing"; id: string } | null;
@@ -171,7 +175,13 @@ function RecentRecordings({ data, onOpenLibrary }: { data: DesktopData; onOpenLi
     {!api ? <p className="memory-recent-note">{t("memoryRecordingsInLibrary")}</p>
       : rows === null ? null
         : rows === "error" ? <p role="alert">{t("meetingLoadError")}</p>
-        : rows.length === 0 ? <p className="memory-recent-note">{t("memoryNoRecordings")}</p>
+        : rows.length === 0 ? <Sample hint={t("memoryNoRecordings")} label={t("memoryRecentRecordings")}>
+          <ul>{samples(lang).recordings.map((row) => <li key={row.title}><span className="memory-recording">
+            <span className="memory-row-title">{row.title}</span>
+            <span className="memory-row-detail">{length(row.minutes * 60000, lang)}</span>
+            <span className="memory-recording-state" data-ready={row.ready || undefined}>{t(row.ready ? "memoryReady" : "memoryProcessing")}</span>
+          </span></li>)}</ul>
+        </Sample>
           : <ul>{rows.map((row) => <li key={row.id}>
             <button type="button" className="memory-recording" onClick={() => onOpenLibrary?.(row.id)}>
               <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
@@ -189,6 +199,44 @@ function length(ms: number, lang: Language) {
 
 function Empty({ text }: { text: string }) {
   return <div className="memory-empty"><ArcaPet size="empty" /><p>{text}</p></div>;
+}
+
+/** What an empty People, Projects or Writings list will hold. */
+function SampleRows({ segment }: { segment: Exclude<MemorySegment, "biography"> }) {
+  const { t, lang } = useLanguage();
+  const example = samples(lang);
+  const rows = segment === "people" ? example.people.map((p) => ({ title: p.name, detail: p.detail, promises: p.promises }))
+    : segment === "projects" ? example.projects.map((p) => ({ title: p.name, detail: p.detail, promises: 0 }))
+      : example.writings.map((w) => ({ title: w, detail: null, promises: 0 }));
+  return <div className="memory-sample"><Sample hint={t(EMPTY[segment])} label={t(SEGMENTS.find((s) => s.id === segment)!.label)}>
+    <ul>{rows.map((row) => <li key={row.title}><span className="memory-row">
+      <span className="memory-row-text">
+        <span className="memory-row-title">{row.title}</span>
+        {row.detail && <span className="memory-row-detail">{row.detail}</span>}
+      </span>
+      {row.promises > 0 && <span className="memory-count">{countLabel(row.promises, t)}</span>}
+    </span></li>)}</ul>
+  </Sample></div>;
+}
+
+/** What an empty Biography will hold: one day card. */
+function SampleDay() {
+  const { t, lang } = useLanguage();
+  const { day: d } = samples(lang);
+  return <div className="memory-biography"><div className="memory-days memory-sample">
+    <Sample hint={t(EMPTY.biography)} label={t("memoryBiography")}>
+      <div className="memory-day">
+        <h2 className="memory-day-title">{d.title}</h2>
+        <p className="memory-day-summary">{d.summary}</p>
+        <div className="memory-day-row"><h3>{t("memoryMet")}</h3>
+          <ul className="memory-chips">{d.people.map((name) => <li key={name}><span className="memory-chip">{name}</span></li>)}</ul></div>
+        <div className="memory-day-row"><h3>{t("memoryPromises")}</h3>
+          <ul className="memory-plain"><li className="memory-day-line"><span>{d.promise}</span></li></ul></div>
+        <div className="memory-day-row"><h3>{t("memoryDecisions")}</h3>
+          <p className="memory-declaration">{d.decision}</p></div>
+      </div>
+    </Sample>
+  </div></div>;
 }
 
 function Group({ title, accent, children }: { title?: string; accent?: boolean; children: ReactNode }) {
@@ -224,7 +272,7 @@ function SegmentList({ memory, index, segment, selection, onOpen }: {
   const { t } = useLanguage();
   if (segment === "people" || segment === "projects") {
     const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project");
-    if (needsYou.length + rest.length === 0) return <Empty text={t(EMPTY[segment])} />;
+    if (needsYou.length + rest.length === 0) return <SampleRows segment={segment} />;
     return <>
       {needsYou.length > 0 && <Group title={t("memoryNeedsYou")} accent><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
       {rest.length > 0 && <Group title={needsYou.length > 0 ? t(segment === "people" ? "memoryEveryoneElse" : "memoryOtherProjects") : undefined}>
@@ -261,10 +309,10 @@ function useWritings(memory: MemoryData | null) {
 }
 
 function WritingsList({ memory, selection, onOpen }: { memory: MemoryData | null; selection: Selection; onOpen: (s: Selection) => void }) {
-  const { t, lang } = useLanguage();
+  const { lang } = useLanguage();
   const rows = useWritings(memory);
   if (!rows) return null;
-  if (rows.length === 0) return <Empty text={t(EMPTY.writings)} />;
+  if (rows.length === 0) return <SampleRows segment="writings" />;
   return <Group>{rows.map((c) => <Row key={c.id} selected={selection?.kind === "writing" && selection.id === c.id}
     onClick={() => onOpen({ kind: "writing", id: c.id })} title={c.value} detail={day(c.validFrom, lang)} />)}</Group>;
 }
@@ -428,7 +476,7 @@ function Biography({ memory, index, onOpen, onOpenChat, onOpenLibrary }: {
     observer.observe(node);
     return () => observer.disconnect();
   });
-  if (days.length === 0 && done) return <Empty text={t(EMPTY.biography)} />;
+  if (days.length === 0 && done) return <SampleDay />;
   const title = (d: string) => new Intl.DateTimeFormat(locale[lang], { month: "long", day: "numeric", weekday: "long", year: "numeric", timeZone: "UTC" })
     .format(new Date(`${d}T12:00:00Z`));
   return <div className="memory-biography">

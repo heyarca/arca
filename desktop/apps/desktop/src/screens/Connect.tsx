@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
+import { Sample } from "../components/Sample";
 import type { BrainPerson, ChatThread, DesktopData } from "../data/contract";
+import { samples } from "../data/samples";
 import type { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -12,7 +14,8 @@ import "../styles/connect.css";
 // Connect: the people Arca knows from this Mac (meeting notes add them to the local brain, the
 // cloud people list adds the rest) and Forward, which hands a chat to someone the way a messenger
 // forwards a message. There is no Arca-to-Arca delivery yet, so Forward copies the chat as text
-// or opens the macOS share menu (Messages, Mail, AirDrop); nothing pretends to send.
+// or opens the macOS share menu (Messages, Mail, AirDrop); nothing pretends to send. News from
+// connected people needs that delivery too, so it is a tagged sample; so are empty People and Forward.
 type Person = { id: string; name: string; detail: string | null; openPromises: number };
 const SHARE_LIMIT = 20_000;
 
@@ -41,6 +44,7 @@ export function Connect({ data, chat }: { data: DesktopData; chat: ReturnType<ty
     });
     return () => { current = false; };
   }, [data]);
+  const example = samples(lang);
   const threads = Array.isArray(chat.threads) ? [...chat.threads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 12) : null;
   return (
     <div className="insights connect">
@@ -49,20 +53,41 @@ export function Connect({ data, chat }: { data: DesktopData; chat: ReturnType<ty
         <section className="insights-panel" aria-label={t("connectPeople")}>
           <h2>{t("connectPeople")}</h2>
           {people === null ? <p className="quest-note" role="status">{t("loading")}</p>
-            : people.length === 0 ? <div className="connect-empty"><ArcaPet size="empty" /><p>{t("connectPeopleEmpty")}</p></div>
+            : people.length === 0 ? <Sample hint={t("connectSamplePeople")} label={t("connectPeople")}>
+              <ul className="insights-rows">{example.people.map((person) => <li key={person.name}>
+                <span className="insights-avatar" aria-hidden="true">{person.name.slice(0, 1)}</span>
+                <span className="connect-person"><span className="insights-row-name">{person.name}</span>
+                  <span className="insights-row-meta">{person.detail}</span></span>
+                {person.promises > 0 && <span className="insights-row-meta">{t("connectOpenPromises").replace("{count}", String(person.promises))}</span>}
+              </li>)}</ul>
+            </Sample>
               : <ul className="insights-rows">{people.map((person) => <li key={person.id}>
                 <span className="insights-avatar" aria-hidden="true">{person.name.slice(0, 1).toUpperCase()}</span>
                 <span className="connect-person"><span className="insights-row-name">{person.name}</span>
                   {person.detail && <span className="insights-row-meta">{person.detail}</span>}</span>
                 {person.openPromises > 0 && <span className="insights-row-meta">{t("connectOpenPromises").replace("{count}", String(person.openPromises))}</span>}
               </li>)}</ul>}
-          <p className="connect-note">{t("connectNewsLater")}</p>
+        </section>
+        <section className="insights-panel" aria-label={t("connectNews")}>
+          <h2>{t("connectNews")}</h2>
+          <Sample hint={t("sampleArcasConnect")} label={t("connectNews")}>
+            <ul className="connect-news">{example.people.map((person) => <li key={person.name}>
+              <ArcaPet size="nav" />
+              <span className="connect-thread-text"><span className="insights-row-name">{person.name}</span>
+                <span className="insights-row-meta">{person.news}</span></span>
+            </li>)}</ul>
+          </Sample>
         </section>
         <section className="insights-panel" aria-label={t("connectForward")}>
           <h2>{t("connectForward")}</h2>
           <p className="connect-note">{t("connectForwardDetail")}</p>
           {threads === null ? <p className="quest-note" role="status">{t("loading")}</p>
-            : threads.length === 0 ? <p className="quest-note">{t("connectNoChats")}</p>
+            : threads.length === 0 ? <Sample hint={t("connectSampleThreads")} label={t("connectForward")}>
+              <ul className="connect-threads">{example.threads.map((title) => <li key={title}>
+                <span className="connect-thread-text"><span className="insights-row-name">{title}</span></span>
+                <span className="connect-forward" aria-hidden="true"><Icon name="forward" /><span>{t("connectForwardAction")}</span></span>
+              </li>)}</ul>
+            </Sample>
               : <ul className="connect-threads">{threads.map((thread) => <li key={thread.id}>
                 <span className="connect-thread-text"><span className="insights-row-name">{thread.title || t("newChat")}</span>
                   <span className="insights-row-meta">{dateAndTime(thread.updatedAt, lang)}</span></span>

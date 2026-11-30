@@ -102,3 +102,11 @@
   .memory-recent ul { grid-template-columns: minmax(0, 1fr); }
   .memory-biography { padding-inline: 16px; }
 }
+
+/* Samples: what an empty list or day will hold (components/Sample). */
+.memory-sample { padding: 4px 2px; }
+.memory-sample .memory-row { cursor: default; }
+.memory-days.memory-sample { padding-top: 24px; }
+.memory-recent .sample-body > ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 960px; }
+.memory-recent .sample { max-width: 960px; }
+@media (max-width: 720px) { .memory-recent ul, .memory-recent .sample-body > ul { grid-template-columns: 1fr; } }
