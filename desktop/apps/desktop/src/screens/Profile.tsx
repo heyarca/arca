@@ -7,6 +7,7 @@ import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { useAppearance } from "../design/appearance";
 import type { Appearance } from "../design/appearance";
+import type { CloudProfile } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
@@ -26,25 +27,30 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function Profile({ signIn, relay, initialSection = "profile", onNavigate }: {
+export function Profile({ signIn, relay, cloudProfile, initialSection = "profile", onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
+  /** The linked account's saved profile card; absent while loading or offline. */
+  cloudProfile?: CloudProfile | null;
   initialSection?: "profile" | "settings";
   onNavigate?: (place: "memory" | "condition") => void;
 }) {
   const [section, setSection] = useState(initialSection);
   if (section === "settings") return <SettingsDetail relay={relay} onBack={() => setSection("profile")} />;
-  return <ProfileBoard relay={relay} signIn={signIn} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
+  return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
 }
 
-function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
+function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
+  cloudProfile?: CloudProfile | null;
   onOpenSettings: () => void;
   onNavigate?: (place: "memory" | "condition") => void;
 }) {
   const { t } = useLanguage();
-  const name = t("me");
+  // The saved display name stands in for the account label once it exists.
+  const savedName = cloudProfile?.displayName.trim() ?? "";
+  const name = savedName !== "" ? savedName : t("me");
   return (
     <div className="swift-profile">
       <h1 className="swift-profile-visually-hidden">{t("profile")}</h1>
@@ -62,7 +68,7 @@ function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
       </header>
       <div className="swift-profile-board">
         <div className="swift-profile-column">
-          <Account signIn={signIn} relay={relay} />
+          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
           <SettingsCard onOpen={onOpenSettings} />
         </div>
         <div className="swift-profile-column">

@@ -5,11 +5,13 @@ import { RecordControl } from "./components/RecordControl";
 import { SwiftGlyph } from "./components/SwiftGlyph";
 import { AppearanceProvider } from "./design/appearance";
 import { desktopData } from "./data/contract";
-import type { AccountIdentity, DesktopData } from "./data/contract";
+import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
 import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingData, RecordingStatus } from "./data/recording";
+import { useCloudProfile } from "./data/useCloudProfile";
+import { useMemory } from "./data/useMemory";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { Actions } from "./screens/actions/ActionsScreen";
@@ -45,6 +47,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const signIn = useSignIn(data);
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
+  const memory = useMemory(data);
+  const cloudProfile = useCloudProfile(data, identity);
+  // Explicit view data wins (previews); otherwise the store-backed views load.
+  const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
   const openProfile = useCallback(() => { setPlace("profile"); setSettings(false); setProfileEntry((entry) => entry + 1); }, []);
   const openSettings = useCallback(() => { setPlace("profile"); setSettings(true); setProfileEntry((entry) => entry + 1); }, []);
   function selectPlace(next: Place) { setPlace(next); setSettings(false); if (next === "profile") setProfileEntry((entry) => entry + 1); }
@@ -96,9 +102,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         </aside>
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place}
-            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} recordingRequest={recordingRequest} localViews={localViews} onNavigate={selectPlace} />
+            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} recordingRequest={recordingRequest} localViews={views} cloudProfile={views.profile} onNavigate={selectPlace} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} openProfile={openProfile}
-              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} recordingRequest={recordingRequest} localViews={localViews} onNavigate={selectPlace} />}
+              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} recordingRequest={recordingRequest} localViews={views} cloudProfile={views.profile} onNavigate={selectPlace} />}
         </main>
       </div>
     </OwnerGenerationContext.Provider>
@@ -107,7 +113,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; openProfile: () => void;
-  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number; recordingState: RecordingStatus; recordingRequest: number; localViews?: LocalViewData; onNavigate: (place: Place) => void;
+  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number; recordingState: RecordingStatus; recordingRequest: number; localViews?: LocalViewData; cloudProfile?: CloudProfile | null; onNavigate: (place: Place) => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -115,7 +121,7 @@ function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) 
   return <Workspace {...props} relay={relay} />;
 }
 
-function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry, recordingState, recordingRequest, localViews, onNavigate }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
+function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry, recordingState, recordingRequest, localViews, cloudProfile, onNavigate }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
   switch (place) {
     case "chat": return <Chat data={data} onRecord={onRecord} />;
     case "library": return <Library data={data} relay={relay} openProfile={openProfile} onRecord={onRecord} recording={recordingState} recordingRequest={recordingRequest} />;
@@ -123,6 +129,6 @@ function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord,
     case "day": return <Day data={localViews?.day} />;
     case "memory": return <Memory data={localViews?.memory} />;
     case "condition": return <Condition data={localViews?.condition} openLink={data.openMarkdownLink} />;
-    case "profile": return <Profile key={`${profileEntry}:${settings}`} signIn={signIn} relay={relay} initialSection={settings ? "settings" : "profile"} onNavigate={onNavigate} />;
+    case "profile": return <Profile key={`${profileEntry}:${settings}`} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={settings ? "settings" : "profile"} onNavigate={onNavigate} />;
   }
 }

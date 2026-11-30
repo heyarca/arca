@@ -9,7 +9,7 @@ use std::{
 };
 
 use arca_core::{
-    arca::{ArcaClient, ArcaError, ArcaServerClient},
+    arca::{ArcaClient, ArcaError, ArcaServerClient, DeviceCredential},
     secrets::SecretStore,
     sign_in::{POLL_INTERVAL, SignIn, SignInState, StoredOwner},
 };
@@ -266,6 +266,22 @@ impl ProfileSignIn {
 
     pub(crate) fn relay_generation(&self) -> u32 {
         self.snapshot().relay_generation
+    }
+
+    /// The stored device credential of the linked owner, for native cloud calls.
+    /// None while the session is suspended, in conflict, or signed out.
+    pub(crate) async fn device_credential(&self) -> Option<DeviceCredential> {
+        let controller = {
+            let live = match self.live.lock() {
+                Ok(live) => live,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if live.relay_suspended || live.owner_conflict {
+                return None;
+            }
+            Arc::clone(&live.controller)
+        };
+        controller.stored_credential().await.ok().flatten()
     }
 
     /// The fence of the current linked owner. None while the session is suspended, in

@@ -28,6 +28,14 @@ export const commands = {
 	relayDisconnect: (expectedGeneration: number, options?: InvokeOptions) => typedError<Scoped<null>, RelayError_Serialize>(__TAURI_INVOKE("relay_disconnect", { expectedGeneration }, options)),
 	relayListMeetings: (options?: InvokeOptions) => typedError<Scoped<MeetingList_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_list_meetings", undefined, options)),
 	relayReadMeeting: (uid: string, options?: InvokeOptions) => typedError<Scoped<MeetingRead_Serialize>, RelayError_Serialize>(__TAURI_INVOKE("relay_read_meeting", { uid }, options)),
+	memoryListNodes: (options?: InvokeOptions) => typedError<MemoryGraph_Serialize, MemoryCommandError>(__TAURI_INVOKE("memory_list_nodes", undefined, options)),
+	memoryAddNode: (label: string, kind: MemoryNodeKind, text: string | null, source: string | null, options?: InvokeOptions) => typedError<MemoryNode, MemoryCommandError>(__TAURI_INVOKE("memory_add_node", { label, kind, text, source }, options)),
+	memoryForgetNode: (id: string, options?: InvokeOptions) => typedError<boolean, MemoryCommandError>(__TAURI_INVOKE("memory_forget_node", { id }, options)),
+	memorySearch: (query: string, options?: InvokeOptions) => typedError<MemoryNode[], MemoryCommandError>(__TAURI_INVOKE("memory_search", { query }, options)),
+	profileGet: (options?: InvokeOptions) => typedError<Profile_Serialize, CloudCommandError>(__TAURI_INVOKE("profile_get", undefined, options)),
+	profileSave: (profile: Profile_Deserialize, options?: InvokeOptions) => typedError<Profile_Serialize, CloudCommandError>(__TAURI_INVOKE("profile_save", { profile }, options)),
+	connectListCards: (options?: InvokeOptions) => typedError<ConnectOwnerCard_Serialize[], CloudCommandError>(__TAURI_INVOKE("connect_list_cards", undefined, options)),
+	peopleList: (query: string | null, offset: number | null, options?: InvokeOptions) => typedError<PeoplePage_Serialize, CloudCommandError>(__TAURI_INVOKE("people_list", { query, offset }, options)),
 	harnessStatus: (options?: InvokeOptions) => typedError<HarnessStatus, HarnessCommandError>(__TAURI_INVOKE("harness_status", undefined, options)),
 	harnessListRuns: (options?: InvokeOptions) => typedError<RunList_Serialize, HarnessCommandError>(__TAURI_INVOKE("harness_list_runs", undefined, options)),
 	harnessCreateRun: (projectId: string, text: string, idempotencyKey: string, options?: InvokeOptions) => typedError<RunSummary_Serialize, HarnessCommandError>(__TAURI_INVOKE("harness_create_run", { projectId, text, idempotencyKey }, options)),
@@ -152,6 +160,61 @@ export type ChatThread = {
 	createdAt: string,
 	updatedAt: string,
 	messages: ChatMessage[],
+};
+
+export type CloudCommandError = { kind: "notLinked" } | { kind: "cloud"; error: ProfileError };
+
+/**
+ *  The public card content a relay owner publishes. `avatar` and `socials` are
+ *  not edited on the desktop, so they are kept verbatim as JSON.
+ */
+export type ConnectCard = ConnectCard_Serialize | ConnectCard_Deserialize;
+
+/**
+ *  The public card content a relay owner publishes. `avatar` and `socials` are
+ *  not edited on the desktop, so they are kept verbatim as JSON.
+ */
+export type ConnectCard_Deserialize = {
+	name?: string,
+	role?: string,
+	company?: string,
+	bio?: string,
+	links?: string[],
+	avatar?: Value,
+	socials?: Value,
+};
+
+/**
+ *  The public card content a relay owner publishes. `avatar` and `socials` are
+ *  not edited on the desktop, so they are kept verbatim as JSON.
+ */
+export type ConnectCard_Serialize = {
+	name: string,
+	role: string,
+	company: string,
+	bio: string,
+	links: string[],
+	avatar: Value,
+	socials: Value,
+};
+
+/**  One card the linked account owns on the ARCA Connect relay (`owners/mine`). */
+export type ConnectOwnerCard = ConnectOwnerCard_Serialize | ConnectOwnerCard_Deserialize;
+
+/**  One card the linked account owns on the ARCA Connect relay (`owners/mine`). */
+export type ConnectOwnerCard_Deserialize = {
+	ownerId: string,
+	handle: string,
+	card?: ConnectCard_Deserialize | null,
+	photoUrl?: string | null,
+};
+
+/**  One card the linked account owns on the ARCA Connect relay (`owners/mine`). */
+export type ConnectOwnerCard_Serialize = {
+	ownerId: string,
+	handle: string,
+	card: ConnectCard_Serialize | null,
+	photoUrl: string | null,
 };
 
 export type DesktopError = DesktopError_Serialize | DesktopError_Deserialize;
@@ -349,6 +412,184 @@ export type Meeting_Serialize = {
 	decisions: string[] | null,
 	actionItems: MeetingActionItem_Serialize[] | null,
 	omittedNoteSections: MeetingNoteSection[],
+};
+
+/**  Typed command error; the kinds match the shared `DesktopError` shape. */
+export type MemoryCommandError = { kind: "store" } | { kind: "blankLabel" } | { kind: "selfLink" } | { kind: "strengthOutOfRange" } | { kind: "unknownNode" };
+
+/**  A link between two memories. `node_a` and `node_b` are unordered endpoints. */
+export type MemoryEdge = MemoryEdge_Serialize | MemoryEdge_Deserialize;
+
+/**  A link between two memories. `node_a` and `node_b` are unordered endpoints. */
+export type MemoryEdge_Deserialize = {
+	id: string,
+	nodeA: string,
+	nodeB: string,
+	strength: number | null,
+	isInsight?: boolean,
+	insightText?: string | null,
+};
+
+/**  A link between two memories. `node_a` and `node_b` are unordered endpoints. */
+export type MemoryEdge_Serialize = {
+	id: string,
+	nodeA: string,
+	nodeB: string,
+	strength: number | null,
+	isInsight: boolean,
+	insightText: string | null,
+};
+
+/**  The whole graph in one read: nodes newest first, then their edges. */
+export type MemoryGraph = MemoryGraph_Serialize | MemoryGraph_Deserialize;
+
+/**  The whole graph in one read: nodes newest first, then their edges. */
+export type MemoryGraph_Deserialize = {
+	nodes: MemoryNode[],
+	edges: MemoryEdge_Deserialize[],
+};
+
+/**  The whole graph in one read: nodes newest first, then their edges. */
+export type MemoryGraph_Serialize = {
+	nodes: MemoryNode[],
+	edges: MemoryEdge_Serialize[],
+};
+
+/**  One memory of the local brain; `label` is the display title, `text` the full body. */
+export type MemoryNode = {
+	id: string,
+	label: string,
+	kind: MemoryNodeKind,
+	/**  RFC 3339 timestamp in UTC. */
+	createdAt: string,
+	/**  Where it was learned: chat, meeting, manual, session, brain, … */
+	source: string,
+	/**  Empty when the label is the whole memory. */
+	text: string,
+};
+
+/**
+ *  What a memory is about. The values match the Swift `MemoryFact` kinds plus
+ *  the two graph-only kinds the Memory screen renders.
+ */
+export type MemoryNodeKind = "user" | "preference" | "project" | "fact" | "insight" | "session";
+
+/**  One page of the people list, most recently met first. */
+export type PeoplePage = PeoplePage_Serialize | PeoplePage_Deserialize;
+
+/**  One page of the people list, most recently met first. */
+export type PeoplePage_Deserialize = {
+	people: Person_Deserialize[],
+	/**  Pass back as `offset` for the next page; absent on the last page. */
+	nextOffset?: number | null,
+};
+
+/**  One page of the people list, most recently met first. */
+export type PeoplePage_Serialize = {
+	people: Person_Serialize[],
+	/**  Pass back as `offset` for the next page; absent on the last page. */
+	nextOffset: number | null,
+};
+
+/**  One person the account has met, as the people API summarizes them. */
+export type Person = Person_Serialize | Person_Deserialize;
+
+/**  One person the account has met, as the people API summarizes them. */
+export type Person_Deserialize = {
+	id: string,
+	slug: string,
+	name: string,
+	company?: string | null,
+	role?: string | null,
+	photoUrl?: string | null,
+	avatar?: number | null,
+	emails?: string[],
+	phones?: string[],
+	recordingConsent?: boolean | null,
+	/**  RFC 3339 timestamps straight from the cloud. */
+	firstMetAt?: string | null,
+	lastMetAt?: string | null,
+	encounterCount?: number,
+	lastPlace?: string | null,
+	verified?: boolean,
+};
+
+/**  One person the account has met, as the people API summarizes them. */
+export type Person_Serialize = {
+	id: string,
+	slug: string,
+	name: string,
+	company: string | null,
+	role: string | null,
+	photoUrl: string | null,
+	avatar: number | null,
+	emails: string[],
+	phones: string[],
+	recordingConsent: boolean | null,
+	/**  RFC 3339 timestamps straight from the cloud. */
+	firstMetAt: string | null,
+	lastMetAt: string | null,
+	encounterCount: number,
+	lastPlace: string | null,
+	verified: boolean,
+};
+
+/**  The user's profile kept on Arca Cloud (`api/arca/profile`). */
+export type Profile = Profile_Serialize | Profile_Deserialize;
+
+/**  Which cloud surface answered. */
+export type ProfileEndpoint = "profile" | "connectProof" | "connectCards" | "people";
+
+export type ProfileError = { kind: "invalidOrigin" } | { kind: "http"; error: HttpError } | { kind: "server"; endpoint: ProfileEndpoint; status: number } | { kind: "invalidResponse"; endpoint: ProfileEndpoint } | { kind: "signInRequired" };
+
+/**  Where a profile field was learned from, as the cloud validates it. */
+export type ProfileSource = ProfileSource_Serialize | ProfileSource_Deserialize;
+
+/**  Which lookup produced the field. */
+export type ProfileSourceKind = "google" | "gravatar" | "domain" | "user";
+
+/**  Where a profile field was learned from, as the cloud validates it. */
+export type ProfileSource_Deserialize = {
+	kind: ProfileSourceKind,
+	label: string,
+	url?: string | null,
+	confidence: number | null,
+};
+
+/**  Where a profile field was learned from, as the cloud validates it. */
+export type ProfileSource_Serialize = {
+	kind: ProfileSourceKind,
+	label: string,
+	url: string | null,
+	confidence: number | null,
+};
+
+/**  The user's profile kept on Arca Cloud (`api/arca/profile`). */
+export type Profile_Deserialize = {
+	displayName?: string,
+	headline?: string,
+	company?: string,
+	avatarUrl?: string,
+	/**
+	 *  Carried through untouched: the cloud's PUT replaces the row wholesale,
+	 *  so dropping these would erase them.
+	 */
+	companyUrl?: string | null,
+	sources?: ProfileSource_Deserialize[],
+};
+
+/**  The user's profile kept on Arca Cloud (`api/arca/profile`). */
+export type Profile_Serialize = {
+	displayName: string,
+	headline: string,
+	company: string,
+	avatarUrl: string,
+	/**
+	 *  Carried through untouched: the cloud's PUT replaces the row wholesale,
+	 *  so dropping these would erase them.
+	 */
+	companyUrl: string | null,
+	sources: ProfileSource_Serialize[],
 };
 
 export type ProjectId = string;
@@ -577,6 +818,8 @@ export type TranscriptSegment_Serialize = {
 	speakerName: string | null,
 	isFinal: boolean,
 };
+
+export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
 /**
  *  The fixed coding workflow drawn on the desktop (PR #82 section 4): intake, worktree, edit,

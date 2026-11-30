@@ -39,6 +39,7 @@ CREATE INDEX idx_memory_nodes_created_at ON memory_nodes(created_at);
 "#;
 
 /// The device-local memory graph. Clone the handle to share one store.
+#[derive(Clone)]
 pub struct MemoryStore {
     connection: Arc<Mutex<Connection>>,
 }
@@ -142,7 +143,8 @@ impl MemoryStore {
         );
         let connection = self.lock();
         let sql = format!(
-            "SELECT {NODE_COLUMNS} FROM memory_nodes WHERE label LIKE ?1 OR text LIKE ?1
+            "SELECT {NODE_COLUMNS} FROM memory_nodes
+             WHERE label LIKE ?1 ESCAPE '\\' OR text LIKE ?1 ESCAPE '\\'
              ORDER BY created_at DESC, id"
         );
         let mut statement = connection.prepare(&sql).map_err(|_| MemoryError::Store)?;
@@ -161,7 +163,11 @@ impl MemoryStore {
         let transaction = connection.transaction().map_err(|_| MemoryError::Store)?;
         let known = |id: &str| -> Result<bool, MemoryError> {
             Ok(transaction
-                .query_row("SELECT 1 FROM memory_nodes WHERE id = ?1", params![id], |_| Ok(()))
+                .query_row(
+                    "SELECT 1 FROM memory_nodes WHERE id = ?1",
+                    params![id],
+                    |_| Ok(()),
+                )
                 .optional()
                 .map_err(|_| MemoryError::Store)?
                 .is_some())
@@ -311,7 +317,6 @@ mod tests {
             .with_source("chat")
             .with_text(format!("{label}\n\nFull memory body."))
     }
-
 
     #[test]
     fn add_and_list_round_trip_every_field() {

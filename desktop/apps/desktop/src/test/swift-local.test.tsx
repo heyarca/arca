@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { fixtureData } from "./fixtures";
 import { Day } from "../screens/local/Day";
 import type { DayViewData } from "../screens/local/Day";
 import { Memory } from "../screens/local/Memory";
@@ -159,6 +161,44 @@ describe("Memory (Swift Mac memory graph page)", () => {
     const forget = screen.getByRole("menuitem", { name: ui("memoryForget") }) as HTMLButtonElement;
     expect(forget.disabled).toBe(true);
     expect(forget.getAttribute("aria-description")).toBe(ui("gapForget"));
+  });
+});
+
+describe("Memory wired to the device store through the app shell", () => {
+  it("shows the stored graph when the store returns real nodes", async () => {
+    const iso = (daysAgo: number, hours: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - daysAgo);
+      date.setHours(hours, 34, 0, 0);
+      return date.toISOString();
+    };
+    render(<App data={fixtureData({
+      memoryGraph: async () => ({
+        nodes: [
+          { id: "n1", label: "Mina reviews the draft by Friday", kind: "insight", createdAt: iso(0, 9),
+            source: "chat", text: "Mina reviews the draft by Friday" },
+          { id: "n2", label: "Jules works remotely", kind: "fact", createdAt: iso(3, 10),
+            source: "manual", text: "" },
+        ],
+        edges: [{ id: "e1", nodeA: "n1", nodeB: "n2", strength: 0.5, isInsight: false, insightText: null }],
+      }),
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: catalogs.en.memory }));
+    // Real stored nodes replace the unavailable-store notice.
+    expect(await screen.findByText(`${ui("memoryFilterAll")} 2`)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Mina reviews the draft by Friday" }).length).toBeGreaterThan(0);
+    expect(screen.queryByText(ui("memoryUnavailableTitle"))).toBeNull();
+    // Selecting a node opens the Swift card with its stored fields.
+    fireEvent.click(screen.getAllByRole("button", { name: "Mina reviews the draft by Friday" }).at(-1)!);
+    const card = screen.getByRole("complementary", { name: "Mina reviews the draft by Friday" });
+    expect(within(card).getAllByText(ui("memoryKind.insight")).length).toBeGreaterThan(0);
+    expect(within(card).getAllByText(ui("memorySourceChat")).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the unavailable notice when the store cannot be read", async () => {
+    render(<App data={fixtureData({ memoryGraph: async () => Promise.reject({ kind: "store" }) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: catalogs.en.memory }));
+    expect(await screen.findByText(ui("memoryUnavailableTitle"))).toBeTruthy();
   });
 });
 

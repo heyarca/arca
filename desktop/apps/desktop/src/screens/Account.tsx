@@ -1,3 +1,4 @@
+import type { CloudProfile } from "../data/contract";
 import type { useSignIn } from "../data/useSignIn";
 import type { useRelay } from "../data/useRelay";
 import { Icon } from "../components/Icon";
@@ -15,13 +16,19 @@ const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySig
 
 // Swift's My card: the ProfileCardTitle heading over an inset identity block.
 // The sign-in states and actions below are the native account behavior.
-export function Account({ signIn, relay }: {
+export function Account({ signIn, relay, cloudProfile }: {
   signIn: ReturnType<typeof useSignIn>; relay: ReturnType<typeof useRelay> | null;
+  cloudProfile?: CloudProfile | null;
 }) {
   const { t } = useLanguage();
   const { state } = signIn;
   const status = state.status === "idle" ? null : t(statusLabels[state.status]);
-  const name = t("me");
+  // The saved profile names the card once the cloud has one; until then the
+  // account stays the generic me-label.
+  const savedName = cloudProfile?.displayName.trim() ?? "";
+  const name = savedName !== "" ? savedName : t("me");
+  const headline = cloudProfile?.headline.trim() ?? "";
+  const company = cloudProfile?.company.trim() ?? "";
   return (
     <section className="swift-profile-card">
       <h2 className="swift-profile-card-title"><Icon name="card" /><span>{t("profileUi.myCard")}</span></h2>
@@ -31,6 +38,8 @@ export function Account({ signIn, relay }: {
           <span className="swift-profile-inset-stack">
             <span className="swift-profile-inset-name">{name}</span>
             {state.status === "linked" && <span className="swift-profile-inset-detail">{state.identity.email}</span>}
+            {headline !== "" && <span className="swift-profile-inset-detail">{headline}</span>}
+            {company !== "" && <span className="swift-profile-inset-detail">{company}</span>}
           </span>
         </div>
       </div>
