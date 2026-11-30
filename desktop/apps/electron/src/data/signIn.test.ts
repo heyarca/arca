@@ -18,8 +18,6 @@ describe("ElectronSignInController", () => {
   let store: Map<string, string>;
   let opened: string[];
   let failOpen: boolean;
-  let setGate: Promise<void> | null;
-  let releaseSet: (() => void) | null;
   let snapshots: SignInSnapshot[];
 
   beforeEach(async () => {
@@ -28,8 +26,6 @@ describe("ElectronSignInController", () => {
     store = new Map();
     opened = [];
     failOpen = false;
-    setGate = null;
-    releaseSet = null;
     snapshots = [];
   });
 
@@ -47,7 +43,6 @@ describe("ElectronSignInController", () => {
       secrets: {
         get: async () => store.get("device") ?? null,
         set: async (record) => {
-          if (setGate !== null) await setGate;
           store.set("device", record);
         },
         delete: async () => {
@@ -245,18 +240,31 @@ describe("ElectronSignInController", () => {
   });
 
   it("refuses sign-out while the credential is saving", async () => {
-    const built = controller();
+    let releaseSet!: () => void;
+    let startedSaving!: () => void;
+    const setGate = new Promise<void>((resolve) => { releaseSet = resolve; });
+    const saving = new Promise<void>((resolve) => { startedSaving = resolve; });
+    const built = controller({ secrets: {
+      get: async () => store.get("device") ?? null,
+      set: async (record) => {
+        startedSaving();
+        await setGate;
+        store.set("device", record);
+      },
+      delete: async () => { store.delete("device"); },
+    } });
     await built.start();
     cloud.linked = identity;
-    setGate = new Promise((resolve) => {
-      releaseSet = resolve;
-    });
     const checking = built.checkAgain();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(built.snapshot().state.status).toBe("saving");
-    await expect(built.signOut()).rejects
-      .toEqual({ kind: "arca", error: { kind: "signOutWhileSaving" } });
-    releaseSet?.();
+    try {
+      await Promise.race([saving, checking]);
+      expect(built.snapshot().state.status).toBe("saving");
+      await expect(built.signOut()).rejects
+        .toEqual({ kind: "arca", error: { kind: "signOutWhileSaving" } });
+    } finally {
+      releaseSet();
+      await checking;
+    }
     await expect(checking).resolves.toEqual({ status: "linked", identity });
     expect(store.has("device")).toBe(true);
   });
