@@ -67,7 +67,7 @@ pub fn normalized_display_path(root: &Path, raw: &Path) -> Option<String> {
 /// Whether a run event's header and payload name the same run. A mismatch
 /// means the backend's identity cannot be trusted for this mapping.
 pub fn run_ids_consistent(event: &DomainEvent) -> bool {
-    if !event.event_type.starts_with("run") {
+    if !matches!(event.event_type.as_str(), "run.created" | "run.updated") {
         return true;
     }
     let payload_id = event.payload.get("id").and_then(Value::as_str);
@@ -81,7 +81,7 @@ pub fn run_ids_consistent(event: &DomainEvent) -> bool {
 /// events name no run identity: their headers are display metadata and never
 /// retarget later decisions.
 pub fn t3_run_id(event: &DomainEvent) -> Option<String> {
-    if !event.event_type.starts_with("run") {
+    if !matches!(event.event_type.as_str(), "run.created" | "run.updated") {
         return None;
     }
     if let Some(run_id) = &event.run_id {
@@ -96,7 +96,7 @@ pub fn t3_run_id(event: &DomainEvent) -> Option<String> {
 
 /// The run status of a run event payload, for run events only.
 pub fn t3_run_status(event: &DomainEvent) -> Option<String> {
-    if !event.event_type.starts_with("run") {
+    if !matches!(event.event_type.as_str(), "run.created" | "run.updated") {
         return None;
     }
     event
@@ -109,7 +109,7 @@ pub fn t3_run_status(event: &DomainEvent) -> Option<String> {
 /// The T3 message id of the user message a run was started for
 /// (`run.userMessageId`), pinning the run to its admitted message lineage.
 pub fn run_user_message_id(event: &DomainEvent) -> Option<String> {
-    if !event.event_type.starts_with("run") {
+    if !matches!(event.event_type.as_str(), "run.created" | "run.updated") {
         return None;
     }
     event
@@ -976,6 +976,26 @@ mod tests {
         assert_eq!(reconciliation.run_id, None);
         assert_eq!(reconciliation.runs, Vec::new());
         assert!(reconciliation.pending_requests.is_empty());
+    }
+
+    #[test]
+    fn attempt_events_do_not_retarget_or_quarantine_their_parent_run() {
+        for kind in ["run-attempt.created", "run-attempt.updated"] {
+            let attempt = event(
+                kind,
+                json!({
+                    "id": "run-attempt:run-1:attempt:1",
+                    "runId": "run-1",
+                    "status": "running",
+                    "userMessageId": "not-a-run-message"
+                }),
+            );
+            assert!(run_ids_consistent(&attempt));
+            assert_eq!(t3_run_id(&attempt), None);
+            assert_eq!(t3_run_status(&attempt), None);
+            assert_eq!(run_user_message_id(&attempt), None);
+            assert!(map_event(&attempt, &[], None, None).is_empty());
+        }
     }
 
     #[test]
