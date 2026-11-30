@@ -74,6 +74,13 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       }, maskSources);
       assert.ok(loadedMasks.every(Boolean), "The packaged CSP must permit the actual mask assets");
       await snapshot(`${language}-${appearance}-profile-wide`);
+      for (const [index, name] of [[4, "day"], [5, "memory"], [6, "condition"]]) {
+        await nav[index].click();
+        await $(".local-ui-screen").waitForDisplayed();
+        await snapshot(`${language}-${appearance}-${name}-wide`);
+      }
+      await nav[3].click();
+      await $(".swift-profile").waitForDisplayed();
       await browser.setWindowSize(900, 700);
       await snapshot(`${language}-${appearance}-profile-compact`);
       await nav[0].click();

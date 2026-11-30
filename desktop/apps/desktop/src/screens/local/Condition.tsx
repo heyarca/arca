@@ -106,8 +106,13 @@ export type ConditionViewData = {
 
 const TESTFLIGHT_URL = "https://testflight.apple.com/join/U78MNCxj";
 
-export function Condition({ data, openLink }: { data?: ConditionViewData | null; openLink?: (url: string) => void }) {
+export function Condition({ data, openLink }: { data?: ConditionViewData | null; openLink?: (url: string) => void | Promise<void> }) {
   const { lang, t } = useLanguage();
+  const [linkFailed, setLinkFailed] = useState(false);
+  const openExternal = openLink ? (url: string) => {
+    setLinkFailed(false);
+    void Promise.resolve().then(() => openLink(url)).catch(() => setLinkFailed(true));
+  } : undefined;
   const [measureSeconds, setMeasureSeconds] = useState(180);
   const now = new Date();
   const unavailable = !data;
@@ -135,11 +140,12 @@ export function Condition({ data, openLink }: { data?: ConditionViewData | null;
 
   return (
     <div className="local-ui-screen local-ui-condition">
+      {linkFailed && <p className="local-ui-message" role="alert">{t("linkError")}</p>}
       <div className="local-ui-condition-column">
         {data && data.enabled === false && (
           <p className="local-ui-notice local-ui-notice-off"><LocalSymbol name="pause.circle" size={16} />{t("localUi.conditionDisabledNotice")}</p>
         )}
-        <PhoneLinkCard relayed={relayed} phoneSeen={phoneSeen} lang={lang} t={t} openLink={openLink} />
+        <PhoneLinkCard relayed={relayed} phoneSeen={phoneSeen} lang={lang} t={t} openLink={openExternal} />
         <section className="local-ui-hero">
           <FocusRing score={ringScore} isLive={ringIsLive}
             liveCaption={t("localUi.ringFocusDepth")} readyCaption={t("localUi.ringReadiness")} />
@@ -448,7 +454,7 @@ function PhoneLinkCard({ relayed, phoneSeen, lang, t, openLink }: {
   phoneSeen: boolean;
   lang: ReturnType<typeof useLanguage>["lang"];
   t: ReturnType<typeof useLanguage>["t"];
-  openLink?: (url: string) => void;
+  openLink?: (url: string) => void | Promise<void>;
 }) {
   const steps = [
     { text: t("localUi.stepInstall"), done: phoneSeen, link: TESTFLIGHT_URL },

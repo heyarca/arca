@@ -16,19 +16,26 @@ import { Actions } from "./screens/actions/ActionsScreen";
 import { Chat } from "./screens/Chat";
 import { Library } from "./screens/Library";
 import { Profile } from "./screens/Profile";
+import { Day } from "./screens/local/Day";
+import type { DayViewData } from "./screens/local/Day";
+import { Memory } from "./screens/local/Memory";
+import type { MemoryViewData } from "./screens/local/Memory";
+import { Condition } from "./screens/local/Condition";
+import type { ConditionViewData } from "./screens/local/Condition";
 import { LanguageProvider, useLanguage } from "./strings/language";
 import "./styles/swift-shell.css";
 
 const places = ["chat", "library", "actions", "profile"] as const;
-type Place = typeof places[number];
+type Place = typeof places[number] | "day" | "memory" | "condition";
+export type LocalViewData = { day?: DayViewData; memory?: MemoryViewData; condition?: ConditionViewData };
 
-export function App({ data = desktopData, harness, recording }: {
-  data?: DesktopData; harness?: HarnessData; recording?: RecordingData;
+export function App({ data = desktopData, harness, recording, localViews }: {
+  data?: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData;
 }) {
-  return <LanguageProvider><AppearanceProvider><Shell data={data} harness={harness} recording={recording} /></AppearanceProvider></LanguageProvider>;
+  return <LanguageProvider><AppearanceProvider><Shell data={data} harness={harness} recording={recording} localViews={localViews} /></AppearanceProvider></LanguageProvider>;
 }
 
-function Shell({ data, harness, recording }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData }) {
+function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
   const [place, setPlace] = useState<Place>("chat");
   const [settings, setSettings] = useState(false);
   const [profileEntry, setProfileEntry] = useState(0);
@@ -70,8 +77,8 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
             ))}
             <div className="local-nav-label">{t("onThisMac")}</div>
             {(["day", "memory", "condition"] as const).map((location) => (
-              <button key={location} type="button" className="nav-button" disabled aria-label={t(location)}
-                title={t("desktopLocalUnavailable")}>
+              <button key={location} type="button" className="nav-button" aria-label={t(location)}
+                aria-current={place === location ? "page" : undefined} title={t(location)} onClick={() => selectPlace(location)}>
                 <span className="nav-glyph"><SwiftGlyph name={location} /></span><span>{t(location)}</span>
               </button>
             ))}
@@ -87,9 +94,9 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
         </aside>
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place}
-            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} />
+            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} localViews={localViews} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} openProfile={openProfile}
-              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} />}
+              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} localViews={localViews} />}
         </main>
       </div>
     </OwnerGenerationContext.Provider>
@@ -98,7 +105,7 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; openProfile: () => void;
-  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number; recordingState: RecordingStatus;
+  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number; recordingState: RecordingStatus; localViews?: LocalViewData;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -106,11 +113,14 @@ function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) 
   return <Workspace {...props} relay={relay} />;
 }
 
-function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry, recordingState }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
+function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry, recordingState, localViews }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
   switch (place) {
     case "chat": return <Chat data={data} onRecord={onRecord} />;
     case "library": return <Library data={data} relay={relay} openProfile={openProfile} onRecord={onRecord} recording={recordingState} />;
     case "actions": return <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} />;
+    case "day": return <Day data={localViews?.day} />;
+    case "memory": return <Memory data={localViews?.memory} />;
+    case "condition": return <Condition data={localViews?.condition} openLink={data.openMarkdownLink} />;
     case "profile": return <Profile key={`${profileEntry}:${settings}`} signIn={signIn} relay={relay} initialSection={settings ? "settings" : "profile"} />;
   }
 }

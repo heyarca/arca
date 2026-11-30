@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { App } from "../src/App";
+import type { LocalViewData } from "../src/App";
 import type { Meeting } from "../src/data/contract";
 import type { ApprovalSummary, EventsPage, HarnessData, RunEvent, RunSummary } from "../src/data/harness";
 import type { RecordingData, RecordingStatus } from "../src/data/recording";
@@ -52,7 +53,19 @@ function fixture() {
     stopRun: async () => { run = { ...run, state: "stopped", lastEventSequence: run.lastEventSequence + 1 }; return run; },
     respondApproval: async (_id, request) => ({ ...approval, state: request.decision === "reject" ? "rejected" : "succeeded" }),
   };
-  return { data, recording, harness };
+  const now = new Date().toISOString();
+  const localViews: LocalViewData = {
+    day: { tracker: { enabled: true, permissionNeeded: false, intervalMinutes: 5, digestHour: 21 },
+      summaries: [{ id: "design", appName: "Figma", minutes: 45, seconds: 2700, lastActiveAt: now }, { id: "editor", appName: "Editor", minutes: 25, seconds: 1500, lastActiveAt: now }], snapshots: 3, wrapUps: [] },
+    memory: { nodes: [
+      { id: "self", label: "Me", kind: "user", createdAt: now, source: "Synthetic fixture" },
+      { id: "project", label: "Arca design", kind: "project", createdAt: now, source: "Synthetic fixture", text: "Bring the native desktop layouts into Arca." },
+      { id: "preference", label: "Readable notes", kind: "preference", createdAt: now, source: "Synthetic fixture", text: "Keep the notes readable in both themes." },
+    ], edges: [{ id: "self-project", a: "self", b: "project", strength: 1 }, { id: "project-preference", a: "project", b: "preference", strength: .7 }] },
+    condition: { enabled: true, lastRefreshAt: now, phoneLink: { phoneSeen: true, relayedAt: now },
+      today: { scores: { readiness: 72, stress: 36, sleep: 80 }, sleep: { asleepMinutes: 450, deepMinutes: 90, remMinutes: 100, coreMinutes: 260, awakenings: 1 }, meals: [], loggedCalories: 0, deepMeasures: [] } },
+  };
+  return { data, recording, harness, localViews };
 }
 
 export function UiFixture() {
