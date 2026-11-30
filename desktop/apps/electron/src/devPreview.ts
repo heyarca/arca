@@ -1,24 +1,17 @@
-import { session, shell, type BrowserWindow, type WebContents } from "electron";
+import { session, type BrowserWindow, type WebContents } from "electron";
 import { previewUrl } from "../../desktop/src/components/previewUrl";
-import { isExternalLink } from "./externalLinks";
 
 export const previewPartition = "arca-dev-preview";
 
-function external(url: string) {
-  if (/^https?:\/\//i.test(url) && isExternalLink(url)) void shell.openExternal(url).catch(() => {});
-}
-
 export function guardPreviewGuest(guest: WebContents) {
-  const navigate = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => {
+  const navigate = (event: { url: string; preventDefault(): void }) => {
     if (previewUrl(event.url)) return;
     event.preventDefault();
-    if (event.isMainFrame) external(event.url);
   };
   guest.on("will-frame-navigate", navigate);
   guest.on("will-redirect", navigate);
   guest.setWindowOpenHandler(({ url }) => {
     if (previewUrl(url)) void guest.loadURL(url).catch(() => {});
-    else external(url);
     return { action: "deny" };
   });
 }

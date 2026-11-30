@@ -4,6 +4,8 @@ One outbound TLS WebSocket per signed-in Mac connects to a single workers.dev ho
 
 The disposable deployment is `arca-phone-link-test` on `arca-phone-link-test.arca-labs.workers.dev`. No per-host DNS records, tunnels, database subscription or Clerk tenant. WebSockets use hibernation. Macs revalidate sign-in on the open socket every 270 seconds. The relay accepts a renewal only for the same authenticated account and device before the five-minute authentication deadline. If renewal fails, the Mac closes and backs off before reconnecting. Local sign-out or expiry of the 45-second desktop lease also closes the socket. Phone sockets retain their five-minute authentication limit. An authenticated DELETE to `/revoke?device=<device-id>` immediately rejects the target in the current account, closes its connections and removes its push registration. A revoked installation must use a fresh Arca device credential to rejoin.
 
+Each snapshot message with attachments includes `attachmentCounts`, for example `{"images":2,"files":1}`. With `details: true`, `text` holds the original markdown and `attachments` holds the attachment list. The phone can render the counts in its language, for example `📎 이미지 2장 · 파일 1개`. Without `details`, the final line of `text` still contains the English summary for older clients.
+
 ## Internal test
 
 1. Launch the phone-link build of Arca on the Mac. Finish Arca's Google sign-in in the browser with the same account as on the iPhone. The packaged engine uses the user's existing subscription. Send a short synthetic chat on the Mac so there is a thread to open.
