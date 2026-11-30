@@ -3,9 +3,10 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, voiceDraft, leading, trailing, stop }: {
-  onSend: (text: string) => void | boolean | Promise<void | boolean>;
+export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop }: {
+  onSend: (text: string, steer?: boolean) => void | boolean | Promise<void | boolean>;
   initialDraft?: string;
+  followUp?: boolean;
   disabled?: boolean;
   voiceDraft?: string;
   /** Controls before the field (the chat's attach menu) and before Send (model picker, mic). */
@@ -29,9 +30,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, voiceDra
 
   useEffect(() => clearBoundary, []);
 
-  function send() {
+  const submitting = useRef(false);
+  function send(steer = false) {
     const field = editor.current;
-    if (!field || disabled) return;
+    if (!field || disabled || (followUp && submitting.current)) return;
     if (composing.current) field.blur();
     const text = field.value;
     if (!text.trim()) return;
@@ -40,8 +42,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, voiceDra
       field.value = "";
       setHasDraft(false);
     };
-    const accepted = onSend(text);
-    if (accepted instanceof Promise) void accepted.then(clear, () => {});
+    const accepted = steer ? onSend(text, true) : onSend(text);
+    if (accepted instanceof Promise) {
+      submitting.current = followUp;
+      void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
+    }
     else clear(accepted);
   }
 
@@ -49,9 +54,9 @@ export function Composer({ onSend, initialDraft = "", disabled = false, voiceDra
     if (event.key !== "Enter") return;
     const { isComposing, keyCode } = event.nativeEvent;
     if (composing.current || isComposing || keyCode === 229 || commitFrame.current !== null) return;
-    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || (event.metaKey && !followUp) || event.repeat) return;
     event.preventDefault();
-    send();
+    send(event.metaKey);
   }
 
   return (
@@ -79,10 +84,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, voiceDra
         rows={1}
       />
       {trailing}
-      {stop ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
+      {stop && (!followUp || !hasDraft) ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
         <Icon name="stop" />
-      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !hasDraft} onClick={send}>
-        <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
+      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !hasDraft} onClick={() => send()}>
+        <Icon name="arrow" /><span className="visually-hidden">{t(followUp ? "queueSend" : "send")}</span>
       </button>}
     </div>
   );

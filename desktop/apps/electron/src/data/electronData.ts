@@ -320,6 +320,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     focusApp: shell.focusApp,
+    sendFollowUp: async (id, text, dispatchMode, selection) => {
+      await daemon().json("POST", threadPath(id) + "/messages", { messageId: crypto.randomUUID(), text, dispatchMode, selection });
+    },
+    updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
     listProjects: (signal) => daemon().json("GET", "/v3/chat/projects", undefined, signal),

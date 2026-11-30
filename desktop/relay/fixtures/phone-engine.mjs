@@ -43,34 +43,58 @@ wss.on("connection", ws => {
   const subscriptions = new Map();
   const send = message => ws.send(JSON.stringify(message));
   const chunk = (requestId, values) => send({ _tag: "Chunk", requestId, values });
-  async function turn(command) {
-    const { threadId, messageId, text } = command;
+  function publish(threadId, type, payload) {
+    const event = { kind: "event", sequence: ++sequence,
+      event: { id: "event-" + sequence, threadId, occurredAt: new Date().toISOString(), type, payload } };
+    for (const [id, target] of subscriptions) if (target === threadId) chunk(id, [event]);
+  }
+  function dispatch(command) {
+    const { threadId, messageId, text, dispatchMode } = command;
     if (threadId === hidden) throw new Error("Memory extraction must decline before dispatch");
     const projection = state.get(threadId);
-    const request = subscriptions.get(threadId);
-    const event = (type, payload) => ({ kind: "event", sequence: ++sequence,
-      event: { id: "event-" + sequence, threadId, occurredAt: new Date().toISOString(), type, payload } });
-    const run = { id: "run:" + messageId, userMessageId: messageId, status: "running" };
+    const active = projection.runs.find(run => run.status === "running");
+    if (dispatchMode.type === "steer_active") {
+      if (!active || active.id !== dispatchMode.targetRunId) throw new Error("wrong steer target");
+      projection.messages.push({ id: messageId, role: "user", text, runId: active.id });
+      const item = { id: "item-" + messageId, type: "user_message", inputIntent: "steer", messageId, runId: active.id };
+      projection.turnItems.push(item);
+      publish(threadId, "turn-item.updated", item);
+      return;
+    }
+    if (active && dispatchMode.type !== "queue_after_active") throw new Error("expected an explicit queue request");
+    const run = { id: "run:" + messageId, userMessageId: messageId, status: active ? "queued" : "running", startedAt: null };
     projection.runs.push(run);
-    projection.messages.push({ id: messageId, role: "user", text });
+    projection.messages.push({ id: messageId, role: "user", text, runId: run.id });
+    publish(threadId, "run.created", run);
+    if (!active) void execute(threadId, run);
+  }
+  async function execute(threadId, run) {
+    const projection = state.get(threadId);
+    const messageId = run.userMessageId;
+    const text = projection.messages.find(m => m.id === messageId).text;
+    run.status = "running";
+    run.startedAt = new Date().toISOString();
+    publish(threadId, "run.updated", run);
     const reply = { id: "answer-" + messageId, role: "assistant", runId: run.id, text: "" };
     projection.messages.push(reply);
     const final = "A".repeat(59) + "!";
-    chunk(request, [event("run.created", run)]);
     for (let i = 1; i <= final.length; i++) {
       reply.text = final.slice(0, i);
-      chunk(request, [event("message.updated", reply)]);
+      publish(threadId, "message.updated", reply);
       if (i === 1 && text.startsWith("Disconnect")) {
         // The controller releases this turn only after observing the real phone socket close.
         while (!existsSync(join(boot.t3Home, "finish-" + messageId))) await delay(20);
       }
     }
-    chunk(request, [event("turn-item.updated", { ...view.turnItems[0], runId: run.id })]);
+    publish(threadId, "turn-item.updated", { ...view.turnItems[0], runId: run.id });
     run.status = "completed";
-    chunk(request, [event("run.updated", run)]);
+    publish(threadId, "run.updated", run);
+    const next = projection.runs.find(r => r.status === "queued");
+    if (next) void execute(threadId, next);
   }
   ws.on("message", data => {
-    const { _tag, tag, id, payload } = JSON.parse(data);
+    const { _tag, tag, id, payload, requestId } = JSON.parse(data);
+    if (_tag === "Interrupt") subscriptions.delete(requestId);
     if (_tag !== "Request") return;
     const success = value => send({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } });
     if (tag === "server.getConfig") return success({ providers: [{ instanceId: "fixture",
@@ -82,13 +106,21 @@ wss.on("connection", ws => {
       ] } }]
     }] });
     if (tag === "orchestration.subscribeThread") {
-      subscriptions.set(payload.threadId, id);
+      subscriptions.set(id, payload.threadId);
       return chunk(id, [{ kind: "synchronized" }]);
     }
     if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
       success(null);
-      void turn(payload);
+      dispatch(payload);
       return;
+    }
+    if (tag === "orchestration.dispatchCommand" && ["queued-run.edit", "queued-run.cancel"].includes(payload.type)) {
+      const projection = state.get(payload.threadId);
+      const run = projection.runs.find(r => r.id === payload.runId && r.status === "queued");
+      if (!run) throw new Error("expected queued run");
+      if (payload.type === "queued-run.edit") projection.messages.find(m => m.id === run.userMessageId).text = payload.text;
+      else { run.status = "cancelled"; publish(payload.threadId, "run.updated", run); }
+      return success(null);
     }
     throw new Error("Unexpected fixture RPC: " + tag);
   });

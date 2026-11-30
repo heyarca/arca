@@ -1,5 +1,5 @@
 use super::*;
-use arca_t3::{ThreadId, ThreadItem, ThreadStream};
+use arca_t3::{DispatchMode, ThreadId, ThreadItem, ThreadStream};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use std::convert::Infallible;
 use tokio::sync::mpsc;
@@ -8,6 +8,8 @@ use tokio_stream::wrappers::ReceiverStream;
 #[derive(Deserialize)]
 pub(super) struct Send {
     text: String,
+    #[serde(default, rename = "dispatchMode")]
+    dispatch_mode: DispatchMode,
     selection: Option<Selection>,
     #[serde(rename = "messageId")]
     message_id: String,
@@ -26,20 +28,44 @@ pub(super) async fn send(
 ) -> Result<Response> {
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
+    let frames = (!follow_up).then_some(tx);
     tokio::spawn(async move {
         let _turn = turn;
-        match follow(&rpc, &mut stream, &id, &mid, Some(&tx), true).await {
+        match follow(&rpc, &mut stream, &id, &mid, frames.as_ref(), true).await {
+            Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
-                emit(&tx, "done", reply).await;
+                if let Some(tx) = &frames {
+                    emit(tx, "done", reply).await;
+                }
+                // A queued message can be edited before it starts.
+                let text = if follow_up {
+                    s.detail(&id).await.ok().and_then(|p| {
+                        p["messages"].as_array()?.iter().find(|m| m["id"] == mid)?["text"]
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                } else {
+                    Some(text)
+                };
+                let Some(text) = text else { return };
                 super::brain::after_turn(s, id, mid, text, answer);
             }
-            Err(e) => emit(&tx, "failure", json!(e.0)).await,
+            Err(e) => {
+                if let Some(tx) = &frames {
+                    emit(tx, "failure", json!(e.0)).await;
+                }
+            }
         }
     });
+    if follow_up {
+        // Queue/steer commands acknowledge storage. The existing turn keeps its own SSE stream.
+        return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
+    }
     Ok(Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::default())
         .into_response())
@@ -80,12 +106,13 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if selection["model"] == saved["model"] && selection["instanceId"] == saved["instanceId"] {
         picker::inherit_options(&mut selection, saved);
     }
-    if &selection != saved {
+    let immediate = input.dispatch_mode == DispatchMode::StartImmediately;
+    if immediate && &selection != saved {
         rpc.unary("orchestration.dispatchCommand", &json!({
             "type":"thread.model-selection.set","threadId":id,"commandId":random_id(),"modelSelection":selection
         })).await?;
     }
-    if p["thread"]["runtimeMode"] != mode {
+    if immediate && p["thread"]["runtimeMode"] != mode {
         rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
     }
     let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
@@ -100,7 +127,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     .await
     .map_err(|_| Failure("thread subscription timed out"))??;
     let mid = input.message_id;
-    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":[],"dispatchMode":{"type":"start_immediately"},"createdBy":"user","creationSource":"web"})).await?;
+    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":[],"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"})).await?;
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
@@ -194,6 +221,7 @@ pub(super) async fn start(
         Send {
             text,
             selection: Some(selection),
+            dispatch_mode: DispatchMode::StartImmediately,
             message_id: uuid::Uuid::new_v4().to_string(),
         },
     )
@@ -225,6 +253,15 @@ pub(super) async fn follow(
     let mut first = true;
     while let Some(item) = stream.next().await {
         let item = item?;
+        if let ThreadItem::Snapshot { projection, .. } = &item
+            && projection["turnItems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|i| is_steer(i, mid))
+        {
+            return Ok(Value::Null);
+        }
         if let ThreadItem::Snapshot { projection, .. } = &item
             && let Some(active) = projection["runs"]
                 .as_array()
@@ -271,15 +308,16 @@ pub(super) async fn follow(
             continue;
         }
         let p = event.payload;
-        if notify_phone {
-            arca_relay_link::observe(&event.event_type, id, &p);
-        }
+
         match event.event_type.as_str() {
             "run.created" | "run.updated" if p["userMessageId"] == mid => {
                 run = p["id"]
                     .as_str()
                     .ok_or(Failure("invalid run identity"))?
                     .to_string();
+                if notify_phone {
+                    arca_relay_link::observe(&event.event_type, id, &p);
+                }
                 match p["status"].as_str() {
                     Some("completed") => {
                         if last.is_null() {
@@ -306,12 +344,18 @@ pub(super) async fn follow(
                 }
                 last = p;
             }
+            "turn-item.updated" if is_steer(&p, mid) => return Ok(Value::Null),
             "turn-item.updated" if !run.is_empty() && p["runId"] == run => {
                 if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
                     emit(tx, "activity", row).await;
                 }
             }
-            "runtime-request.created" | "runtime-request.updated" => {
+            "runtime-request.created" | "runtime-request.updated"
+                if !run.is_empty() && p["runId"] == run =>
+            {
+                if notify_phone {
+                    arca_relay_link::observe(&event.event_type, id, &p);
+                }
                 handle_request(rpc, id, &p).await?
             }
             _ => {}
@@ -321,6 +365,15 @@ pub(super) async fn follow(
         "engine stream disconnected; check the thread before retrying",
     ))
 }
+pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
+    item["messageId"] == mid
+        && item["type"] == "user_message"
+        && matches!(
+            item["inputIntent"].as_str(),
+            Some("steer" | "promoted_queued_to_steer")
+        )
+}
+
 async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
     if p["status"] == "pending" && p["responseCapability"]["type"] == "live" {
         let rid = p["id"]
@@ -340,23 +393,155 @@ pub(super) fn in_progress(run: &Value) -> bool {
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;
-    if let Some(run) = p["runs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .find(|run| in_progress(run))
-    {
-        let tag = if run["status"] == "queued" {
-            "queued-run.cancel"
-        } else {
-            "run.interrupt"
-        };
+    if let Some(run) = active_run(&p) {
         rpc.unary(
             "orchestration.dispatchCommand",
-            &json!({"type":tag,"commandId":random_id(),"threadId":id,"runId":run["id"]}),
+            &json!({"type":"run.interrupt","commandId":random_id(),"threadId":id,"runId":run["id"]}),
         )
         .await?;
     }
     Ok(Json(Value::Null))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum QueueAction {
+    Edit { text: String },
+    Cancel,
+}
+
+pub(super) async fn update_queued(
+    State(s): State<App>,
+    Path((id, run)): Path<(String, String)>,
+    Json(action): Json<QueueAction>,
+) -> Result<Json<Value>> {
+    let _turn = s.admit_turn()?;
+    s.require_visible(&id)?;
+    let mut command = json!({"commandId":random_id(), "threadId":id, "runId":run});
+    match action {
+        QueueAction::Edit { text } => {
+            if text.trim().is_empty() || text.len() > 128 * 1024 {
+                return Err(Failure("invalid chat message"));
+            }
+            command["type"] = json!("queued-run.edit");
+            command["text"] = json!(text);
+        }
+        QueueAction::Cancel => command["type"] = json!("queued-run.cancel"),
+    }
+    // The engine checks queue membership atomically with the mutation.
+    s.rpc()
+        .await?
+        .unary("orchestration.dispatchCommand", &command)
+        .await?;
+    Ok(Json(Value::Null))
+}
+
+#[cfg(test)]
+mod dispatch_mode_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn queued_follower_ignores_the_active_reply_and_settles_on_its_own_run() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let updates = [
+                (
+                    "run.created",
+                    json!({"id":"q","status":"queued","userMessageId":"later"}),
+                ),
+                (
+                    "message.updated",
+                    json!({"runId":"first","role":"assistant","text":"first answer"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"first","status":"completed","userMessageId":"initial"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"q","status":"running","userMessageId":"later"}),
+                ),
+                (
+                    "message.updated",
+                    json!({"runId":"q","role":"assistant","text":"second answer"}),
+                ),
+                (
+                    "run.updated",
+                    json!({"id":"q","status":"completed","userMessageId":"later"}),
+                ),
+            ];
+            let values: Vec<_> = updates.into_iter().enumerate().map(|(i, (kind, payload))| json!({
+                "kind":"event","sequence":i+1,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-11-30T12:00:00Z","type":kind,"payload":payload}
+            })).collect();
+            ws.send(Message::Text(
+                json!({"_tag":"Chunk","requestId":request["id"],"values":values})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            // Keep the WebSocket alive while the client consumes the frames.
+            let _ = ws.next().await;
+        });
+        let rpc = T3Client::connect(
+            url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let mut stream = rpc
+            .subscribe_thread(ThreadId::new("chat"), None, true)
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(5),
+            follow(&rpc, &mut stream, "chat", "later", None, false),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply["markdown"], "second answer");
+        drop(stream);
+        engine.await.unwrap();
+    }
+
+    #[test]
+    fn old_clients_start_immediately_and_only_composer_modes_deserialize() {
+        let mut request = json!({"text":"hello", "messageId":"unused"});
+        assert_eq!(
+            serde_json::from_value::<Send>(request.clone())
+                .unwrap()
+                .dispatch_mode,
+            DispatchMode::StartImmediately
+        );
+        for mode in [
+            json!({"type":"steer_active"}),
+            json!({"type":"restart_active","targetRunId":"active"}),
+            json!("queue_after_active"),
+        ] {
+            request["dispatchMode"] = mode;
+            assert!(serde_json::from_value::<Send>(request.clone()).is_err());
+        }
+        let mode = json!({"type":"steer_active","targetRunId":"active"});
+        request["dispatchMode"] = mode.clone();
+        assert_eq!(
+            json!(
+                serde_json::from_value::<Send>(request)
+                    .unwrap()
+                    .dispatch_mode
+            ),
+            mode
+        );
+    }
 }

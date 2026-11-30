@@ -166,7 +166,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
-  const live: ChatMessage[] = streaming && chat.pending
+  const live: ChatMessage[] = streaming && chat.pending && !chat.following
     ? [...stored, { id: "pending-reply", role: "assistant", markdown: smooth, createdAt: chat.pending.createdAt }]
     : stored;
   const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
@@ -241,9 +241,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     setQueued(null);
     setQueueFailed(false);
   }
-  function submitDraft(text: string) {
+  function submitDraft(text: string, steer = false) {
     pinned.current = true;
-    if (ai.ready !== true && !chat.selectedId) {
+    if (ai.ready !== true && !chat.selectedId && !chat.busy) {
       const item: QueuedMessage = {
         id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
         ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
@@ -261,7 +261,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       return Promise.resolve(true);
     }
     return new Promise<boolean>((resolve) => {
-      void chat.send(text, selection, undefined, { onAccepted: () => resolve(true) })
+      void chat.send(text, selection, undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, onAccepted: () => resolve(true) })
         .then(() => resolve(false));
     });
   }
@@ -285,11 +285,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
             const runId = message.runId;
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
-            return <MessageRow key={message.id} message={message} threadId={thread.id} showTime={showTime}
+            return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
               work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
               onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread} />;
           })}</ol>
-          {chat.running && !chat.pending && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
+          {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {replied && !streaming && welcomeExtra}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
@@ -317,7 +317,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
+          disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
@@ -326,6 +327,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
+        {chat.busy && data.sendFollowUp && <small className="queue-shortcuts">{t("queueShortcuts")}</small>}
+        {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
@@ -335,7 +338,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+  updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
   data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
@@ -352,12 +356,40 @@ const MessageRow = memo(function MessageRow({ message, threadId, showTime, work,
         <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>
-        {message.role === "user" && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
+        {message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
+        {message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
+        {message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
         {pendingReply && <WorkingRow since={message.createdAt} />}
         {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
       </>}
   </li>;
 });
+
+function QueueControls({ message, run, update }: { message: ChatMessage; run: string; update: ChatState["updateQueued"] }) {
+  const { t } = useLanguage();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function apply(text?: string) {
+    setSaving(true);
+    const ok = await update(run, text === undefined ? { type: "cancel" } : { type: "edit", text: text.trim() });
+    setSaving(false);
+    setFailed(!ok);
+    if (ok) setDraft(null);
+  }
+  return <div className="queue-controls" role="group" aria-label={t("queueBadge")}>
+    <span>{t("queueBadge")}</span>
+    {draft === null ? <>
+      <button type="button" disabled={saving} onClick={() => setDraft(message.markdown)}>{t("queuedEdit")}</button>
+      <button type="button" disabled={saving} onClick={() => void apply()}>{t("cancel")}</button>
+    </> : <>
+      <textarea aria-label={t("queuedEdit")} value={draft} onChange={e => setDraft(e.target.value)} />
+      <button type="button" disabled={saving || !draft.trim()} onClick={() => void apply(draft)}>{t("queueSave")}</button>
+      <button type="button" disabled={saving} onClick={() => setDraft(null)}>{t("cancel")}</button>
+    </>}
+    {failed && <span role="alert">{t("queueUpdateError")}</span>}
+  </div>;
+}
 
 /// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
 function RunsIn({ chat }: { chat: ChatState }) {

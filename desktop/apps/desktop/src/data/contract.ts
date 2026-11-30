@@ -29,8 +29,12 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null };
-export type ChatThread = NativeChatThread & {
+export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
+export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered" };
+export type ChatThread = Omit<NativeChatThread, "messages"> & {
+  messages: ChatMessage[];
+  activeRunId?: string | null;
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   projectId?: string;
@@ -159,6 +163,8 @@ export interface DesktopData {
   /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
   focusApp?(): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
+  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection): Promise<void>;
+  updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
   sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string): Promise<ChatMessage>;
