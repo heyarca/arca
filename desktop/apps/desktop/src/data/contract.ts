@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { ChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -26,8 +26,10 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type { ChatMessage } from "../bindings";
+export type ChatMessage = NativeChatMessage & { runId?: string | null };
 export type ChatThread = NativeChatThread & {
+  reactions?: Record<string, import("./brain").ReactionEmoji>;
+  missingChanges?: boolean;
   projectId?: string;
   provider?: string;
   model?: string;
@@ -44,7 +46,7 @@ export type ChatThread = NativeChatThread & {
 };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
-export type ChatProject = { id: string; title: string; workspaceRoot: string };
+export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
@@ -125,20 +127,20 @@ export interface DesktopData {
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
   sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void): Promise<ChatMessage>;
-  listProjects?(): Promise<ChatProject[]>;
+  listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
   openInEditor?(threadId: string): Promise<void>;
-  revealInFinder?(path: string): Promise<void>;
-  /** The thread's terminal (the engine's PTY) in its folder; "scratch" when no chat is open. */
-  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void): TerminalSession;
+  revealInFinder?(threadId: string): Promise<void>;
+  /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
+  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
   /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
-  readMarkdownFile?(path: string, threadId: string | null): Promise<{ path: string; markdown: string; mtimeMs: number }>;
+  readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */
-  markdownImageUrl?(src: string, filePath: string): string | null;
+  markdownImageUrl?(src: string, filePath: string, threadId: string): string | null;
   /** Opens one file in the first editor found on this Mac. */
-  openFileInEditor?(path: string): Promise<void>;
+  openFileInEditor?(path: string, threadId: string): Promise<void>;
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;

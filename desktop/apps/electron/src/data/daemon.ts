@@ -166,12 +166,12 @@ export class DaemonClient {
 
   /// One JSON request/response round trip. Rejects with the ErrorBody shape of
   /// the daemon answer, or `{code: "unavailable"}` when the transport failed.
-  async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async json<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     await this.#authorize();
     const headers: Record<string, string> = {};
     if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
     if (body !== undefined) headers["content-type"] = "application/json";
-    const text = await this.#read(method, path, headers, body === undefined ? undefined : JSON.stringify(body), undefined);
+    const text = await this.#read(method, path, headers, body === undefined ? undefined : JSON.stringify(body), signal);
     return JSON.parse(text) as T;
   }
 

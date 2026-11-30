@@ -12,13 +12,32 @@ pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
     Ok(Json(json!(rows(&shell, &scratch["projectId"]))))
 }
 
+fn project_row(p: &Value) -> Value {
+    let can_worktree = p["workspaceRoot"]
+        .as_str()
+        .and_then(worktree_branch)
+        .is_some();
+    json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"canWorktree":can_worktree})
+}
+
+fn worktree_branch(root: &str) -> Option<String> {
+    std::process::Command::new("git")
+        .args(["-C", root, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|b| b.trim().to_owned())
+        .filter(|b| !b.is_empty() && b != "HEAD")
+}
+
 fn rows(shell: &Value, scratch: &Value) -> Vec<Value> {
     let mut rows = shell["projects"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|p| p["id"] != *scratch && p["archivedAt"].is_null())
-        .map(|p| json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"]}))
+        .map(project_row)
         .collect::<Vec<_>>();
     rows.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
     rows
@@ -55,9 +74,7 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
                 "title":title,"workspaceRoot":root,"defaultModelSelection":null}),
         )
         .await?;
-    Ok(Json(
-        json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"]}),
-    ))
+    Ok(Json(project_row(&p)))
 }
 
 /// The project a new chat runs in and how: the project folder itself, or a new worktree of it
@@ -85,15 +102,8 @@ pub(super) async fn workspace(
     let root = p["workspaceRoot"]
         .as_str()
         .ok_or(Failure("unknown project"))?;
-    let branch = std::process::Command::new("git")
-        .args(["-C", root, "rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|b| b.trim().to_owned())
-        .filter(|b| !b.is_empty() && b != "HEAD")
-        .ok_or(Failure("a worktree needs a Git folder on a branch"))?;
+    let branch =
+        worktree_branch(root).ok_or(Failure("a worktree needs a Git folder on a branch"))?;
     Ok((p["id"].clone(), json!({"type":"worktree","baseRef":branch})))
 }
 
@@ -134,11 +144,30 @@ pub(super) fn changes(p: &Value) -> Value {
 }
 
 fn last_turn(p: &Value) -> Option<u64> {
+    let completed: std::collections::HashSet<_> = p["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["status"] == "completed")
+        .filter_map(|r| r["id"].as_str())
+        .collect();
     p["checkpoints"]
         .as_array()?
         .iter()
+        .filter(|c| {
+            c["status"] == "ready" && c["runId"].as_str().is_some_and(|id| completed.contains(id))
+        })
         .filter_map(|c| c["appRunOrdinal"].as_u64())
         .max()
+}
+
+pub(super) fn missing_changes(p: &Value) -> bool {
+    let ready = last_turn(p);
+    p["checkpoints"].as_array().into_iter().flatten().any(|c| {
+        c["appRunOrdinal"]
+            .as_u64()
+            .is_some_and(|n| ready.is_none_or(|last| n > last))
+    })
 }
 
 /// The thread's whole patch, from the engine's checkpoints.
@@ -202,15 +231,17 @@ mod tests {
 
     #[test]
     fn changes_sum_ready_checkpoints_and_rows_skip_scratch() {
-        let p = json!({"checkpoints":[
-            {"status":"ready","appRunOrdinal":1,"files":[{"path":"a.rs","additions":3,"deletions":1}]},
-            {"status":"ready","appRunOrdinal":2,"files":[{"path":"a.rs","additions":2,"deletions":0},{"path":"b.rs","additions":1,"deletions":4}]},
+        let p = json!({"runs":[{"id":"first","status":"completed"},{"id":"second","status":"completed"},{"id":"stopped","status":"interrupted"}],"checkpoints":[
+            {"status":"ready","runId":"first","appRunOrdinal":1,"files":[{"path":"a.rs","additions":3,"deletions":1}]},
+            {"status":"ready","runId":"second","appRunOrdinal":2,"files":[{"path":"a.rs","additions":2,"deletions":0},{"path":"b.rs","additions":1,"deletions":4}]},
+            {"status":"ready","runId":"stopped","appRunOrdinal":4,"files":[]},
             {"status":"error","appRunOrdinal":3,"files":[{"path":"c.rs","additions":9,"deletions":9}]}]});
         assert_eq!(
             changes(&p),
             json!([{"path":"a.rs","additions":5,"deletions":1},{"path":"b.rs","additions":1,"deletions":4}])
         );
-        assert_eq!(last_turn(&p), Some(3));
+        assert_eq!(last_turn(&p), Some(2));
+        assert!(missing_changes(&p));
         let shell = json!({"projects":[
             {"id":"s","title":"Scratch","workspaceRoot":"/s","archivedAt":null,"createdAt":"2026-12-01T00:00:00Z"},
             {"id":"r","title":"repo","workspaceRoot":"/r","archivedAt":null,"createdAt":"2026-12-01T01:00:00Z"},
@@ -221,63 +252,49 @@ mod tests {
     }
 }
 
-/// Every folder an agent works in: project folders, the scratch folder and thread worktrees.
-async fn roots(s: &App) -> Result<Vec<std::path::PathBuf>> {
-    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    let mut roots = vec![];
-    for v in shell["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| &p["workspaceRoot"])
-        .chain(
-            shell["threads"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|t| &t["worktreePath"]),
-        )
-    {
-        if let Some(root) = v
-            .as_str()
-            .and_then(|r| std::path::Path::new(r).canonicalize().ok())
-        {
-            roots.push(root);
-        }
-    }
-    Ok(roots)
-}
-
 #[derive(Deserialize)]
 pub(super) struct FileQuery {
     path: String,
     #[serde(rename = "threadId")]
-    thread: Option<String>,
+    thread: String,
 }
 
-/// Resolves a path the agent wrote (absolute, or relative to the thread's folder) to a file
-/// inside one of the agents' folders, with one of the allowed extensions.
-async fn resolve(s: &App, q: &FileQuery, kinds: &[&str]) -> Result<std::path::PathBuf> {
-    let raw = std::path::Path::new(&q.path);
-    let joined = if raw.is_absolute() {
-        raw.to_owned()
-    } else {
-        let id = q.thread.as_deref().ok_or(Failure("unknown file"))?;
-        let p = s.detail(id).await?;
-        std::path::Path::new(&folder(s, &p).await?).join(raw)
-    };
-    let path = joined.canonicalize().map_err(|_| Failure("unknown file"))?;
+async fn resolve(s: &App, q: &FileQuery, kinds: &[&str]) -> Result<PathBuf> {
+    let p = s.detail(&q.thread).await?;
+    let root = folder(s, &p).await?;
+    workspace_file(std::path::Path::new(&root), &q.path, kinds)
+}
+
+fn workspace_file(root: &std::path::Path, name: &str, kinds: &[&str]) -> Result<PathBuf> {
+    let root = root.canonicalize()?;
+    let path = root
+        .join(name)
+        .canonicalize()
+        .map_err(|_| Failure("unknown file"))?;
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-    if !path.is_file() || !ext.is_some_and(|e| kinds.contains(&e.as_str())) {
-        return Err(Failure("unknown file"));
-    }
-    if !roots(s).await?.iter().any(|r| path.starts_with(r)) {
-        return Err(Failure("file is outside the agent folders"));
+    if !path.starts_with(&root)
+        || !path.is_file()
+        || !ext.is_some_and(|e| kinds.contains(&e.as_str()))
+    {
+        return Err(Failure("unknown workspace file"));
     }
     Ok(path)
+}
+
+/// Finder only reveals the server-resolved thread directory.
+pub(super) async fn workspace_folder(
+    State(s): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let projection = s.detail(&id).await?;
+    let root = PathBuf::from(folder(&s, &projection).await?).canonicalize()?;
+    if !root.is_dir() {
+        return Err(Failure("unknown workspace"));
+    }
+    Ok(Json(json!({"folder":root})))
 }
 
 /// A Markdown file, for the side-panel viewer. `mtimeMs` lets the viewer reload on change.
@@ -336,20 +353,11 @@ pub(super) async fn read_image(
         .into_response())
 }
 
-#[derive(Deserialize)]
-pub(super) struct OpenFile {
-    path: String,
-}
-
 /// Opens one file from the agent folders in the first editor the engine finds.
 pub(super) async fn open_file(
     State(s): State<App>,
-    Json(input): Json<OpenFile>,
+    Json(q): Json<FileQuery>,
 ) -> Result<Json<Value>> {
-    let q = FileQuery {
-        path: input.path,
-        thread: None,
-    };
     let path = resolve(&s, &q, &["md", "markdown"]).await?;
     let rpc = s.rpc().await?;
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
@@ -362,4 +370,73 @@ pub(super) async fn open_file(
     )
     .await?;
     Ok(Json(json!({"editor":editor})))
+}
+
+#[cfg(test)]
+mod file_scope_tests {
+    use super::*;
+
+    #[test]
+    fn files_are_scoped_to_the_canonical_thread_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("worktree");
+        let sibling = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&sibling).unwrap();
+        std::fs::write(root.join("notes.md"), "local").unwrap();
+        std::fs::write(sibling.join("notes.md"), "other").unwrap();
+        std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+        assert_eq!(
+            workspace_file(&root, "notes.md", &["md"]).unwrap(),
+            root.canonicalize().unwrap().join("notes.md")
+        );
+        for outside in [
+            sibling.join("notes.md"),
+            root.join("../project/notes.md"),
+            root.join("linked/notes.md"),
+        ] {
+            assert!(workspace_file(&root, outside.to_str().unwrap(), &["md"]).is_err());
+        }
+    }
+
+    #[test]
+    fn worktree_needs_a_commit_on_an_attached_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_str().unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
+        assert!(worktree_branch(root).is_none());
+        git(&["init", "-b", "main"]);
+        assert!(worktree_branch(root).is_none());
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ]);
+        assert_eq!(worktree_branch(root).as_deref(), Some("main"));
+        git(&["checkout", "--detach"]);
+        assert!(worktree_branch(root).is_none());
+    }
+
+    #[test]
+    fn file_requests_require_the_owning_thread() {
+        assert!(serde_json::from_value::<FileQuery>(json!({"path":"notes.md"})).is_err());
+    }
 }

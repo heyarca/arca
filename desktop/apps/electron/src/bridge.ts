@@ -34,7 +34,7 @@ export type ArcaBridge = {
   onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
   // The system folder picker; null when cancelled. Reveal shows an existing folder in Finder.
   pickFolder(): Promise<string | null>;
-  revealPath(path: string): Promise<void>;
+  revealPath(threadId: string): Promise<void>;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
 };

@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld(
     saveSignInRecord: (record: string) => ipcRenderer.invoke("arca:sign-in-record:save", record),
     deleteSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:delete"),
     pickFolder: () => ipcRenderer.invoke("arca:pick-folder"),
-    revealPath: (path: string) => ipcRenderer.invoke("arca:reveal-path", path),
+    revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
     onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {
       const forward = (_event: IpcRendererEvent, payload: BrowserWindowEvent): void =>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { HighlightBar } from "../components/HighlightBar";
@@ -58,7 +58,10 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     interrupt: () => { if (chat.busy) void chat.stop?.().catch(() => {}); },
   }, chat.busy);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [reactions, setReactions] = useState<Record<string, ReactionEmoji>>({});
+  const [reactionEdits, setReactionEdits] = useState<Record<string, ReactionEmoji | null>>({});
+  const reactionWrites = useRef(new Set<string>());
+  useEffect(() => { reactionWrites.current = new Set(); setReactionEdits({}); }, [chat.selectedId]);
+  const reactions = { ...chat.detail?.reactions, ...reactionEdits };
   const [terminal, setTerminal] = useState(false);
   const [mdFile, setMdFile] = useState<string | null>(null);
   useEffect(() => { setMdFile(null); }, [chat.selectedId]);
@@ -76,10 +79,11 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     if (action === "execute") {
       // A highlight becomes a real task: a new thread whose prompt is the quote plus the message it came from.
       const prompt = `${t("executePrompt")}\n\n> ${highlight.quote.replace(/\n/g, "\n> ")}\n\n${t("executeContext")}\n\n${highlight.text}`;
-      chat.newChat();
+      const source = chat.detail;
+      if (!source || source.id !== highlight.threadId) return;
+      setNotice(null);
       pinned.current = true;
-      setNotice({ ok: true, text: t("executeStarted") });
-      void chat.send(prompt, selection);
+      void chat.send(prompt, selection, undefined, { source, onAccepted: () => setNotice({ ok: true, text: t("executeStarted") }) });
       return;
     }
     if (!data.dispatchGesture) { setNotice({ ok: false, text: t("highlightFailed").replace("{action}", name) }); return; }
@@ -91,12 +95,33 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     }
   }
   async function onReact(emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) {
-    setReactions((current) => { const next = { ...current }; if (operation === "add") next[message.messageId] = emoji; else delete next[message.messageId]; return next; });
-    if (!data.dispatchGesture) return;
-    try { await data.dispatchGesture(buildReactionRequest(message, emoji, operation, { collectionId: "chat", commandId: crypto.randomUUID() })); }
-    catch { setNotice({ ok: false, text: t("highlightError").replace("{action}", emoji) }); }
+    if (!data.dispatchGesture) {
+      setReactionEdits((current) => ({ ...current, [message.messageId]: operation === "add" ? emoji : null }));
+      return;
+    }
+    if (reactionWrites.current.has(message.messageId)) return;
+    const writes = reactionWrites.current;
+    writes.add(message.messageId);
+    try {
+      const receipt = await data.dispatchGesture(buildReactionRequest(message, emoji, operation, { collectionId: "chat", commandId: crypto.randomUUID() }));
+      if (receipt.status === "rejected") throw new Error("reaction rejected");
+      if (writes === reactionWrites.current) setReactionEdits((current) => ({ ...current, [message.messageId]: operation === "add" ? emoji : null }));
+    } catch {
+      if (writes === reactionWrites.current) setNotice({ ok: false, text: t("highlightError").replace("{action}", emoji) });
+    } finally { writes.delete(message.messageId); }
   }
   const stored = Array.isArray(chat.messages) ? chat.messages : [];
+  const lastReplies = useMemo(() => {
+    const replies = new Map<string, string>();
+    if (Array.isArray(chat.messages)) for (const message of chat.messages) {
+      if (message.role === "assistant" && message.runId) replies.set(message.runId, message.id);
+    }
+    return replies;
+  }, [chat.messages]);
+  const projectId = chat.selectedId ? chat.detail?.projectId : chat.target.projectId;
+  const project = chat.projects.find((p) => p.id === projectId);
+  const waitingForWorktree = !chat.selectedId && chat.target.workspace === "worktree";
+  const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
   const live: ChatMessage[] = streaming && chat.pending
@@ -108,8 +133,16 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     : undefined;
   const mood = streaming ? "thinking" : "idle";
   // Work rows by run, shown above the reply of that run; the turn in flight shows its own rows.
-  const byRun = new Map<string, ChatActivity[]>();
-  for (const row of chat.activity ?? []) if (row.runId) byRun.set(row.runId, [...(byRun.get(row.runId) ?? []), row]);
+  const byRun = useMemo(() => {
+    const groups = new Map<string, ChatActivity[]>();
+    for (const row of chat.activity) {
+      if (!row.runId) continue;
+      const group = groups.get(row.runId);
+      if (group) group.push(row);
+      else groups.set(row.runId, [row]);
+    }
+    return groups;
+  }, [chat.activity]);
   // Stay pinned to the bottom only while the reader is there.
   const onScroll = () => { const el = threadRef.current; if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; };
   useLayoutEffect(() => {
@@ -117,6 +150,13 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [live.length, smooth, chat.pending?.activity.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
+  function submitDraft(text: string) {
+    pinned.current = true;
+    return new Promise<boolean>((resolve) => {
+      void chat.send(text, selection, undefined, { onAccepted: () => resolve(true) })
+        .then(() => resolve(false));
+    });
+  }
   const openThread = (id: string) => { void chat.openThread(id); };
   return (<>
     <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)}>
@@ -135,9 +175,8 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
               || new Date(message.createdAt).toDateString() !== new Date(previous.createdAt).toDateString();
             const pendingReply = message.id === "pending-reply";
             const fresh = pendingReply || message.id.startsWith("sending-");
-            const runId = (message as ChatMessage & { runId?: string | null }).runId;
-            // One work log per run, on the run's last reply (a provider can send several replies in one run).
-            const lastOfRun = !thread.messages.slice(i + 1).some((m) => m.role === "assistant" && (m as ChatMessage & { runId?: string | null }).runId === runId);
+            const runId = message.runId;
+            const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? [] : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? [] : [];
             const ref = { threadId: thread.id, messageId: message.id, sourceRevision: message.createdAt };
             return <li key={message.id} data-role={message.role} data-fresh={fresh || undefined}>
@@ -154,7 +193,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
                 </>}
             </li>;
           })}</ol>
-          {chat.detail && chat.detail.id === thread.id && <ChangedFiles data={data} thread={chat.detail} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
+          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
         </article> : <div className="chat-welcome">
@@ -166,7 +205,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer voiceDraft={talk.phase ? talk.draft : undefined} onSend={(text) => { pinned.current = true; void chat.send(text, selection); }} disabled={chat.busy}
+        <Composer voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
           leading={<><AttachMenu />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
@@ -175,12 +214,12 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
-        {!talk.error && chat.pending?.failed && <p className="chat-send-error" role="alert">{t("chatSendError")}</p>}
+        {!talk.error && chat.pending?.failed && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
-      {terminal && <TerminalPanel data={data} threadId={chat.selectedId} onClose={() => setTerminal(false)}
-        folder={chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === (chat.detail?.projectId ?? chat.target.projectId))?.workspaceRoot ?? null} />}
+      {terminal && <TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
+        folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} />}
     </section>
-    {mdFile && <MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} />}
+    {mdFile && chat.selectedId && <MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} />}
   </>);
 }
 
@@ -191,7 +230,7 @@ function RunsIn({ chat }: { chat: ChatState }) {
   if (!project) return chat.projects.length ? <p className="runs-in">{t("runsIn")} <b>{t("projectScratch")}</b></p> : null;
   return <div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
     <span role="radiogroup" aria-label={t("runsIn")}>{(["folder", "worktree"] as const).map((w) =>
-      <button key={w} type="button" role="radio" aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>;
+      <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>;
 }
 
 /** The character at the top of the chat: pressing it opens the color editor anchored below it. */

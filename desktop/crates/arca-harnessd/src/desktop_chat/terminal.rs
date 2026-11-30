@@ -13,22 +13,26 @@ const SCRATCH: &str = "scratch";
 
 /// The engine thread id and folder for a terminal: the chat thread's folder, or Scratch.
 async fn place(s: &App, id: &str) -> Result<(String, String)> {
-    if id == SCRATCH {
-        let scratch = s
-            .rpc()
-            .await?
-            .unary("projects.ensureScratch", &json!({}))
-            .await?;
+    if id == SCRATCH || id.starts_with("project:") {
+        let project_id = if let Some(project) = id.strip_prefix("project:") {
+            json!(project)
+        } else {
+            s.rpc()
+                .await?
+                .unary("projects.ensureScratch", &json!({}))
+                .await?["projectId"]
+                .clone()
+        };
         let shell = s.engine().await?.read("/api/orchestration/shell").await?;
         let root = shell["projects"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|p| p["id"] == scratch["projectId"])
+            .find(|p| p["id"] == project_id)
             .and_then(|p| p["workspaceRoot"].as_str())
-            .ok_or(Failure("scratch folder unavailable"))?
+            .ok_or(Failure("project folder unavailable"))?
             .to_owned();
-        return Ok((format!("arca-{SCRATCH}"), root));
+        return Ok((format!("arca-{id}"), root));
     }
     let p = s.detail(id).await?;
     Ok((id.to_owned(), projects::folder(s, &p).await?))
@@ -56,7 +60,10 @@ pub(super) async fn stream(
         .await?;
     let (tx, rx) = mpsc::channel::<std::result::Result<Event, Infallible>>(256);
     tokio::spawn(async move {
-        while let Some(item) = rpc.next().await {
+        loop {
+            let Some(item) = next_attached(&tx, rpc.next()).await else {
+                return;
+            };
             let frame = match item {
                 Ok(v) => Event::default().event("terminal").data(v.to_string()),
                 Err(_) => Event::default()
@@ -72,6 +79,39 @@ pub(super) async fn stream(
     Ok(Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::default())
         .into_response())
+}
+
+async fn next_attached<T, U>(
+    tx: &mpsc::Sender<T>,
+    next: impl Future<Output = Option<U>>,
+) -> Option<U> {
+    tokio::select! {
+        _ = tx.closed() => None,
+        item = next => item,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closing_a_quiet_terminal_releases_the_forwarder() {
+        let (tx, rx) = mpsc::channel::<()>(1);
+        let join = tokio::spawn(async move {
+            next_attached(&tx, std::future::pending::<Option<Value>>()).await
+        });
+        tokio::task::yield_now().await;
+        assert!(!join.is_finished());
+        drop(rx);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), join)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+    }
 }
 
 #[derive(Deserialize)]

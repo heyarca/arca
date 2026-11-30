@@ -10,6 +10,7 @@ export type PendingReply = {
   activity: ChatActivity[];
   createdAt: string;
   failed: boolean;
+  creationFailed?: boolean;
 } | null;
 
 /// The Chat screen's thread state: the history list, the open thread's stored
@@ -32,6 +33,7 @@ export function useChat(data: DesktopData) {
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const viewGeneration = useRef(0);
+  const startingTask = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -49,22 +51,50 @@ export function useChat(data: DesktopData) {
   }, [data]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
-  const loadProjects = useCallback(async () => {
-    if (!data.listProjects) return;
-    // The engine starts on first use; a cold start can refuse the first read, so try a few times.
-    for (let attempt = 0; attempt < 30; attempt++) {
-      // A read sent while the engine is still starting can hang; give each try 8 seconds.
-      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000));
-      try { const value = await Promise.race([data.listProjects(), timeout]); if (mounted.current) setProjects(value); return; }
-      catch { await new Promise((resolve) => setTimeout(resolve, 1000)); }
-    }
+  const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
+  const loadProjects = useCallback(() => {
+    if (!data.listProjects) return Promise.resolve();
+    if (projectRequest.current) return projectRequest.current.done;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const deadline = setTimeout(() => controller.abort(), 8000);
+    const list = data.listProjects;
+    const done = (async () => {
+      for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        try {
+          const value = await list(signal);
+          if (!signal.aborted) {
+            setProjects(value);
+            setTarget((current) => current.workspace === "worktree" &&
+              !value.some((project) => project.id === current.projectId && project.canWorktree)
+              ? { ...current, workspace: "folder" } : current);
+          }
+          return;
+        } catch {
+          if (signal.aborted || attempt === 2) return;
+          await new Promise<void>((resolve) => {
+            const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+            const timer = setTimeout(finish, 1000);
+            signal.addEventListener("abort", finish, { once: true });
+          });
+        }
+      }
+    })().finally(() => {
+      clearTimeout(deadline);
+      if (projectRequest.current?.controller === controller) projectRequest.current = null;
+    });
+    projectRequest.current = { controller, done };
+    return done;
   }, [data]);
-  useEffect(() => { void loadProjects(); }, [loadProjects]);
-  // Threads reload after every turn and owner change; the project list follows.
-  useEffect(() => { if (Array.isArray(threads)) void loadProjects(); }, [threads, loadProjects]);
+  useEffect(() => {
+    void loadProjects();
+    return () => { projectRequest.current?.controller.abort(); projectRequest.current = null; };
+  }, [loadProjects]);
   const addProject = useCallback(async () => {
     const added = await data.addProject?.();
     if (!added) return null;
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
     await loadProjects();
     if (mounted.current) setTarget({ projectId: added.id, workspace: "folder" });
     return added;
@@ -72,13 +102,20 @@ export function useChat(data: DesktopData) {
 
   const reloadThreads = useCallback(() => {
     setThreads(null);
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
+    setProjects([]);
+    setTarget({ projectId: null, workspace: "folder" });
+    void loadProjects();
     void loadThreads();
-  }, [loadThreads]);
+  }, [loadThreads, loadProjects]);
 
   const openThread = useCallback(async (id: string) => {
     viewGeneration.current++;
+    startingTask.current = false;
     selectedRef.current = id;
     setSelectedId(id);
+    setDetail(null);
     setMessages(null);
     setPending(null);
     sendingRef.current = false;
@@ -92,6 +129,7 @@ export function useChat(data: DesktopData) {
 
   const newChat = useCallback(() => {
     viewGeneration.current++;
+    startingTask.current = false;
     selectedRef.current = null;
     setSelectedId(null);
     setMessages(null);
@@ -101,23 +139,39 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
   }, []);
 
-  const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void) => {
+  const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
+    options?: { source?: ChatThread; onAccepted?: () => void }) => {
     const trimmed = text.trim();
-    if (!trimmed || sendingRef.current) return false;
+    if (!trimmed || startingTask.current) return false;
+    if (options?.source) {
+      if (selectedRef.current !== options.source.id) return false;
+      startingTask.current = true;
+      viewGeneration.current++;
+    } else if (sendingRef.current) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
     setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
+    let creating = !selectedRef.current || Boolean(options?.source);
     try {
-      let open = selectedRef.current;
+      let open = options?.source ? null : selectedRef.current;
       if (!open) {
-        const where = targetRef.current.projectId ? { projectId: targetRef.current.projectId, workspace: targetRef.current.workspace } : {};
-        const created = await data.createChatThread({ title: trimmed, ...selection, ...where });
+        const source = options?.source;
+        const where: typeof target = source
+          ? { projectId: source.projectId ?? null, workspace: source.worktreePath ? "worktree" : "folder" }
+          : targetRef.current;
+        const created = await data.createChatThread({ title: trimmed, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
         if (!currentView()) { void loadThreads(); return false; }
+        creating = false;
+        startingTask.current = false;
         open = created.id;
+        setDetail(created);
+        setActivity([]);
+        setMessages([]);
         selectedRef.current = open;
         if (mounted.current) setSelectedId(open);
       }
+      options?.onAccepted?.();
       const threadId = open;
       if (currentView()) {
         setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
@@ -149,18 +203,20 @@ export function useChat(data: DesktopData) {
       }
       if (currentView()) setPending(null);
       void loadThreads();
+      void loadProjects();
       return currentView();
     } catch {
-      // The user message is saved; only the reply failed.
+      // Creation failures leave the composer and the source thread available for retry.
       if (currentView()) {
-        setPending((current) => (current ? { ...current, failed: true } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
+        setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
+      if (creating) void loadProjects();
       return false;
     } finally {
-      if (currentView()) sendingRef.current = false;
+      if (currentView()) { sendingRef.current = false; startingTask.current = false; }
     }
-  }, [data, loadThreads]);
+  }, [data, loadThreads, loadProjects]);
 
   return {
     threads,

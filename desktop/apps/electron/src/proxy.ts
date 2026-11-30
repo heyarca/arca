@@ -120,6 +120,7 @@ async function forward(
     if (socket.connecting) socket.once("connect", () => clearTimeout(connectTimer));
     else clearTimeout(connectTimer);
   });
+  clientResponse.once("close", () => upstream.destroy());
   clientRequest.pipe(upstream);
   await new Promise<void>((resolve, reject) => {
     upstream.once("response", (upstreamResponse) => {
