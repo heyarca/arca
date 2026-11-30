@@ -7,6 +7,7 @@ import type { useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/insights.css";
+import "../styles/connect.css";
 import "../styles/world.css";
 
 // World: your streak, the skills market, and what other people do with Arca. The streak counts days
