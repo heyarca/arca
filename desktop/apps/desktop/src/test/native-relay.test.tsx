@@ -108,6 +108,7 @@ it("reports unreadable notes and shows the available transcript", async () => {
   expect(await screen.findByText(labels.omittedActionItems)).toBeTruthy();
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();
   expect(screen.queryByText(labels.noNotes)).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
 });
 
