@@ -358,6 +358,7 @@ mod tests {
             state: path.to_owned(),
             owner: "local".into(),
             binary: path.join("unused"),
+            git_card_engine: false,
             engine: Mutex::new(None),
             memory: Arc::new(
                 super::super::brain::Memory::open(

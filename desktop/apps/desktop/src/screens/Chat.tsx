@@ -199,7 +199,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
                 </>}
             </li>;
           })}</ol>
-          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
+          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
         </article> : <div className="chat-welcome">

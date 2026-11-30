@@ -50,13 +50,13 @@ export type ChatThread = NativeChatThread & {
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
-export type GitStatus = { branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
+export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =
   | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
   | { kind: "push"; branch: string }
   | { kind: "createPr"; branch: string; title: string; body: string };
-export type GitIssue = "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; url: string | null };
+export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
+export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {

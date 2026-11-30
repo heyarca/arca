@@ -28,6 +28,7 @@ const initial: GitStatus = {
   isDefault: false,
   files: ["app.ts", "unrelated.md"],
   pr: null,
+  prText: true,
 };
 
 describe("git actions in a chat", () => {
@@ -44,7 +45,7 @@ describe("git actions in a chat", () => {
         return { kind: "pushed" };
       }
       status = { ...status, pr: url };
-      return { kind: "pr", url };
+      return { kind: "pr", url, status: "created" };
     });
     const openMarkdownLink = vi.fn(async () => {});
     const data = fixtureData({ threadGit: async () => status, runGit, openMarkdownLink });
@@ -132,4 +133,61 @@ describe("git actions in a chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Commit changes" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Ask Arca to reconcile");
   });
+});
+
+it.each(["starting", "running"])("blocks submission while the thread is %s", async (status) => {
+  const runGit = vi.fn();
+  const data = fixtureData({ threadGit: async () => initial, runGit });
+  const view = (t: ChatThread) => <ChangedFiles thread={t} folder="/work" data={data} />;
+  const { rerender } = render(view(thread));
+  fireEvent.click(await screen.findByRole("button", { name: "Commit" }));
+  rerender(view({ ...thread, status }));
+  const submit = screen.getByRole("button", { name: "Commit changes" });
+  expect(submit).toHaveProperty("disabled", true);
+  fireEvent.submit(submit.closest("form")!);
+  expect(runGit).not.toHaveBeenCalled();
+});
+
+it("requires an engine with PR text support to create a PR", async () => {
+  const data = fixtureData({ threadGit: async () => ({ ...initial, upstream: true, prText: false }), runGit: vi.fn() });
+  render(<ChangedFiles thread={thread} folder="/work" data={data} />);
+  await screen.findByText("fix-save");
+  expect(screen.getByRole("button", { name: "Create PR" })).toHaveProperty("disabled", true);
+  expect(screen.queryByLabelText("PR title")).toBeNull();
+  expect(screen.getByText(/Update Arca/)).toBeTruthy();
+});
+
+it("keeps edits across streaming deltas and refreshes once the turn finishes", async () => {
+  const threadGit = vi.fn(async () => initial);
+  const data = fixtureData({ threadGit, runGit: vi.fn() });
+  const view = (t: ChatThread, streaming = false) => <ChangedFiles thread={t} streaming={streaming} folder="/work" data={data} />;
+  const { rerender } = render(view(thread));
+  fireEvent.click(await screen.findByRole("button", { name: "Commit" }));
+  fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "Keep my edits" } });
+  rerender(view(thread, true));
+  rerender(view({ ...thread, updatedAt: "delta", changes: [], messages: [{ ...reply, id: "r2" }] }, true));
+  expect(threadGit).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Commit changes" })).toHaveProperty("disabled", true);
+  rerender(view({ ...thread, updatedAt: "done", messages: [{ ...reply, id: "r2" }] }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Commit changes" })).toHaveProperty("disabled", false));
+  expect(threadGit).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Commit message")).toHaveProperty("value", "Keep my edits");
+  rerender(view({ ...thread, id: "other-thread" }));
+  await screen.findByText(initial.head!);
+  expect(screen.queryByLabelText("Commit message")).toBeNull();
+});
+
+it("explains when the engine opened an existing PR", async () => {
+  const url = "https://github.com/example/app/pull/9";
+  const openMarkdownLink = vi.fn(async () => {});
+  const data = fixtureData({
+    threadGit: async () => ({ ...initial, upstream: true }),
+    runGit: async () => ({ kind: "pr", status: "opened_existing", url }),
+    openMarkdownLink,
+  });
+  render(<ChangedFiles thread={thread} folder="/work" data={data} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create PR" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open pull request" }));
+  expect(await screen.findByText(/Your title and description were not applied/)).toBeTruthy();
+  expect(openMarkdownLink).toHaveBeenCalledExactlyOnceWith(url);
 });
