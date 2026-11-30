@@ -42,12 +42,25 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
   };
 }
 export function localCapture(client: DaemonClient, generation: () => number): RecordingData {
-  const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, choice());
+  const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : choice());
   const listeners = new Set<(state: RecordingStatus) => void>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let idle = true;
+  function schedule() {
+    clearTimeout(timer);
+    if (!listeners.size) return;
+    timer = setTimeout(() => {
+      void state("status").catch(schedule);
+    }, idle ? 4000 : 800);
+  }
   async function state(action: string) {
     const epoch = generation();
     const value = { ...(await call<Omit<RecordingStatus, "generation">>(action)), generation: epoch };
-    if (epoch === generation()) for (const listen of listeners) listen(value);
+    if (epoch === generation()) {
+      idle = value.phase === "idle";
+      for (const listen of listeners) listen(value);
+    }
+    schedule();
     return value;
   }
   const finish = async (action: string) => {
@@ -64,19 +77,10 @@ export function localCapture(client: DaemonClient, generation: () => number): Re
     recover: () => finish("recover"),
     subscribe: async (listener) => {
       listeners.add(listener);
-      let timer: ReturnType<typeof setTimeout>;
-      const tick = async () => {
-        try {
-          await state("status");
-        } catch {
-          /* A stopped daemon may reconnect. */
-        }
-        if (listeners.has(listener)) timer = setTimeout(() => void tick(), 800);
-      };
-      timer = setTimeout(() => void tick(), 800);
+      if (listeners.size === 1) schedule();
       return () => {
         listeners.delete(listener);
-        clearTimeout(timer);
+        if (!listeners.size) clearTimeout(timer);
       };
     },
   };

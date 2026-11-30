@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(arca_talk_decoder LANGUAGES C CXX)
+add_subdirectory("${WHISPER_SOURCE}" whisper)
+add_executable(talk-decoder main.cpp)
+target_compile_features(talk-decoder PRIVATE cxx_std_17)
+target_include_directories(talk-decoder PRIVATE "${WHISPER_SOURCE}/examples")
+target_link_libraries(talk-decoder PRIVATE whisper)

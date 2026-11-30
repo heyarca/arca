@@ -67,7 +67,10 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
       if (ownerGeneration !== undefined && payload.generation !== ownerGeneration) return false;
       if (payload.generation < generation.current) return false;
       generation.current = payload.generation;
-      if (current) setState(payload);
+      if (current) setState(previous =>
+        previous.phase === payload.phase && previous.elapsedMs === payload.elapsedMs &&
+        previous.sessionId === payload.sessionId && previous.recoverable === payload.recoverable &&
+        previous.generation === payload.generation ? previous : payload);
       return current;
     };
     void data.subscribe((change) => {

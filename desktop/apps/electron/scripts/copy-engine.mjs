@@ -15,6 +15,7 @@ export default async ({ appOutDir, packager, arch }) => {
   }
   await fs.access(path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "whisper", "whisper-cli"), fs.constants.X_OK);
   const resources = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources");
+  await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
   const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");

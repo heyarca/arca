@@ -28,12 +28,15 @@ export class TalkSession {
   private buffer: Float32Array[] = [];
   private samples = 0;
   private committed = "";
+  private quietFrames = 0;
+  private tailRevision = -1;
   private language = "en";
   private voiceRevision = 0;
   private partial: { revision: number; text: string; language: string } | null = null;
   private decoding: Promise<void> = Promise.resolve();
   private decodingCount = 0;
   private sending: Promise<unknown> = Promise.resolve();
+  microphonePlayback?: (playing: boolean) => Promise<void>;
   private disposeSpeaking: () => void;
 
   constructor(private api: TalkServices, private view: TalkView) {
@@ -67,6 +70,7 @@ export class TalkSession {
       if (this.responding) {
         this.responding = false;
         void this.api.stopVoice().catch(() => {});
+        void this.microphonePlayback?.(false).catch(() => {});
         this.view.interrupt();
       }
       this.receiving = true;
@@ -78,6 +82,7 @@ export class TalkSession {
     }
     if (!this.receiving) return;
     if (event.voiced) this.voiceRevision++;
+    this.quietFrames = event.voiced ? 0 : this.quietFrames + 1;
     for (const pcm of event.frames) { this.buffer.push(pcm); this.samples += pcm.length; }
     if (event.end) {
       this.receiving = false;
@@ -85,7 +90,12 @@ export class TalkSession {
       this.decode("final");
     } else if (this.samples >= 16000 * 12) {
       this.decode("segment");
-    } else if (this.decodingCount === 0 && this.samples >= 16000 && this.samples % 16000 < frame.pcm.length) {
+    } else if (this.quietFrames >= 2 && this.decodingCount === 0 && this.tailRevision !== this.voiceRevision &&
+        this.partial?.revision !== this.voiceRevision && this.samples >= 4800) {
+      // Decode during the endpoint silence. A resumed word invalidates this revision.
+      this.tailRevision = this.voiceRevision;
+      this.decode("partial");
+    } else if (this.decodingCount === 0 && event.voiced && this.samples >= 16000 && (this.samples - 16000) % 64000 < frame.pcm.length) {
       this.decode("partial");
     }
   };
@@ -123,7 +133,10 @@ export class TalkSession {
     this.responding = true;
     const language = this.language;
     const sentences = new Sentences(language === "ko" ? "자세한 내용은 화면에 표시했어요." : "I've put the details on screen.");
-    let playback = Promise.resolve();
+    // Switch on acoustic echo cancellation before playing any reply audio.
+    let playback = (this.microphonePlayback?.(true) ?? Promise.resolve()).catch(() => {
+      if (current()) this.fail("mic");
+    });
     const enqueue = (delta: string, final = false) => {
       if (!current()) return;
       for (const sentence of sentences.push(delta, final)) {
@@ -141,6 +154,8 @@ export class TalkSession {
     await playback;
     if (!current()) return;
     this.responding = false;
+    await this.microphonePlayback?.(false).catch(() => {});
+    if (!current()) return;
     this.view.draft("");
     this.view.phase("listening");
   }
