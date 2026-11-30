@@ -51,9 +51,11 @@ Electron-only product decision.
   selected-file commits, push, and pull-request actions. Use temporary
   repositories and fake services in tests; do not push to a real remote as
   a smoke check.
-- [Talk](apps/desktop/src/components/talk/session.ts) uses local speech
-  recognition and system speech synthesis, with remote response generation
-  through subscription chat. Do not claim fully offline operation.
+- [Talk](apps/desktop/src/components/talk/useTalk.ts) uses local speech
+  recognition and system speech synthesis. Conversational replies use a
+  separate [tool-free helper](apps/talk-model/src/main.rs) with the native
+  Codex ChatGPT subscription login. Project-work requests use ordinary project
+  chat. Response generation remains remote; do not claim fully offline operation.
 - Use the existing typography and design assets. Use persisted product
   settings for switchable behavior, not environment flags.
 
@@ -94,6 +96,13 @@ cargo test --workspace --locked
 cargo build --locked -p arca-harnessd
 ```
 
+The [Talk model helper](apps/talk-model/Cargo.toml) has its own Cargo workspace
+and is not covered by `cargo test --workspace` above. For helper changes, run:
+
+```sh
+cargo test --locked --manifest-path apps/talk-model/Cargo.toml
+```
+
 The shared Markdown package has focused checks:
 
 ```sh
@@ -115,14 +124,15 @@ then invokes Electron Builder. It requires staged native resources; it is not
 a clean-checkout release recipe.
 
 - [build-engine.sh](apps/electron/scripts/build-engine.sh) builds the pinned
-  upstream T3 engine and applies the Git-card patch. Use its revision and
-  toolchain checks as the source of truth.
+  upstream T3 engine and applies the Git-card and tool-free text patches.
+  Use its revision and toolchain checks as the source of truth.
 - [build-whisper.sh](apps/electron/scripts/build-whisper.sh) builds the local
   speech executables.
 - [electron-builder.yml](apps/electron/electron-builder.yml) expects the
   daemon in `apps/electron/resources/harnessd/arca-harnessd`.
   [copy-engine.mjs](apps/electron/scripts/copy-engine.mjs) checks staged
-  engine and speech resources and compiles the system-voice helper.
+  engine and speech resources, compiles the system-voice helper, and builds
+  and stages `arca-talk-model` beside the daemon.
 - The current engine packaging hook requires macOS arm64, while the Builder
   configuration declares a universal target. Resolve and verify that mismatch
   before treating the default build command as a release procedure.

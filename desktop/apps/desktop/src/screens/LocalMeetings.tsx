@@ -97,6 +97,9 @@ export function LocalLibrary({
   const [selected, select] = useState<string | null>(initial);
   const [failed, setFailed] = useState(false);
   const rows = value?.meetings ?? [];
+  const filtered = rows.filter((r) =>
+    (r.title || t("meetingUntitled")).toLowerCase().includes(query.toLowerCase()),
+  );
   const id = selected ?? rows[0]?.id;
   return (
     <div className="swiftLib">
@@ -122,26 +125,26 @@ export function LocalLibrary({
         </label>
         {failed && <p role="alert">{t("meetingImportError")}</p>}
         {error && <p role="alert">{t("meetingLoadError")}</p>}
+        {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
         <div className="meeting-list">
-          {rows
-            .filter((r) => (r.title || t("meetingUntitled")).toLowerCase().includes(query.toLowerCase()))
-            .map((row) => (
-              <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)}>
-                <strong>{row.title || t("meetingUntitled")}</strong>
-                <small>
-                  {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
-                </small>
-              </button>
-            ))}
+          {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
+          {filtered.map((row) => (
+            <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)}>
+              <strong>{row.title || t("meetingUntitled")}</strong>
+              <small>
+                {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
+              </small>
+            </button>
+          ))}
         </div>
       </aside>
       <section className="swiftLib-detail">
         {liveStage ||
           (id ? (
             <MeetingPage key={id} id={id} api={api} />
-          ) : (
+          ) : value ? (
             <div className="meeting-empty">{t("meetingNoRecordings")}</div>
-          ))}
+          ) : null)}
       </section>
     </div>
   );

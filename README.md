@@ -37,10 +37,11 @@ Profile and Settings open from the account row. The
   biography, promises, decisions, and source links. Its Dossier view is
   read-only. General fact editing with Undo is not complete. See
   [MemoryWiki](desktop/apps/desktop/src/screens/MemoryWiki.tsx).
-- **Talk** uses local speech recognition and system speech synthesis. Response
-  generation uses a connected remote model provider through the subscription
-  chat path. Talk is not a fully offline assistant. Local speech assets and
-  microphone permission are required.
+- **Talk** uses local speech recognition and system speech synthesis.
+  Conversational replies use a separate tool-free helper with the native Codex
+  ChatGPT subscription login. Project-work requests are dispatched through
+  ordinary project chat. Response generation remains remote, so Talk is not
+  fully offline. Local speech assets and microphone permission are required.
 
 These descriptions identify implemented code paths. They do not establish
 runtime verification, provider availability, or release readiness.
