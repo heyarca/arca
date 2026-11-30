@@ -34,6 +34,16 @@ describe("electronHarnessData", () => {
     ]);
   });
 
+  it("reads no runs, not a failure, from a chat-only daemon without run routes", async () => {
+    const { createServer } = await import("node:http");
+    const server = createServer((_request, response) => { response.writeHead(404).end(); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as { port: number };
+    const chatOnly = electronHarnessData({ client: new DaemonClient({ baseUrl: `http://127.0.0.1:${address.port}` }), ownerGeneration: () => 1 });
+    await expect(chatOnly.listRuns()).resolves.toEqual([]);
+    await new Promise((resolve) => server.close(resolve));
+  });
+
   it("creates runs with the project, text and idempotency key", async () => {
     const created = await harness().createRun("fixture-project", "Ship the fix", "key-1");
     expect(created).toMatchObject({ runId: "run-1", state: "accepted" });

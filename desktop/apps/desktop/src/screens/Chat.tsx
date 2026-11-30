@@ -243,7 +243,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
             <div className="starter-prompts">
               {chat.addProject && <button type="button" disabled={!selection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
               <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), selection); }}>{t("firstChipPlan")}</button>
-              <button type="button" disabled={!selection} onClick={() => { if (data.talk) void talk.toggle(); else void chat.send(t("firstChipTalkPrompt"), selection); }}>{t("firstChipTalk")}</button>
+              <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipTalkPrompt"), selection); }}>{t("firstChipTalk")}</button>
             </div>
             {welcomeExtra}
           </> : <FirstRunConnect data={data} ai={ai} queued={queued} />}

@@ -12,8 +12,10 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, streaming = fal
   const [error, setError] = useState(false);
   const files = thread.changes ?? [];
   const git = folder && data.threadGit && data.runGit && (files.length > 0 || thread.messages.some((m) => m.role === "assistant"))
-    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} /> : null;
-  const showFiles = files.length > 0 || !!thread.missingChanges;
+    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length} /> : null;
+  // A turn that changed nothing (a plain chat in Scratch) shows no files card, even when the engine
+  // has no checkpoint for it; in a repository the Git card still reports what changed.
+  const showFiles = files.length > 0;
   const add = files.reduce((n, f) => n + f.additions, 0);
   const del = files.reduce((n, f) => n + f.deletions, 0);
   const toggle = async () => {

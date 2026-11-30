@@ -75,8 +75,13 @@ export function electronHarnessData(options: ElectronHarnessOptions): HarnessDat
   const reconnectDelaysMs = options.reconnectDelaysMs ?? RECONNECT_DELAYS_MS;
 
   const listRuns = async (): Promise<RunListItem[]> => {
-    const list = await client.json<RunListWire>("GET", "/v3/runs");
-    return list.runs;
+    try {
+      return (await client.json<RunListWire>("GET", "/v3/runs")).runs;
+    } catch (error) {
+      // The bundled chat daemon alone (a Mac without a harnessd config) has no run routes: no runs, not a failure.
+      if (typeof error === "object" && error && "code" in error && error.code === "notFound") return [];
+      throw error;
+    }
   };
 
   // The daemon answers 201 for a new run and 200 for the same idempotency key
