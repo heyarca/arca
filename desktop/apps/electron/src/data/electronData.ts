@@ -358,8 +358,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
+    closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
     openTerminal: (id, size, onOutput, onEnd, onFolder) => {
       const path = "/v3/chat/terminal/" + encodeURIComponent(id);
+      const slot = size.slot ?? 0;
       const controller = new AbortController();
       const finish = (reason: "exit" | "error") => {
         if (controller.signal.aborted) return;
@@ -368,7 +370,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       };
       void (async () => {
         try {
-          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}`, null, controller.signal);
+          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}&slot=${slot}&resume=${size.resume === true}`, null, controller.signal);
           const reader = response.body?.getReader();
           if (!reader) { finish("error"); return; }
           const parser = createSseParser((event) => {
@@ -399,11 +401,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
           queue = queue.then(async () => {
             for (const data of terminalChunks(input)) {
               if (controller.signal.aborted) return;
-              await daemon().json("POST", path + "/write", { data }, controller.signal);
+              await daemon().json("POST", path + "/write", { data, slot }, controller.signal);
             }
           }).catch(() => finish("error"));
         },
-        resize: (cols, rows) => { if (!controller.signal.aborted) void daemon().json("POST", path + "/resize", { cols, rows }, controller.signal).catch(() => finish("error")); },
+        resize: (cols, rows) => { if (!controller.signal.aborted) void daemon().json("POST", path + "/resize", { cols, rows, slot }, controller.signal).catch(() => finish("error")); },
         close: () => controller.abort(),
       };
     },

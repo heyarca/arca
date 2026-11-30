@@ -226,7 +226,8 @@ export interface DesktopData {
   openInEditor?(threadId: string): Promise<void>;
   revealInFinder?(threadId: string): Promise<void>;
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
-  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
+  openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
+  closeTerminal?(threadId: string, slot: number): Promise<void>;
   /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
   readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */

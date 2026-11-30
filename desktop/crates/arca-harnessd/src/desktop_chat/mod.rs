@@ -194,6 +194,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/files/open-editor", post(projects::open_file))
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
+        .route("/v3/chat/terminal/{id}/close", post(terminal::close))
         .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
         .route(
             "/v3/chat/threads/{id}/open-editor",

@@ -15,6 +15,7 @@ import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
+import { guardPreviewWindow } from "./devPreview";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -160,7 +161,10 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
   ipcMain.handle("arca:harness-endpoint", () => endpoint);
-  ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
+  ipcMain.handle("arca:open-external", (event, url: string) => {
+    trusted(event);
+    return shell.openExternal(assertWebUrl(url));
+  });
   ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
   function changeOwner(update: () => void) {
     const before = JSON.stringify(chatOwner(signInStore.load()));
@@ -208,6 +212,7 @@ function createWindow(): BrowserWindow {
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#101113" : "#ffffff",
     webPreferences: {
+      webviewTag: true,
       preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -226,6 +231,7 @@ function createWindow(): BrowserWindow {
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
   guardShellWindow(window);
+  guardPreviewWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
