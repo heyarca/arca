@@ -9,7 +9,7 @@ import type { AccountIdentity, DesktopData } from "./data/contract";
 import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
-import type { RecordingData } from "./data/recording";
+import type { RecordingData, RecordingStatus } from "./data/recording";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { Actions } from "./screens/actions/ActionsScreen";
@@ -50,10 +50,11 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); }
+      if (event.key === "[" && place === "profile") { event.preventDefault(); openProfile(); }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings]);
+  }, [openSettings, openProfile, place]);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <div className="shell swift-shell">
@@ -86,9 +87,9 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
         </aside>
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place}
-            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} />
+            openProfile={openProfile} identity={identity} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} openProfile={openProfile}
-              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} />}
+              relay={null} harness={harness} onRecord={startRecording} settings={settings} profileEntry={profileEntry} recordingState={capture.state} />}
         </main>
       </div>
     </OwnerGenerationContext.Provider>
@@ -97,7 +98,7 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; openProfile: () => void;
-  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number;
+  harness?: HarnessData; onRecord: () => void; settings: boolean; profileEntry: number; recordingState: RecordingStatus;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -105,10 +106,10 @@ function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) 
   return <Workspace {...props} relay={relay} />;
 }
 
-function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
+function Workspace({ data, signIn, place, openProfile, relay, harness, onRecord, settings, profileEntry, recordingState }: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
   switch (place) {
     case "chat": return <Chat data={data} onRecord={onRecord} />;
-    case "library": return <Library data={data} relay={relay} openProfile={openProfile} onRecord={onRecord} />;
+    case "library": return <Library data={data} relay={relay} openProfile={openProfile} onRecord={onRecord} recording={recordingState} />;
     case "actions": return <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} />;
     case "profile": return <Profile key={`${profileEntry}:${settings}`} signIn={signIn} relay={relay} initialSection={settings ? "settings" : "profile"} />;
   }
