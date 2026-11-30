@@ -7,6 +7,7 @@ const result = (status, value = {}) => Response.json(value, { status, headers: {
 const object = (namespace, key) => namespace.get(namespace.idFromName(key));
 const ttl = 300_000;
 const limit = 256 * 1024;
+const thumbnailLimit = 64 * 1024;
 const routes = new Map([
   ["/hosts", "GET"], ["/host", "GET"], ["/phone", "GET"], ["/push", "PUT"],
   ["/unregister", "DELETE"], ["/revoke", "DELETE"], ["/identity", "GET"]
@@ -127,15 +128,19 @@ export class Account {
       if (scheduled === null || scheduled > now + 100) await this.ctx.storage.setAlarm(now + 100);
       ws.send(JSON.stringify({ type: "queued", event: msg.event }));
     } else if (peer.isHost) {
-      if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads"].includes(msg.type)) return ws.close(1003, "Invalid response");
+      if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads", "questions", "answered", "thumbnail"].includes(msg.type)) return ws.close(1003, "Invalid response");
+      if (msg.type === "thumbnail" && new TextEncoder().encode(raw).length > thumbnailLimit) return ws.close(1009, "Thumbnail too large");
       const phone = this.peers("channel:" + msg.channel)[0];
       if (phone?.deserializeAttachment().host === peer.host) phone.send(raw);
     } else {
-      if (!id(msg.request) || !["list", "open", "send"].includes(msg.type) || (msg.type !== "list" && !id(msg.thread)) ||
+      if (!id(msg.request) || !["list", "open", "send", "thumbnail", "answer"].includes(msg.type) || (msg.type !== "list" && !id(msg.thread)) ||
+          (msg.type === "thumbnail" && (typeof msg.file !== "string" || !/^[\w-]{1,128}$/.test(msg.file))) ||
+          (msg.type === "answer" && (!eventId(msg.question) || !msg.answers || typeof msg.answers !== "object" || Array.isArray(msg.answers))) ||
           (msg.type === "send" && (typeof msg.text !== "string" || !msg.text.trim() || msg.text.length > 32000))) return ws.close(1003, "Invalid request");
       const host = this.peers("host:" + peer.host)[0];
       if (!host) return ws.close(1001, "Mac offline");
-      host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, thread: msg.thread, text: msg.text }));
+      host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, thread: msg.thread, text: msg.text, details: msg.details === true || undefined,
+        ...(msg.type === "thumbnail" && { file: msg.file }), ...(msg.type === "answer" && { question: msg.question, answers: msg.answers }) }));
     }
   }
   webSocketClose(ws, code) {

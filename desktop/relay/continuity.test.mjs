@@ -172,8 +172,8 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   await local(talkPath + "/close", {});
   assert.deepEqual(desktopAlerts, [], "Talk must not emit desktop notifications");
   let phone = await connect();
-  const list = await phone.read(phone.send("list"), "threads");
-  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat" }]);
+  const list = await phone.read(phone.send("list", { details: true }), "threads");
+  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat", projectId: "project-private", projectTitle: "Fixture project" }]);
   // The iPhone opens a fresh socket when the selection changes from the list to a thread.
   const leftList = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   phone.ws.close(1000);
@@ -199,14 +199,15 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
     assert.deepEqual(pushes, Array(total).fill(expectedPush));
   };
   let start = meter.length;
-  id = phone.send("send", { thread, text: "Connected turn" });
+  id = phone.send("send", { thread, text: "Connected turn", details: true });
   assert.equal((await phone.read(id, "reply")).text, "A");
   assert.equal((await phone.read(id, "reply")).text, final);
   await phone.read(id, "done");
+  await phone.read(phone.send("open", { thread, details: true }), "snapshot");
   await finish(id, 1);
   const live = report("connected turn (60 engine revisions)", start);
   assert.deepEqual(live.filter(p => p.startsWith("/frame/mac/")).sort(),
-    ["/frame/mac/done", "/frame/mac/event", "/frame/mac/reply", "/frame/mac/reply"]);
+    ["/frame/mac/done", "/frame/mac/event", "/frame/mac/reply", "/frame/mac/reply", "/frame/mac/snapshot"]);
 
   start = meter.length;
   id = phone.send("send", { thread, text: "Disconnect this turn" });
@@ -289,6 +290,66 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.equal(after.messages.filter(m => m.id === "answer-" + steer || m.id === "answer-" + cancel).length, 0);
   assert.equal(after.activeRunId, null);
 
+// Use the enhanced iOS wire format on an already open thread, including side requests
+  // that must not cancel the subscription while a question is pending.
+  await until("queue completion notifications", async () => (await jobs()).length === pushes.length);
+  const watch = phone.send("open", { thread, details: true });
+  assert.deepEqual((await phone.read(watch, "snapshot")).pendingQuestions, []);
+  const messageId = randomUUID();
+  const reply = (await localResponse(path + "/messages", { messageId, text: "Ask a question" })).text();
+  const [question] = (await phone.read(watch, "questions")).pendingQuestions;
+  assert.equal(question.requestId, messageId + "-user_input");
+  assert.equal(question.questions[0].options[0].value, "all");
+  const answer = { question: question.requestId, answers: { scope: "custom scope" } };
+  for (const [op, body] of [
+    ["answer", { ...answer, thread: memory }],
+    ["answer", { ...answer, thread, question: messageId + "-command" }],
+    ["answer", { ...answer, thread, answers: {} }],
+    ["thumbnail", { thread, file: "unknown" }],
+  ]) await phone.read(phone.send(op, body), "error");
+  // Reopening the thread recovers the unanswered card without re-dispatch.
+  const opened = phone.send("open", { thread, details: true });
+  assert.deepEqual((await phone.read(opened, "snapshot")).pendingQuestions, [question]);
+  await phone.read(phone.send("answer", { thread, ...answer }), "answered");
+  assert.match(await reply, /event: done/);
+  await phone.read(phone.send("answer", { thread, ...answer }), "error");
+  assert.deepEqual((await local(path)).pendingQuestions, []);
+  assert.ok(desktopAlerts.some(a => a.kind === "question" && a.id === question.requestId));
+
+  // The other entry point is a turn started from the phone. Measure until all
+  // four synthetic alerts (input, command, file-change, finish) have reached the stub.
+  await until("settled question pushes", async () => (await jobs()).includes("job:mac:run:" + messageId) && (await jobs()).length === pushes.length);
+  const beforePushes = pushes.length;
+  start = meter.length;
+  const phoneTurn = phone.send("send", { thread, text: "Ask a question", details: true });
+  const card = (await phone.read(phoneTurn, "questions")).pendingQuestions[0];
+  await phone.read(phone.send("answer", { thread, question: card.requestId, answers: answer.answers }), "answered");
+  await until("phone-initiated question run completes", async () => (await local(path)).messages.some(m => m.id === "answer-" + phoneTurn && m.markdown === final));
+  await until("four fixture push deliveries", () => pushes.length === beforePushes + 4);
+  const resync = phone.send("open", { thread, details: true });
+  assert.deepEqual((await phone.read(resync, "snapshot")).pendingQuestions, []);
+  report("phone question turn, answer, final reopen and four alerts", start);
+
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN44CQOAAM/ATqq4RAGAAAAAElFTkSuQmCC", "base64");
+  const upload = await fetch("http://127.0.0.1:" + port + "/v3/chat/attachments?type=image&name=Photo.png&mimeType=image%2Fpng", {
+    method: "POST", headers: { authorization: "Bearer " + bearer, "content-type": "application/octet-stream" }, body: png
+  });
+  assert.equal(upload.status, 200);
+  const photo = randomUUID();
+  assert.match(await (await localResponse(path + "/messages", { messageId: photo, text: "", attachments: [await upload.json()] })).text(), /event: done/);
+  const photoRow = (await phone.read(phone.send("open", { thread, details: true }), "snapshot")).messages.find(m => m.id === photo);
+  assert.equal(photoRow.text, "");
+  assert.equal(photoRow.attachments[0].name, "Photo.png");
+  const file = photoRow.attachments[0].id;
+  await phone.read(phone.send("thumbnail", { thread: memory, file }), "error");
+  await until("photo alert delivered", async () => (await jobs()).includes("job:mac:run:" + photo) && (await jobs()).length === pushes.length);
+  start = meter.length;
+  const thumb = await phone.read(phone.send("thumbnail", { thread, file }), "thumbnail");
+  assert.ok(Buffer.byteLength(JSON.stringify(thumb)) <= 64 * 1024);
+  assert.deepEqual([...Buffer.from(thumb.data, "base64").subarray(0, 3)], [255, 216, 255]);
+  const thumbEntries = report("one thumbnail", start);
+  assert.equal(thumbEntries.filter(e => e.startsWith("/frame/")).length, 2);
+
   start = meter.length;
   const revoked = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   assert.equal((await http("/revoke?device=mac", { method: "DELETE" })).status, 200);
@@ -304,16 +365,4 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.equal(deniedUpgrade.status, 403);
   report("revoke", start);
   t.diagnostic("Desktop queue, edit, cancel and steer preserved the phone snapshot and active reply stream.");
-  const messageId = randomUUID();
-  const reply = (await localResponse(path + "/messages", { messageId, text: "Ask a question" })).text();
-  const [question] = await until("answerable question", async () => {
-    const p = await local(path);
-    return p.pendingQuestions?.length && p.pendingQuestions;
-  });
-  assert.equal(question.requestId, messageId + "-user_input");
-  assert.equal(question.questions[0].options[0].value, "all");
-  await local(path + "/questions/" + question.requestId, { answers: { scope: "custom scope" } });
-  assert.match(await reply, /event: done/);
-  assert.deepEqual((await local(path)).pendingQuestions, []);
-  assert.ok(desktopAlerts.some(a => a.kind === "question" && a.id === question.requestId));
 });

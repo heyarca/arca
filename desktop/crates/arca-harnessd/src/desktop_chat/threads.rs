@@ -57,7 +57,7 @@ pub(super) async fn archived(State(s): State<App>) -> Result<Json<Value>> {
         .unary("orchestration.getArchivedShellSnapshot", &json!({}))
         .await?;
     Ok(Json(json!(shell_rows(
-        &v["threads"],
+        &v,
         s.memory.memory_thread().as_deref()
     )?)))
 }

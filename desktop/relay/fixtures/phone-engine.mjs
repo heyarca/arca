@@ -60,7 +60,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (url.pathname === "/api/orchestration/shell") {
-    return res.end(JSON.stringify({ threads: [...state.values()].map(p => p.thread) }));
+    return res.end(JSON.stringify({ projects: [{ id: project, title: "Fixture project" }], threads: [...state.values()].map(p => p.thread) }));
   }
   const projection = state.get(url.pathname.split("/").pop());
   if (!projection) res.writeHead(404);

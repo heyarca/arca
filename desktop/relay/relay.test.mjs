@@ -103,6 +103,10 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
   send(mac2, { type: "renew", credential: "d1.phone.sig" });
   assert.equal((await wrongDeviceClosed)[0].code, 1008);
 
+  const oversized = await ws("/host", "mac2");
+  const capped = once(oversized, "close");
+  send(oversized, { type: "thumbnail", channel: "test", request: "test", data: "x".repeat(64 * 1024) });
+  assert.equal((await capped)[0].code, 1009);
   const unlinked = await ws("/host", "mac2");
   const unlinkedClosed = once(unlinked, "close");
   macLinked = false;

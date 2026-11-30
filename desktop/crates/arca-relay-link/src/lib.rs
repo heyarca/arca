@@ -1,4 +1,5 @@
-//! Forwards three authenticated chat operations to the same router used by Electron.
+//! Forwards authenticated chat operations to the same router used by Electron.
+mod thumbnail;
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -29,6 +30,13 @@ const MIN_BACKOFF: Duration = Duration::from_secs(3);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const REVISION_INTERVAL: Duration = Duration::from_secs(2);
 static EVENTS: LazyLock<broadcast::Sender<Value>> = LazyLock::new(|| broadcast::channel(128).0);
+
+// Local wakeups never enter the push queue or contain question text.
+static QUESTIONS: LazyLock<broadcast::Sender<String>> = LazyLock::new(|| broadcast::channel(128).0);
+
+pub fn questions_changed(thread: &str) {
+    let _ = QUESTIONS.send(thread.to_owned());
+}
 
 /// Called only by the desktop-chat process for this account. Never copy engine payload text.
 pub fn observe(kind: &str, thread: &str, payload: &Value) {
@@ -221,7 +229,7 @@ async fn run_socket(
                                 }
                                 if msg["type"]=="queued"{pending.remove(&msg["event"].to_string());continue}
                                 let channel = msg["channel"].as_str().unwrap_or_default();
-                                if let Some(watcher) = opened.remove(channel) {
+                                if matches!(msg["type"].as_str(), Some("leave" | "list" | "open" | "send")) && let Some(watcher) = opened.remove(channel) {
                                     watcher.abort();
                                 }
                                 if msg["type"]=="leave"{continue}
@@ -280,7 +288,7 @@ async fn read_json(chat: &Router, path: &str) -> Result<Value, ()> {
     .map_err(|_| ())
 }
 
-/// The phone has no attachment view yet, so a message's files become one line of its text.
+/// Older clients summarize attachments in text.
 fn phone_text(m: &Value) -> Value {
     let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) else {
         return m["markdown"].clone();
@@ -304,6 +312,13 @@ fn phone_text(m: &Value) -> Value {
     })
 }
 
+fn pending(row: &Value) -> Vec<Value> {
+    row["pendingQuestions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
 async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result<(), ()> {
     let frame = |kind: &str, mut body: Value| {
         body["channel"] = msg["channel"].clone();
@@ -318,6 +333,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
         return Err(());
     }
     let path = format!("/v3/chat/threads/{thread}");
+    let details = msg["details"] == true;
     let value = match msg["type"].as_str() {
         Some("list") => {
             let rows = read_json(chat, "/v3/chat/threads").await?;
@@ -325,43 +341,112 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                 .as_array()
                 .ok_or(())?
                 .iter()
-                .map(|r| json!({"id":r["id"],"title":r["title"].as_str().unwrap_or("Mac chat")}))
+                .map(|r| {
+                    let mut row =
+                        json!({"id":r["id"],"title":r["title"].as_str().unwrap_or("Mac chat")});
+                    if details {
+                        row["projectId"] = r["projectId"].clone();
+                        row["projectTitle"] = r["projectTitle"].clone();
+                    }
+                    row
+                })
                 .collect::<Vec<_>>();
             frame("threads", json!({"threads":threads}))
         }
         Some("open") => {
             // Subscribe before reading so a run finishing during the snapshot cannot be missed.
             let mut completions = EVENTS.subscribe();
-            let mut row = read_json(chat, &path).await?;
+            let mut changes = QUESTIONS.subscribe();
+            let row = read_json(chat, &path).await?;
+            let mut running = row["runInProgress"] == true;
             let snapshot = |row: &Value| -> Result<Value, ()> {
-                let messages = row["messages"]
+                let messages: Vec<_> = row["messages"]
                     .as_array()
                     .ok_or(())?
                     .iter()
-                    .map(|m| json!({"id":m["id"],"role":m["role"],"text":phone_text(m)}))
-                    .collect::<Vec<_>>();
-                Ok(frame("snapshot", json!({"messages": messages})))
-            };
-            let initial = snapshot(&row)?;
-            if row["runInProgress"] != true {
-                return tx.send(initial).await.map_err(|_| ());
-            }
-            tx.send(initial).await.map_err(|_| ())?;
-            while row["runInProgress"] == true {
-                // Recheck locally if no foreground follower observed completion (e.g. daemon restart).
-                let _ = tokio::time::timeout(Duration::from_secs(10), async {
-                    while let Ok(event) = completions.recv().await {
-                        if event["thread"] == thread && event["kind"] == "finished" {
-                            break;
+                    .map(|m| {
+                        let mut message =
+                            json!({"id":m["id"],"role":m["role"],"text":phone_text(m)});
+                        if details && m["attachments"].is_array() {
+                            message["attachments"] = m["attachments"].clone();
+                            message["text"] = m["markdown"].clone();
                         }
+                        message
+                    })
+                    .collect();
+                let mut value = frame("snapshot", json!({"messages":messages}));
+                if details {
+                    value["pendingQuestions"] = json!(pending(row));
+                    value["runInProgress"] = json!(row["runInProgress"] == true);
+                }
+                Ok(value)
+            };
+            let mut last = pending(&row);
+            tx.send(snapshot(&row)?).await.map_err(|_| ())?;
+            while running || details {
+                // Idle open threads wait for local events without polling the engine or relay.
+                let finished = tokio::select! {
+                    event = changes.recv(), if details => {
+                        if let Ok(id) = event && id != thread { continue; }
+                        false
                     }
-                })
-                .await;
-                row = read_json(chat, &path).await?;
+                    event = completions.recv() => {
+                        if let Ok(event) = event && (event["thread"] != thread || event["kind"] != "finished") { continue; }
+                        true
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(10)), if running => false,
+                };
+                let row = read_json(chat, &path).await?;
+                let questions = pending(&row);
+                if row["runInProgress"] != true && (running || finished || !last.is_empty()) {
+                    tx.send(snapshot(&row)?).await.map_err(|_| ())?;
+                } else if details && questions != last {
+                    tx.send(frame("questions", json!({"pendingQuestions":questions})))
+                        .await
+                        .map_err(|_| ())?;
+                }
+                last = questions;
+                running = row["runInProgress"] == true;
             }
-            snapshot(&row)?
+            return Ok(());
+        }
+        Some("answer") => {
+            let id = msg["question"].as_str().ok_or(())?;
+            if id.is_empty()
+                || id.len() > 512
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-' | b'.'))
+                || matches!(id, "." | "..")
+            {
+                return Err(());
+            }
+            let req = Request::post(format!("{path}/questions/{id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"answers":msg["answers"]}).to_string()))
+                .map_err(|_| ())?;
+            if !chat
+                .clone()
+                .oneshot(req)
+                .await
+                .unwrap()
+                .status()
+                .is_success()
+            {
+                return Err(());
+            }
+            frame("answered", json!({}))
+        }
+        Some("thumbnail") => {
+            let data = thumbnail::fetch(chat, &path, msg["file"].as_str().ok_or(())?).await?;
+            let value = frame("thumbnail", json!({"data":data}));
+            if value.to_string().len() > thumbnail::FRAME_LIMIT {
+                return Err(());
+            }
+            value
         }
         Some("send") => {
+            let mut changes = QUESTIONS.subscribe();
             let req = Request::post(format!("{path}/messages"))
                 .header("content-type", "application/json")
                 .body(Body::from(
@@ -373,9 +458,23 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                 return Err(());
             }
             let mut stream = res.into_body().into_data_stream();
+            let mut last_questions = Vec::new();
             let mut bytes = Vec::new();
             let mut last_reply: Option<(Value, Instant)> = None;
-            while let Some(chunk) = stream.next().await {
+            loop {
+                let chunk = tokio::select! {
+                    change = changes.recv(), if details => {
+                        if let Ok(id) = change && id != thread { continue; }
+                        let questions = pending(&read_json(chat, &path).await?);
+                        if questions != last_questions {
+                            tx.send(frame("questions", json!({"pendingQuestions": questions}))).await.map_err(|_| ())?;
+                            last_questions = questions;
+                        }
+                        continue;
+                    }
+                    chunk = stream.next() => chunk,
+                };
+                let Some(chunk) = chunk else { break };
                 bytes.extend_from_slice(&chunk.map_err(|_| ())?);
                 if bytes.len() > 1024 * 1024 {
                     return Err(());
