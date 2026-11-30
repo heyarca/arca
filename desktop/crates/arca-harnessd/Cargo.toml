@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+arca-connectors = { path = "../arca-connectors" }
 arca-harness = { path = "../arca-harness" }
 arca-harness-api = { path = "../arca-harness-api" }
 arca-harness-http = { path = "../arca-harness-http" }

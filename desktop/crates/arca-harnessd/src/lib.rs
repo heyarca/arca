@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod config;
+mod connectors;
 pub mod executor;
 pub mod lock;
 pub mod policy;
