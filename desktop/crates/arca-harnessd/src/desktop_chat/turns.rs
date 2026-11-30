@@ -471,6 +471,9 @@ pub(super) async fn follow(
             }
             if notify_phone {
                 arca_relay_link::observe("run.updated", id, active);
+                if super::questions::pending(projection).any(|q| q["runId"] == run) {
+                    arca_relay_link::questions_changed(id);
+                }
             }
             if desktop_alert {
                 report_event("run.updated", id, active);
@@ -544,6 +547,7 @@ pub(super) async fn follow(
             "turn-item.updated" if is_steer(&p, mid) => return Ok(Value::Null),
             "turn-item.updated" if !run.is_empty() && p["runId"] == run => {
                 if notify_phone && p["type"] == "user_input_request" {
+                    arca_relay_link::questions_changed(id);
                     desktop_event("refresh", id, &p["requestId"]);
                 }
                 if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
@@ -556,6 +560,7 @@ pub(super) async fn follow(
                         == Some(run.as_str()) =>
             {
                 if notify_phone && p["kind"] == "user_input" {
+                    arca_relay_link::questions_changed(id);
                     if desktop_alert {
                         report_event("request", id, &p);
                     } else {
