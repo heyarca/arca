@@ -80,11 +80,11 @@ export function Chat({ data, onRecord }: { data: DesktopData; onRecord?: () => v
           <div className="starter-prompts">{(["chatPromisePrompt", "chatCallsPrompt", "chatTomorrowPrompt"] as const).map((key) => <button type="button" key={key} disabled title={t("chatSendUnavailable")}>{t(key)}</button>)}</div>
         </div>}
         <div className="chat-composer-area">
-          <div className="composer chat-preview-composer" aria-describedby="chat-send-availability">
+          <div className="composer chat-preview-composer" aria-describedby="chat-send-availability" title={t("chatSendUnavailable")}>
             <textarea aria-label={t("talkToArca")} placeholder={t("talkToArca")} rows={1} disabled />
             <button type="button" className="send-button" disabled aria-label={t("send")}><Icon name="arrow" /></button>
           </div>
-          <p className="read-only-note" id="chat-send-availability">{t("chatSendUnavailable")}</p>
+          <p className="visually-hidden" id="chat-send-availability">{t("chatSendUnavailable")}</p>
         </div>
       </section>
     </div>

@@ -4,7 +4,7 @@ body { overflow: hidden; }
 .window-drag-strip { position: absolute; top: 0; left: 0; width: 232px; height: 48px; z-index: 1; }
 .swift-shell { height: 100%; min-height: 0; grid-template-columns: 232px minmax(0, 1fr); padding: 1px; }
 .swift-shell .workspace { height: 100%; overflow: hidden; }
-.swift-shell .sidebar { position: relative; top: auto; display: flex; flex-direction: column; height: calc(100% - 16px); padding: 42px 8px 8px; border-radius: 18px; box-shadow: var(--panel-shadow); background: color-mix(in srgb, var(--surface2) 92%, transparent); }
+.swift-shell .sidebar { position: relative; top: auto; display: flex; flex-direction: column; height: calc(100% - 16px); padding: 50px 8px 8px; border-radius: 18px; box-shadow: var(--panel-shadow); background: color-mix(in srgb, var(--surface2) 92%, transparent); }
 .swift-shell .primary-nav { gap: 2px; }
 .swift-shell .nav-button { gap: 9px; min-height: 40px; padding: 7px 12px 7px 9px; font: 500 15px/20px var(--font); letter-spacing: -.15px; border-radius: 999px; color: var(--ink); }
 .swift-shell .nav-button[aria-current] { background: var(--surface3); }
@@ -48,7 +48,7 @@ body { overflow: hidden; }
 @media (max-width: 1052px) {
   .window-drag-strip { width: 76px; }
   .swift-shell { grid-template-columns: 76px minmax(0, 1fr); }
-  .swift-shell .sidebar { padding-top: 42px; padding-inline: 8px; }
+  .swift-shell .sidebar { padding-top: 50px; padding-inline: 8px; }
   .swift-shell .nav-button { width: 44px; min-height: 44px; padding: 0; margin-inline: auto; justify-content: center; }
   .swift-shell .nav-button > span:not(.nav-glyph) { display: none; }
   .swift-shell .nav-button .nav-glyph { display: inline-flex; }

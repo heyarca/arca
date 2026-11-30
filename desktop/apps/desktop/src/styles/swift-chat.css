@@ -24,7 +24,7 @@
 .pet-record-button { display: grid; place-items: center; flex: 0 0 196px; width: 240px; height: 196px; position: relative; border: 0; background: none; padding: 0; border-radius: 26px; }
 .pet-record-button:disabled { opacity: 1; }
 .pet-record-button:hover:not(:disabled) .arca-pet { transform: translateY(-3px); }
-.companion-glow { position: absolute; width: 150px; height: 130px; background: rgb(255 138 61 / 18%); border-radius: 50%; filter: blur(38px); }
+.companion-glow { position: absolute; width: 260px; height: 260px; background: radial-gradient(circle 130px at center, rgb(255 138 61 / 22%) 0%, rgb(255 138 61 / 21.5%) 38%, rgb(255 138 61 / 20.4%) 46%, rgb(255 138 61 / 18.1%) 54%, rgb(255 138 61 / 14.5%) 62%, rgb(255 138 61 / 10.1%) 69%, rgb(255 138 61 / 5.8%) 77%, rgb(255 138 61 / 2.8%) 85%, rgb(255 138 61 / 1%) 92%, rgb(255 138 61 / 0%) 100%); pointer-events: none; }
 .chat-greeting { display: grid; gap: 6px; max-width: 560px; }
 .chat-greeting h1 { font: 700 26px/32px var(--font); letter-spacing: -.624px; }
 .chat-greeting p { color: var(--mute); font: 400 15px/20px var(--font); letter-spacing: -.15px; }
