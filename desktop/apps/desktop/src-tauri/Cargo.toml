@@ -13,6 +13,7 @@ e2e = ["dep:serde_json", "dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriv
 
 [dependencies]
 arca-audio = { path = "../../../crates/arca-audio" }
+arca-chat = { path = "../../../crates/arca-chat", features = ["specta"] }
 arca-core = { path = "../../../crates/arca-core", features = ["specta"] }
 arca-harness-api = { path = "../../../crates/arca-harness-api", features = ["specta"] }
 arca-store = { path = "../../../crates/arca-store", features = ["specta"] }

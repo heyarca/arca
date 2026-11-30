@@ -196,6 +196,7 @@ name = "arca-desktop"
 version = "0.1.0"
 dependencies = [
  "arca-audio",
+ "arca-chat",
  "arca-core",
  "arca-harness",
  "arca-harness-api",

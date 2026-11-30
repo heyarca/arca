@@ -31,6 +31,11 @@ const COMMANDS: &[&str] = &[
     "recording_resume",
     "recording_stop",
     "recording_recover",
+    "chat_create_thread",
+    "chat_send_message",
+    "chat_list_threads",
+    "chat_read_thread",
+    "chat_delete_thread",
     #[cfg(feature = "e2e")]
     "security_evidence",
 ];

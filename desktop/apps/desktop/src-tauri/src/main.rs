@@ -3,6 +3,7 @@
 use tauri::{Manager, RunEvent};
 
 mod browser;
+mod chat;
 mod commands;
 mod harness;
 mod instance;
@@ -43,6 +44,7 @@ fn main() {
             bindings.mount_events(app);
             sign_in::initialize(app.handle())?;
             recording::initialize(app.handle())?;
+            chat::initialize(app.handle())?;
             navigation::create_main_window(app.handle())?;
             Ok(())
         });

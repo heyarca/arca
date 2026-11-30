@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arca_chat::{ChatClient, ChatError, ChatStore, Provider, key};
+use arca_chat::{ChatClient, ChatError, ChatStore, Provider, from_secret_file, from_store};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -36,7 +36,8 @@ struct ChatService {
 }
 
 fn service(app: &AppHandle) -> Result<State<'_, ChatService>, ChatCommandError> {
-    app.try_state::<ChatService>().ok_or(ChatCommandError::Unavailable)
+    app.try_state::<ChatService>()
+        .ok_or(ChatCommandError::Unavailable)
 }
 
 /// Blocking store work stays off the async runtime's worker threads.
@@ -74,7 +75,9 @@ pub(crate) enum ChatCommandError {
     NotFound,
     InvalidInput,
     /// The model service answered HTTP {status}.
-    Api { status: u16 },
+    Api {
+        status: u16,
+    },
     /// The model reported an error for this request.
     Provider,
     /// The model reply could not be understood.
@@ -99,9 +102,9 @@ fn load_key(
     store: &dyn arca_core::secrets::SecretStore,
     account: &str,
 ) -> Result<Option<arca_chat::ApiKey>, ChatCommandError> {
-    match key::from_secret_file(file).map_err(|_| ChatCommandError::KeySource)? {
+    match from_secret_file(file).map_err(|_| ChatCommandError::KeySource)? {
         Some(found) => Ok(Some(found)),
-        None => key::from_store(store, account).map_err(|_| ChatCommandError::KeySource),
+        None => from_store(store, account).map_err(|_| ChatCommandError::KeySource),
     }
 }
 
@@ -109,9 +112,11 @@ fn load_key(
 /// is not configured.
 fn resolve_client(directory: &Path) -> Result<ChatClient, ChatCommandError> {
     let keychain = profile::keychain();
-    if let Some(api_key) =
-        load_key(&directory.join(ANTHROPIC_KEY_FILE), &keychain, KEYCHAIN_ANTHROPIC_ACCOUNT)?
-    {
+    if let Some(api_key) = load_key(
+        &directory.join(ANTHROPIC_KEY_FILE),
+        &keychain,
+        KEYCHAIN_ANTHROPIC_ACCOUNT,
+    )? {
         return ChatClient::new(
             Provider::Anthropic,
             Url::parse(arca_chat::DEFAULT_ANTHROPIC_ENDPOINT)
@@ -121,9 +126,11 @@ fn resolve_client(directory: &Path) -> Result<ChatClient, ChatCommandError> {
         )
         .map_err(ChatCommandError::from);
     }
-    if let Some(api_key) =
-        load_key(&directory.join(OPENAI_KEY_FILE), &keychain, KEYCHAIN_OPENAI_ACCOUNT)?
-    {
+    if let Some(api_key) = load_key(
+        &directory.join(OPENAI_KEY_FILE),
+        &keychain,
+        KEYCHAIN_OPENAI_ACCOUNT,
+    )? {
         return ChatClient::new(
             Provider::OpenAI,
             Url::parse(arca_chat::DEFAULT_OPENAI_ENDPOINT)
@@ -176,7 +183,9 @@ pub(crate) async fn chat_send_message(
         .collect::<Vec<_>>();
     let reply = client
         .stream_reply(&history, |delta| {
-            let _ = on_delta.send(ChatStreamFrame::Delta { text: delta.to_owned() });
+            let _ = on_delta.send(ChatStreamFrame::Delta {
+                text: delta.to_owned(),
+            });
         })
         .await?;
     let store = Arc::clone(&service.store);
@@ -185,9 +194,7 @@ pub(crate) async fn chat_send_message(
 
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn chat_list_threads(
-    app: AppHandle,
-) -> Result<Vec<ChatThread>, ChatCommandError> {
+pub(crate) async fn chat_list_threads(app: AppHandle) -> Result<Vec<ChatThread>, ChatCommandError> {
     let store = Arc::clone(&service(&app)?.store);
     blocking(move || store.list_threads()).await
 }
