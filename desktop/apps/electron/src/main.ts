@@ -87,6 +87,11 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!command) throw new Error("unknown login command");
     await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
   });
+  ipcMain.handle("arca:focus-app", (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    app.focus({ steal: true });
+    focusMainWindow();
+  });
   ipcMain.handle("arca:device-request", (event, operation, token) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
     return deviceRequest(operation, token);

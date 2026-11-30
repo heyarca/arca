@@ -186,9 +186,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
             <>
               <progress value={value.downloaded} max={value.total} />
               <small>
-                {t("meetingDownloadProgress")
-                  .replace("{downloaded}", String(Math.floor(value.downloaded / 1e6)))
-                  .replace("{total}", String(Math.ceil(value.total / 1e6)))}
+                {t("meetingDownloadProgress").replace("{done}", String(Math.floor(value.downloaded / 1e6))).replace("{total}", String(Math.ceil(value.total / 1e6)))}
               </small>
             </>
           )}
@@ -221,7 +219,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
           {m.segments.map((s, i) => (
             <p key={i} id={"segment-" + i}>
               <small>
-                {t("meetingTimeRange").replace("{start}", stamp(s.startMs)).replace("{end}", stamp(s.endMs))}{" "}
+                {stamp(s.startMs)}{t("rangeSeparator")}{stamp(s.endMs)}{" "}
                 {s.channel && t(s.channel === "mic" ? "meetingMic" : "meetingSystem")}
               </small>
               <br />
@@ -269,7 +267,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                               );
                             }}
                           >
-                            {t("meetingTimeRange").replace("{start}", stamp(span.startMs)).replace("{end}", stamp(span.endMs))}
+                            {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
                           </button>
                         )}
                       </small>

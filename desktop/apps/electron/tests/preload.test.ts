@@ -30,6 +30,7 @@ import "../src/preload";
 const members = [
   "deviceRequest",
   "loginInTerminal",
+  "focusApp",
   "appInfo",
   "speak",
   "stopVoice",

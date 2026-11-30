@@ -14,9 +14,11 @@ import { ChatColorSection } from "../components/ChatColorSection";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
+import { FirstRunConnect, useAiStatus } from "../components/FirstRunConnect";
 import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
+import type { ReactNode } from "react";
 import type { ChatActivity, ChatMessage, ChatSelection, DesktopData } from "../data/contract";
 import { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
@@ -49,12 +51,17 @@ export function Chat({ data }: { data: DesktopData }) {
 
 const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", execute: "highlightExecute" } as const;
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
+export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeExtra }: {
   data: DesktopData; chat: ChatState; onRecord?: () => void;
   draft?: string;
   onDraftUsed?: () => void;
+  /** Shown under the welcome once an AI is connected (the phone-link offer). */
+  welcomeExtra?: ReactNode;
 }) {
   const { lang, t } = useLanguage();
+  const ai = useAiStatus(data);
+  // A first message typed before any AI is connected waits here and goes out once one is.
+  const [queued, setQueued] = useState<string | null>(null);
   const [initialDraft] = useState(draft);
   useEffect(() => { if (initialDraft) onDraftUsed?.(); }, [initialDraft, onDraftUsed]);
   const threadRef = useRef<HTMLElement>(null);
@@ -173,8 +180,18 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [live.length, smooth, chat.pending?.activity.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
+  useEffect(() => {
+    if (!queued || ai.ready !== true || !selection || chat.selectedId) return;
+    setQueued(null);
+    void chat.send(queued, selection);
+  }, [queued, ai.ready, selection, chat]);
+  async function fixInFolder() {
+    const project = await chat.addProject?.().catch(() => null);
+    if (project) void chat.send(t("firstChipFixPrompt"), selection);
+  }
   function submitDraft(text: string) {
     pinned.current = true;
+    if (ai.ready !== true && !chat.selectedId) { setQueued(text.trim()); return Promise.resolve(true); }
     return new Promise<boolean>((resolve) => {
       void chat.send(text, selection, undefined, { onAccepted: () => resolve(true) })
         .then(() => resolve(false));
@@ -211,8 +228,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
-          <RunsIn chat={chat} />
-          <div className="starter-prompts">{(["chatPromisePrompt", "chatCallsPrompt", "chatTomorrowPrompt"] as const).map((key) => <button type="button" key={key} onClick={() => { void chat.send(t(key), selection); }}>{t(key)}</button>)}</div>
+          {ai.ready === true ? <>
+            <RunsIn chat={chat} />
+            <div className="starter-prompts">
+              {chat.addProject && <button type="button" disabled={!selection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
+              <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), selection); }}>{t("firstChipPlan")}</button>
+              <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipTalkPrompt"), selection); }}>{t("firstChipTalk")}</button>
+            </div>
+            {welcomeExtra}
+          </> : <FirstRunConnect data={data} ai={ai} queued={queued} />}
         </div>}
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
