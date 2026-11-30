@@ -1,12 +1,14 @@
-// The Electron renderer entry: it mounts the shared React UI unchanged, with
-// the Harness data wired to the daemon's HTTP API through the main-process
-// proxy. The DesktopData surface stays the shared implementation until the
-// Electron sign-in flow exists.
+// The Electron renderer entry: it mounts the shared React UI unchanged. The
+// startup sequence awaits the Electron data stack (the config resolution
+// crosses IPC to get the proxy base URL) before the first render, so every
+// screen mounts against the HTTP-backed implementations. Outside Electron -
+// for example a plain `vite dev` browser session - there is no bridge and the
+// shared Tauri defaults stay in place.
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "@arca/desktop/src/App";
-import { httpHarnessData } from "./httpHarness";
+import { createElectronRuntime, isElectronRuntime, type ElectronRuntime } from "../data/adapter";
 import "@arca/desktop/src/design/fonts.css";
 import "@arca/desktop/src/design/tokens.css";
 import "@arca/desktop/src/design/base.css";
@@ -16,20 +18,14 @@ import "@arca/desktop/src/design/content.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("The application root is missing.");
 
-async function harness() {
-  const bridge = window.arca;
-  if (!bridge) return undefined;
-  try {
-    const endpoint = await bridge.harnessEndpoint();
-    return endpoint ? httpHarnessData({ baseUrl: endpoint.baseUrl }) : undefined;
-  } catch {
-    return undefined;
-  }
+let electron: ElectronRuntime | undefined;
+if (isElectronRuntime() && window.arca) {
+  electron = await createElectronRuntime();
 }
 
 const appRoot = createRoot(root);
 appRoot.render(
   <StrictMode>
-    <App harness={await harness()} />
+    <App data={electron?.data} harness={electron?.harness} recording={electron?.recording} />
   </StrictMode>,
 );
