@@ -1,13 +1,15 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
+import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
+import { createSignInStore, type SignInStore } from "./signInStore";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -30,9 +32,13 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-function registerIpc(): void {
+function registerIpc(signInStore: SignInStore): void {
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
   ipcMain.handle("arca:harness-endpoint", (): HarnessEndpointInfo | null => endpointInfo);
+  ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
+  ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
+  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
+  ipcMain.handle("arca:sign-in-record:delete", () => signInStore.delete());
 }
 
 function createWindow(): BrowserWindow {
@@ -131,7 +137,13 @@ app.whenReady().then(async () => {
   endpointInfo = { baseUrl: proxy.url };
   log(`harness proxy listening at ${proxy.url} (target ${target.host}:${target.port})`);
 
-  registerIpc();
+  // The store falls back to plaintext 0600 per save when the keyring cannot
+  // encrypt; safeStorage itself stays wired so encrypted records still decode.
+  const signInStore = createSignInStore({
+    directory: app.getPath("userData"),
+    safeStorage,
+  });
+  registerIpc(signInStore);
   createWindow();
 });
 
