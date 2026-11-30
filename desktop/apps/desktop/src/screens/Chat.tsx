@@ -1,6 +1,8 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
+import { MessageAttachments } from "../components/Attachments";
+import { admit, release, type ComposerAttachment } from "../data/attachments";
 import { HighlightBar } from "../components/HighlightBar";
 import { ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
@@ -95,6 +97,21 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   useEffect(() => { reactionWrites.current = new Set(); setReactionEdits({}); }, [chat.selectedId]);
   const reactions = { ...chat.detail?.reactions, ...reactionEdits };
   const [terminal, setTerminal] = useState(false);
+  // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat.
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const [dropping, setDropping] = useState(false);
+  const canAttach = Boolean(data.attachmentUrl);
+  const attach = useCallback((files: File[]) => {
+    const { added, refusal } = admit(attachmentsRef.current, files);
+    if (added.length) setAttachments((current) => [...current, ...added]);
+    if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
+  }, [t]);
+  const removeAttachment = useCallback((key: string) => setAttachments((current) => {
+    release(current.filter((item) => item.key === key));
+    return current.filter((item) => item.key !== key);
+  }), []);
   const [mdFile, setMdFile] = useState<string | null>(null);
   useEffect(() => { setMdFile(null); }, [chat.selectedId]);
   // ⌘J toggles the terminal (T3).
@@ -244,7 +261,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   }
   function submitDraft(text: string, steer = false) {
     pinned.current = true;
+    const files = attachmentsRef.current;
     if (ai.ready !== true && !chat.selectedId && !chat.busy) {
+      // The waiting first message is kept across reloads as text; files cannot wait with it.
+      if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
         id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
         ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
@@ -262,13 +282,20 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       return Promise.resolve(true);
     }
     return new Promise<boolean>((resolve) => {
-      void chat.send(text, selection, undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, onAccepted: () => resolve(true) })
+      // ponytail: sent previews stay as blob URLs until reload (the sending bubble shows them); revoke on send if memory matters.
+      const sent = new Set(files.map((item) => item.key));
+      void chat.send(text, selection, undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, attachments: files,
+        onAccepted: () => { setAttachments((current) => current.filter((item) => !sent.has(item.key))); resolve(true); } })
         .then(() => resolve(false));
     });
   }
   const openThread = chat.openThread;
   return (<>
-    <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)}>
+    <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)} data-dropping={dropping || undefined}
+      onDragOver={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropping(true); } : undefined}
+      onDragLeave={canAttach ? (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); } : undefined}
+      onDrop={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach([...event.dataTransfer.files]); } : undefined}>
+      {dropping && <div className="chat-drop" aria-hidden="true"><span>{t("attachDrop")}</span></div>}
       <header className="chat-canvas-header">
         <div className="chat-header-leading">{thread && <button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button>}</div>
         {thread && <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>}
@@ -320,9 +347,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments}
+          onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
-          leading={<><AttachMenu />
+          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
@@ -356,9 +384,11 @@ const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, s
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
     {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
       : <>
-        <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
+        {message.attachments?.length ? <MessageAttachments items={message.attachments}
+          src={(item) => item.previewUrl ?? (item.id.startsWith("sending-") ? undefined : data.attachmentUrl?.(threadId, item.id))} /> : null}
+        {(message.markdown || !message.attachments?.length) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
-        </div>
+        </div>}
         {message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
         {message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}

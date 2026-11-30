@@ -38,7 +38,11 @@ export type PendingQuestion = { requestId: string; questions: ChatQuestion[] };
 export type ChatAnswers = Record<string, string | string[]>;
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
 export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered" };
+/** A file picked, pasted or dropped into the composer; its bytes go up when the message is sent. */
+export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob };
+/** A file stored with a sent message (T3 ChatAttachment); `previewUrl` is the local copy before the server has it. */
+export type ChatAttachment = { id: string; type: string; name: string; mimeType: string; sizeBytes: number; previewUrl?: string };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[] };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
   activeRunId?: string | null;
@@ -179,11 +183,13 @@ export interface DesktopData {
   /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
   focusApp?(): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
-  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection): Promise<void>;
+  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[]): Promise<void>;
+  /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
+  attachmentUrl?(threadId: string, attachmentId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string): Promise<ChatMessage>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string, attachments?: ChatUpload[]): Promise<ChatMessage>;
   listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;

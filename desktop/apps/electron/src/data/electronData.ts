@@ -26,6 +26,8 @@ import type {
   ChatMessage,
   ChatActivity,
   ChatProject,
+  ChatAttachment,
+  ChatUpload,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -277,6 +279,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     if (!options.client) throw { kind: "notConfigured" };
     return options.client;
   }
+  // Each file goes up as its own body; the message then names the pending attachments.
+  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file }) =>
+    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType }), file, undefined, "application/octet-stream")));
   // Welcome, Settings and the picker share one catalog read. While the window is
   // hidden, keep their outstanding refresh pending until the user returns.
   let providers: Promise<ReturnType<typeof normalizeCatalog>> | undefined;
@@ -321,9 +326,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     focusApp: shell.focusApp,
-    sendFollowUp: async (id, text, dispatchMode, selection) => {
-      await daemon().json("POST", threadPath(id) + "/messages", { messageId: crypto.randomUUID(), text, dispatchMode, selection });
+    sendFollowUp: async (id, text, dispatchMode, selection, attachments) => {
+      await daemon().json("POST", threadPath(id) + "/messages", { messageId: crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });
     },
+    ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
+      `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
@@ -400,8 +407,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
-    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId) => {
-      const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection });
+    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments) => {
+      const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });
       onDispatched?.();
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");

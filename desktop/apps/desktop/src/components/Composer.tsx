@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
+import type { ComposerAttachment } from "../data/attachments";
 import { useLanguage } from "../strings/language";
+import { AttachmentStrip } from "./Attachments";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop }: {
+export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment }: {
   onSend: (text: string, steer?: boolean) => void | boolean | Promise<void | boolean>;
   initialDraft?: string;
   followUp?: boolean;
@@ -14,6 +16,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   trailing?: ReactNode;
   /** While a reply streams and the engine can stop it, the round button becomes Stop. */
   stop?: () => void;
+  /** Files above the field; the owner keeps them so a drop anywhere on the chat lands here too. */
+  attachments?: ComposerAttachment[];
+  onAttach?: (files: File[]) => void;
+  onRemoveAttachment?: (key: string) => void;
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -36,7 +42,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (!field || disabled || (followUp && submitting.current)) return;
     if (composing.current) field.blur();
     const text = field.value;
-    if (!text.trim()) return;
+    if (!text.trim() && attachments.length === 0) return;
     const clear = (accepted: void | boolean) => {
       if (accepted === false || field.value !== text) return;
       field.value = "";
@@ -59,7 +65,17 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     send(event.metaKey);
   }
 
-  return (
+  // ⌘V of a screenshot or copied file attaches it; plain text pastes as usual.
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = [...event.clipboardData.files];
+    if (!onAttach || files.length === 0) return;
+    event.preventDefault();
+    onAttach(files);
+  }
+
+  const canSend = hasDraft || attachments.length > 0;
+  return (<>
+    {attachments.length > 0 && <AttachmentStrip items={attachments} onRemove={onRemoveAttachment} />}
     <div className="composer">
       {leading}
       {voiceDraft !== undefined && <textarea aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
@@ -79,16 +95,17 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
           commitFrame.current = requestAnimationFrame(() => { commitFrame.current = null; });
         }}
         onKeyDown={keyDown}
+        onPaste={paste}
         onKeyUp={(event) => { if (event.key === "Enter") clearBoundary(); }}
         disabled={disabled}
         rows={1}
       />
       {trailing}
-      {stop && (!followUp || !hasDraft) ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
+      {stop && (!followUp || !canSend) ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
         <Icon name="stop" />
-      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !hasDraft} onClick={() => send()}>
+      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()}>
         <Icon name="arrow" /><span className="visually-hidden">{t(followUp ? "queueSend" : "send")}</span>
       </button>}
     </div>
-  );
+  </>);
 }

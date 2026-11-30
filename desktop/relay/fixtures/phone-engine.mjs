@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Loopback T3 fixture. The daemon owns the real history projection, SSE mapper and relay client.
-import { createHmac } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,6 +22,23 @@ view.turnItems.push({ id: "tool", type: "command_execution", input: "cat private
   output: "private file contents", status: "completed" });
 view.checkpoints.push({ status: "ready", files: [{ path: "private-file", additions: 4, deletions: 1 }] });
 
+// T3's signed attachment upload: createUploadUrl issues a pending id, the POST stores its bytes,
+// and message.dispatch claims them into the thread's attachment store.
+const uploads = new Map();
+const uploaded = new Map();
+function claim(threadId, attachments) {
+  return attachments.map(a => {
+    const bytes = uploaded.get(a.id);
+    if (!a.id.startsWith("pending-") || bytes?.length !== a.sizeBytes) throw new Error("unclaimable attachment " + a.id);
+    const id = a.id.replace(/^pending/, threadId);
+    const dir = join(boot.t3Home, "userdata/attachments");
+    mkdirSync(dir, { recursive: true });
+    const ext = a.type === "image" ? { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[a.mimeType] : "bin";
+    writeFileSync(join(dir, id + "." + ext), bytes);
+    return { ...a, id };
+  });
+}
+
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   if (url.pathname === "/.well-known/t3/desktop-readiness") {
@@ -30,6 +47,18 @@ const server = createServer((req, res) => {
   }
   if (url.pathname === "/oauth/token") return res.end(JSON.stringify({ access_token: "fixture" }));
   if (req.headers.authorization !== "Bearer fixture") { res.writeHead(401); return res.end(); }
+  if (req.method === "POST" && url.pathname.startsWith("/api/attachments/upload/")) {
+    const claims = uploads.get(url.pathname.split("/").pop());
+    const parts = [];
+    req.on("data", part => parts.push(part));
+    req.on("end", () => {
+      const body = Buffer.concat(parts);
+      if (!claims || body.length !== claims.sizeBytes) { res.writeHead(400); return res.end(); }
+      uploaded.set(claims.attachmentId, body);
+      res.writeHead(204).end();
+    });
+    return;
+  }
   if (url.pathname === "/api/orchestration/shell") {
     return res.end(JSON.stringify({ threads: [...state.values()].map(p => p.thread) }));
   }
@@ -53,10 +82,11 @@ wss.on("connection", ws => {
     const { threadId, messageId, text, dispatchMode } = command;
     if (threadId === hidden) throw new Error("Memory extraction must decline before dispatch");
     const projection = state.get(threadId);
+    const attachments = claim(threadId, command.attachments);
     const active = projection.runs.find(run => run.status === "running");
     if (dispatchMode.type === "steer_active") {
       if (!active || active.id !== dispatchMode.targetRunId) throw new Error("wrong steer target");
-      projection.messages.push({ id: messageId, role: "user", text, runId: active.id });
+      projection.messages.push({ id: messageId, role: "user", text, runId: active.id, attachments });
       const item = { id: "item-" + messageId, type: "user_message", inputIntent: "steer", messageId, runId: active.id };
       projection.turnItems.push(item);
       publish(threadId, "turn-item.updated", item);
@@ -65,7 +95,7 @@ wss.on("connection", ws => {
     if (active && dispatchMode.type !== "queue_after_active") throw new Error("expected an explicit queue request");
     const run = { id: "run:" + messageId, userMessageId: messageId, status: active ? "queued" : "running", startedAt: null };
     projection.runs.push(run);
-    projection.messages.push({ id: messageId, role: "user", text, runId: run.id });
+    projection.messages.push({ id: messageId, role: "user", text, runId: run.id, attachments });
     publish(threadId, "run.created", run);
     if (!active) void execute(threadId, run);
   }
@@ -127,6 +157,12 @@ wss.on("connection", ws => {
         { id: "effort", options: [{ id: "low" }] }
       ] } }]
     }] });
+    if (tag === "attachments.createUploadUrl") {
+      const token = "t" + randomUUID();
+      const attachmentId = "pending-" + randomUUID() + (payload.type === "file" ? "-" + payload.name.split(".").pop() : "");
+      uploads.set(token, { ...payload, attachmentId });
+      return success({ attachmentId, relativeUrl: "/api/attachments/upload/" + token, expiresAt: Date.now() + 60000 });
+    }
     if (tag === "orchestration.subscribeThread") {
       subscriptions.set(id, payload.threadId);
       return chunk(id, [{ kind: "synchronized" }]);

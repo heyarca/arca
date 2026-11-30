@@ -280,6 +280,30 @@ async fn read_json(chat: &Router, path: &str) -> Result<Value, ()> {
     .map_err(|_| ())
 }
 
+/// The phone has no attachment view yet, so a message's files become one line of its text.
+fn phone_text(m: &Value) -> Value {
+    let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) else {
+        return m["markdown"].clone();
+    };
+    let images = files.iter().filter(|a| a["type"] == "image").count();
+    let count = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let line = [count(images, "image"), count(files.len() - images, "file")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let text = m["markdown"].as_str().unwrap_or("").trim_end();
+    json!(if text.is_empty() {
+        format!("📎 {line}")
+    } else {
+        format!("{text}\n\n📎 {line}")
+    })
+}
+
 async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result<(), ()> {
     let frame = |kind: &str, mut body: Value| {
         body["channel"] = msg["channel"].clone();
@@ -314,7 +338,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                     .as_array()
                     .ok_or(())?
                     .iter()
-                    .map(|m| json!({"id":m["id"],"role":m["role"],"text":m["markdown"]}))
+                    .map(|m| json!({"id":m["id"],"role":m["role"],"text":phone_text(m)}))
                     .collect::<Vec<_>>();
                 Ok(frame("snapshot", json!({"messages": messages})))
             };
@@ -402,6 +426,16 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
 mod tests {
     use super::*;
     use axum::routing::get;
+
+    #[test]
+    fn attachments_reach_the_phone_as_one_text_line() {
+        let plain = json!({"markdown":"hi"});
+        assert_eq!(phone_text(&plain), "hi");
+        let one = json!({"markdown":"","attachments":[{"type":"image"}]});
+        assert_eq!(phone_text(&one), "📎 1 image");
+        let mixed = json!({"markdown":"Look\n","attachments":[{"type":"image"},{"type":"image"},{"type":"file"}]});
+        assert_eq!(phone_text(&mixed), "Look\n\n📎 2 images · 1 file");
+    }
 
     #[test]
     fn reconnect_backoff_doubles_with_jitter_and_caps_at_five_minutes() {

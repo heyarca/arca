@@ -175,9 +175,9 @@ export class DaemonClient {
     return JSON.parse(text) as T;
   }
 
-  async upload<T>(path: string, file: File, signal?: AbortSignal): Promise<T> {
+  async upload<T>(path: string, file: Blob, signal?: AbortSignal, contentType = "audio/wav"): Promise<T> {
     await this.#authorize();
-    const response = await this.#send("POST", path, { "content-type": "audio/wav" }, file, signal);
+    const response = await this.#send("POST", path, { "content-type": contentType }, file, signal);
     if (!response.ok) throw errorOf(response.status, await response.text());
     return response.json();
   }
