@@ -604,6 +604,7 @@
   "modelSpeed": "속도",
   "aiConnect": "AI 연결",
   "aiIntro": "Arca에서 사용할 AI 계정을 연결하세요.",
+  "aiClaudeCustomServer": "Claude가 사용자 지정 서버에 연결되어 있어 Arca에서는 일반 채팅에만 씁니다.",
   "aiReady": "연결됨",
   "aiChecking": "확인 중…",
   "aiSignInNeeded": "로그인 필요",

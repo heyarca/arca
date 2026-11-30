@@ -22,6 +22,26 @@ index 33e53f64..2896fb71 100644
    [WS_METHODS.serverGetConfig]: "server",
    [WS_METHODS.serverGetNpmRelease]: "server",
    [WS_METHODS.serverRefreshProviders]: "server",
+diff --git a/apps/server/src/provider/ClaudeProvider.ts b/apps/server/src/provider/ClaudeProvider.ts
+index b657a2b8..8dd1fd5a 100644
+--- a/apps/server/src/provider/ClaudeProvider.ts
++++ b/apps/server/src/provider/ClaudeProvider.ts
+@@ -47,6 +47,7 @@ import {
+   spawnAndCollect,
+   type ServerProviderDraft,
+ } from "@t3tools/provider-core/server/snapshotProbe";
++import { claudeSubscriptionRoute } from "../textGeneration/ToollessTurn.ts";
+ import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
+ import {
+   claudeSignedOutMessage,
+@@ -903,6 +904,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
+         ...(capabilities.email ? { email: capabilities.email } : {}),
+         ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
+         ...(authMetadata ? authMetadata : {}),
++        claudeSubscriptionRoute: claudeSubscriptionRoute(baseUrl, capabilities),
+       },
+       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
+       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
 diff --git a/apps/server/src/provider/Drivers/ClaudeDriver.ts b/apps/server/src/provider/Drivers/ClaudeDriver.ts
 index e97a9988..5cca787f 100644
 --- a/apps/server/src/provider/Drivers/ClaudeDriver.ts
@@ -135,6 +155,42 @@ index f182245f..c1a2779e 100644
      auth: runtime.auth.controller,
      snapshotForCwd: (cwd: string) =>
        enabled
+diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
+index 3b5956b2..574df17d 100644
+--- a/apps/server/src/provider/ProviderRegistry.test.ts
++++ b/apps/server/src/provider/ProviderRegistry.test.ts
+@@ -5101,6 +5101,31 @@ it.layer(
+       ),
+     );
+
++    it.effect.each([
++      { baseUrl: undefined, backend: "firstParty", source: "claude.ai", route: "subscription" },
++      { baseUrl: "https://api.anthropic.com", backend: "firstParty", source: "claude.ai", route: "subscription" },
++      { baseUrl: "https://proxy.example", backend: "firstParty", source: "claude.ai", route: "customServer" },
++      { baseUrl: "https://api.anthropic.com", backend: "firstParty", source: "apiKey", route: "other" },
++      { baseUrl: undefined, backend: "bedrock", source: "claude.ai", route: "other" },
++      { baseUrl: undefined, backend: "vertex", source: "claude.ai", route: "other" },
++    ])("reports the subscription route for $backend / $source / $baseUrl", ({ baseUrl, backend, source, route }) =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const homePath = yield* fs.makeTempDirectoryScoped();
++        yield* fs.writeFileString(
++          (yield* Path.Path).join(homePath, "settings.json"),
++          JSON.stringify({ env: { ANTHROPIC_BASE_URL: baseUrl } }),
++        );
++        const state = yield* checkClaudeProviderStatus(
++          { ...defaultClaudeSettings, binaryPath: "claude-max", homePath },
++          claudeCapabilities({ apiProvider: backend, tokenSource: source, subscriptionType: "max" }),
++          {},
++        );
++        assert.strictEqual(state.auth.claudeSubscriptionRoute, route);
++        assert.strictEqual(state.status, "ready");
++      }).pipe(Effect.provide(layerMockSpawner(() => ({ stdout: "2.1.332", stderr: "", code: 0 })))),
++    );
++
+     it.effect("keeps an API key install authenticated when it reports no token source", () =>
+       Effect.gen(function* () {
+         const status = yield* checkClaudeProviderStatus(
 diff --git a/apps/server/src/textGeneration/ToollessClaude.fixture.mjs b/apps/server/src/textGeneration/ToollessClaude.fixture.mjs
 new file mode 100755
 index 00000000..8e714a24
@@ -178,10 +234,10 @@ index 00000000..8e714a24
 +}
 diff --git a/apps/server/src/textGeneration/ToollessTurn.test.ts b/apps/server/src/textGeneration/ToollessTurn.test.ts
 new file mode 100644
-index 00000000..6e9390e3
+index 00000000..fa1c6010
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.test.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,181 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import * as FileSystem from "effect/FileSystem";
 +import { FetchHttpClient } from "effect/http";
@@ -192,6 +248,7 @@ index 00000000..6e9390e3
 +  claudeOptions,
 +  claudeText,
 +  claudeSubscription,
++  claudeSubscriptionRoute,
 +  codexAuthArgs,
 +  codexBody,
 +  codexText,
@@ -306,6 +363,32 @@ index 00000000..6e9390e3
 +      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 +    ),
 +  );
++  it.each([
++    [undefined, "subscription"],
++    ["https://api.anthropic.com", "subscription"],
++    ["https://API.ANTHROPIC.COM:443/", "subscription"],
++    ["https://gateway.example", "customServer"],
++    ["https://api.anthropic.com.other.invalid", "customServer"],
++    ["https://api.anthropic.com:8443", "customServer"],
++    ["http://api.anthropic.com", "customServer"],
++    ["https://user@api.anthropic.com", "customServer"],
++    ["invalid", "customServer"],
++  ] as const)("classifies the configured Claude route %s", (endpoint, expected) => {
++    expect(claudeSubscriptionRoute(endpoint, {
++      apiProvider: "firstParty", tokenSource: "claude.ai", subscriptionType: "max",
++    })).toBe(expected);
++  });
++  it.each([
++    { tokenSource: "apiKey" },
++    { apiKeySource: "apiKeyHelper" },
++    { apiProvider: "bedrock" },
++    { apiProvider: "vertex" },
++    { tokenSource: undefined },
++  ])("refuses non-subscription auth on the official endpoint: %o", (overrides) => {
++    expect(claudeSubscriptionRoute("https://api.anthropic.com", {
++      apiProvider: "firstParty", tokenSource: "oauth", subscriptionType: "max", ...overrides,
++    })).toBe("other");
++  });
 +  it("Claude disables built-ins, user and cloud MCP, hooks and ambient API routes", () => {
 +    const options = claudeOptions("model", "/tmp/example", "claude", {
 +      ANTHROPIC_API_KEY: "fixture",
@@ -321,7 +404,7 @@ index 00000000..6e9390e3
 +      settingSources: [],
 +      plugins: [],
 +      skills: [],
-+      settings: { disableAllHooks: true },
++      settings: { disableAllHooks: true, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } },
 +      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
 +    });
 +    expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
@@ -338,13 +421,12 @@ index 00000000..6e9390e3
 +});
 diff --git a/apps/server/src/textGeneration/ToollessTurn.ts b/apps/server/src/textGeneration/ToollessTurn.ts
 new file mode 100644
-index 00000000..cac4cf0f
+index 00000000..de265777
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.ts
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,240 @@
 +import {
 +  query,
-+  type AccountInfo,
 +  type Options,
 +  type SDKUserMessage,
 +} from "@anthropic-ai/claude-agent-sdk";
@@ -497,7 +579,7 @@ index 00000000..cac4cf0f
 +    plugins: [],
 +    skills: [],
 +    settingSources: [],
-+    settings: { disableAllHooks: true },
++    settings: { disableAllHooks: true, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } },
 +    extraArgs: { "disable-slash-commands": null },
 +    env: {
 +      ...env,
@@ -509,7 +591,26 @@ index 00000000..cac4cf0f
 +  };
 +}
 +
-+export function claudeSubscription(account: AccountInfo) {
++type ClaudeAccount = {
++  readonly apiProvider?: string | undefined;
++  readonly tokenSource?: string | undefined;
++  readonly apiKeySource?: string | undefined;
++  readonly subscriptionType?: string | undefined;
++};
++
++export function isClaudeSubscriptionEndpoint(baseUrl: string | undefined) {
++  if (!baseUrl?.trim()) return true;
++  const url = URL.parse(baseUrl.trim());
++  return !!url && url.protocol === "https:" && url.origin === "https://api.anthropic.com" &&
++    !url.username && !url.password;
++}
++
++export function claudeSubscriptionRoute(baseUrl: string | undefined, account: ClaudeAccount) {
++  if (!isClaudeSubscriptionEndpoint(baseUrl)) return "customServer";
++  return claudeSubscription(account) ? "subscription" : "other";
++}
++
++export function claudeSubscription(account: ClaudeAccount) {
 +  return (
 +    account.apiProvider === "firstParty" &&
 +    /^(?:oauth|oauth[_-]?token|claude[._-]?ai|claude[_-]?code[_-]?oauth[_-]?token)$/i.test(
@@ -564,11 +665,88 @@ index 00000000..cac4cf0f
 +    },
 +    catch: () => new ToollessTurnError(),
 +  });
+diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
+index e9c4d220..05ed19a9 100644
+--- a/apps/server/src/ws.test.ts
++++ b/apps/server/src/ws.test.ts
+@@ -2999,6 +2999,64 @@ const layerWorkflowRpcTest = Layer.mergeAll(
+   Layer.mock(ServerBrowser.ServerBrowser)({}),
+ );
+
++it.effect("gates the Claude toolless RPC before handing the prompt to the driver", () =>
++  Effect.gen(function* () {
++    const scopes = [AuthOrchestrationOperateScope];
++    let auth: ServerProvider["auth"] = { status: "unknown" };
++    const calls: string[] = [];
++    const instance = {
++      driverKind: ProviderDriverKind.make("claudeAgent"),
++      enabled: true,
++      snapshot: { getSnapshot: Effect.sync(() => ({ auth, models: [{ slug: "model" }] })) },
++      toollessTurn: (_model: string, text: string) => Effect.sync(() => {
++        calls.push(text);
++        return "reply";
++      }),
++    } as unknown as ProviderInstance;
++    const services = Layer.mergeAll(
++      layerUnusedConfigRpcServices,
++      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
++      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
++      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
++      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
++      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
++      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
++      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
++      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
++      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
++      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
++        getInstance: () => Effect.succeed(instance),
++      }),
++    );
++    const method = WS_METHODS.toollessTurn;
++    const client = yield* RpcTest.makeClient(WsRpcGroup.omit(
++      ...[...WsRpcGroup.requests.keys()].filter(
++        (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
++      ),
++    )).pipe(Effect.provide(layerWsRpc(
++      { sessionId: AuthSessionId.make("toolless"), subject: "test", method: "browser-session-cookie", scopes },
++      {}, yield* ServerBrowser.ServerBrowser, () => Effect.void, { secretReferences: true },
++    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)))));
++    for (const [route, endpoint, allowed] of [
++      ["subscription", "https://api.anthropic.com", true],
++      ["subscription", undefined, true],
++      ["subscription", "https://gateway.example", false],
++      ["customServer", "https://gateway.example", false],
++      ["other", undefined, false],
++      [undefined, undefined, false],
++    ] as const) {
++      auth = { status: "authenticated", claudeSubscriptionRoute: route, endpoint };
++      const before = calls.length;
++      const result = yield* client[method]({
++        instanceId: ProviderInstanceId.make("custom-launcher"), model: "model", text: "private fixture",
++        toolless: true, subscriptionOnly: true,
++      }).pipe(Effect.result);
++      assert.strictEqual(result._tag, allowed ? "Success" : "Failure");
++      assert.strictEqual(calls.length, before + Number(allowed));
++    }
++  }).pipe(Effect.provide(layerWorkflowRpcTest)),
++);
++
+ /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
+ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* (
+   calls: Array<string>,
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 645942fb..82b73805 100644
+index 645942fb..0428a7d2 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -2890,6 +2890,27 @@ export const layerWsRpc = (
+@@ -279,6 +279,7 @@ import * as SqlClient from "effect/sql/SqlClient";
+ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
+ import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
+ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
++import { isClaudeSubscriptionEndpoint } from "./textGeneration/ToollessTurn.ts";
+ import * as TextGenerators from "./textGeneration/TextGenerators.ts";
+ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
+ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
+@@ -2890,6 +2891,30 @@ export const layerWsRpc = (
          [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
@@ -584,7 +762,10 @@ index 645942fb..82b73805 100644
 +          const snapshot = yield* instance.snapshot.getSnapshot;
 +          if (
 +            snapshot.auth.status !== "authenticated" ||
-+            snapshot.auth.endpoint ||
++            (instance.driverKind === "claudeAgent"
++              ? snapshot.auth.claudeSubscriptionRoute !== "subscription" ||
++                !isClaudeSubscriptionEndpoint(snapshot.auth.endpoint)
++              : snapshot.auth.endpoint !== undefined) ||
 +            !snapshot.models.some((model) => model.slug === input.model)
 +          )
 +            return yield* refused();
@@ -635,6 +816,19 @@ index f10819d2..8ebd273d 100644
    WsServerListTextGeneratorModelsRpc,
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
+diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
+index 94933a71..de4f92f4 100644
+--- a/packages/contracts/src/server.ts
++++ b/packages/contracts/src/server.ts
+@@ -70,6 +70,8 @@ export const ServerProviderAuth = Schema.Struct({
+   subscriptionSharing: Schema.optional(Schema.Boolean),
+   profileId: Schema.optional(TrimmedNonEmptyString),
+   workspaceId: Schema.optional(TrimmedNonEmptyString),
++  /** Claude's effective endpoint and the SDK account observed on that instance. */
++  claudeSubscriptionRoute: Schema.optional(Schema.Literals(["subscription", "customServer", "other"])),
+   /** Origin of the custom endpoint the instance sends its requests to. */
+   endpoint: Schema.optional(TrimmedNonEmptyString),
+ });
 diff --git a/packages/provider-core/src/server/driver.ts b/packages/provider-core/src/server/driver.ts
 index 192a1497..b81d0d11 100644
 --- a/packages/provider-core/src/server/driver.ts
