@@ -189,5 +189,22 @@
  "errIdentityMismatch": "The local Harness service belongs to a different account.",
  "countUnknown": "unknown",
  "renamePath": "{old} → {new}",
- "patchUnavailable": "Patch not available."
+ "patchUnavailable": "Patch not available.",
+ "profileUi.myCard": "My card",
+ "profileUi.allSettings": "All settings",
+ "profileUi.settingsShortcut": "⌘,",
+ "profileUi.appearance": "Appearance",
+ "profileUi.appearanceSystem": "System",
+ "profileUi.appearanceLight": "Light",
+ "profileUi.appearanceDark": "Dark",
+ "profileUi.notchArca": "Arca in the notch",
+ "profileUi.floatingArca": "Floating Arca",
+ "profileUi.autonomy": "What Arca may do alone",
+ "profileUi.storage": "Storage",
+ "profileUi.unavailable": "Unavailable in this build",
+ "profileUi.thisMac": "This Mac",
+ "profileUi.localRecordings": "Local recordings",
+ "profileUi.localOnly": "Saved on this Mac",
+ "profileUi.syncedLibrary": "Synced library",
+ "profileUi.readOnly": "Read-only"
 }

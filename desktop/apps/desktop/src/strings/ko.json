@@ -189,5 +189,22 @@
  "errIdentityMismatch": "로컬 Harness 서비스가 다른 계정에 연결되어 있어요.",
  "countUnknown": "알 수 없음",
  "renamePath": "{old} → {new}",
- "patchUnavailable": "패치 내용이 없어요."
+ "patchUnavailable": "패치 내용이 없어요.",
+ "profileUi.myCard": "내 명함",
+ "profileUi.allSettings": "모든 설정",
+ "profileUi.settingsShortcut": "⌘,",
+ "profileUi.appearance": "외관",
+ "profileUi.appearanceSystem": "시스템",
+ "profileUi.appearanceLight": "라이트",
+ "profileUi.appearanceDark": "다크",
+ "profileUi.notchArca": "노치의 Arca",
+ "profileUi.floatingArca": "플로팅 Arca",
+ "profileUi.autonomy": "Arca가 혼자 할 수 있는 일",
+ "profileUi.storage": "저장 공간",
+ "profileUi.unavailable": "이 빌드에서는 사용할 수 없어요",
+ "profileUi.thisMac": "이 Mac",
+ "profileUi.localRecordings": "로컬 녹음",
+ "profileUi.localOnly": "이 Mac에만 저장",
+ "profileUi.syncedLibrary": "동기화 라이브러리",
+ "profileUi.readOnly": "읽기 전용"
 }

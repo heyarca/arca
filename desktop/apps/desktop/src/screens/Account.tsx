@@ -13,28 +13,37 @@ const statusLabels = {
 
 const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySignOut", "signOutWhileSaving"]);
 
+// Swift's My card: the ProfileCardTitle heading over an inset identity block.
+// The sign-in states and actions below are the native account behavior.
 export function Account({ signIn, relay }: {
   signIn: ReturnType<typeof useSignIn>; relay: ReturnType<typeof useRelay> | null;
 }) {
   const { t } = useLanguage();
   const { state } = signIn;
   const status = state.status === "idle" ? null : t(statusLabels[state.status]);
+  const name = t("me");
   return (
-    <section className="card account-card">
-      <div className="card-heading"><Icon name="profile" /><h2>{t("account")}</h2></div>
+    <section className="swift-profile-card">
+      <h2 className="swift-profile-card-title"><Icon name="card" /><span>{t("profileUi.myCard")}</span></h2>
+      <div className="swift-profile-inset">
+        <div className="swift-profile-inset-identity">
+          <span className="swift-profile-avatar swift-profile-avatar--card" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
+          <span className="swift-profile-inset-stack">
+            <span className="swift-profile-inset-name">{name}</span>
+            {state.status === "linked" && <span className="swift-profile-inset-detail">{state.identity.email}</span>}
+          </span>
+        </div>
+      </div>
       {state.status === "linked" ? (
-        <div className="account-identity">
+        <>
           <p className="badge"><Icon name="check" />{t("linked")}</p>
-          <dl className="metadata">
-            <dt>{t("loggedInAs")}</dt><dd>{state.identity.email}</dd>
-          </dl>
           {signIn.signOutRelayError && <p role="alert">{t("signOutRelayError")}</p>}
           <div className="actions">
             <button type="button" className="button" disabled={relay?.busy} onClick={signIn.signOut}>
               {t(signIn.signOutRelayError ? "retrySignOut" : "signOut")}
             </button>
           </div>
-        </div>
+        </>
       ) : (
         <>
           {status && <p role={alertStates.has(state.status) ? "alert" : "status"}>{status}</p>}
