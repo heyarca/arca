@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Library } from "../screens/Library";
-import type { DesktopData, MeetingList, MeetingSummary } from "../data/contract";
+import type { DesktopData, Meeting, MeetingList, MeetingSummary } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
 import type { RecordingStatus } from "../data/recording";
 import { catalogs } from "../strings/catalog";
@@ -122,7 +122,8 @@ it("shows notes first and the transcript behind its tab", async () => {
   });
   renderLibrary({ data });
   fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
-  expect(await screen.findByRole("heading", { name: labels.meetingNotes })).toBeTruthy();
+  expect(await screen.findByText(/Example notes/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.summary })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: labels.transcript })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
@@ -174,4 +175,42 @@ it("keeps the offline cache strip and list together", async () => {
   expect(await screen.findByText(labels.offline)).toBeTruthy();
   expect(screen.getByText(labels.offlineCached)).toBeTruthy();
   expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();
+});
+
+it("renders the note sections in the Swift card grid with real actions only", async () => {
+  const full: Meeting = {
+    ...meeting,
+    summaryMarkdown: "The recap goes to Rowan on Friday.\n\n- Draft deck is attached.\n- Budget sheet follows.",
+    roughMarkdown: "Ask about the handoff.",
+    decisions: ["Rowan reviews the draft by Friday.", "Juniper sends the recap."],
+    actionItems: [
+      { id: null, text: "Send the recap", assigneeName: "Juniper", due: null, dueText: "Nov 28", todoTaskUID: "task-1", calendarEventID: null },
+      { id: null, text: "Review the deck", assigneeName: null, due: null, dueText: null, todoTaskUID: null, calendarEventID: null },
+    ],
+    omittedNoteSections: [],
+  };
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: async () => ({ generation: 3, value: { kind: "ready", meeting: full } }),
+  });
+  renderLibrary({ data });
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  expect(await screen.findByText("The recap goes to Rowan on Friday.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.summary })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.libraryUiDiscussion })).toBeTruthy();
+  expect(screen.getByText("Draft deck is attached.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.decisions })).toBeTruthy();
+  expect(screen.getByText("2 decisions")).toBeTruthy();
+  expect(screen.getByText("Decision 1")).toBeTruthy();
+  expect(screen.getByText("Decision 2")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.libraryUiActionItems })).toBeTruthy();
+  expect(screen.getByText("Send the recap")).toBeTruthy();
+  expect(screen.getByText("Juniper · Nov 28")).toBeTruthy();
+  expect(screen.getByText(labels.libraryUiOwnerToConfirm)).toBeTruthy();
+  expect(screen.getByText(labels.libraryUiInActions)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.myNotes })).toBeTruthy();
+  expect(screen.getByText("Ask about the handoff.")).toBeTruthy();
+  expect(screen.queryByText(labels.noNotes)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: labels.libraryUiReadTranscript }));
+  expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
 });

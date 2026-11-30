@@ -307,6 +307,136 @@
 
 .swiftLib-live .swiftLib-rowMeta > span + span::before { content: " · "; }
 
+/* ArcaInfoCard note grid (SessionDetailView.macBody): two 394 pt columns
+   at 848 pt and above, stacking below; cards use the adaptive surface. */
+.swiftLib-notesPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.swiftLib-noteColumns { display: flex; flex-direction: column; gap: 12px; }
+
+.swiftLib-noteColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (min-width: 848px) {
+  .swiftLib-noteColumns { flex-direction: row; align-items: flex-start; }
+  .swiftLib-noteColumn { flex: 1 1 0; max-width: 394px; }
+}
+
+.swiftLib-cardHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 1rem/1.25 var(--font);
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+
+.swiftLib-cardHeading .icon { width: 20px; height: 20px; color: var(--ink); }
+
+.swiftLib-cardTitleStack { display: flex; flex-direction: column; gap: 4px; }
+.swiftLib-cardHeadingRow { display: flex; align-items: center; gap: 8px; }
+.swiftLib-cardHeadingRow .swiftLib-cardCount { margin-inline-start: auto; }
+
+.swiftLib-cardCount {
+  color: var(--dim);
+  font: 400 .8125rem/1.2308 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.swiftLib-cardMarkdown {
+  font: 400 .9375rem/1.3333 var(--font);
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+
+.swiftLib-cardDocument {
+  font: 400 1rem/1.6 var(--font);
+  color: var(--ink);
+}
+
+.swiftLib-infoFields { display: flex; flex-direction: column; gap: 9px; }
+
+.swiftLib-infoField {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.swiftLib-infoLabel { color: var(--dim); font: 400 .8125rem/1.2308 var(--font); }
+
+.swiftLib-infoValue {
+  font: 400 .9375rem/1.3333 var(--font);
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+
+.swiftLib-readTranscript {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--link);
+  font: 400 .9375rem/1.3333 var(--font);
+  text-decoration: underline;
+}
+
+.swiftLib-actionItems {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swiftLib-actionItem { display: flex; flex-direction: column; gap: 4px; }
+
+.swiftLib-actionItem + .swiftLib-actionItem {
+  border-top: solid 1px var(--line);
+  padding-top: 10px;
+}
+
+.swiftLib-actionItemHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.swiftLib-actionItemText {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 .9375rem/1.3333 var(--font);
+  letter-spacing: -.01em;
+  color: var(--ink);
+  user-select: text;
+}
+
+.swiftLib-actionItemState {
+  flex: 0 0 auto;
+  color: var(--mute);
+  font: 500 .8125rem/1.2308 var(--font);
+}
+
+.swiftLib-actionItemMeta {
+  padding-inline-start: 32px;
+  color: var(--dim);
+  font: 400 .8125rem/1.2308 var(--font);
+}
+
+.swiftLib-omitted {
+  color: var(--dim);
+  font: 400 .8125rem/1.2308 var(--font);
+}
+
 /* Reading stage. */
 .swiftLib-detail {
   display: flex;
