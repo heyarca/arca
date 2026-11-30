@@ -52,7 +52,7 @@ export function selectionFor(providers: ProviderModels[], choice: ModelChoice | 
   const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models.find(m => m.isDefault) ?? provider?.models[0];
   if (!provider || !model) return null;
   return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed),
-    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.defaultMode ?? provider.access[0] };
+    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.defaultMode ?? provider.access.at(-1) };
 }
 
 function read<T>(key: string, fallback: T): T {

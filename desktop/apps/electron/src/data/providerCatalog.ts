@@ -32,6 +32,6 @@ export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
       : p.auth.status === "unauthenticated" ? "signIn" : available ? "ready" : "attention";
     return { id: p.instanceId, driver: p.driver, name: p.displayName ?? p.driver, available, state, setup: p.setup,
       authStatus: p.auth.status, message: p.unavailableReason ?? p.message, models: p.models.map(model),
-      accessModes, defaultMode: accessModes.includes(catalog.defaultRuntimeMode) ? catalog.defaultRuntimeMode : accessModes[0] };
+      accessModes, defaultMode: accessModes.includes(catalog.defaultRuntimeMode) ? catalog.defaultRuntimeMode : accessModes.at(-1) };
   });
 }

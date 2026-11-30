@@ -57,6 +57,8 @@ pub(super) fn runtime_mode(
         "full-access",
     ]
     .into_iter()
+    // Vibe coders quit on approval prompts: fall back to the most permissive mode, not the strictest.
+    .rev()
     .filter(|m| supported.is_none_or(|list| list.is_empty() || list.iter().any(|v| v == m)));
     let preferred = requested.or(default).unwrap_or("full-access");
     if modes.clone().any(|m| m == preferred) {
@@ -142,7 +144,7 @@ mod tests {
         p["supportedRuntimeModes"] = json!(["auto", "approval-required"]);
         assert_eq!(
             runtime_mode(&p, None, Some("full-access")).unwrap(),
-            "approval-required"
+            "auto"
         );
         assert!(runtime_mode(&p, Some("full-access"), None).is_err());
         p["auth"]["status"] = json!("unauthenticated");
