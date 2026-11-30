@@ -106,8 +106,8 @@ impl BrainStore {
             &format!("{}\u{1f}{}", commit.device_id, commit.command_id),
         );
         let source_ref_text = serde_json::to_string(&input.source_ref)?;
-        self.with_tx(|tx| {
-            let receipt = self.record_commit_tx(tx, commit)?;
+        self.with_tx(|tx, context| {
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return match fetch_event_tx(tx, &event_id)? {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
@@ -149,7 +149,7 @@ impl BrainStore {
 
     /// Fetch one event by id, including revoked ones.
     pub fn get_event(&self, event_id: &str) -> Result<Event, BrainError> {
-        self.with_tx(|tx| {
+        self.with_tx(|tx, _| {
             fetch_event_tx(tx, event_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("event {event_id}")))
         })
@@ -157,21 +157,24 @@ impl BrainStore {
 
     /// True when the event has a revocation row.
     pub fn event_is_revoked(&self, event_id: &str) -> Result<bool, BrainError> {
-        self.with_tx(|tx| event_revoked_tx(tx, event_id))
+        self.with_tx(|tx, _| event_revoked_tx(tx, event_id))
     }
 
-    /// Revoke an event: derived reads (dossier, search, as-of claims) stop
-    /// returning it and anything sourced from it. Idempotent.
+    /// Revoke an event: derived reads (dossier facts via `claim_evidence`,
+    /// search, as-of claims, event lists) stop returning it and anything
+    /// sourced from it. The affected entities — links of the event and
+    /// subjects of claims citing it — are published on the change feed.
+    /// Idempotent.
     pub fn revoke_event(
         &self,
         commit: &crate::model::Commit,
         event_id: &str,
     ) -> Result<WriteOutcome<()>, BrainError> {
-        self.with_tx(|tx| {
+        self.with_tx(|tx, context| {
             if fetch_event_tx(tx, event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {event_id}")));
             }
-            let receipt = self.record_commit_tx(tx, commit)?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(WriteOutcome::existing(()));
             }
@@ -191,6 +194,27 @@ impl BrainStore {
                 params![event_id, receipt.seq],
             )
             .map_err(BrainError::from)?;
+            let mut linked: Vec<String> = tx
+                .prepare("SELECT entity_id FROM event_entities WHERE event_id = ?1")
+                .map_err(BrainError::from)?
+                .query_map(params![event_id], |row| row.get(0))
+                .map_err(BrainError::from)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(BrainError::from)?;
+            let subjects: Vec<String> = tx
+                .prepare(
+                    "SELECT DISTINCT subject_id FROM claims WHERE source_event_id = ?1 \
+                     UNION SELECT DISTINCT object_entity_id FROM claims \
+                     WHERE source_event_id = ?1 AND object_entity_id IS NOT NULL",
+                )
+                .map_err(BrainError::from)?
+                .query_map(params![event_id], |row| row.get(0))
+                .map_err(BrainError::from)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(BrainError::from)?;
+            for entity_id in linked.drain(..).chain(subjects) {
+                context.touch(&entity_id);
+            }
             Ok(WriteOutcome::fresh(()))
         })
     }
@@ -206,14 +230,14 @@ impl BrainStore {
         entity_id: &str,
         role: EventRole,
     ) -> Result<WriteOutcome<()>, BrainError> {
-        self.with_tx(|tx| {
+        self.with_tx(|tx, context| {
             if fetch_event_tx(tx, event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {event_id}")));
             }
             if crate::entities::fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
             }
-            let receipt = self.record_commit_tx(tx, commit)?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(WriteOutcome::existing(()));
             }
@@ -233,6 +257,7 @@ impl BrainStore {
                 params![event_id, entity_id, role.as_str()],
             )
             .map_err(BrainError::from)?;
+            context.touch(entity_id);
             Ok(WriteOutcome::fresh(()))
         })
     }

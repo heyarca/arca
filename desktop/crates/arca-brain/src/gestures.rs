@@ -6,7 +6,9 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::error::BrainError;
-use crate::model::{GestureInput, GestureReceipt, WriteOutcome, derived_id};
+use crate::model::{
+    GestureInput, GestureMark, GestureMarkInput, GestureReceipt, WriteOutcome, derived_id,
+};
 use crate::store::BrainStore;
 
 const RECEIPT_COLUMNS: &str = "gesture_id, user_id, collection_id, origin, command_id, \
@@ -93,7 +95,7 @@ impl BrainStore {
                 input.user_id, input.origin, input.command_id
             ),
         );
-        self.with_tx(|tx| {
+        self.with_tx(|tx, _| {
             if let Some(existing) =
                 fetch_receipt_by_command_tx(tx, &input.user_id, &input.origin, &input.command_id)?
             {
@@ -133,9 +135,134 @@ impl BrainStore {
 
     /// Fetch one receipt by its gesture id.
     pub fn get_gesture_receipt(&self, gesture_id: &str) -> Result<GestureReceipt, BrainError> {
-        self.with_tx(|tx| {
+        self.with_tx(|tx, _| {
             fetch_receipt_tx(tx, gesture_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("gesture receipt {gesture_id}")))
         })
     }
+
+    /// Project one gesture into its Brain-side marker: the
+    /// `(user, collection, canonical target, action family)` tuple is the
+    /// identity, so reacting twice to the same target reuses the stored
+    /// marker (the doc's receipt-reuse rule). A different gesture id under
+    /// the same tuple conflicts. `event_id` is the Brain event the gesture
+    /// produced.
+    pub fn record_gesture_mark(
+        &self,
+        commit: &crate::model::Commit,
+        input: GestureMarkInput,
+    ) -> Result<WriteOutcome<GestureMark>, BrainError> {
+        for (label, text) in [
+            ("gesture_id", &input.gesture_id),
+            ("user_id", &input.user_id),
+            ("collection_id", &input.collection_id),
+            ("action_family", &input.action_family),
+            ("canonical_target", &input.canonical_target),
+            ("event_id", &input.event_id),
+        ] {
+            if text.trim().is_empty() {
+                return Err(BrainError::Invalid(format!(
+                    "gesture mark {label} must not be empty"
+                )));
+            }
+        }
+        let mark_id = derived_id(
+            "gesture_mark",
+            &format!(
+                "{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                input.user_id, input.collection_id, input.canonical_target, input.action_family
+            ),
+        );
+        self.with_tx(|tx, context| {
+            if fetch_receipt_tx(tx, &input.gesture_id)?.is_none() {
+                return Err(BrainError::NotFound(format!(
+                    "gesture receipt {}",
+                    input.gesture_id
+                )));
+            }
+            if crate::events::fetch_event_tx(tx, &input.event_id)?.is_none() {
+                return Err(BrainError::NotFound(format!("event {}", input.event_id)));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return match fetch_mark_tx(tx, &mark_id)? {
+                    Some(existing) => Ok(WriteOutcome::existing(existing)),
+                    None => Err(BrainError::Internal(format!(
+                        "commit {} replayed but its gesture mark is missing",
+                        commit.command_id
+                    ))),
+                };
+            }
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM gesture_marks
+                     WHERE user_id = ?1 AND collection_id = ?2
+                       AND canonical_target = ?3 AND action_family = ?4",
+                    params![
+                        input.user_id,
+                        input.collection_id,
+                        input.canonical_target,
+                        input.action_family
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(BrainError::from)?;
+            if let Some(id) = existing {
+                let mark = fetch_mark_tx(tx, &id)?.ok_or_else(|| {
+                    BrainError::Internal("gesture mark row is missing".to_string())
+                })?;
+                return Ok(WriteOutcome::existing(mark));
+            }
+            tx.execute(
+                "INSERT INTO gesture_marks (id, gesture_id, user_id, collection_id, action_family, \
+                 canonical_target, event_id, created_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    mark_id,
+                    input.gesture_id,
+                    input.user_id,
+                    input.collection_id,
+                    input.action_family,
+                    input.canonical_target,
+                    input.event_id,
+                    receipt.seq
+                ],
+            )
+            .map_err(BrainError::from)?;
+            let stored = fetch_mark_tx(tx, &mark_id)?.ok_or_else(|| {
+                BrainError::Internal("inserted gesture mark is missing".to_string())
+            })?;
+            Ok(WriteOutcome::fresh(stored))
+        })
+    }
+
+    /// Fetch one gesture mark by id.
+    pub fn get_gesture_mark(&self, mark_id: &str) -> Result<GestureMark, BrainError> {
+        self.with_tx(|tx, _| {
+            fetch_mark_tx(tx, mark_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("gesture mark {mark_id}")))
+        })
+    }
+}
+
+fn fetch_mark_tx(tx: &Transaction<'_>, mark_id: &str) -> Result<Option<GestureMark>, BrainError> {
+    tx.query_row(
+        "SELECT id, gesture_id, user_id, collection_id, action_family, canonical_target, event_id, \
+         created_seq FROM gesture_marks WHERE id = ?1",
+        params![mark_id],
+        |row| {
+            Ok(GestureMark {
+                id: row.get(0)?,
+                gesture_id: row.get(1)?,
+                user_id: row.get(2)?,
+                collection_id: row.get(3)?,
+                action_family: row.get(4)?,
+                canonical_target: row.get(5)?,
+                event_id: row.get(6)?,
+                created_seq: row.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(BrainError::from)
 }

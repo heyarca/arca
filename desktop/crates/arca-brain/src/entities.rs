@@ -172,8 +172,8 @@ impl BrainStore {
             "entity",
             &format!("{}\u{1f}{}", commit.device_id, commit.command_id),
         );
-        self.with_tx(|tx| {
-            let receipt = self.record_commit_tx(tx, commit)?;
+        self.with_tx(|tx, context| {
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return match fetch_entity_tx(tx, &entity_id)? {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
@@ -189,6 +189,7 @@ impl BrainStore {
             )
             .map_err(BrainError::from)?;
             insert_entity_fts_tx(tx, &entity_id, &display_name)?;
+            context.touch(&entity_id);
             Ok(WriteOutcome::fresh(Entity {
                 id: entity_id,
                 kind,
@@ -221,14 +222,14 @@ impl BrainStore {
                 source_event_id
             ),
         );
-        self.with_tx(|tx| {
+        self.with_tx(|tx, context| {
             if fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
             }
             if crate::events::fetch_event_tx(tx, source_event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {source_event_id}")));
             }
-            let receipt = self.record_commit_tx(tx, commit)?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return match fetch_alias_tx(tx, &alias_id)? {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
@@ -297,6 +298,7 @@ impl BrainStore {
                 ],
             )
             .map_err(BrainError::from)?;
+            context.touch(entity_id);
             let stored = fetch_alias_tx(tx, &alias_id)?
                 .ok_or_else(|| BrainError::Internal("inserted alias is missing".to_string()))?;
             Ok(WriteOutcome::fresh(stored))
@@ -305,7 +307,7 @@ impl BrainStore {
 
     /// All aliases bound to one entity.
     pub fn list_aliases(&self, entity_id: &str) -> Result<Vec<Alias>, BrainError> {
-        self.with_tx(|tx| list_aliases_tx(tx, entity_id))
+        self.with_tx(|tx, _| list_aliases_tx(tx, entity_id))
     }
 
     /// Merge one entity into another. The merged id keeps an open redirect
@@ -331,14 +333,14 @@ impl BrainStore {
                 "an entity cannot merge into itself".to_string(),
             ));
         }
-        self.with_tx(|tx| {
+        self.with_tx(|tx, context| {
             if fetch_entity_tx(tx, from_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {from_id}")));
             }
             if crate::events::fetch_event_tx(tx, source_event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {source_event_id}")));
             }
-            let receipt = self.record_commit_tx(tx, commit)?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             let resolved_to = resolve_redirect_tx(tx, to_id)?;
             if receipt.replayed {
                 return match fetch_entity_tx(tx, &resolved_to)? {
@@ -371,15 +373,27 @@ impl BrainStore {
                 return Err(BrainError::NotFound(format!("entity {resolved_to}")));
             }
 
-            // A promise between the two sides collapses after the move.
+            // A promise between the two sides collapses after the move, and
+            // the ledger has no retraction status: the merged pair is
+            // re-derived without it, so the promise and its history go away
+            // with the merge commit recorded in the redirect.
             tx.execute(
-                "UPDATE promises SET status = 'canceled'
-                 WHERE status <> 'canceled'
-                   AND ((creditor_id = ?1 AND debtor_id = ?2) OR (creditor_id = ?2 AND debtor_id = ?1))",
+                "DELETE FROM promise_history WHERE promise_id IN (
+                   SELECT id FROM promises
+                   WHERE (promisor_id = ?1 AND beneficiary_id = ?2)
+                      OR (promisor_id = ?2 AND beneficiary_id = ?1)
+                 )",
                 params![from_id, resolved_to],
             )
             .map_err(BrainError::from)?;
-            // Give/take between the two sides has no valid direction after the move.
+            tx.execute(
+                "DELETE FROM promises
+                 WHERE (promisor_id = ?1 AND beneficiary_id = ?2)
+                    OR (promisor_id = ?2 AND beneficiary_id = ?1)",
+                params![from_id, resolved_to],
+            )
+            .map_err(BrainError::from)?;
+            // Contact between the two sides has no valid direction after the move.
             tx.execute(
                 "DELETE FROM relationship_signals
                  WHERE (viewer_id = ?1 AND person_id = ?2) OR (viewer_id = ?2 AND person_id = ?1)",
@@ -447,12 +461,12 @@ impl BrainStore {
             .map_err(BrainError::from)?;
 
             tx.execute(
-                "UPDATE promises SET creditor_id = ?1 WHERE creditor_id = ?2 AND debtor_id <> ?1",
+                "UPDATE promises SET beneficiary_id = ?1 WHERE beneficiary_id = ?2 AND promisor_id <> ?1",
                 params![resolved_to, from_id],
             )
             .map_err(BrainError::from)?;
             tx.execute(
-                "UPDATE promises SET debtor_id = ?1 WHERE debtor_id = ?2 AND creditor_id <> ?1",
+                "UPDATE promises SET promisor_id = ?1 WHERE promisor_id = ?2 AND beneficiary_id <> ?1",
                 params![resolved_to, from_id],
             )
             .map_err(BrainError::from)?;
@@ -464,6 +478,8 @@ impl BrainStore {
             )
             .map_err(BrainError::from)?;
             remove_entity_fts_tx(tx, from_id)?;
+            context.touch(from_id);
+            context.touch(&resolved_to);
 
             let target = fetch_entity_tx(tx, &resolved_to)?
                 .ok_or_else(|| BrainError::Internal("merge target is missing".to_string()))?;
@@ -473,7 +489,7 @@ impl BrainStore {
 
     /// Every person entity that has not been merged away.
     pub fn list_people(&self) -> Result<Vec<Entity>, BrainError> {
-        self.with_tx(|tx| {
+        self.with_tx(|tx, _| {
             let entities = tx
                 .prepare(&format!(
                     "SELECT {ENTITY_COLUMNS} FROM entities

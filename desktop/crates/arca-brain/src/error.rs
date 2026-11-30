@@ -20,9 +20,15 @@ pub enum BrainError {
     /// Input failed validation before reaching the database.
     #[error("invalid input: {0}")]
     Invalid(String),
-    /// A state transition is not allowed, for example a terminal promise status.
+    /// A state transition is not allowed, for example a verdict on an
+    /// already closed promise.
     #[error("invalid transition: {0}")]
     InvalidTransition(String),
+    /// An optimistic-concurrency check failed: the caller's view of the row
+    /// (`expected_seq`) is not the current head (`current_seq`). Re-read the
+    /// current state and show both versions, as the command API prescribes.
+    #[error("version conflict: expected seq {expected_seq}, current seq {current_seq}")]
+    VersionConflict { expected_seq: i64, current_seq: i64 },
     /// The stored data or the store itself is in an unexpected state.
     #[error("internal error: {0}")]
     Internal(String),

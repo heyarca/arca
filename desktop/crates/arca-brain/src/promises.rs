@@ -1,30 +1,60 @@
-//! The bidirectional promise ledger. The creditor is owed the promise; the
-//! debtor owes it. Status moves forward only: pending, then done, canceled,
-//! or expired. `done` requires evidence, per the Relationship OS rule that a
-//! promise only closes on a linked source.
+//! The bidirectional promise ledger and its state machine, exactly as the
+//! memory engine defines it: promises carry a caller commitment key and a
+//! cited source span; every state transition is a new `promise_history` row
+//! written through a commit receipt with an optimistic-concurrency
+//! `expected_seq`; `done` and `broken` require evidence. The
+//! `current_promises` view projects each promise's head state.
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::entities::fetch_entity_tx;
 use crate::error::BrainError;
 use crate::events::fetch_event_tx;
-use crate::model::{Commit, NewPromise, Promise, PromiseStatus, WriteOutcome, derived_id};
+use crate::model::{
+    Citation, Commit, DueSpec, NewPromise, Promise, PromiseHistoryRow, PromiseState, PromiseStatus,
+    SourceSpan, WriteOutcome, derived_id,
+};
 use crate::store::{BrainStore, bad_stored};
 
-pub(crate) const PROMISE_COLUMNS: &str = "id, creditor_id, debtor_id, description, due_date, status, \
-     evidence_event_id, created_seq";
+pub(crate) const PROMISE_COLUMNS: &str = "id, commitment_key, promisor_id, beneficiary_id, \
+     action, source_event_id, source_span, seq, status, due_at, due_local_date, due_timezone, \
+     snooze_until, evidence_event_id";
+
+const HISTORY_COLUMNS: &str = "promise_id, seq, status, due_at, due_local_date, due_timezone, \
+     snooze_until, evidence_event_id";
 
 pub(crate) fn promise_from_row(row: &rusqlite::Row<'_>) -> Result<Promise, rusqlite::Error> {
     let status_text: String = row.get("status")?;
+    let span_text: String = row.get("source_span")?;
     Ok(Promise {
         id: row.get("id")?,
-        creditor_id: row.get("creditor_id")?,
-        debtor_id: row.get("debtor_id")?,
-        description: row.get("description")?,
-        due_date: row.get("due_date")?,
-        status: PromiseStatus::from_db(&status_text).map_err(|error| bad_stored(5, error))?,
+        commitment_key: row.get("commitment_key")?,
+        promisor_id: row.get("promisor_id")?,
+        beneficiary_id: row.get("beneficiary_id")?,
+        action: row.get("action")?,
+        source_event_id: row.get("source_event_id")?,
+        source_span: serde_json::from_str(&span_text).map_err(|error| bad_stored(6, error))?,
+        seq: row.get("seq")?,
+        status: PromiseStatus::from_db(&status_text).map_err(|error| bad_stored(8, error))?,
+        due_at: row.get("due_at")?,
+        due_local_date: row.get("due_local_date")?,
+        due_timezone: row.get("due_timezone")?,
+        snooze_until: row.get("snooze_until")?,
         evidence_event_id: row.get("evidence_event_id")?,
-        created_seq: row.get("created_seq")?,
+    })
+}
+
+fn history_from_row(row: &rusqlite::Row<'_>) -> Result<PromiseHistoryRow, rusqlite::Error> {
+    let status_text: String = row.get("status")?;
+    Ok(PromiseHistoryRow {
+        promise_id: row.get("promise_id")?,
+        seq: row.get("seq")?,
+        status: PromiseStatus::from_db(&status_text).map_err(|error| bad_stored(2, error))?,
+        due_at: row.get("due_at")?,
+        due_local_date: row.get("due_local_date")?,
+        due_timezone: row.get("due_timezone")?,
+        snooze_until: row.get("snooze_until")?,
+        evidence_event_id: row.get("evidence_event_id")?,
     })
 }
 
@@ -32,7 +62,7 @@ pub(crate) fn fetch_promise_tx(
     tx: &Transaction<'_>,
     promise_id: &str,
 ) -> Result<Option<Promise>, BrainError> {
-    let statement = format!("SELECT {PROMISE_COLUMNS} FROM promises WHERE id = ?1");
+    let statement = format!("SELECT {PROMISE_COLUMNS} FROM current_promises WHERE id = ?1");
     tx.query_row(&statement, params![promise_id], promise_from_row)
         .optional()
         .map_err(BrainError::from)
@@ -42,13 +72,13 @@ pub(crate) fn list_promises_tx(
     tx: &Transaction<'_>,
     entity_id: Option<&str>,
 ) -> Result<Vec<Promise>, BrainError> {
-    let order = "ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, \
-                 (due_date IS NULL), due_date, created_seq, id";
+    let order = "ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END, \
+                 (due_at IS NULL), due_at, seq, id";
     let rows = match entity_id {
         Some(entity_id) => {
             let statement = format!(
-                "SELECT {PROMISE_COLUMNS} FROM promises \
-                 WHERE creditor_id = ?1 OR debtor_id = ?1 {order}"
+                "SELECT {PROMISE_COLUMNS} FROM current_promises \
+                 WHERE promisor_id = ?1 OR beneficiary_id = ?1 {order}"
             );
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
@@ -58,7 +88,7 @@ pub(crate) fn list_promises_tx(
                 .map_err(BrainError::from)?
         }
         None => {
-            let statement = format!("SELECT {PROMISE_COLUMNS} FROM promises {order}");
+            let statement = format!("SELECT {PROMISE_COLUMNS} FROM current_promises {order}");
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
                 .query_map([], promise_from_row)
@@ -70,49 +100,181 @@ pub(crate) fn list_promises_tx(
     Ok(rows)
 }
 
+/// Write one history row carrying the full state. Due fields are carried
+/// forward from the previous head row; `next` decides status, snooze, and
+/// evidence. `due_override` replaces the due fields when a deadline edit
+/// travels with the transition.
+#[allow(clippy::too_many_arguments)]
+fn insert_history_row_tx(
+    tx: &Transaction<'_>,
+    promise_id: &str,
+    seq: i64,
+    status: PromiseStatus,
+    previous: Option<&Promise>,
+    due_override: Option<&DueSpec>,
+    next: &PromiseState,
+) -> Result<(), BrainError> {
+    let (due_at, due_local_date, due_timezone) = match due_override {
+        Some(DueSpec::At(at)) => (Some(*at), None, Some("UTC".to_string())),
+        Some(DueSpec::LocalDate { date, timezone }) => {
+            (None, Some(date.clone()), Some(timezone.clone()))
+        }
+        None => match previous {
+            Some(promise) => (
+                promise.due_at,
+                promise.due_local_date.clone(),
+                promise.due_timezone.clone(),
+            ),
+            None => (None, None, None),
+        },
+    };
+    let (snooze_until, evidence_event_id) = match next {
+        PromiseState::Open => (None, None),
+        PromiseState::Snoozed { until } => (Some(*until), None),
+        PromiseState::Done { evidence } | PromiseState::Broken { evidence } => {
+            (None, Some(evidence.event_id.clone()))
+        }
+    };
+    tx.execute(
+        "INSERT INTO promise_history (promise_id, seq, status, due_at, due_local_date, \
+         due_timezone, snooze_until, evidence_event_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            promise_id,
+            seq,
+            status.as_str(),
+            due_at,
+            due_local_date,
+            due_timezone,
+            snooze_until,
+            evidence_event_id
+        ],
+    )
+    .map_err(BrainError::from)?;
+    Ok(())
+}
+
+fn validate_due_spec(spec: &DueSpec) -> Result<(), BrainError> {
+    match spec {
+        DueSpec::At(at) => {
+            if *at <= 0 {
+                return Err(BrainError::Invalid(
+                    "due_at must be a positive epoch time".to_string(),
+                ));
+            }
+        }
+        DueSpec::LocalDate { date, timezone } => {
+            if date.trim().is_empty() || timezone.trim().is_empty() {
+                return Err(BrainError::Invalid(
+                    "due_local_date and due_timezone must not be empty".to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The state carried by one history row, reconstructed for transition checks.
+fn state_of(row: &Promise) -> PromiseState {
+    match row.status {
+        PromiseStatus::Open => PromiseState::Open,
+        PromiseStatus::Snoozed => PromiseState::Snoozed {
+            until: row.snooze_until.unwrap_or(0),
+        },
+        PromiseStatus::Done => PromiseState::Done {
+            evidence: Citation {
+                event_id: row.evidence_event_id.clone().unwrap_or_default(),
+                span: SourceSpan::Record,
+            },
+        },
+        PromiseStatus::Broken => PromiseState::Broken {
+            evidence: Citation {
+                event_id: row.evidence_event_id.clone().unwrap_or_default(),
+                span: SourceSpan::Record,
+            },
+        },
+    }
+}
+
 impl BrainStore {
-    /// Open a promise on the ledger. Replaying the same commit returns the
-    /// promise the first execution created.
+    /// Open a promise on the ledger with its first history row (`open`, or
+    /// `snoozed` when `snooze_until` is set). The same `commitment_key`
+    /// deduplicates re-extractions of the same promise; replaying the same
+    /// commit returns the promise the first execution created.
     pub fn add_promise(
         &self,
         commit: &Commit,
         input: NewPromise,
+        snooze_until: Option<i64>,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
-        if input.creditor_id.trim().is_empty() || input.debtor_id.trim().is_empty() {
+        if input.commitment_key.trim().is_empty() {
             return Err(BrainError::Invalid(
-                "a promise needs a creditor and a debtor".to_string(),
+                "commitment_key must not be empty".to_string(),
             ));
         }
-        if input.creditor_id == input.debtor_id {
+        if input.promisor_id.trim().is_empty() || input.beneficiary_id.trim().is_empty() {
             return Err(BrainError::Invalid(
-                "a promise cannot have the same creditor and debtor".to_string(),
+                "a promise needs a promisor and a beneficiary".to_string(),
             ));
         }
-        if input.description.trim().is_empty() {
+        if input.promisor_id == input.beneficiary_id {
             return Err(BrainError::Invalid(
-                "promise description must not be empty".to_string(),
+                "a promise cannot have the same promisor and beneficiary".to_string(),
+            ));
+        }
+        if input.action.trim().is_empty() {
+            return Err(BrainError::Invalid(
+                "promise action must not be empty".to_string(),
+            ));
+        }
+        if let Some(due) = &input.due {
+            validate_due_spec(due)?;
+        }
+        if let Some(until) = snooze_until
+            && until <= 0
+        {
+            return Err(BrainError::Invalid(
+                "snooze_until must be a positive epoch time".to_string(),
             ));
         }
         let promise_id = derived_id(
             "promise",
             &format!("{}\u{1f}{}", commit.device_id, commit.command_id),
         );
-        self.with_tx(|tx| {
-            if fetch_entity_tx(tx, &input.creditor_id)?.is_none() {
+        let source_span_json = serde_json::to_string(&input.source_span)?;
+        self.with_tx(|tx, context| {
+            if fetch_entity_tx(tx, &input.promisor_id)?.is_none() {
                 return Err(BrainError::NotFound(format!(
                     "entity {}",
-                    input.creditor_id
+                    input.promisor_id
                 )));
             }
-            if fetch_entity_tx(tx, &input.debtor_id)?.is_none() {
-                return Err(BrainError::NotFound(format!("entity {}", input.debtor_id)));
+            if fetch_entity_tx(tx, &input.beneficiary_id)?.is_none() {
+                return Err(BrainError::NotFound(format!(
+                    "entity {}",
+                    input.beneficiary_id
+                )));
             }
-            if let Some(evidence) = &input.evidence_event_id
-                && fetch_event_tx(tx, evidence)?.is_none()
-            {
-                return Err(BrainError::NotFound(format!("event {evidence}")));
+            if fetch_event_tx(tx, &input.source_event_id)?.is_none() {
+                return Err(BrainError::NotFound(format!(
+                    "event {}",
+                    input.source_event_id
+                )));
             }
-            let receipt = self.record_commit_tx(tx, commit)?;
+            // Same commitment re-extracted under a new command: same promise.
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM promises WHERE commitment_key = ?1",
+                    params![input.commitment_key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(BrainError::from)?;
+            if let Some(id) = existing {
+                let promise = fetch_promise_tx(tx, &id)?
+                    .ok_or_else(|| BrainError::Internal("promise row is missing".to_string()))?;
+                return Ok(WriteOutcome::existing(promise));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return match fetch_promise_tx(tx, &promise_id)? {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
@@ -123,78 +285,204 @@ impl BrainStore {
                 };
             }
             tx.execute(
-                "INSERT INTO promises (id, creditor_id, debtor_id, description, due_date, status, \
-                 evidence_event_id, created_seq) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
+                "INSERT INTO promises (id, commitment_key, promisor_id, beneficiary_id, action, \
+                 source_event_id, source_span) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     promise_id,
-                    input.creditor_id,
-                    input.debtor_id,
-                    input.description.trim(),
-                    input.due_date,
-                    input.evidence_event_id,
-                    receipt.seq
+                    input.commitment_key,
+                    input.promisor_id,
+                    input.beneficiary_id,
+                    input.action.trim(),
+                    input.source_event_id,
+                    source_span_json
                 ],
             )
             .map_err(BrainError::from)?;
+            let status = if snooze_until.is_some() {
+                PromiseStatus::Snoozed
+            } else {
+                PromiseStatus::Open
+            };
+            let next = match snooze_until {
+                Some(until) => PromiseState::Snoozed { until },
+                None => PromiseState::Open,
+            };
+            insert_history_row_tx(
+                tx,
+                &promise_id,
+                receipt.seq,
+                status,
+                None,
+                input.due.as_ref(),
+                &next,
+            )?;
+            context.touch(&input.promisor_id);
+            context.touch(&input.beneficiary_id);
             let stored = fetch_promise_tx(tx, &promise_id)?
                 .ok_or_else(|| BrainError::Internal("inserted promise is missing".to_string()))?;
             Ok(WriteOutcome::fresh(stored))
         })
     }
 
-    /// Move a promise forward in its lifecycle. `done` requires an evidence
-    /// event, either already attached or passed here; done, canceled, and
-    /// expired are terminal.
-    pub fn update_promise_status(
+    /// Record the next state of a promise as a new history row. `expected_seq`
+    /// is the head sequence the caller's view is based on; a stale view gets
+    /// [`BrainError::VersionConflict`] carrying both sequences. `done` and
+    /// `broken` are verdicts and end the lifecycle; every verdict needs its
+    /// evidence event, enforced by the schema and checked here.
+    pub fn set_promise_state(
         &self,
+        commit: &Commit,
         promise_id: &str,
-        status: PromiseStatus,
-        evidence_event_id: Option<&str>,
-    ) -> Result<Promise, BrainError> {
-        self.with_tx(|tx| {
-            let promise = fetch_promise_tx(tx, promise_id)?
+        expected_seq: i64,
+        next: PromiseState,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        if let PromiseState::Snoozed { until } = &next
+            && *until <= 0
+        {
+            return Err(BrainError::Invalid(
+                "snooze_until must be a positive epoch time".to_string(),
+            ));
+        }
+        if let PromiseState::Done { evidence } | PromiseState::Broken { evidence } = &next
+            && evidence.event_id.trim().is_empty()
+        {
+            return Err(BrainError::Invalid(
+                "a done or broken verdict requires an evidence event".to_string(),
+            ));
+        }
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
-            if let Some(evidence) = evidence_event_id
-                && fetch_event_tx(tx, evidence)?.is_none()
-            {
-                return Err(BrainError::NotFound(format!("event {evidence}")));
+            if current.seq != expected_seq {
+                return Err(BrainError::VersionConflict {
+                    expected_seq,
+                    current_seq: current.seq,
+                });
             }
-            if promise.status != PromiseStatus::Pending {
-                return Err(BrainError::InvalidTransition(format!(
-                    "promise is already {} and cannot move to {}",
-                    promise.status.as_str(),
-                    status.as_str()
-                )));
-            }
-            if status == PromiseStatus::Pending {
-                return Err(BrainError::InvalidTransition(
-                    "promise is already pending".to_string(),
-                ));
-            }
-            let evidence = match (promise.evidence_event_id.clone(), evidence_event_id) {
-                (Some(existing), _) => Some(existing),
-                (None, Some(new_evidence)) => Some(new_evidence.to_string()),
-                (None, None) => None,
+            let status = match &next {
+                PromiseState::Open => PromiseStatus::Open,
+                PromiseState::Snoozed { .. } => PromiseStatus::Snoozed,
+                PromiseState::Done { .. } => PromiseStatus::Done,
+                PromiseState::Broken { .. } => PromiseStatus::Broken,
             };
-            if status == PromiseStatus::Done && evidence.is_none() {
-                return Err(BrainError::InvalidTransition(
-                    "a promise can only be marked done with evidence".to_string(),
-                ));
+            match (state_of(&current), &next) {
+                (PromiseState::Done { .. }, _) | (PromiseState::Broken { .. }, _) => {
+                    return Err(BrainError::InvalidTransition(format!(
+                        "promise already ended as {}",
+                        current.status.as_str()
+                    )));
+                }
+                _ => {}
             }
-            tx.execute(
-                "UPDATE promises SET status = ?1, evidence_event_id = ?2 WHERE id = ?3",
-                params![status.as_str(), evidence, promise_id],
-            )
-            .map_err(BrainError::from)?;
-            fetch_promise_tx(tx, promise_id)?
-                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))
+            if let PromiseState::Done { evidence } | PromiseState::Broken { evidence } = &next
+                && fetch_event_tx(tx, &evidence.event_id)?.is_none()
+            {
+                return Err(BrainError::NotFound(format!("event {}", evidence.event_id)));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return match fetch_promise_tx(tx, promise_id)? {
+                    Some(existing) => Ok(WriteOutcome::existing(existing)),
+                    None => Err(BrainError::Internal(format!(
+                        "commit {} replayed but its promise is missing",
+                        commit.command_id
+                    ))),
+                };
+            }
+            insert_history_row_tx(
+                tx,
+                promise_id,
+                receipt.seq,
+                status,
+                Some(&current),
+                None,
+                &next,
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(&current.beneficiary_id);
+            let stored = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
+            Ok(WriteOutcome::fresh(stored))
         })
     }
 
-    /// The ledger: every promise when `entity_id` is `None`, otherwise the
-    /// promises where the entity is creditor or debtor. Pending rows come
-    /// first, then by due date.
+    /// Edit a promise's deadline. Due fields live on the history row, so the
+    /// edit is a transition that keeps the status and carries the new due
+    /// fields, again under `expected_seq`.
+    pub fn set_promise_due(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        expected_seq: i64,
+        due: Option<DueSpec>,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        if let Some(due) = &due {
+            validate_due_spec(due)?;
+        }
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            if current.seq != expected_seq {
+                return Err(BrainError::VersionConflict {
+                    expected_seq,
+                    current_seq: current.seq,
+                });
+            }
+            if current.status == PromiseStatus::Done || current.status == PromiseStatus::Broken {
+                return Err(BrainError::InvalidTransition(
+                    "a closed promise keeps its deadline".to_string(),
+                ));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return match fetch_promise_tx(tx, promise_id)? {
+                    Some(existing) => Ok(WriteOutcome::existing(existing)),
+                    None => Err(BrainError::Internal(format!(
+                        "commit {} replayed but its promise is missing",
+                        commit.command_id
+                    ))),
+                };
+            }
+            let status = current.status;
+            let next = state_of(&current);
+            insert_history_row_tx(
+                tx,
+                promise_id,
+                receipt.seq,
+                status,
+                Some(&current),
+                due.as_ref(),
+                &next,
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(&current.beneficiary_id);
+            let stored = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
+            Ok(WriteOutcome::fresh(stored))
+        })
+    }
+
+    /// Every recorded transition of one promise, oldest first.
+    pub fn promise_history(&self, promise_id: &str) -> Result<Vec<PromiseHistoryRow>, BrainError> {
+        self.with_tx(|tx, _| {
+            let rows = tx
+                .prepare(&format!(
+                    "SELECT {HISTORY_COLUMNS} FROM promise_history
+                     WHERE promise_id = ?1 ORDER BY seq"
+                ))
+                .map_err(BrainError::from)?
+                .query_map(params![promise_id], history_from_row)
+                .map_err(BrainError::from)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(BrainError::from)?;
+            Ok(rows)
+        })
+    }
+
+    /// The ledger: every promise's current state when `entity_id` is `None`,
+    /// otherwise the promises where the entity is promisor or beneficiary.
+    /// Open rows come first, then snoozed, then closed ones.
     pub fn list_promises(&self, entity_id: Option<&str>) -> Result<Vec<Promise>, BrainError> {
-        self.with_tx(|tx| list_promises_tx(tx, entity_id))
+        self.with_tx(|tx, _| list_promises_tx(tx, entity_id))
     }
 }
