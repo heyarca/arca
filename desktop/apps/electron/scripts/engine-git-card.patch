@@ -1,0 +1,72 @@
+diff --git a/apps/server/src/git/GitManager.ts b/apps/server/src/git/GitManager.ts
+index 70e0a469..5f5556de 100644
+--- a/apps/server/src/git/GitManager.ts
++++ b/apps/server/src/git/GitManager.ts
+@@ -2952,2 +2952,3 @@ export const make = Effect.gen(function* () {
+     pushRemoteRef?: { readonly remoteName: string; readonly upstreamRef: string },
++    text?: GitRunStackedActionInput["pullRequestText"],
+   ) =>
+@@ -2962,2 +2963,3 @@ export const make = Effect.gen(function* () {
+         Effect.gen(function* () {
++          if (text !== undefined) return text;
+           const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
+@@ -4196,2 +4198,9 @@ export const make = Effect.gen(function* () {
+         const initialStatus = yield* gitCore.statusDetails(input.cwd);
++        if (input.expectedBranch !== undefined && input.expectedBranch !== initialStatus.branch) {
++          return yield* new GitManagerError({
++            operation: "runStackedAction",
++            cwd: input.cwd,
++            detail: "The checked-out branch changed. Refresh and try again.",
++          });
++        }
+         const wantsCommit = isCommitAction(input.action);
+@@ -4358,2 +4367,3 @@ export const make = Effect.gen(function* () {
+                       : undefined,
++                    input.pullRequestText,
+                   ),
+diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
+index 20e31077..0415d0a7 100644
+--- a/apps/server/src/vcs/GitVcsDriverCore.ts
++++ b/apps/server/src/vcs/GitVcsDriverCore.ts
+@@ -3864,3 +3864,3 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+       : [];
+-    let preserveUnselectedConflicts = false;
++    let preserveUnselectedIndex = false;
+     if (filePaths && filePaths.length > 0) {
+@@ -3942,13 +3942,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+         const selectedFiles = new Set(filePaths);
+-        const unmergedPaths = yield* runGitStdoutWithOptions(
+-          "GitVcsDriver.commit.unmergedPaths",
++        const stagedPaths = yield* runGitStdoutWithOptions(
++          "GitVcsDriver.commit.stagedPaths",
+           cwd,
+-          ["-c", "diff.relative=false", "diff", "--cached", "--name-only", "--diff-filter=U", "-z"],
++          ["-c", "diff.relative=false", "diff", "--cached", "--no-renames", "--name-only", "-z"],
+           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+         );
+-        // Reset drops every conflict stage, so keep the index while unselected files are conflicted.
+-        preserveUnselectedConflicts = unmergedPaths
++        // A partial commit must leave other files staged, including conflict stages.
++        preserveUnselectedIndex = stagedPaths
+           .split("\0")
+           .some((file) => file.length > 0 && !selectedFiles.has(file));
+-        if (!preserveUnselectedConflicts) {
++        if (!preserveUnselectedIndex) {
+           yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet"]);
+@@ -4070,3 +4070,3 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
+     }
+-    return preserveUnselectedConflicts && filePaths
++    return preserveUnselectedIndex && filePaths
+       ? filePaths.map((file) => `:(top,literal)${file}`)
+diff --git a/packages/contracts/src/git.ts b/packages/contracts/src/git.ts
+index 2faf0ffb..157d16c7 100644
+--- a/packages/contracts/src/git.ts
++++ b/packages/contracts/src/git.ts
+@@ -138,2 +138,7 @@ export const GitRunStackedActionInput = Schema.Struct({
+   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
++  expectedBranch: Schema.optional(GitRefName),
++  pullRequestText: Schema.optional(Schema.Struct({
++    title: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(256)),
++    body: Schema.String.check(Schema.isMaxLength(60_000)),
++  })),
+   featureBranch: Schema.optional(Schema.Boolean),
