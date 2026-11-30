@@ -5,6 +5,8 @@
 // same module falls through to the shared Tauri IPC implementations, so the
 // same bundled code runs in both shells.
 
+import { browserData as nativeBrowserData } from "../../../desktop/src/data/browser";
+import type { BrowserData } from "../../../desktop/src/data/browser";
 import { desktopData } from "../../../desktop/src/data/contract";
 import { nativeHarnessData } from "../../../desktop/src/data/harness";
 import { recordingData } from "../../../desktop/src/data/recording";
@@ -12,6 +14,7 @@ import type { DesktopData } from "../../../desktop/src/data/contract";
 import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import { DaemonClient } from "./daemon";
+import { electronBrowserData } from "./electronBrowser";
 import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
@@ -147,4 +150,10 @@ export function selectHarnessData(): HarnessData {
 
 export function selectRecordingData(): RecordingData {
   return isElectronRuntime() ? electronRuntime().recording : recordingData;
+}
+
+// The browser face is stateless over the bridge, so it needs no slot in the
+// startup runtime; the selector mirrors the faces above.
+export function selectBrowserData(): BrowserData {
+  return isElectronRuntime() ? electronBrowserData() : nativeBrowserData;
 }

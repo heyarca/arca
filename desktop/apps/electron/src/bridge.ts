@@ -20,4 +20,26 @@ export type ArcaBridge = {
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
   deleteSignInRecord(): Promise<void>;
+  // Opens a dedicated browser window for an https address: the Electron
+  // counterpart of the Tauri browser_open_url command, returning the same
+  // wire shape and error kinds so the shared screen maps them unchanged.
+  browserOpenUrl(url: string): Promise<BrowserOpenResult>;
+  // Subscribes to browser window events; the returned function unsubscribes.
+  onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
 };
+
+// The browser launcher result mirrors the Tauri typedError envelope for a
+// Result<(), DesktopError> command: ok, or the error kinds the Rust command
+// produces for a refused address or a failed window.
+export type BrowserOpenError = { kind: "invalidLink" } | { kind: "browserWindow" };
+export type BrowserOpenResult =
+  | { status: "ok"; data: null }
+  | { status: "error"; error: BrowserOpenError };
+
+/// Browser window events the shell forwards to the main renderer: a launcher
+/// window was opened, its address changed, it gained focus, or it closed.
+export type BrowserWindowEvent =
+  | { type: "opened"; id: number; url: string }
+  | { type: "navigated"; id: number; url: string }
+  | { type: "focused"; id: number }
+  | { type: "closed"; id: number };
