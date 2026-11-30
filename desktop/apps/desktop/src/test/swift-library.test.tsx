@@ -28,6 +28,14 @@ function relayStub(): ReturnType<typeof useRelay> {
   } as unknown as ReturnType<typeof useRelay>;
 }
 
+function relayStubAt(generation: number, login: string, fullName: string): ReturnType<typeof useRelay> {
+  return {
+    state: { status: "attached", connection: { account: { login }, repository: { fullName } } },
+    generation, busy: false, stale: false, configured: true, issue: null,
+    accept: () => true, readFailure: () => false,
+  } as unknown as ReturnType<typeof useRelay>;
+}
+
 function listData(list: MeetingList): DesktopData {
   return fixtureData({ listMeetings: async () => ({ generation: 3, value: list }) });
 }
@@ -159,7 +167,7 @@ it("marks the running capture from the shell inside the first day group", async 
   const paused: RecordingStatus = { ...live, phase: "paused" };
   view.rerender(<Library data={listData(withList([designReview, standup]))} relay={relayStub()}
     openProfile={() => {}} recording={paused} />);
-  expect(screen.getByText(labels.libraryUiPaused)).toBeTruthy();
+  expect(screen.getAllByText(labels.libraryUiPaused).length).toBeGreaterThan(0);
   view.rerender(<Library data={listData(withList([designReview, standup]))} relay={relayStub()}
     openProfile={() => {}} />);
   expect(screen.queryByText(labels.libraryUiRecordingNow)).toBeNull();
@@ -281,4 +289,61 @@ it("keeps the tablist a capsule row and the transcript turns separate", async ()
   renderLibrary({ data });
   fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
   expect((await screen.findByRole("tablist")).className).toContain("swiftLib-tabs");
+});
+
+it("never re-reads the previous repository's UID under the replacement scope", async () => {
+  const readMeeting = vi.fn(async () => ({ generation: 4, value: { kind: "ready" as const, meeting } }));
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting,
+  });
+  const show = (generation: number, login: string, repo: string) => (
+    <Library data={data} relay={relayStubAt(generation, login, repo)} openProfile={() => {}} />
+  );
+  const view = render(show(3, "alice", "alice/notes"));
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  await waitFor(() => expect(readMeeting).toHaveBeenCalledExactlyOnceWith("design-review"));
+  view.rerender(show(4, "bob", "bob/notes"));
+  expect(await screen.findByRole("heading", { name: labels.libraryUiPickRecording })).toBeTruthy();
+  expect(readMeeting).toHaveBeenCalledTimes(1);
+});
+
+it("replaces the reading side with the recording stage on the shell request", async () => {
+  const data = fixtureData({
+    listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
+    readMeeting: detailData(designReview.uid, designReview.title),
+  });
+  const live: RecordingStatus = { phase: "recording", elapsedMs: 3200, sessionId: "s", recoverable: false, generation: 7 };
+  const show = (request: number, status: RecordingStatus) => (
+    <Library data={data} relay={relayStub()} openProfile={() => {}} recording={status} recordingRequest={request} />
+  );
+  const view = render(show(1, live));
+  fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
+  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
+  view.rerender(show(2, live));
+  expect(await screen.findByText(labels.recordBadgeRecording)).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("0:03");
+  expect(screen.queryByRole("heading", { name: /Design review/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Design review/ }));
+  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
+  view.rerender(show(2, { ...live, phase: "idle", elapsedMs: 0 }));
+  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
+  expect(screen.queryByRole("timer")).toBeNull();
+});
+
+it("keeps the stage without sync and shows the live row in an empty repository", async () => {
+  const live: RecordingStatus = { phase: "recording", elapsedMs: 1500, sessionId: "s", recoverable: false, generation: 7 };
+  render(<Library data={listData(withList(null, "empty"))} relay={relayStub()} openProfile={() => {}}
+    recording={live} recordingRequest={1} />);
+  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+  expect(await screen.findByText(labels.libraryUiRecordingNow)).toBeTruthy();
+  expect(screen.queryByText(labels.libraryUiEmptyList)).toBeNull();
+});
+
+it("shows the recording stage without sync", () => {
+  const live: RecordingStatus = { phase: "recording", elapsedMs: 1500, sessionId: "s", recoverable: false, generation: 7 };
+  render(<Library data={fixtureData()} relay={null} openProfile={() => {}} recording={live} recordingRequest={1} />);
+  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.setUpSync })).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("0:01");
 });

@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { StatusPanel } from "../components/StatusPanel";
 import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../data/contract";
-import type { RecordingStatus } from "../data/recording";
+import type { RecordingPhase, RecordingStatus } from "../data/recording";
 import type { useRelay } from "../data/useRelay";
 import { locale } from "../strings/catalog";
-import type { Language, Translate } from "../strings/catalog";
+import type { Language, StringKey, Translate } from "../strings/catalog";
 import { duration, relativeDay, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDetail, meetingSource } from "./MeetingDetail";
@@ -16,8 +16,22 @@ import "../styles/swift-library.css";
 
 // CompanionLibraryView keeps the 300-point list column and the reading stage
 // visible in every relay state; the stage retires a selection only when the
-// repository no longer returns it.
-const livePhases = new Set<RecordingStatus["phase"]>(["starting", "recording", "paused", "stopping", "recovering"]);
+// repository no longer returns it. Selection and detail live inside a scope
+// keyed by [relay generation, login, repository], so an account or repository
+// change retires them synchronously — the previous scope's UID is never
+// re-read under the replacement scope.
+const livePhases = new Set<RecordingPhase>(["starting", "recording", "paused", "stopping", "recovering"]);
+
+const stageBadges: Record<RecordingPhase, StringKey> = {
+  idle: "recordBadgeIdle",
+  starting: "recordBadgeStarting",
+  recording: "recordBadgeRecording",
+  paused: "recordBadgePaused",
+  stopping: "recordBadgeStopping",
+  finished: "recordBadgeFinished",
+  failed: "recordBadgeFailed",
+  recovering: "recordBadgeRecovering",
+};
 
 function glyph(children: ReactNode) {
   return (
@@ -44,6 +58,7 @@ function SearchGlyph() {
 function CloseGlyph() {
   return glyph(<path d="m6 6 12 12m0-12L6 18" />);
 }
+
 function SourceGlyph({ source, seconds }: { source: string; seconds: number | null }) {
   if (seconds !== null && seconds <= 0) return <DocGlyph />;
   if (source === "macMeeting") return <VideoGlyph />;
@@ -52,50 +67,78 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording }: {
-  data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void; onRecord?: () => void;
-  recording?: RecordingStatus;
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest }: {
+  data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
+  onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
 }) {
   const { t } = useLanguage();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  // The shell's Record button bumps the counter; the stage then replaces the
+  // reading side until a recording is picked or the capture goes idle again.
+  const [recordStage, setRecordStage] = useState(false);
+  const lastRequest = useRef(recordingRequest);
+  const wentLive = useRef(false);
   const relayState = relay?.state;
   const connected = relayState?.status === "attached" ? relayState.connection : null;
   const unattached = useRelayNotice(relay?.issue ?? (relay?.stale ? { kind: "stale" } : null),
     relay && !relay.configured ? "relayNotConfigured" : "noRepo");
   const loading = relay?.configured && !relayState && (relay.busy || (!relay.stale && relay.issue === null));
+  useEffect(() => {
+    if (recordingRequest !== undefined && recordingRequest !== lastRequest.current) {
+      lastRequest.current = recordingRequest;
+      setRecordStage(true);
+    }
+  }, [recordingRequest]);
+  useEffect(() => {
+    if (recording && livePhases.has(recording.phase)) wentLive.current = true;
+    if (wentLive.current && (!recording || recording.phase === "idle")) {
+      wentLive.current = false;
+      setRecordStage(false);
+    }
+  }, [recording]);
+  const stage = recordStage;
+  const live = recording ? livePhases.has(recording.phase) : false;
   function closeSearch() {
     setSearching(false);
     setQuery("");
   }
+  const chrome = (
+    <>
+      <header className="swiftLib-listHeader">
+        {searching ? (
+          <input className="swiftLib-searchField" type="search" autoFocus value={query}
+            placeholder={t("libraryUiSearchLibrary")}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} />
+        ) : <h1 className="swiftLib-listTitle">{t("library")}</h1>}
+        <button type="button" className="swiftLib-glass swiftLib-round"
+          aria-label={t(searching ? "libraryUiCloseSearch" : "libraryUiSearch")}
+          onClick={searching ? closeSearch : () => setSearching(true)}>
+          {searching ? <CloseGlyph /> : <SearchGlyph />}
+        </button>
+      </header>
+      <div className="swiftLib-segments swiftLib-glass">
+        <button type="button" className="swiftLib-segment" aria-current="true">{t("recordings")}</button>
+        {/* The wiki corpus has no desktop backend yet, so the Swift segment
+            stays visible but inert instead of pretending to work. */}
+        <button type="button" className="swiftLib-segment" disabled aria-disabled="true">{t("libraryUiWiki")}</button>
+      </div>
+    </>
+  );
+  if (relay && connected) {
+    return (
+      <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
+        data={data} relay={relay} query={query}
+        onRecord={onRecord} recording={recording} stage={stage} live={live}
+        onExitStage={() => setRecordStage(false)} chrome={chrome} />
+    );
+  }
   return (
     <div className="swiftLib">
       <aside className="swiftLib-list">
-        <header className="swiftLib-listHeader">
-          {searching ? (
-            <input className="swiftLib-searchField" type="search" autoFocus value={query}
-              placeholder={t("libraryUiSearchLibrary")}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} />
-          ) : <h1 className="swiftLib-listTitle">{t("library")}</h1>}
-          <button type="button" className="swiftLib-glass swiftLib-round"
-            aria-label={t(searching ? "libraryUiCloseSearch" : "libraryUiSearch")}
-            onClick={searching ? closeSearch : () => setSearching(true)}>
-            {searching ? <CloseGlyph /> : <SearchGlyph />}
-          </button>
-        </header>
-        <div className="swiftLib-segments swiftLib-glass">
-          <button type="button" className="swiftLib-segment" aria-current="true">{t("recordings")}</button>
-          {/* The wiki corpus has no desktop backend yet, so the Swift segment
-              stays visible but inert instead of pretending to work. */}
-          <button type="button" className="swiftLib-segment" disabled aria-disabled="true">{t("libraryUiWiki")}</button>
-        </div>
-        {loading ? <p className="loading" role="status">{t("loading")}</p> : relay && connected ? (
-          <LibraryList key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
-            data={data} relay={relay} query={query} onRecord={onRecord} recording={recording}
-            selected={selected} onSelect={setSelected} />
-        ) : (
+        {chrome}
+        {loading ? <p className="loading" role="status">{t("loading")}</p> : (
           <div className="swiftLib-status">
             <StatusPanel title={unattached} icon="library">
               <button type="button" className="button primary" onClick={openProfile}>{t("setUpSync")}</button>
@@ -104,11 +147,33 @@ export function Library({ data, relay, openProfile, onRecord, recording }: {
         )}
       </aside>
       <section className="swiftLib-detail">
-        {relay && connected && selected !== null ? (
-          <SelectedMeeting key={selected} uid={selected} data={data} relay={relay} onBack={() => setSelected(null)} />
-        ) : <EmptyStage />}
+        {recording && (stage || live) ? <RecordingStage status={recording} /> : <EmptyStage />}
       </section>
     </div>
+  );
+}
+
+function ScopedLibrary({ data, relay, query, onRecord, recording, stage, live, onExitStage, chrome }: {
+  data: DesktopData; relay: ReturnType<typeof useRelay>; query: string;
+  onRecord?: () => void; recording?: RecordingStatus; stage: boolean; live: boolean;
+  onExitStage: () => void; chrome: ReactNode;
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  return (
+    <>
+      <aside className="swiftLib-list">
+        {chrome}
+        <LibraryList data={data} relay={relay} query={query} onRecord={onRecord}
+          recording={recording} selected={selected}
+          onSelect={(uid) => { onExitStage(); setSelected(uid); }} />
+      </aside>
+      <section className="swiftLib-detail">
+        {recording && (stage || (live && selected === null)) ? <RecordingStage status={recording} />
+          : selected !== null ? (
+            <SelectedMeeting key={selected} uid={selected} data={data} relay={relay} onBack={() => setSelected(null)} />
+          ) : <EmptyStage />}
+      </section>
+    </>
   );
 }
 
@@ -149,8 +214,8 @@ function matchesQuery(meeting: MeetingSummary, query: string, t: Translate) {
 
 function LibraryList({ data, relay, query, selected, onSelect, onRecord, recording }: {
   data: DesktopData; relay: ReturnType<typeof useRelay>;
-  query: string; selected: string | null; onSelect: (uid: string | null) => void; onRecord?: () => void;
-  recording?: RecordingStatus;
+  query: string; selected: string | null; onSelect: (uid: string | null) => void;
+  onRecord?: () => void; recording?: RecordingStatus;
 }) {
   const { lang, t } = useLanguage();
   const [list, setList] = useState<MeetingList | null>(null);
@@ -173,6 +238,11 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
     return () => { current = false; };
   }, [data, accept, readFailure, generation, reload]);
 
+  const known = list && (list.kind === "ready" || list.kind === "offline") ? list.meetings ?? [] : [];
+  useEffect(() => {
+    if (selected !== null && !known.some((item) => item.uid === selected)) onSelect(null);
+  }, [known, onSelect, selected]);
+
   // SessionListView.onMoveCommand: arrows walk the filtered list and clamp.
   function moveSelection(direction: 1 | -1) {
     if (filtered.length === 0) return;
@@ -182,11 +252,6 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
       : filtered[Math.max(index - 1, 0)];
     if (next && next.uid !== selected) onSelect(next.uid);
   }
-
-  const known = list && (list.kind === "ready" || list.kind === "offline") ? list.meetings ?? [] : [];
-  useEffect(() => {
-    if (selected !== null && !known.some((item) => item.uid === selected)) onSelect(null);
-  }, [known, onSelect, selected]);
 
   function retry() {
     setIssue(null);
@@ -217,7 +282,7 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
           <Icon name="offline" /><strong>{t("offline")}</strong><span>{t(meetings.length ? "offlineCached" : "offlineNoCache")}</span>
         </div>
       )}
-      {meetings.length === 0 ? (!offline && (
+      {meetings.length === 0 && !live ? (!offline && (
         <div className="swiftLib-card">
           <p className="swiftLib-cardText">{t("libraryUiEmptyList")}</p>
           {onRecord && <button type="button" className="swiftLib-insetPill" onClick={onRecord}>{t("record")}</button>}
@@ -303,6 +368,21 @@ function EmptyStage() {
       <ArcaPet size="empty" />
       <h2 className="swiftLib-emptyTitle">{t("libraryUiPickRecording")}</h2>
       <p className="swiftLib-emptyHint">{t("libraryUiShortcutHint")}</p>
+    </div>
+  );
+}
+
+// The recorder stage during a capture: the shared recording status only —
+// the sidebar owns the controls and no local waveform or transcript exists.
+function RecordingStage({ status }: { status: RecordingStatus }) {
+  const { lang, t } = useLanguage();
+  return (
+    <div className="swiftLib-empty">
+      <span className="swiftLib-liveDot" aria-hidden="true" />
+      <h2 className="swiftLib-emptyTitle">{t(stageBadges[status.phase])}</h2>
+      <p role="timer" aria-label={t("recordElapsed")} className="swiftLib-emptyHint">
+        {transcriptTime(status.elapsedMs / 1000, lang)}
+      </p>
     </div>
   );
 }
