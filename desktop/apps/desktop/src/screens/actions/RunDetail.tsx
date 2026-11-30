@@ -132,8 +132,11 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
   }
 }
 
-export function RunDetail({ data, desktop, runId, onBack }: {
+export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
   data: HarnessData; desktop: Desktop; runId: string; onBack: () => void;
+  // Presentation-only notification of the applied run state for the list pane;
+  // the reducer, requests and epoch fences are unaffected.
+  onRunChange?: (summary: RunSummary) => void;
 }) {
   const { t } = useLanguage();
   const [view, dispatch] = useReducer(runViewReducer, null, emptyRunView);
@@ -222,6 +225,13 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     }
     return derived.approval;
   }, [derived.approval, view.outcomes]);
+
+  // The list pane mirrors the run state this view has actually applied.
+  const liveRun = view.run;
+  useEffect(() => {
+    if (!onRunChange || liveRun === null) return;
+    onRunChange({ ...liveRun.summary, state: liveRun.state, lastEventSequence: view.sequence });
+  }, [onRunChange, liveRun, view.sequence]);
 
   async function respond(decision: ApprovalDecision) {
     if (!approval || view.pending !== null) return;
