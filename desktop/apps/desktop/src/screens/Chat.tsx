@@ -317,7 +317,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)} disabled={chat.busy && !data.sendFollowUp}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
+          disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>

@@ -39,6 +39,7 @@ export function useChat(data: DesktopData) {
   const [followUpError, setFollowUpError] = useState(false);
   const [following, setFollowing] = useState(false);
   const refresh = useCallback(async (id: string) => {
+    if (id !== selectedRef.current) throw new Error("chat view changed");
     const generation = viewGeneration.current;
     const request = ++snapshotRequest.current;
     const thread = await data.readChatThread(id);
@@ -276,7 +277,9 @@ export function useChat(data: DesktopData) {
     }
   }, [data, loadThreads, loadProjects, refresh]);
 
-  const running = isRunning(detail);
+  // The composer is already visible while the selected thread's detail is loading.
+  const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
+  const running = isRunning(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
     if (!selectedId || (!following && (!running || hasPending))) return;

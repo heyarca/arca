@@ -33,7 +33,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const submitting = useRef(false);
   function send(steer = false) {
     const field = editor.current;
-    if (!field || disabled || submitting.current) return;
+    if (!field || disabled || (followUp && submitting.current)) return;
     if (composing.current) field.blur();
     const text = field.value;
     if (!text.trim()) return;
@@ -44,7 +44,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     };
     const accepted = steer ? onSend(text, true) : onSend(text);
     if (accepted instanceof Promise) {
-      submitting.current = true;
+      submitting.current = followUp;
       void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
     }
     else clear(accepted);

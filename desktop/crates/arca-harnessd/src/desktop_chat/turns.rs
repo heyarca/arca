@@ -393,13 +393,7 @@ pub(super) fn in_progress(run: &Value) -> bool {
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;
-    if let Some(run) = p["runs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .find(|run| in_progress(run) && run["status"] != "queued")
-    {
+    if let Some(run) = active_run(&p) {
         rpc.unary(
             "orchestration.dispatchCommand",
             &json!({"type":"run.interrupt","commandId":random_id(),"threadId":id,"runId":run["id"]}),
@@ -440,4 +434,38 @@ pub(super) async fn update_queued(
         .unary("orchestration.dispatchCommand", &command)
         .await?;
     Ok(Json(Value::Null))
+}
+
+#[cfg(test)]
+mod dispatch_mode_tests {
+    use super::*;
+
+    #[test]
+    fn old_clients_start_immediately_and_only_composer_modes_deserialize() {
+        let mut request = json!({"text":"hello", "messageId":"unused"});
+        assert_eq!(
+            serde_json::from_value::<Send>(request.clone())
+                .unwrap()
+                .dispatch_mode,
+            DispatchMode::StartImmediately
+        );
+        for mode in [
+            json!({"type":"steer_active"}),
+            json!({"type":"restart_active","targetRunId":"active"}),
+            json!("queue_after_active"),
+        ] {
+            request["dispatchMode"] = mode;
+            assert!(serde_json::from_value::<Send>(request.clone()).is_err());
+        }
+        let mode = json!({"type":"steer_active","targetRunId":"active"});
+        request["dispatchMode"] = mode.clone();
+        assert_eq!(
+            json!(
+                serde_json::from_value::<Send>(request)
+                    .unwrap()
+                    .dispatch_mode
+            ),
+            mode
+        );
+    }
 }
