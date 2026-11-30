@@ -130,7 +130,9 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
             const pendingReply = message.id === "pending-reply";
             const fresh = pendingReply || message.id.startsWith("sending-");
             const runId = (message as ChatMessage & { runId?: string | null }).runId;
-            const work = pendingReply ? chat.pending?.activity ?? [] : message.role === "assistant" && runId ? byRun.get(runId) ?? [] : [];
+            // One work log per run, on the run's last reply (a provider can send several replies in one run).
+            const lastOfRun = !thread.messages.slice(i + 1).some((m) => m.role === "assistant" && (m as ChatMessage & { runId?: string | null }).runId === runId);
+            const work = pendingReply ? chat.pending?.activity ?? [] : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? [] : [];
             const ref = { threadId: thread.id, messageId: message.id, sourceRevision: message.createdAt };
             return <li key={message.id} data-role={message.role} data-fresh={fresh || undefined}>
               {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}

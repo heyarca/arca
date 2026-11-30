@@ -25,6 +25,14 @@
 .md-document .arca-markdown-code { border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
 .md-document .arca-markdown-file { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }
 
+.md-document .arca-markdown li:has(> .arca-markdown-task) { list-style: none; margin-inline-start: -1.2em; }
+.md-document .arca-markdown-task { display: flex; align-items: baseline; gap: 10px; }
+.md-document .arca-markdown-task input { accent-color: #e8572a; width: 15px; height: 15px; translate: 0 2px; }
+.md-document .arca-markdown-task > div > :first-child { margin-top: 0; }
+.md-document .arca-markdown th { background: var(--surface); color: var(--ink); }
+/* The open document takes the quest panel's place, so the chat keeps a usable width. */
+.chat-stage:has(.md-panel) .quest-panel { display: none; }
+
 /* highlight.js tokens on the app palette, light and dark. */
 .md-document .hljs-keyword, .md-document .hljs-selector-tag, .md-document .hljs-built_in { color: #c0392b; }
 .md-document .hljs-string, .md-document .hljs-attr { color: #2f7d4f; }

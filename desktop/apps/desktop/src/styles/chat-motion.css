@@ -98,5 +98,5 @@
 .terminal-host .xterm { height: 100%; }
 .terminal-note { margin: 12px 14px; color: var(--mute); font: 400 13px/18px var(--font); }
 @media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
-.changed-file-open { display: contents; cursor: pointer; }
+.changed-file-open { flex: 1; min-width: 0; display: flex; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .changed-file-open code { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }
