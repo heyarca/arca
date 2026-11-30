@@ -8,7 +8,7 @@ const eyeHeight = (eyeBoxes[0].height + eyeBoxes[1].height) / 2;
 const pillWidth = eyeWidth * .58 * 1.3;
 
 export function ArcaPet({ size = "hero", mood = "idle" }: {
-  size?: "hero" | "avatar" | "nav" | "card";
+  size?: "hero" | "avatar" | "nav" | "card" | "empty";
   mood?: "idle" | "listening" | "thinking";
 }) {
   const height = pillWidth * (mood === "listening" ? 1.75 : mood === "thinking" ? 1.5 * .86 : 1.5);
