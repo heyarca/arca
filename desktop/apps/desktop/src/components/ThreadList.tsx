@@ -96,38 +96,70 @@ export function ThreadList({ chat, active, onOpen }: {
         <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
           onClick={() => { setQuery(""); onOpen(null); }}><Icon name="plus" /></button>
       </header>
+      <div className="project-head">
+        <h3>{t("projects")}</h3>
+        <button type="button" className="icon-button subtle" aria-label={t(chat.addProject ? "addProject" : "addProjectUnavailable")}
+          title={t(chat.addProject ? "addProject" : "addProjectUnavailable")} disabled={!chat.addProject}
+          onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="plus" /></button>
+      </div>
       {searching && <input ref={searchInput} type="search" className="thread-search" aria-label={t("searchChatsPlaceholder")}
         placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />}
       {chat.threads === null ? <p className="thread-note" role="status">{t("loading")}</p>
         : chat.threads === "error" ? <div className="thread-note" role="alert"><p>{t("loadError")}</p>
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
-          : rows.length === 0 ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
-            : <ol className="thread-rows">{rows.map((thread) => {
-              const extra = thread as ChatThread & ThreadExtras;
-              const main = isMainThread(thread);
-              const project = text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
-              const running = isRunning(thread);
-              const index = order.indexOf(thread.id);
-              const title = main && !thread.title.trim() ? t("mainControl") : thread.title || t("newChat");
-              const when = relative(text(extra.lastActivity) ?? thread.updatedAt, lang);
-              const meta = [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
-                text(extra.model) ?? text(extra.provider), running ? null : when].filter(Boolean).join(" · ");
-              return <li key={thread.id}>
-                <button type="button" className="thread-row" aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
-                  aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined}>
-                  <span className="thread-avatar" aria-hidden="true" style={project && !main ? { background: projectTint(project) } : undefined}>
-                    {main || !project ? <ArcaPet size="nav" /> : project.slice(0, 1).toUpperCase()}
-                    {running && <span className="thread-live" />}
-                  </span>
-                  <span className="thread-stack">
-                    <span className="thread-project">{main ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}</span>
-                    <span className="thread-title">{title}</span>
-                    <span className="thread-meta">{meta}</span>
-                  </span>
-                  {index < 9 && <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
-                </button>
-              </li>;
-            })}</ol>}
+          : rows.length === 0 && chat.projects.length === 0 ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
+            : <ThreadGroups chat={chat} rows={rows} order={order} active={active} onOpen={onOpen} lang={lang} />}
     </section>
   );
+}
+
+type GroupProps = { chat: ReturnType<typeof useChat>; rows: ChatThread[]; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string };
+
+/// Threads under their project folders (T3's sidebar), Scratch chats last.
+function ThreadGroups({ chat, rows, order, active, onOpen, lang }: GroupProps) {
+  const { t } = useLanguage();
+  const known = new Set(chat.projects.map(({ id }) => id));
+  const groups = [
+    ...chat.projects.map((p) => ({ id: p.id as string | null, title: p.title, path: p.workspaceRoot, rows: rows.filter((r) => r.projectId === p.id) })),
+    { id: null, title: t("projectScratch"), path: "", rows: rows.filter((r) => !r.projectId || !known.has(r.projectId)) },
+  ];
+  return <div className="thread-groups">{groups.map((g) => {
+    const chosen = chat.target.projectId === g.id;
+    return <section key={g.id ?? "scratch"} className="thread-group" aria-label={g.title}>
+      <div className="thread-group-head" data-current={chosen || undefined}>
+        <span className="thread-group-title" title={g.path || undefined}>{g.title}</span>
+        <button type="button" className="icon-button subtle" aria-label={t("newChatInProject").replace("{project}", g.title)}
+          title={t("newChatInProject").replace("{project}", g.title)} onClick={() => { chat.newChatIn(g.id); onOpen(null); }}><Icon name="plus" /></button>
+      </div>
+      {g.rows.length > 0 && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} thread={thread} chat={chat} order={order} active={active} onOpen={onOpen} lang={lang} grouped={g.id !== null} />)}</ol>}
+    </section>;
+  })}</div>;
+}
+
+function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped }: { thread: ChatThread; chat: ReturnType<typeof useChat>; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; grouped: boolean }) {
+  const { t } = useLanguage();
+  const extra = thread as ChatThread & ThreadExtras;
+  const main = isMainThread(thread);
+  const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
+  const running = isRunning(thread);
+  const index = order.indexOf(thread.id);
+  const title = main && !thread.title.trim() ? t("mainControl") : thread.title || t("newChat");
+  const when = relative(text(extra.lastActivity) ?? thread.updatedAt, lang);
+  const meta = [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
+    text(extra.model) ?? text(extra.provider), running ? null : when].filter(Boolean).join(" · ");
+  return <li>
+    <button type="button" className="thread-row" aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
+      aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined}>
+      <span className="thread-avatar" aria-hidden="true" style={project && !main ? { background: projectTint(project) } : undefined}>
+        {main || !project ? <ArcaPet size="nav" /> : project.slice(0, 1).toUpperCase()}
+        {running && <span className="thread-live" />}
+      </span>
+      <span className="thread-stack">
+        <span className="thread-project">{main ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}</span>
+        <span className="thread-title">{title}</span>
+        <span className="thread-meta">{meta}</span>
+      </span>
+      {index < 9 && <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
+    </button>
+  </li>;
 }

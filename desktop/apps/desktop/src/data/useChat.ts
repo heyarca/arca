@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatActivity, ChatMessage, ChatSelection, ChatThread, DesktopData } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, DesktopData } from "./contract";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
@@ -22,6 +22,12 @@ export function useChat(data: DesktopData) {
   const [messages, setMessages] = useState<ChatThreadMessages>(null);
   const [pending, setPending] = useState<PendingReply>(null);
   const [activity, setActivity] = useState<ChatActivity[]>([]);
+  const [detail, setDetail] = useState<ChatThread | null>(null);
+  const [projects, setProjects] = useState<ChatProject[]>([]);
+  /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
+  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree" }>({ projectId: null, workspace: "folder" });
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const mounted = useRef(true);
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
@@ -43,6 +49,18 @@ export function useChat(data: DesktopData) {
   }, [data]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
+  const loadProjects = useCallback(async () => {
+    if (!data.listProjects) return;
+    try { const value = await data.listProjects(); if (mounted.current) setProjects(value); } catch { /* the list stays as it was */ }
+  }, [data]);
+  useEffect(() => { void loadProjects(); }, [loadProjects]);
+  const addProject = useCallback(async () => {
+    const added = await data.addProject?.();
+    if (!added) return null;
+    await loadProjects();
+    if (mounted.current) setTarget({ projectId: added.id, workspace: "folder" });
+    return added;
+  }, [data, loadProjects]);
 
   const reloadThreads = useCallback(() => {
     setThreads(null);
@@ -58,7 +76,7 @@ export function useChat(data: DesktopData) {
     sendingRef.current = false;
     try {
       const thread = await data.readChatThread(id);
-      if (mounted.current && selectedRef.current === id) { setMessages(thread.messages); setActivity(thread.activity ?? []); }
+      if (mounted.current && selectedRef.current === id) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
@@ -70,6 +88,7 @@ export function useChat(data: DesktopData) {
     setSelectedId(null);
     setMessages(null);
     setActivity([]);
+    setDetail(null);
     setPending(null);
     sendingRef.current = false;
   }, []);
@@ -84,7 +103,8 @@ export function useChat(data: DesktopData) {
     try {
       let open = selectedRef.current;
       if (!open) {
-        const created = await data.createChatThread({ title: trimmed, ...selection });
+        const where = targetRef.current.projectId ? { projectId: targetRef.current.projectId, workspace: targetRef.current.workspace } : {};
+        const created = await data.createChatThread({ title: trimmed, ...selection, ...where });
         if (!currentView()) { void loadThreads(); return; }
         open = created.id;
         selectedRef.current = open;
@@ -111,7 +131,7 @@ export function useChat(data: DesktopData) {
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
-        if (currentView() && selectedRef.current === threadId) { setMessages(thread.messages); setActivity(thread.activity ?? []); }
+        if (currentView() && selectedRef.current === threadId) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
       }
       if (currentView()) setPending(null);
       void loadThreads();
@@ -134,6 +154,13 @@ export function useChat(data: DesktopData) {
     newChat,
     messages,
     activity,
+    detail,
+    projects,
+    addProject: data.addProject ? addProject : undefined,
+    target,
+    /// Opens a new chat in this project (null: Scratch).
+    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder" }); },
+    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace })),
     pending,
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,

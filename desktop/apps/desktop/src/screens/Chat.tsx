@@ -6,6 +6,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { WorkLog } from "../components/WorkLog";
+import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
 import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
 import { arcaReaction } from "../data/reaction";
@@ -132,10 +133,13 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
                 </>}
             </li>;
           })}</ol>
+          {chat.detail && chat.detail.id === thread.id && <ChangedFiles data={data} thread={chat.detail}
+            folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
+          <RunsIn chat={chat} />
           <div className="starter-prompts">{(["chatPromisePrompt", "chatCallsPrompt", "chatTomorrowPrompt"] as const).map((key) => <button type="button" key={key} onClick={() => { void chat.send(t(key), selection); }}>{t(key)}</button>)}</div>
         </div>}
       <div className="chat-composer-area">
@@ -151,6 +155,16 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
       </div>
     </section>
   );
+}
+
+/// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
+function RunsIn({ chat }: { chat: ChatState }) {
+  const { t } = useLanguage();
+  const project = chat.projects.find(({ id }) => id === chat.target.projectId);
+  if (!project) return chat.projects.length ? <p className="runs-in">{t("runsIn")} <b>{t("projectScratch")}</b></p> : null;
+  return <div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
+    <span role="radiogroup" aria-label={t("runsIn")}>{(["folder", "worktree"] as const).map((w) =>
+      <button key={w} type="button" role="radio" aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>;
 }
 
 /** The character at the top of the chat: pressing it opens the color editor anchored below it. */

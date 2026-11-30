@@ -637,5 +637,22 @@
   "workExit": "종료 코드 {code}",
   "executeStarted": "하이라이트로 새 작업을 시작했어요.",
   "executePrompt": "이 일을 해줘:",
-  "executeContext": "대화 맥락:"
+  "executeContext": "대화 맥락:",
+  "addProject": "프로젝트 폴더 추가",
+  "addProjectUnavailable": "폴더 추가는 Arca Mac 앱에서 돼요",
+  "projectScratch": "스크래치",
+  "newChatInProject": "{project}에서 새 채팅",
+  "runsIn": "실행 위치",
+  "runInFolder": "폴더",
+  "runInWorktree": "새 워크트리",
+  "changedFiles": "바뀐 파일",
+  "changedFilesCount": "파일 {count}개",
+  "viewDiff": "변경 보기",
+  "hideDiff": "변경 닫기",
+  "openInEditor": "에디터에서 열기",
+  "revealInFinder": "Finder에서 보기",
+  "diffEmpty": "아직 Git 폴더에 바뀐 내용이 없어요",
+  "diffLoading": "변경 내용을 불러오는 중",
+  "diffError": "변경 내용을 불러오지 못했어요",
+  "editorError": "이 Mac에서 에디터를 열지 못했어요"
 }

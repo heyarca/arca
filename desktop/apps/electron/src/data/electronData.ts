@@ -25,6 +25,7 @@ import type {
   ChatThread,
   ChatMessage,
   ChatActivity,
+  ChatProject,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -230,7 +231,7 @@ function parseJson<T>(text: string): T | null {
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(path: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -272,6 +273,14 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
+    listProjects: () => daemon().json("GET", "/v3/chat/projects"),
+    ...(shell.pickFolder ? { addProject: async () => {
+      const path = await shell.pickFolder!();
+      return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
+    } } : {}),
+    threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
+    openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
+    ...(shell.revealPath ? { revealInFinder: (path: string) => shell.revealPath!(path) } : {}),
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });

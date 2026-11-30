@@ -37,7 +37,14 @@ export type ChatThread = NativeChatThread & {
   accessMode?: string;
   /** The thread's work log: commands, file edits, searches, tools and sub-agents. */
   activity?: ChatActivity[];
+  /** Files the agent changed in this thread. */
+  changes?: { path: string; additions: number; deletions: number }[];
+  /** Set when the thread runs in its own worktree. */
+  worktreePath?: string | null;
 };
+/** A folder the chat works in (a T3 project). */
+export type ChatProject = { id: string; title: string; workspaceRoot: string };
+export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
   id: string;
@@ -62,6 +69,9 @@ export type ChatSelection = {
   reasoningLevel?: string;
   speed?: string;
   accessMode?: string;
+  /** New chats only: the project folder to work in, and whether in the folder or a new worktree. */
+  projectId?: string;
+  workspace?: "folder" | "worktree";
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -112,6 +122,12 @@ export interface DesktopData {
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
   sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void): Promise<ChatMessage>;
+  listProjects?(): Promise<ChatProject[]>;
+  /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
+  addProject?(): Promise<ChatProject | null>;
+  threadDiff?(threadId: string): Promise<ChatDiff>;
+  openInEditor?(threadId: string): Promise<void>;
+  revealInFinder?(path: string): Promise<void>;
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;

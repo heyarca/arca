@@ -170,3 +170,42 @@ describe("chat motion and work", () => {
     await act(async () => finish());
   });
 });
+
+describe("projects", () => {
+  it("adds a folder from Projects +, starts the next chat in it, and offers a worktree", async () => {
+    const projects: { id: string; title: string; workspaceRoot: string }[] = [];
+    const created: unknown[] = [];
+    const data = { ...fixtureData({
+      listChatThreads: async () => threads,
+      createChatThread: async (selection) => { created.push(selection); return { id: "p1", title: "x", createdAt: at, updatedAt: at, messages: [] }; },
+    }),
+      listProjects: async () => projects,
+      addProject: async () => { const p = { id: "proj", title: "demo-repo", workspaceRoot: "/Users/me/demo-repo" }; projects.push(p); return p; },
+    } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.addProject }));
+    expect(await screen.findByRole("region", { name: "demo-repo" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("radio", { name: labels.runInWorktree }));
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "run the tests" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    await waitFor(() => expect(created).toMatchObject([{ projectId: "proj", workspace: "worktree" }]));
+  });
+
+  it("shows changed files with counts, the diff on demand, and editor actions", async () => {
+    const opened: string[] = [];
+    const changed = { ...threads[0], projectId: "proj", changes: [{ path: "src/app.ts", additions: 4, deletions: 1 }] } as ChatThread;
+    const data = { ...fixtureData({ listChatThreads: async () => [changed], readChatThread: async () => changed }),
+      listProjects: async () => [{ id: "proj", title: "demo-repo", workspaceRoot: "/r" }],
+      threadDiff: async () => ({ diff: "@@ -1 +1 @@\n-old\n+new", repositories: [] }),
+      openInEditor: async (id: string) => { opened.push(id); },
+    } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    const files = within(await screen.findByRole("region", { name: labels.changedFiles }));
+    expect(files.getByText("src/app.ts")).toBeTruthy();
+    fireEvent.click(files.getByRole("button", { name: labels.viewDiff }));
+    expect(await files.findByText("+new", { exact: false })).toBeTruthy();
+    fireEvent.click(files.getByRole("button", { name: labels.openInEditor }));
+    await waitFor(() => expect(opened).toEqual(["one"]));
+  });
+});

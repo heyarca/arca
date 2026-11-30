@@ -33,6 +33,8 @@ const members = [
   "appInfo",
   "harnessEndpoint",
   "openExternal",
+  "pickFolder",
+  "revealPath",
   "loadSignInRecord",
   "saveSignInRecord",
   "deleteSignInRecord",

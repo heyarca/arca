@@ -3,6 +3,7 @@ mod engine;
 #[cfg(target_os = "macos")]
 mod meetings;
 mod picker;
+mod projects;
 mod setup;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
@@ -117,6 +118,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
         .route("/v3/gestures", post(gesture))
+        .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/threads/{id}/diff", get(projects::diff))
+        .route(
+            "/v3/chat/threads/{id}/open-editor",
+            post(projects::open_editor),
+        )
         .with_state(app.clone())
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
     #[cfg(target_os = "macos")]
@@ -183,7 +190,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activity":activity,"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
+    json!({"activity":activity,"changes":projects::changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":t.get("status").or_else(||p["runs"].as_array()?.last()?.get("status")).and_then(Value::as_str).unwrap_or("idle"),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})
@@ -257,6 +264,10 @@ pub(super) struct Selection {
     speed: Option<String>,
     #[serde(rename = "accessMode")]
     access: Option<String>,
+    #[serde(rename = "projectId")]
+    project: Option<String>,
+    /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
+    workspace: Option<String>,
 }
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
@@ -298,9 +309,15 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
-    let project = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    let (project, strategy) = projects::workspace(
+        &s,
+        &rpc,
+        sel.project.as_deref(),
+        sel.workspace.as_deref() == Some("worktree"),
+    )
+    .await?;
     let id = random_id();
-    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project["projectId"],"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":{"type":"root"},"creationSource":"web"})).await?;
+    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":strategy,"creationSource":"web"})).await?;
     let _rows = list(State(s)).await?;
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
 }

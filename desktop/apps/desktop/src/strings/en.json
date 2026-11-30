@@ -637,5 +637,22 @@
   "workExit": "exit {code}",
   "executeStarted": "Started a task from your highlight.",
   "executePrompt": "Do this:",
-  "executeContext": "Context from the conversation:"
+  "executeContext": "Context from the conversation:",
+  "addProject": "Add a project folder",
+  "addProjectUnavailable": "Adding folders works in the Arca Mac app",
+  "projectScratch": "Scratch",
+  "newChatInProject": "New chat in {project}",
+  "runsIn": "Runs in",
+  "runInFolder": "Folder",
+  "runInWorktree": "New worktree",
+  "changedFiles": "Changed files",
+  "changedFilesCount": "{count} files",
+  "viewDiff": "View diff",
+  "hideDiff": "Hide diff",
+  "openInEditor": "Open in editor",
+  "revealInFinder": "Reveal in Finder",
+  "diffEmpty": "No changes in a Git folder yet",
+  "diffLoading": "Loading the diff",
+  "diffError": "Couldn't load the diff",
+  "editorError": "Couldn't open an editor on this Mac"
 }

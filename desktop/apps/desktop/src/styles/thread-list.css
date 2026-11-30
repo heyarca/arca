@@ -30,3 +30,12 @@
 @keyframes thread-live { 0%, 100% { box-shadow: 0 0 0 2px var(--surface2), 0 0 0 2px color-mix(in srgb, var(--live) 40%, transparent); } 50% { box-shadow: 0 0 0 2px var(--surface2), 0 0 0 6px transparent; } }
 /* Standalone Chat (tests, previews): the list sits in its own column. */
 .swift-chat > .thread-list { margin: 0; padding: 14px 8px; border-inline-end: 1px solid var(--line); overflow: hidden; }
+
+/* Projects: folders the chat works in, each with its threads (T3's sidebar). */
+.project-head, .thread-group-head { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-inline: 10px 6px; }
+.project-head h3 { flex: 1; margin: 0; color: var(--mute); font: 600 11px/16px var(--font); letter-spacing: .04em; text-transform: uppercase; }
+.thread-groups { display: grid; gap: 6px; }
+.thread-group-head { color: var(--dim); font: 600 12px/16px var(--font); }
+.thread-group-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-group-head[data-current] .thread-group-title { color: var(--ink); }
+.thread-group-head[data-current] .thread-group-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: #e8572a; vertical-align: 1px; }
