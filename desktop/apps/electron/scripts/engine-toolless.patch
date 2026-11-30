@@ -178,10 +178,10 @@ index 00000000..8e714a24
 +}
 diff --git a/apps/server/src/textGeneration/ToollessTurn.test.ts b/apps/server/src/textGeneration/ToollessTurn.test.ts
 new file mode 100644
-index 00000000..005504e7
+index 00000000..6e9390e3
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.test.ts
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,154 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import * as FileSystem from "effect/FileSystem";
 +import { FetchHttpClient } from "effect/http";
@@ -230,6 +230,22 @@ index 00000000..005504e7
 +    expect(String(fetch.mock.calls[0]?.[0])).toBe(
 +      "https://chatgpt.com/backend-api/codex/responses",
 +    );
++  });
++  it("reads streamed subscription replies when Content-Type is missing", async () => {
++    const item = { type: "message", role: "assistant", content: [{ type: "output_text", text: "answer" }] };
++    const events = [
++      { type: "response.output_item.done", item },
++      { type: "response.completed", response: { status: "completed" } },
++    ];
++    const body = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
++    const response = new Response(new TextEncoder().encode(body));
++    expect(response.headers.has("content-type")).toBe(false);
++    const result = await Effect.runPromise(
++      codexText("cli", "test-fixture", "model", "quote").pipe(
++        Effect.provideService(FetchHttpClient.Fetch, async () => response),
++      ),
++    );
++    expect(result).toBe("answer");
 +  });
 +  it("accepts Codex item events with a compact completion and rejects lost completions", async () => {
 +    const item = {
@@ -322,10 +338,10 @@ index 00000000..005504e7
 +});
 diff --git a/apps/server/src/textGeneration/ToollessTurn.ts b/apps/server/src/textGeneration/ToollessTurn.ts
 new file mode 100644
-index 00000000..8339eeec
+index 00000000..cac4cf0f
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.ts
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,222 @@
 +import {
 +  query,
 +  type AccountInfo,
@@ -415,7 +431,8 @@ index 00000000..8339eeec
 +    // Codex may send the output only in output_item.done, then a compact completion.
 +    let finished = false;
 +    let text = "";
-+    yield* responsePayloads(web.value, () => new ToollessTurnError()).pipe(
++    // The subscription backend can omit Content-Type on a successful SSE response.
++    yield* responsePayloads(web.value, () => new ToollessTurnError(), "text/event-stream").pipe(
 +      Stream.takeUntil((event) => isObject(event) && event.type === "response.completed"),
 +      Stream.runForEach((event) =>
 +        Effect.gen(function* () {
@@ -640,3 +657,23 @@ index 192a1497..b81d0d11 100644
    readonly textGeneration: ProviderTextGeneration;
    readonly auth?: ProviderAuthController;
    readonly acpSessionManagement?: {
+diff --git a/packages/shared/src/mcpResponsePayloads.ts b/packages/shared/src/mcpResponsePayloads.ts
+index 0b4b99e7..836f1047 100644
+--- a/packages/shared/src/mcpResponsePayloads.ts
++++ b/packages/shared/src/mcpResponsePayloads.ts
+@@ -70,13 +70,14 @@ export const discardResponseBody = (response: Response): Effect.Effect<void> =>
+ export function responsePayloads<E>(
+   response: Response,
+   onError: (cause: unknown) => E,
++  fallbackMediaType = "",
+ ): Stream.Stream<unknown, E> {
+   if (response.status === 202 || response.status === 204) {
+     return Stream.unwrap(discardResponseBody(response).pipe(Effect.as(Stream.empty)));
+   }
+   const body = response.body;
+   if (body === null) return Stream.empty;
+-  const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
++  const mediaType = (response.headers.get("content-type") ?? fallbackMediaType).split(";", 1)[0]!.trim();
+   if (mediaType.toLowerCase() === "text/event-stream") {
+     return Stream.unwrap(
+       scopedReader(body).pipe(
