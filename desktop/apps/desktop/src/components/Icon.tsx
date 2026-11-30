@@ -17,6 +17,7 @@ const icons = {
   display: <g><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></g>,
   sparkles: <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4ZM4 2v4M2 4h4M20 17v5M17.5 19.5h5" />,
   globe: <g><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g>,
+  link: <g><path d="m10 13 4-4M8 15l-2 2a4 4 0 0 1-5.7-5.7l4-4A4 4 0 0 1 10 7M14 17a4 4 0 0 0 5.7 0l4-4A4 4 0 0 0 18 7l-2 2" transform="translate(0 -1)" /></g>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;
