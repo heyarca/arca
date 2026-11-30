@@ -53,7 +53,7 @@ pub(super) struct Memory {
     /// Local meetings (`<profile>/meetings/<id>/meeting.json`), for episode titles.
     meetings: PathBuf,
     biography: PathBuf,
-    /// One extraction at a time on the shared memory thread.
+    /// Serialize extraction and day-summary requests on the selected subscription.
     extracting: Mutex<()>,
     executing: Mutex<()>,
     thread_file: PathBuf,
@@ -1352,44 +1352,7 @@ pub(super) fn after_turn(s: App, thread: String, message: String, user: String, 
     });
 }
 
-/// The hidden thread every memory turn (extraction, day summaries) runs in.
-fn memory_selection(title: Option<String>) -> Selection {
-    Selection {
-        text_only: true,
-        ..approval(title)
-    }
-}
-
-async fn memory_thread(s: &App) -> Result<String> {
-    let selected = memory_selection(Some("Arca memory".into()));
-    selected.verify_tool_policy()?;
-    if let Some(id) = s.memory.memory_thread()
-        && let Ok(p) = s.detail(&id).await
-        && let Some(provider) = p["thread"]["modelSelection"]["instanceId"].as_str()
-        && choose(
-            &s.rpc().await?,
-            &Selection {
-                provider: Some(provider.into()),
-                ..memory_selection(None)
-            },
-        )
-        .await
-        .is_ok()
-    {
-        return Ok(id);
-    }
-    let t = super::create(State(s.clone()), Json(selected)).await?.0;
-    let id = t["id"]
-        .as_str()
-        .ok_or(Failure("invalid memory thread"))?
-        .to_owned();
-    std::fs::write(&s.memory.thread_file, &id)?;
-    let _rows = super::list(State(s.clone())).await;
-    Ok(id)
-}
-
 async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
-    memory_selection(None).verify_tool_policy()?;
     let _one = s.memory.extracting.lock().await;
     let memory = s.memory.clone();
     let text = body.to_owned();
@@ -1397,9 +1360,8 @@ async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
         .await
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;
-    let thread = memory_thread(s).await?;
-    let last = turns::background(s, &thread, prompt, memory_selection(None)).await?;
-    let Some(x) = parse_extraction(last["markdown"].as_str().unwrap_or("")) else {
+    let reply = turns::toolless(s, &prompt).await?;
+    let Some(x) = parse_extraction(&reply) else {
         return Err(Failure("extraction reply was not JSON"));
     };
     let memory = s.memory.clone();
@@ -1507,13 +1469,8 @@ pub(super) async fn summarize_day(
     let Some((key, prompt)) = prompt else {
         return Json(json!({"day": day, "generated": false})).into_response();
     };
-    let result = async {
-        let thread = memory_thread(&s).await?;
-        let last = turns::background(&s, &thread, prompt, memory_selection(None)).await?;
-        let text = last["markdown"].as_str().unwrap_or("").trim().to_owned();
-        if text.is_empty() {
-            return Err(Failure("empty day summary"));
-        }
+    let result: Result<String> = async {
+        let text = turns::toolless(&s, &prompt).await?;
         s.memory.save_day(&day, &lang, &key, &text)?;
         Ok(text)
     }
@@ -1752,16 +1709,6 @@ mod tests {
             m.gesture(&highlight("shout", "cmd-y", "x")).unwrap(),
             GestureOutcome::Invalid(_)
         ));
-    }
-
-    #[test]
-    fn hidden_jobs_require_subscription_and_disable_all_tools_even_on_reuse() {
-        for title in [Some("Arca memory".into()), None] {
-            let policy = memory_selection(title);
-            assert!(policy.subscription_only && policy.text_only);
-            assert!(policy.verify_tool_policy().is_err());
-        }
-        assert!(approval(None).verify_tool_policy().is_ok());
     }
 
     #[test]

@@ -106,6 +106,76 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     Ok((rpc, stream, mid))
 }
 
+/// A stateless subscription turn for private text. The dedicated RPC cannot
+/// downgrade to message.dispatch when a stale or external engine lacks it.
+const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
+
+fn require_toolless(binary: &std::path::Path) -> Result<()> {
+    let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
+    if version.is_ok_and(|v| v.trim() == "1") {
+        Ok(())
+    } else {
+        Err(Failure(
+            "this engine cannot run memory jobs with all tools disabled",
+        ))
+    }
+}
+
+fn toolless_request(model: &Value, text: &str) -> Value {
+    json!({"instanceId":model["instanceId"], "model":model["model"], "text":text,
+           "toolless":true, "subscriptionOnly":true})
+}
+
+pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
+    require_toolless(&s.binary)?;
+    let rpc = s.rpc().await?;
+    let selection = Selection {
+        subscription_only: true,
+        toolless: true,
+        ..Default::default()
+    };
+    let (model, _) = choose(&rpc, &selection).await?;
+    let reply = rpc
+        .unary(TOOLLESS_RPC, &toolless_request(&model, text))
+        .await?;
+    reply["text"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or(Failure("empty subscription reply"))
+}
+
+#[cfg(test)]
+mod toolless_tests {
+    use super::*;
+
+    #[test]
+    fn refuses_missing_and_unknown_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("t3");
+        let marker = dir.path().join("ARCA_TOOLLESS");
+        assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "2").unwrap();
+        assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "1\n").unwrap();
+        assert!(require_toolless(&binary).is_ok());
+    }
+
+    #[test]
+    fn private_text_always_uses_a_subscription_without_thread_reuse() {
+        let input = toolless_request(
+            &json!({"instanceId":"codex","model":"m","options":{"tools":true}}),
+            "quoted text",
+        );
+        assert_eq!(
+            input,
+            json!({"instanceId":"codex","model":"m","text":"quoted text","subscriptionOnly":true,"toolless":true})
+        );
+        assert_eq!(TOOLLESS_RPC, "orchestration.toollessTurn");
+    }
+}
+
 /// Dispatch one turn without a client stream; `follow` then waits for it.
 pub(super) async fn start(
     s: &App,
