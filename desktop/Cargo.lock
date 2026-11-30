@@ -323,6 +323,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-memory"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "arca-profile"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "arca-store"
 version = "0.1.0"
 dependencies = [

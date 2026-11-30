@@ -339,6 +339,12 @@ fn endpoint_url(origin: &Url, endpoint: ArcaEndpoint) -> Url {
     url
 }
 
+/// The validated cloud origin for clients that talk to more Arca Cloud routes
+/// than sign-in: HTTPS, or loopback HTTP for a local deployment.
+pub fn parse_cloud_origin(input: &str) -> Result<Url, ArcaError> {
+    parse_origin(input)
+}
+
 fn parse_origin(input: &str) -> Result<Url, ArcaError> {
     let url = Url::parse(input.trim()).map_err(|_| ArcaError::InvalidOrigin)?;
     let loopback = match url.host() {
