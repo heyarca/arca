@@ -562,7 +562,7 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false),
+            follow(&rpc, &mut stream, "chat", "later", None, false, false),
         )
         .await
         .unwrap()

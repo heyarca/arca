@@ -76,7 +76,8 @@ let openFromAlert: string | null = null;
 let alertLanguage: string | undefined;
 const alertFile = () => join(app.getPath("userData"), "chat-notifications");
 function alertsEnabled() {
-  return !existsSync(alertFile()) || readFileSync(alertFile(), "utf8") !== "off";
+  try { return readFileSync(alertFile(), "utf8") !== "off"; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
 }
 const alerts = chatAlertCoordinator({
   enabled: alertsEnabled,
@@ -91,7 +92,7 @@ const alerts = chatAlertCoordinator({
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
       : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
-    const notification = new Notification({ title: "Arca", body, silent: false, sound: "default" });
+    const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();
   },
