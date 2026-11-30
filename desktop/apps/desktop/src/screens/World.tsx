@@ -76,8 +76,9 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
   const { lang, t } = useLanguage();
   const [skills, setSkills] = useState<SkillEntry[] | null>(null);
   const today = useLocalToday();
-  const [meetings, setMeetings] = useState<MeetingRow[] | null>(null);
-  const [messageDays, setMessageDays] = useState<string[] | null>(null);
+  // null while loading; "error" when the source failed (left out, never shown as zero).
+  const [meetings, setMeetings] = useState<MeetingRow[] | "error" | null>(null);
+  const [messageDays, setMessageDays] = useState<string[] | "error" | null>(null);
   const promises = useSource<PromiseCounts>(data.promiseCounts, "promise counts");
   const readRuns = useMemo(() => harness ? () => harness.listRuns() : undefined, [harness]);
   const runs = useSource<RunListItem[]>(readRuns, "runs");
@@ -94,17 +95,26 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
     let current = true;
     if (data.chatActivityDays) void data.chatActivityDays().then(
       (days) => { if (current) setMessageDays(days); },
-      () => { if (current) setMessageDays(null); },
+      () => { if (current) setMessageDays("error"); },
     );
     if (data.localMeetings) void Promise.resolve().then(() => data.localMeetings!.list()).then(
-      (index) => { if (current) setMeetings(index.meetings); }, () => { if (current) setMeetings(null); },
+      (index) => { if (current) setMeetings(index.meetings); }, () => { if (current) setMeetings("error"); },
     );
     return () => { current = false; };
   }, [data, today]);
   const threads = Array.isArray(chat.threads) ? chat.threads : null;
-  const chatDays = data.chatActivityDays ? messageDays : threads ? threads.flatMap(thread => thread.messages.map(message => day(message.createdAt))) : null;
+  const chatDays = data.chatActivityDays ? messageDays : threads ? threads.flatMap(thread => thread.messages.map(message => day(message.createdAt)))
+    : chat.threads === "error" ? "error" : null;
+  const meetingRows = Array.isArray(meetings) ? meetings : null;
+  // Every source has answered or failed; the ones that loaded count.
   const ready = chatDays !== null && (!data.localMeetings || meetings !== null);
-  const active = new Set([...(chatDays ?? []), ...(meetings ?? []).map(row => day(row.createdAt))]);
+  const daysKnown = Array.isArray(chatDays) && (!data.localMeetings || meetingRows !== null);
+  const active = new Set([...(Array.isArray(chatDays) ? chatDays : []), ...(meetingRows ?? []).map(row => day(row.createdAt))]);
+  const missing: StringKey[] = [
+    ...(chat.threads === "error" ? ["worldSourceChats" as const] : []),
+    ...(!daysKnown && ready ? ["worldSourceDays" as const] : []),
+    ...(meetings === "error" ? ["worldSourceRecordings" as const] : []),
+  ];
   const days = streak(active, today);
   const first = day(localDateOffset(today, -29).getTime());
   const last = day(today.getTime());
@@ -115,8 +125,8 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
 
   const grown = progress({
     chats: threads ? threads.length : null,
-    days: ready ? active.size : null,
-    recordings: meetings ? meetings.filter((row) => row.phase === "complete").length : null,
+    days: daysKnown ? active.size : null,
+    recordings: meetingRows ? meetingRows.filter((row) => row.phase === "complete").length : null,
     runs: runs ? runs.filter(({ run }) => run.state === "succeeded").length : null,
     promises: promises ? promises.done : null,
   });
@@ -152,7 +162,7 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
         </div>}
       </section>
       {ready && <div className="world-grid">
-        {grown.rows.length > 0 && <section className="insights-panel" aria-label={t("worldEarned")}>
+        {(grown.rows.length > 0 || missing.length > 0) && <section className="insights-panel" aria-label={t("worldEarned")}>
           <h2>{t("worldEarned")}</h2>
           <ul className="world-earned">{grown.rows.map((row) => <li key={row.source}>
             <span className="world-earned-name">{t(SOURCE_KEYS[row.source])}</span>
@@ -160,6 +170,7 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
             <span className="world-earned-xp">{fill("worldSourceXp", { xp: number(row.xp) })}</span>
           </li>)}</ul>
           <p className="connect-note">{t("worldEarnedDetail")}</p>
+          {missing.length > 0 && <p className="connect-note" role="status">{t("worldSourcesMissing").replace("{sources}", missing.map((key) => t(key)).join(", "))}</p>}
         </section>}
         <section className="insights-panel" aria-label={t("worldRepairs")}>
           <h2>{t("worldRepairs")}</h2>

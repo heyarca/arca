@@ -68,9 +68,9 @@ it("keeps the saved message and answers again after a failed reply", async () =>
     createChatThread: async () => ({ id: "failed-thread", title: "", createdAt: "2026-11-30T09:00:00Z", updatedAt: "2026-11-30T09:00:00Z", messages: [] }),
     // The backend saves the user message before asking the model, so even a
     // failed reply leaves the turn in the store.
-    sendChatMessage: async (_threadId, text) => {
+    sendChatMessage: async (_threadId, text, _onDelta, _selection, _onActivity, _onDispatched, messageId) => {
       attempts += 1;
-      messages.push({ id: `u${attempts}`, role: "user", markdown: text, createdAt: "2026-11-30T09:00:00Z" });
+      messages.push({ id: messageId ?? `u${attempts}`, role: "user", markdown: text, createdAt: "2026-11-30T09:00:00Z" });
       if (attempts === 1) throw { kind: "unavailable" };
       const reply = { id: `a${attempts}`, role: "assistant" as const, markdown: "이번에는 됐어요", createdAt: "2026-11-30T09:01:00Z" };
       messages.push(reply);

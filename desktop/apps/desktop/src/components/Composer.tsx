@@ -4,7 +4,7 @@ import type { ComposerAttachment } from "../data/attachments";
 import { detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
-import { ComposerMenuList, useComposerMenu, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
+import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
 
 export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu }: {
@@ -34,8 +34,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState(0);
-  // Files picked with `@`, while their `@path` is still in the field; they go out as file links.
-  const [mentions, setMentions] = useState<string[]>([]);
+  // Files picked with `@`, while their `@path` is still in the field; they go out as file links,
+  // and only in the workspace they were picked from.
+  const [picked, setMentions] = useState<{ path: string; workspace: string }[]>([]);
+  const workspace = menu ? workspaceOf(menu.scope) : "";
+  const mentions = picked.filter((m) => m.workspace === workspace).map((m) => m.path);
   const suggestions = useComposerMenu(menu, trigger);
   const triggerKey = trigger ? `${trigger.kind}:${trigger.start}:${trigger.query}` : null;
   const open = Boolean(menu && trigger && triggerKey !== dismissed && (suggestions.items.length || suggestions.status));
@@ -66,7 +69,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     field.setSelectionRange(cursor, cursor);
     field.focus();
     setHasDraft(value.trim().length > 0);
-    setMentions((paths) => paths.filter((path) => hasMention(value, path)));
+    setMentions((list) => list.filter((m) => hasMention(value, m.path)));
     track(field);
   }
 
@@ -80,7 +83,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     switch (item.kind) {
       case "file":
         put(mentionToken(item.path) + " ");
-        setMentions((paths) => paths.includes(item.path) ? paths : [...paths, item.path]);
+        setMentions((list) => list.some((m) => m.path === item.path && m.workspace === workspace) ? list : [...list, { path: item.path, workspace }]);
         return;
       case "builtin":
         put("");
@@ -95,7 +98,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const submitting = useRef(false);
   function send(steer = false) {
     const field = editor.current;
-    if (!field || disabled || (followUp && submitting.current)) return;
+    // One submit at a time: the draft stays in the field until the server accepts it.
+    if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
     const raw = field.value;
     if (!raw.trim() && attachments.length === 0) return;
@@ -109,7 +113,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     };
     const accepted = steer ? onSend(text, true) : onSend(text);
     if (accepted instanceof Promise) {
-      submitting.current = followUp;
+      submitting.current = true;
       void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
     }
     else clear(accepted);
@@ -181,7 +185,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onInput={(event) => {
           const field = event.currentTarget;
           setHasDraft(field.value.trim().length > 0);
-          if (mentions.length) setMentions((paths) => paths.filter((path) => hasMention(field.value, path)));
+          if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
           track(field);
         }}
         onSelect={(event) => track(event.currentTarget)}

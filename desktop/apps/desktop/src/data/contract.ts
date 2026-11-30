@@ -206,7 +206,8 @@ export interface DesktopData {
   /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
   focusApp?(): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
-  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[]): Promise<void>;
+  /** `messageId` is created at the first submit; a retry with the same id never queues it twice. */
+  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[], messageId?: string): Promise<void>;
   /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
   attachmentUrl?(threadId: string, attachmentId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;

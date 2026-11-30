@@ -818,7 +818,7 @@
   "meetingDownloadProgress": "{done} / {total} MB",
   "rangeSeparator": " – ",
   "firstRunTitle": "Connect an AI to start",
-  "firstRunDetail": "Arca runs on your own ChatGPT or Claude subscription. Sign in once and it stays connected.",
+  "firstRunDetail": "Arca chats with the AI this Mac already uses. Sign in once and it stays connected.",
   "firstRunConnectChatGPT": "Connect ChatGPT",
   "firstRunConnectClaude": "Connect Claude",
   "firstRunChatGPT": "ChatGPT",
@@ -938,5 +938,16 @@
   "worldRepairDone": "Back",
   "worldExplore": "Explore",
   "worldExploreDetail": "What other Arcas are building.",
-  "worldExploreLevel": "Level {level}"
+  "worldExploreLevel": "Level {level}",
+  "modelBillingSubscription": "Subscription",
+  "modelBillingMetered": "API key/gateway (billed per use)",
+  "modelBillingMeteredShort": "Billed per use",
+  "queuedVia": "Sends with {name} · {billing}",
+  "steerEnded": "That turn already ended, so nothing was steered. Your draft is still here.",
+  "threadArchiveConfirm": "Archiving “{title}” cancels {count} running or queued messages.",
+  "threadArchiveAnyway": "Archive and stop",
+  "worldSourcesMissing": "Couldn’t read {sources} right now. They count again once they load.",
+  "connectPeopleError": "Couldn’t read the people Arca knows.",
+  "threadArchiveConfirmUnknown": "Couldn’t check whether “{title}” is still working. Archiving stops anything it runs.",
+  "queuedViaName": "Sends with {name}"
 }

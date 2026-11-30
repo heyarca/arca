@@ -192,6 +192,10 @@ pub(super) async fn send(
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
+    // A follow-up retried with the id it was first sent under is already queued or steered.
+    if follow_up && stored(&s.detail(&id).await?, &input.message_id) {
+        return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
+    }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
@@ -244,6 +248,13 @@ pub(super) async fn send(
         .keep_alive(KeepAlive::default())
         .into_response())
 }
+/// The thread already holds a message under this id (an earlier attempt reached the engine).
+fn stored(p: &Value, message_id: &str) -> bool {
+    p["messages"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|m| m["id"] == message_id))
+}
+
 async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
@@ -675,6 +686,14 @@ pub(super) async fn update_queued(
 #[cfg(test)]
 mod dispatch_mode_tests {
     use super::*;
+
+    #[test]
+    fn a_retried_follow_up_is_recognised_by_its_first_id() {
+        let p = json!({"messages":[{"id":"11111111-1111-1111-1111-111111111111","role":"user"}]});
+        assert!(stored(&p, "11111111-1111-1111-1111-111111111111"));
+        assert!(!stored(&p, "22222222-2222-2222-2222-222222222222"));
+        assert!(!stored(&json!({}), "11111111-1111-1111-1111-111111111111"));
+    }
 
     #[tokio::test]
     async fn queued_follower_ignores_the_active_reply_and_settles_on_its_own_run() {

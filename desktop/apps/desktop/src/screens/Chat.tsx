@@ -4,7 +4,7 @@ import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, release, type ComposerAttachment } from "../data/attachments";
 import { HighlightBar } from "../components/HighlightBar";
-import { ModelPicker } from "../components/ModelPicker";
+import { billingOf, ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
@@ -34,6 +34,7 @@ const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => (
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then(m => ({ default: m.MarkdownPanel })));
 const NO_WORK: ChatActivity[] = [];
+const NO_FILES: ComposerAttachment[] = [];
 
 function greeting(hour: number) {
   return hour >= 5 && hour < 11 ? "goodMorning" : hour < 17 && hour >= 11 ? "goodAfternoon"
@@ -100,21 +101,31 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
   const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: "default" });
   const [terminal, setTerminal] = useState(false);
-  // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat.
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
+  // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
+  // carries files into another conversation.
+  const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
+  const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
+  const attachments = drafts[draftScope] ?? NO_FILES;
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [dropping, setDropping] = useState(false);
   const canAttach = Boolean(data.attachmentUrl);
   const attach = useCallback((files: File[]) => {
     const { added, refusal } = admit(attachmentsRef.current, files);
-    if (added.length) setAttachments((current) => [...current, ...added]);
+    if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
     if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
-  }, [t]);
-  const removeAttachment = useCallback((key: string) => setAttachments((current) => {
-    release(current.filter((item) => item.key === key));
-    return current.filter((item) => item.key !== key);
-  }), []);
+  }, [t, draftScope]);
+  const removeAttachment = useCallback((key: string) => setDrafts((current) => {
+    const list = current[draftScope] ?? [];
+    release(list.filter((item) => item.key === key));
+    return { ...current, [draftScope]: list.filter((item) => item.key !== key) };
+  }), [draftScope]);
+  /** Drops sent files from whichever draft they were in (a new chat becomes a thread on send). */
+  const dropSent = useCallback((sent: Set<string>) => setDrafts((current) =>
+    Object.fromEntries(Object.entries(current).map(([scope, list]) => [scope, list.filter((item) => !sent.has(item.key))]))), []);
+  // One message id per draft from its first submit, so a retry of the same draft never posts twice.
+  const draftId = useRef<{ draft: string; id: string } | null>(null);
   const [mdFile, setMdFile] = useState<string | null>(null);
   useEffect(() => { setMdFile(null); setPreview(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3).
@@ -223,13 +234,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     setReplied(true);
     try { localStorage.setItem(REPLIED, "1"); } catch { /* this session only */ }
   }, [hasReply, replied]);
-  // Suggestions and the waiting message always run on a subscription.
+  // Suggestions and the waiting message prefer a subscription, else whatever AI this Mac uses.
   const chipSelection = subscriptionSelection(ai.providers, selection);
+  const bindingOf = (item: QueuedMessage) => item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
   const queueSending = useRef<string | null>(null);
   const sendQueued = useCallback(async (item: QueuedMessage, explicit: boolean) => {
     if (queueSending.current) return;
-    const bound = item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
-    // On an explicit Send, any subscription will do (the user may have connected another one in Settings); never an API key.
+    const bound = bindingOf(item);
+    // On an explicit Send, any connected AI will do (the user may have connected another one in Settings).
     const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
     if (!chosen) return;
     queueSending.current = item.id;
@@ -245,6 +257,18 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (!ok) setQueueFailed(true);
     } finally { queueSending.current = null; }
   }, [ai.providers, selection, chat, setQueued]);
+  // Which AI the waiting message goes to, and how it is paid for, shown before it goes out.
+  const queuedVia = (() => {
+    if (!queued) return null;
+    const bound = bindingOf(queued);
+    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (bound ? undefined : subscriptionSelection(ai.providers, selection));
+    // Before the AI it waits for is signed in, the card names it; billing shows once the engine reports it.
+    const provider = chosen ? ai.providers.find((p) => p.id === chosen.provider)
+      : bound && ai.providers.find((p) => bound.provider ? p.id === bound.provider : (p.driver ?? p.id) === bound.driver);
+    if (!provider) return null;
+    const model = chosen ? provider.models.find((m) => m.id === chosen.model) : undefined;
+    return { name: provider.name, billing: chosen ? billingOf(provider, model?.name) : null, connected: Boolean(chosen) };
+  })();
   // Resume on its own only where it was typed: the same new-chat folder or worktree, or its thread.
   const here = queued ? queued.threadId ? chat.selectedId === queued.threadId
     : !chat.selectedId && chat.target.projectId === queued.projectId && chat.target.workspace === queued.workspace : false;
@@ -287,11 +311,19 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (!queued) { setQueued(item); setQueueFailed(false); }
       return Promise.resolve(true);
     }
+    const followUp: "steer" | "queue" | undefined = chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined;
+    const draft = JSON.stringify([draftScope, followUp ?? "send", text, files.map((item) => item.key)]);
+    if (draftId.current?.draft !== draft) draftId.current = { draft, id: crypto.randomUUID() };
+    const messageId = draftId.current.id;
     return new Promise<boolean>((resolve) => {
       // ponytail: sent previews stay as blob URLs until reload (the sending bubble shows them); revoke on send if memory matters.
       const sent = new Set(files.map((item) => item.key));
-      void chat.send(text, turnSelection(), undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, attachments: files,
-        onAccepted: () => { setAttachments((current) => current.filter((item) => !sent.has(item.key))); resolve(true); } })
+      void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
+        onAccepted: () => {
+          if (draftId.current?.id === messageId) draftId.current = null;
+          dropSent(sent);
+          resolve(true);
+        } })
         .then(() => resolve(false));
     });
   }
@@ -367,7 +399,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
         </div>}
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null}
+        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
@@ -384,7 +416,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
         {chat.busy && data.sendFollowUp && <small className="queue-shortcuts">{t("queueShortcuts")}</small>}
-        {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
+        {chat.followUpError && <p role="alert" className="chat-send-error">{t(chat.followUpError === "ended" ? "steerEnded" : "queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}

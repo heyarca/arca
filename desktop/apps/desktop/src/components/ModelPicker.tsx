@@ -30,6 +30,13 @@ const SUBSCRIPTION_SUFFIX = /\s*·\s*(구독|subscription)\s*$/i;
 export function modelLabel(name: string, t: (key: StringKey) => string) {
   return name.replace(SUBSCRIPTION_SUFFIX, ` · ${t("modelSubscription")}`);
 }
+/** How a turn on this provider is paid for: the user's subscription, or an API key or gateway billed
+ * per use. Null when the host cannot tell. Arca connects to either on its own (Min 12/01), so it says which. */
+export function billingOf(provider: Pick<ChatProvider, "subscription">, modelName?: string): "subscription" | "metered" | null {
+  if (provider.subscription === true || (modelName && SUBSCRIPTION_SUFFIX.test(modelName))) return "subscription";
+  return provider.subscription === false ? "metered" : null;
+}
+export const BILLING_KEYS = { subscription: "modelBillingSubscription", metered: "modelBillingMetered" } as const satisfies Record<string, StringKey>;
 function optionLabel(option: Option, t: (key: StringKey) => string) {
   const key = OPTION_KEYS[option.id.toLowerCase()];
   return key ? t(key) : option.name;
@@ -168,13 +175,17 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   });
   const accessLabel = (mode: string) => ACCESS_KEYS[mode] ? t(ACCESS_KEYS[mode]!) : mode;
   const summary = resolved ? [resolved.model.name.replace(SUBSCRIPTION_SUFFIX, ""), resolved.reasoning && optionLabel(resolved.reasoning, t)].filter(Boolean).join(" ") : t("modelPickerNone");
-  const spoken = resolved ? [modelLabel(resolved.model.name, t), resolved.reasoning && optionLabel(resolved.reasoning, t)].filter(Boolean).join(" ") : summary;
+  const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
+  // The model, then which AI runs it and how it is paid for (a subscription, or an API key billed per use).
+  const spoken = resolved ? [resolved.model.name.replace(SUBSCRIPTION_SUFFIX, ""), resolved.reasoning && optionLabel(resolved.reasoning, t),
+    `· ${resolved.provider.name}`, billing && `· ${t(BILLING_KEYS[billing])}`].filter(Boolean).join(" ") : summary;
   return (
     <div className="model-picker" ref={wrapper}>
       <button type="button" className="model-picker-button" aria-haspopup="dialog" aria-expanded={open}
         aria-label={`${t("modelPicker")}: ${spoken}`} title={spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
+        {billing && <span className="model-picker-billing" data-billing={billing}>{t(billing === "metered" ? "modelBillingMeteredShort" : "modelBillingSubscription")}</span>}
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {open && <div className="model-popover" role="dialog" aria-label={t("modelPicker")}>

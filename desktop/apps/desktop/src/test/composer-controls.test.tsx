@@ -48,7 +48,7 @@ describe("composer controls", () => {
     render(<App data={withProviders({ sendChatMessage: async (_id, _text, onDelta, selection) => { sends.push(selection); onDelta("ok"); return { id: "r", role: "assistant", markdown: "ok", createdAt: at }; } })} />);
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
-    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` });
+    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
     fireEvent.click(picker.getByRole("button", { name: "Gemini" }));
@@ -61,7 +61,7 @@ describe("composer controls", () => {
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.modelPicker })).toBeNull());
     expect(screen.getByText("Keep the release notes short")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
     // The pick rides along with the next turn, as the contract's ChatSelection.
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
@@ -69,9 +69,9 @@ describe("composer controls", () => {
     // Closed, ⌘2 switches threads again; the other thread keeps its own default.
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(await screen.findByText("Second body")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` })).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
-    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
   });
 
   it("localizes both service tiers in Korean", async () => {
