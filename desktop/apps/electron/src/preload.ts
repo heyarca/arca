@@ -3,7 +3,8 @@
 // credential and no Node.js API crosses the isolation boundary.
 
 import { contextBridge, ipcRenderer } from "electron";
-import type { ArcaBridge } from "./bridge";
+import type { IpcRendererEvent } from "electron";
+import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 
 contextBridge.exposeInMainWorld(
   "arca",
@@ -14,5 +15,12 @@ contextBridge.exposeInMainWorld(
     loadSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:load"),
     saveSignInRecord: (record: string) => ipcRenderer.invoke("arca:sign-in-record:save", record),
     deleteSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:delete"),
+    browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
+    onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {
+      const forward = (_event: IpcRendererEvent, payload: BrowserWindowEvent): void =>
+        listener(payload);
+      ipcRenderer.on("arca:browser-event", forward);
+      return () => ipcRenderer.removeListener("arca:browser-event", forward);
+    },
   } satisfies ArcaBridge,
 );

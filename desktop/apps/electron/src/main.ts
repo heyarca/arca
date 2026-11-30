@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
+import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -22,6 +23,7 @@ function log(line: string): void {
 let sidecar: ChildProcess | null = null;
 let proxy: HarnessProxy | null = null;
 let endpointInfo: HarnessEndpointInfo | null = null;
+let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 
 const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
@@ -32,13 +34,14 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-function registerIpc(signInStore: SignInStore): void {
+function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
   ipcMain.handle("arca:harness-endpoint", (): HarnessEndpointInfo | null => endpointInfo);
   ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
   ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
   ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
   ipcMain.handle("arca:sign-in-record:delete", () => signInStore.delete());
+  ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }
 
 function createWindow(): BrowserWindow {
@@ -56,6 +59,7 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
@@ -64,6 +68,7 @@ function createWindow(): BrowserWindow {
   } else {
     void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
   }
+  mainWindow = window;
   return window;
 }
 
@@ -143,7 +148,17 @@ app.whenReady().then(async () => {
     directory: app.getPath("userData"),
     safeStorage,
   });
-  registerIpc(signInStore);
+  // The browser launcher owns one BrowserWindow per accepted https address;
+  // its events stream to the main window's renderer over the bridge.
+  const browserManager = createBrowserManager({
+    onEvent: (event) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("arca:browser-event", event);
+      }
+    },
+  });
+
+  registerIpc(signInStore, browserManager);
   createWindow();
 });
 
