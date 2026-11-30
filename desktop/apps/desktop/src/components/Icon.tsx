@@ -23,6 +23,11 @@ const icons = {
   play: <path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none" />,
   stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none" />,
   check: <path d="m5 12 4 4 10-10" />,
+  settings: <g><circle cx="12" cy="12" r="3.5" /><path d="m12 2 2 3 3-.2.8 3.2L21 10l-1.8 2 1.8 2-3.2 2-.8 3.2-3-.2-2 3-2-3-3 .2L6.2 16 3 14l1.8-2L3 10l3.2-2L7 4.8l3 .2Z" /></g>,
+  card: <g><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="10" r="2"/><path d="M4.5 16c0-3.8 7-3.8 7 0M15 9h4M15 13h4"/></g>,
+  display: <g><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></g>,
+  sparkles: <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4ZM4 2v4M2 4h4M20 17v5M17.5 19.5h5" />,
+  globe: <g><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;
