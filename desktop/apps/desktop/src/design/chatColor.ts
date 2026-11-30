@@ -1,0 +1,135 @@
+// Chat color: one agent color per id; the user's bubble takes a softened version of it and every
+// other surface stays neutral. The 18 swatches and their order follow the reference Appearance
+// screen. The default id writes nothing: it keeps the tokens.css values (--userBubble #FDB487,
+// DESIGN.md), so the shipped look is exactly the Swift one until a color is picked.
+
+export interface ChatSwatch { readonly id: string; readonly hex: string }
+
+/** The halo color around the welcome mascot (ArcaCraftComponents.swift, #FF8A3D). */
+export const ARCA_HEX = "#ff8a3d";
+export const DEFAULT_COLOR_ID = "arca";
+export const COLOR_STORAGE_KEY = "arcaChatColor";
+
+export const SWATCHES: readonly ChatSwatch[] = [
+  { id: "arca", hex: ARCA_HEX },
+  { id: "cream", hex: "#fbf6e0" },
+  { id: "sky", hex: "#cbe5fc" },
+  { id: "slate", hex: "#9ab3c3" },
+  { id: "black", hex: "#000000" },
+  { id: "pine", hex: "#418e7a" },
+  { id: "blush", hex: "#eac6dd" },
+  { id: "lilac", hex: "#dac6f1" },
+  { id: "rose", hex: "#daa9a8" },
+  { id: "red", hex: "#df5448" },
+  { id: "orange", hex: "#f0923c" },
+  { id: "yellow", hex: "#f8d548" },
+  { id: "green", hex: "#65c98f" },
+  { id: "teal", hex: "#62d0d1" },
+  { id: "blue", hex: "#4a8af7" },
+  { id: "violet", hex: "#9a6df7" },
+  { id: "pink", hex: "#ed77ac" },
+  { id: "brown", hex: "#624524" },
+];
+
+type Rgb = readonly [number, number, number];
+
+const parse = (hex: string): Rgb => {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+const toHex = (rgb: Rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+function toHsl([r, g, b]: Rgb): Rgb {
+  const [rn, gn, bn] = [r / 255, g / 255, b / 255];
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === rn ? (gn - bn) / d + (gn < bn ? 6 : 0) : max === gn ? (bn - rn) / d + 2 : (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function fromHsl([h, s, l]: Rgb): Rgb {
+  if (s === 0) return [l * 255, l * 255, l * 255];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const channel = (t: number) => {
+    const u = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+    if (u < 1 / 6) return p + (q - p) * 6 * u;
+    if (u < 1 / 2) return q;
+    if (u < 2 / 3) return p + (q - p) * (2 / 3 - u) * 6;
+    return p;
+  };
+  return [channel(h + 1 / 3) * 255, channel(h) * 255, channel(h - 1 / 3) * 255];
+}
+
+function luminance(hex: string) {
+  const [r, g, b] = parse(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.x contrast ratio between two #rrggbb colors. */
+export function contrast(a: string, b: string) {
+  const [la, lb] = [luminance(a), luminance(b)];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+// Ink on the bubble: the dark ink is the existing --userInk token; the light ink is the dark
+// scheme's --ink. Both are text colors the system already has.
+const DARK_INK = "#101113";
+const LIGHT_INK = "#f4f5f7";
+
+/**
+ * The bubble the user sees: lighter and a touch less saturated, the way the reference softens
+ * #f0923c into #f3b382. Very dark swatches (black, the dark brown) only lift a little and take
+ * light ink, so they stay what was picked. Same in light and dark, like --userBubble.
+ */
+export function bubbleFor(hex: string) {
+  const [h, s, l] = toHsl(parse(hex));
+  const lift = l < 0.3 ? 0.12 : 0.35;
+  const bg = toHex(fromHsl([h, s * 0.94, l + (1 - l) * lift]));
+  const fg = contrast(bg, DARK_INK) >= contrast(bg, LIGHT_INK) ? DARK_INK : LIGHT_INK;
+  return { bg, fg };
+}
+
+export function swatchById(id: string | null | undefined) {
+  return SWATCHES.find((swatch) => swatch.id === id) ?? SWATCHES[0]!;
+}
+
+/** Writes --userBubble / --userInk / --agent on the root; the default id removes them. */
+export function applyChatColor(id: string | null | undefined, root: HTMLElement = document.documentElement) {
+  const swatch = swatchById(id);
+  if (swatch.id === DEFAULT_COLOR_ID) {
+    for (const name of ["--userBubble", "--userInk", "--agent"]) root.style.removeProperty(name);
+    delete root.dataset.chatColor;
+    delete root.dataset.chatInk;
+    return;
+  }
+  const { bg, fg } = bubbleFor(swatch.hex);
+  root.style.setProperty("--userBubble", bg);
+  root.style.setProperty("--userInk", fg);
+  root.style.setProperty("--agent", swatch.hex);
+  root.dataset.chatColor = swatch.id;
+  root.dataset.chatInk = fg === LIGHT_INK ? "light" : "dark";
+}
+
+export function readChatColor() {
+  try {
+    return swatchById(localStorage.getItem(COLOR_STORAGE_KEY)).id;
+  } catch {
+    return DEFAULT_COLOR_ID;
+  }
+}
+
+export function writeChatColor(id: string) {
+  try {
+    localStorage.setItem(COLOR_STORAGE_KEY, id);
+  } catch {
+    // Storage can be unavailable; the choice then lasts for this session only.
+  }
+}
