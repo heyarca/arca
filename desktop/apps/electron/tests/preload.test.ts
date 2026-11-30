@@ -28,6 +28,7 @@ vi.mock("electron", () => ({
 import "../src/preload";
 
 const members = [
+  "chatAlerts",
   "deviceRequest",
   "loginInTerminal",
   "focusApp",

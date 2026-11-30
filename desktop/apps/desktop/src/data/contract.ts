@@ -29,12 +29,20 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
+export type ChatQuestion = {
+  id: string; header: string; question: string;
+  options: { label: string; description?: string; value?: string }[];
+  multiSelect?: boolean; required?: boolean; allowCustomAnswer?: boolean; initialAnswer?: string;
+};
+export type PendingQuestion = { requestId: string; questions: ChatQuestion[] };
+export type ChatAnswers = Record<string, string | string[]>;
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
 export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered" };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
   activeRunId?: string | null;
+  pendingQuestions?: PendingQuestion[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   projectId?: string;
@@ -84,6 +92,7 @@ export type ChatSelection = {
   model?: string;
   title?: string;
   subscriptionOnly?: boolean;
+  talkTurn?: boolean;
   reasoningLevel?: string;
   speed?: string;
   accessMode?: string;
@@ -156,6 +165,13 @@ export interface DesktopData {
   disconnectRelay(generation: number): Promise<Scoped<null>>;
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
+  answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  chatAlerts?: {
+    enabled(): Promise<boolean>;
+    setEnabled(value: boolean): Promise<void>;
+    onOpen(listener: (thread: string) => void): () => void;
+    onQuestionsChanged(listener: (thread: string) => void): () => void;
+  };
   chatActivityDays?(): Promise<string[]>;
   listChatThreads(): Promise<ChatThread[]>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;

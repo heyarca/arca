@@ -31,6 +31,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  chatAlerts?: ArcaBridge["chatAlerts"];
   speak?: ArcaBridge["speak"];
   stopVoice?: ArcaBridge["stopVoice"];
   onSpeaking?: ArcaBridge["onSpeaking"];
@@ -138,6 +139,7 @@ export async function createElectronRuntime(
         shell: { loginInTerminal: resolved.loginInTerminal, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
+      ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
         openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),
         closeChat: (id: string) => local.json<void>("POST", `/v3/chat/talk/sessions/${encodeURIComponent(id)}/close`),

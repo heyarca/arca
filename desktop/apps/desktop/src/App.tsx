@@ -89,6 +89,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet(null);
     if (id) void chat.openThread(id); else chat.newChat();
   }, [chat]);
+  const openThreadFromAlert = chat.openThread;
+  useEffect(() => data.chatAlerts?.onOpen(id => {
+    setSheet(null);
+    setPlace("chat");
+    setDraft("");
+    void openThreadFromAlert(id);
+  }), [data, openThreadFromAlert]);
   function trySkill(text: string) {
     openChat(null);
     setDraft(text);

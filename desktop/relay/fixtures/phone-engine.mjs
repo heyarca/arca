@@ -43,9 +43,10 @@ wss.on("connection", ws => {
   const subscriptions = new Map();
   const send = message => ws.send(JSON.stringify(message));
   const chunk = (requestId, values) => send({ _tag: "Chunk", requestId, values });
-  function publish(threadId, type, payload) {
+  const responseWaiters = new Map();
+  function publish(threadId, type, payload, runId) {
     const event = { kind: "event", sequence: ++sequence,
-      event: { id: "event-" + sequence, threadId, occurredAt: new Date().toISOString(), type, payload } };
+      event: { id: "event-" + sequence, threadId, runId, occurredAt: new Date().toISOString(), type, payload } };
     for (const [id, target] of subscriptions) if (target === threadId) chunk(id, [event]);
   }
   function dispatch(command) {
@@ -78,6 +79,27 @@ wss.on("connection", ws => {
     const reply = { id: "answer-" + messageId, role: "assistant", runId: run.id, text: "" };
     projection.messages.push(reply);
     const final = "A".repeat(59) + "!";
+    if (text === "Ask a question") {
+      projection.runtimeRequests = [];
+      for (const kind of ["user_input", "command", "file-change"]) {
+        const id = messageId + "-" + kind;
+        const r = { id, kind, status: "pending", responseCapability: { type: "live", providerSessionId: "session" } };
+        projection.runtimeRequests.push(r);
+        const answered = new Promise(resolve => responseWaiters.set(id, resolve));
+        publish(threadId, "runtime-request.updated", r, run.id);
+        if (kind === "user_input") {
+          const item = { id: "question-item", runId: run.id, requestId: id, type: "user_input_request",
+            questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [{ label: "All", value: "all" }] }] };
+          projection.turnItems.push(item);
+          publish(threadId, "turn-item.updated", item, run.id);
+        }
+        const response = await answered;
+        if (kind === "user_input" ? response.answers?.scope !== "custom scope" || "decision" in response
+          : response.decision !== "decline" || "answers" in response) throw new Error("Unexpected runtime response");
+        r.status = "resolved";
+        publish(threadId, "runtime-request.updated", r, run.id);
+      }
+    }
     for (let i = 1; i <= final.length; i++) {
       reply.text = final.slice(0, i);
       publish(threadId, "message.updated", reply);
@@ -120,6 +142,11 @@ wss.on("connection", ws => {
       if (!run) throw new Error("expected queued run");
       if (payload.type === "queued-run.edit") projection.messages.find(m => m.id === run.userMessageId).text = payload.text;
       else { run.status = "cancelled"; publish(payload.threadId, "run.updated", run); }
+      return success(null);
+    }
+    if (tag === "orchestration.dispatchCommand" && payload.type === "runtime-request.respond") {
+      responseWaiters.get(payload.requestId)(payload);
+      responseWaiters.delete(payload.requestId);
       return success(null);
     }
     throw new Error("Unexpected fixture RPC: " + tag);

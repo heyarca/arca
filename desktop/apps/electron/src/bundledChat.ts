@@ -1,10 +1,11 @@
+import { readChatSignal, type ChatSignal } from "./chatAlerts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void) {
+export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   const state = join(profile, "chat", scope);
   await mkdir(state, { recursive: true, mode: 0o700 });
@@ -18,6 +19,8 @@ export async function startBundledChat(resources: string, profile: string, owner
     child.once("error", () => { clearTimeout(timer); reject(new Error("chat daemon launch failed")); });
     child.once("exit", () => { clearTimeout(timer); reject(new Error("chat daemon stopped")); });
     createInterface({ input: child.stdout }).on("line", (line) => {
+      const signal = readChatSignal(line);
+      if (signal) { notify(signal); return; }
       const match = /^listening ([0-9]+)$/.exec(line);
       if (match) { clearTimeout(timer); resolve(Number(match[1])); }
     });

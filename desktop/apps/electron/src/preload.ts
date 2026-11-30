@@ -9,6 +9,25 @@ import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 contextBridge.exposeInMainWorld(
   "arca",
   {
+    chatAlerts: {
+      enabled: () => ipcRenderer.invoke("arca:chat-alerts"),
+      setEnabled: value => ipcRenderer.invoke("arca:chat-alerts", value),
+      onOpen: listener => {
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:take-open-chat").then(thread => {
+          if (active && typeof thread === "string") listener(thread);
+        }); };
+        ipcRenderer.on("arca:open-chat", forward);
+        // Also drain a click that created a window before React mounted.
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:open-chat", forward); };
+      },
+      onQuestionsChanged: listener => {
+        const forward = (_event: IpcRendererEvent, thread: string) => listener(thread);
+        ipcRenderer.on("arca:question-changed", forward);
+        return () => ipcRenderer.removeListener("arca:question-changed", forward);
+      },
+    },
     speak: (text, language) => ipcRenderer.invoke("arca:talk-speak", text, language),
     stopVoice: () => ipcRenderer.invoke("arca:talk-stop"),
     onSpeaking: (listener) => {

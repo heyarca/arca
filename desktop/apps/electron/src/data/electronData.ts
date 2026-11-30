@@ -313,6 +313,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     listMeetings: () => Promise.resolve(scopedOffline({ kind: "offline", meetings: null } satisfies MeetingList)),
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
     listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
+    answerQuestion: (thread, request, answers) => daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request), { answers }),
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),

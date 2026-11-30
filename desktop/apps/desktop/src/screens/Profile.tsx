@@ -1,3 +1,4 @@
+import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
 import { ProviderSetup } from "../components/ProviderSetup";
 import type { DesktopData } from "../data/contract";
 import { useState } from "react";
@@ -219,6 +220,7 @@ function SettingsDetail({ data, relay, onBack }: {
       <div className="swift-profile-detail">
         {relay && <RelayAttach relay={relay} />}
         {data?.providerAction && <ProviderSetup data={data} />}
+        {data?.chatAlerts && <ChatNotificationSetting api={data.chatAlerts} />}
         <AppearanceSection />
         <ChatColorSection />
         <LanguageSection />

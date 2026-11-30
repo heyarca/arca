@@ -86,6 +86,8 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   });
   daemon.stdin.end(bearer);
   const lines = createInterface({ input: daemon.stdout });
+  const desktopAlerts = [];
+  lines.on("line", line => { if (line.startsWith("chat-event ")) desktopAlerts.push(JSON.parse(line.slice(11))); });
   const [ready] = await once(lines, "line", { signal: AbortSignal.timeout(5000) });
   const port = /^listening (\d+)$/.exec(ready)?.[1];
   assert.ok(port);
@@ -168,6 +170,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.match(voiceReply, /event: text\ndata: "Private voice reply"/);
   assert.match(voiceReply, /event: done/);
   await local(talkPath + "/close", {});
+  assert.deepEqual(desktopAlerts, [], "Talk must not emit desktop notifications");
   let phone = await connect();
   const list = await phone.read(phone.send("list"), "threads");
   assert.deepEqual(list.threads, [{ id: thread, title: "Project chat" }]);
@@ -250,6 +253,8 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
     assert.deepEqual(Object.keys(denied).sort(), ["channel", "request", "type"]);
   }
   report("hidden thread read and send denied", start);
+  assert.equal(desktopAlerts.length, 3);
+  assert.ok(desktopAlerts.every(a => a.kind === "finished" && a.thread === thread));
 
   const active = phone.send("send", { thread, text: "Disconnect only after follow-ups" });
   assert.equal((await phone.read(active, "reply")).text, "A");
@@ -299,4 +304,16 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.equal(deniedUpgrade.status, 403);
   report("revoke", start);
   t.diagnostic("Desktop queue, edit, cancel and steer preserved the phone snapshot and active reply stream.");
+  const messageId = randomUUID();
+  const reply = (await localResponse(path + "/messages", { messageId, text: "Ask a question" })).text();
+  const [question] = await until("answerable question", async () => {
+    const p = await local(path);
+    return p.pendingQuestions?.length && p.pendingQuestions;
+  });
+  assert.equal(question.requestId, messageId + "-user_input");
+  assert.equal(question.questions[0].options[0].value, "all");
+  await local(path + "/questions/" + question.requestId, { answers: { scope: "custom scope" } });
+  assert.match(await reply, /event: done/);
+  assert.deepEqual((await local(path)).pendingQuestions, []);
+  assert.ok(desktopAlerts.some(a => a.kind === "question" && a.id === question.requestId));
 });
