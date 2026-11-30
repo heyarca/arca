@@ -32,15 +32,19 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       await snapshot(`${language}-${appearance}-chat-thread-wide`);
       const nav = await $$(".primary-nav .nav-button");
       await nav[1].click();
-      await $(".library-split").waitForDisplayed();
+      await $(".swiftLib").waitForDisplayed();
       await snapshot(`${language}-${appearance}-library-wide`);
-      const meetings = await $$(".meeting-row");
-      if (meetings.length) { await meetings[0].click(); await $(".meeting-detail").waitForDisplayed(); await snapshot(`${language}-${appearance}-meeting-wide`); }
+      await $("button.swiftLib-row").waitForDisplayed();
+      const meetings = await $$("button.swiftLib-row");
+      assert.ok(meetings.length >= 2, "The synthetic library must contain both recordings");
+      await meetings[0].click();
+      await $(".swiftLib-noteBody").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-meeting-wide`);
       await nav[2].click();
       await $(".actions-split").waitForDisplayed();
       await snapshot(`${language}-${appearance}-actions-wide`);
       await nav[3].click();
-      await $(".profile-content").waitForDisplayed();
+      await $(".swift-profile").waitForDisplayed();
       await snapshot(`${language}-${appearance}-profile-wide`);
       await browser.setWindowSize(900, 700);
       await snapshot(`${language}-${appearance}-profile-compact`);
