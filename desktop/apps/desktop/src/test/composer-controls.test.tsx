@@ -65,7 +65,7 @@ describe("composer controls", () => {
     // The pick rides along with the next turn, as the contract's ChatSelection.
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
-    await waitFor(() => expect(sends.at(-1)).toEqual({ provider: "claude", model: "opus-5.5", reasoningLevel: "high", speed: undefined, accessMode: "approval-required" }));
+    await waitFor(() => expect(sends.at(-1)).toEqual({ provider: "claude", model: "opus-5.5", reasoningLevel: "high", speed: undefined, accessMode: "approval-required", interactionMode: "default" }));
     // Closed, ⌘2 switches threads again; the other thread keeps its own default.
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(await screen.findByText("Second body")).toBeTruthy();

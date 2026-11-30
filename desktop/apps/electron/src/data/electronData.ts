@@ -334,6 +334,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
+    manageChatThread: (id, action) => daemon().json("POST", threadPath(id) + "/manage", action),
+    listArchivedChatThreads: () => daemon().json("GET", "/v3/chat/archived"),
+    searchChatThreads: (query) => daemon().json("GET", "/v3/chat/search?q=" + encodeURIComponent(query)),
     listProjects: (signal) => daemon().json("GET", "/v3/chat/projects", undefined, signal),
     ...(shell.pickFolder ? { addProject: async () => {
       const path = await shell.pickFolder!();

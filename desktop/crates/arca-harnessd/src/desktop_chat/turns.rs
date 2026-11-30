@@ -260,6 +260,8 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
+    let interaction = super::threads::interaction_mode(&requested)?;
+    let source_plan = super::threads::plan_ref(id, &requested)?;
     let original_provider = saved["instanceId"]
         .as_str()
         .ok_or(Failure("missing provider"))?;
@@ -290,6 +292,10 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if immediate && p["thread"]["runtimeMode"] != mode {
         rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
     }
+    if immediate {
+        super::threads::set_interaction(&rpc, id, &p["thread"]["interactionMode"], interaction)
+            .await?;
+    }
     let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(item) = stream.next().await {
@@ -302,7 +308,11 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     .await
     .map_err(|_| Failure("thread subscription timed out"))??;
     let mid = input.message_id;
-    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"})).await?;
+    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"});
+    if let Some(plan) = source_plan.filter(|_| immediate) {
+        command["sourcePlanRef"] = plan;
+    }
+    rpc.unary("orchestration.dispatchCommand", &command).await?;
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
@@ -857,7 +867,7 @@ mod dispatch_mode_tests {
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../tests/support/mod.rs"]
-mod fake_engine;
+pub(super) mod fake_engine;
 
 #[cfg(test)]
 mod question_tests {

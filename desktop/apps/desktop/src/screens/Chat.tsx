@@ -8,6 +8,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
+import { PlanCard } from "../components/PlanCard";
 import { WorkLog } from "../components/WorkLog";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
@@ -96,6 +97,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const reactionWrites = useRef(new Set<string>());
   useEffect(() => { reactionWrites.current = new Set(); setReactionEdits({}); }, [chat.selectedId]);
   const reactions = { ...chat.detail?.reactions, ...reactionEdits };
+  // Plan mode follows the open thread until toggled here (⇧Tab); a new chat starts in Default.
+  const [planOverride, setPlanOverride] = useState<{ id: string | null; on: boolean } | null>(null);
+  const planMode = planOverride && planOverride.id === chat.selectedId ? planOverride.on : chat.detail?.interactionMode === "plan";
+  const setPlanMode = (on: boolean) => setPlanOverride({ id: chat.selectedId, on });
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default" });
   const [terminal, setTerminal] = useState(false);
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat.
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -284,7 +290,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     return new Promise<boolean>((resolve) => {
       // ponytail: sent previews stay as blob URLs until reload (the sending bubble shows them); revoke on send if memory matters.
       const sent = new Set(files.map((item) => item.key));
-      void chat.send(text, selection, undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, attachments: files,
+      void chat.send(text, turnSelection(), undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, attachments: files,
         onAccepted: () => { setAttachments((current) => current.filter((item) => !sent.has(item.key))); resolve(true); } })
         .then(() => resolve(false));
     });
@@ -320,6 +326,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+          {chat.detail?.id === thread.id && chat.detail.plan && !chat.busy && <PlanCard key={chat.detail.plan.id} plan={chat.detail.plan} data={data}
+            onRun={() => { const plan = chat.detail!.plan!; setPlanMode(false); void chat.send(t("planProceed"), { ...selection, interactionMode: "default", sourcePlanId: plan.id }); }}
+            onEdit={() => { const plan = chat.detail!.plan!; setPlanMode(true); setSeed(current => ({ key: (current?.key ?? 0) + 1, text: plan.markdown })); }} />}
           {replied && !streaming && welcomeExtra}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
@@ -340,7 +349,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div>}
-      <div className="chat-composer-area">
+      <div className="chat-composer-area" onKeyDown={(event) => {
+        // ⇧Tab in the message field switches plan mode (T3).
+        if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLTextAreaElement)) return;
+        event.preventDefault();
+        setPlanMode(!planMode);
+      }}>
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
@@ -353,11 +367,13 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
+            <button type="button" className="composer-plan" aria-pressed={planMode} title={t("planModeToggle")} onClick={() => setPlanMode(!planMode)}>{t("planMode")}</button>
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
+        {planMode && <small className="queue-shortcuts plan-hint">{t("planModeOn")}</small>}
         {chat.busy && data.sendFollowUp && <small className="queue-shortcuts">{t("queueShortcuts")}</small>}
         {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
