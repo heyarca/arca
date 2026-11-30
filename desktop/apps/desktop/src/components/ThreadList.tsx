@@ -81,11 +81,13 @@ export function ThreadList({ chat, active, onOpen }: {
   const threads = Array.isArray(chat.threads) ? chat.threads : [];
   const order = threadOrder(chat.threads);
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const projectTitles = new Map(chat.projects.map((project) => [project.id, project.title]));
   const needle = query.trim().toLocaleLowerCase(lang);
   const rows = order.map((id) => byId.get(id)!).filter((thread) => {
     if (!needle) return true;
     const extra = thread as ChatThread & ThreadExtras;
-    return [thread.title || t("newChat"), text(extra.project) ?? text(extra.projectName) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
+    const projectTitle = thread.projectId ? projectTitles.get(thread.projectId) : undefined;
+    return [thread.title || t("newChat"), projectTitle ?? text(extra.project) ?? text(extra.projectName) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
   });
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
