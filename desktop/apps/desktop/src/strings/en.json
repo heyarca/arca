@@ -843,7 +843,6 @@
   "phoneOfferWaiting": "Finish in your browser. Your iPhone links once you’re signed in.",
   "firstRunRowChecking": "Checking…",
   "firstRunRowAttention": "Needs attention in Settings",
-  "firstRunApiKey": "Signed in with an API key. Arca chats on a subscription.",
   "firstRunListError": "Couldn’t check the AI accounts on this Mac.",
   "firstRunExpired": "Stopped waiting for {name}. Connect again when you’re ready.",
   "firstRunCancel": "Cancel",
