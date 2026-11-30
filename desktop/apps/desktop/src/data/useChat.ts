@@ -53,8 +53,10 @@ export function useChat(data: DesktopData) {
     if (!data.listProjects) return;
     // The engine starts on first use; a cold start can refuse the first read, so try a few times.
     for (let attempt = 0; attempt < 30; attempt++) {
-      try { const value = await data.listProjects(); if (mounted.current) setProjects(value); return; }
-      catch { await new Promise((resolve) => setTimeout(resolve, 2000)); }
+      // A read sent while the engine is still starting can hang; give each try 8 seconds.
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000));
+      try { const value = await Promise.race([data.listProjects(), timeout]); if (mounted.current) setProjects(value); return; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 1000)); }
     }
   }, [data]);
   useEffect(() => { void loadProjects(); }, [loadProjects]);
