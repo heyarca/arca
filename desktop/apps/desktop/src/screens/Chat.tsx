@@ -47,7 +47,11 @@ export function Chat({ data }: { data: DesktopData }) {
 
 const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", execute: "highlightExecute" } as const;
 
-export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: ChatState; onRecord?: () => void }) {
+export function ChatCanvas({ data, chat, onRecord, draft }: {
+  data: DesktopData; chat: ChatState; onRecord?: () => void;
+  /** Text to put in the composer (not sent), e.g. a skill's example prompt; a new id refills it. */
+  draft?: { text: string; id: number } | null;
+}) {
   const { lang, t } = useLanguage();
   const threadRef = useRef<HTMLElement>(null);
   const pinned = useRef(true);
@@ -205,7 +209,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
+        <Composer key={draft?.id} initialDraft={draft?.text} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
           leading={<><AttachMenu />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>

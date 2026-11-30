@@ -35,13 +35,16 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
 }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(readOpen);
-  const [runs, setRuns] = useState<RunListItem[] | "error" | null>(null);
+  const [runs, setRuns] = useState<RunListItem[] | null>(null);
   useEffect(() => {
     let current = true;
     const load = () => {
       void Promise.resolve().then(() => harness.listRuns()).then(
         (items) => { if (current) setRuns(items); },
-        () => { if (current) setRuns((previous) => Array.isArray(previous) ? previous : "error"); },
+        (error: unknown) => {
+          console.warn("Arca quests: the run list could not be read", error);
+          if (current) setRuns((previous) => Array.isArray(previous) ? previous : []);
+        },
       );
     };
     load();
@@ -53,7 +56,7 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
     setOpen(next);
     try { localStorage.setItem(STORAGE_KEY, next ? "open" : "closed"); } catch { /* per-viewer convenience only */ }
   }
-  const list = Array.isArray(runs) ? runs : [];
+  const list = runs ?? [];
   const today = list.filter(({ run }) => NEEDS_YOU.includes(run.state));
   const workers = list.filter(({ run }) => WORKING.includes(run.state));
   const threads = runningThreads(chat.threads);
@@ -74,7 +77,6 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
       <QuestSection title={t("questToday")} count={runs === null ? null : today.length}
         action={<button type="button" className="text-button" onClick={onOpenActions}>{t("questAll")}</button>}>
         {runs === null ? <p className="quest-note" role="status">{t("loading")}</p>
-          : runs === "error" ? <p className="quest-note">{t("questUnavailable")}</p>
             : today.length === 0 ? <p className="quest-note">{t("questTodayEmpty")}</p>
               : <ul className="quest-items">{today.map(({ run, title }) => <li key={run.runId}>
                 <button type="button" className="quest-item" onClick={onOpenActions}>

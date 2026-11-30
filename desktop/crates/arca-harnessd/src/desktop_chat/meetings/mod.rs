@@ -177,9 +177,7 @@ impl Meetings {
         Ok(())
     }
     fn brain(&self) -> Result<arca_brain::BrainStore> {
-        let path = std::env::var_os("ARCA_BRAIN_DB")
-            .map_or_else(|| self.chat.state.join("brain.sqlite3"), PathBuf::from);
-        arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))
+        self.chat.brain()
     }
 }
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {

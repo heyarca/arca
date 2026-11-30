@@ -92,7 +92,7 @@ fn wav_pcm(bytes: &[u8]) -> Result<&[u8]> {
                     && chunk[4..8] == 16000u32.to_le_bytes()
                     && chunk[14..16] == [16, 0];
             }
-            b"data" if fmt && size % 2 == 0 => return Ok(chunk),
+            b"data" if fmt && size.is_multiple_of(2) => return Ok(chunk),
             _ => {}
         }
         pos = start + size + (size % 2);

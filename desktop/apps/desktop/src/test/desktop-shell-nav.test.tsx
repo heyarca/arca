@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
 import { CHARACTER_STORAGE_KEY, characterTables } from "../design/characterColor";
 import { SWATCHES } from "../design/chatColor";
-import type { ChatThread } from "../data/contract";
+import type { ChatProvider, ChatThread } from "../data/contract";
 import type { HarnessData, RunSummary } from "../data/harness";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
@@ -22,13 +22,13 @@ const threads = [
 ];
 
 describe("desktop shell navigation", () => {
-  it("shows exactly Chat, Library, Memory, Insights, Marketplace and no Day, Condition, Actions or Profile", async () => {
+  it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition, Actions or Profile", async () => {
     render(<App data={fixtureData()} />);
     const nav = within(screen.getByRole("navigation"));
     expect(nav.getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual([labels.chat, labels.library, labels.memory, labels.insights, labels.marketplace]);
+      .toEqual([labels.chat, labels.memory, labels.insights, labels.connect, labels.world]);
     expect(screen.queryByText(labels.onThisMac)).toBeNull();
-    for (const gone of [labels.day, labels.condition, labels.actions, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
+    for (const gone of [labels.library, labels.day, labels.condition, labels.actions, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
     await screen.findByText(labels.emptyChats);
   });
 
@@ -81,7 +81,7 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows Memory as wiki pages, Insights from the stored insight memories, and an honest empty Marketplace", async () => {
+  it("shows Memory as wiki pages, and Insights from the stored insight memories", async () => {
     render(<App data={fixtureData({
       memoryGraph: async () => ({ nodes: [
         { id: "p", label: "Arca desktop", kind: "project", createdAt: at, source: "chat", text: "The local agent host." },
@@ -102,9 +102,84 @@ describe("desktop shell navigation", () => {
     const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
     expect(connections.getByText("Ship the nav first")).toBeTruthy();
     expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("2");
-    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.marketplace }));
-    expect(await screen.findByText(labels.marketplaceEmpty)).toBeTruthy();
     expect(document.querySelector(".insights button")).toBeNull();
+  });
+
+  it("keeps a failed task read off the first screen: the quest panel shows an empty day", async () => {
+    const harness = { listRuns: async () => { throw new Error("engine starting"); } } as unknown as HarnessData;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(<App data={fixtureData()} harness={harness} />);
+    const panel = within(screen.getByRole("region", { name: labels.quests }));
+    expect(await panel.findByText(labels.questTodayEmpty)).toBeTruthy();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("opens Connect your AI on a first run with nothing signed in, never when a provider is connected", async () => {
+    const provider = (available: boolean) => ({ id: "codex", name: "Codex", available, authStatus: available ? "authenticated" : "unauthenticated", models: [], accessModes: [] }) as ChatProvider;
+    const connected = render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [provider(true)] })} />);
+    await screen.findByText(labels.emptyChats);
+    await waitFor(() => expect(localStorage.getItem("arcaAiSetupSeen")).toBe("1"));
+    expect(document.querySelector("dialog.ai-welcome")).toBeNull();
+    connected.unmount();
+    localStorage.clear();
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [provider(false)] })} />);
+    await waitFor(() => expect(document.querySelector("dialog.ai-welcome")).not.toBeNull());
+  });
+
+  it("puts recent recordings on Memory and opens Library from See all", async () => {
+    const row = { id: "m1", createdAt: Date.parse(at), phase: "complete" as const, title: "Design sync", tldr: "Ship the nav.", provider: null, model: null };
+    const localMeetings = { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error("none"); },
+      import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false };
+    render(<App data={fixtureData({ localMeetings })} />);
+    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
+    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
+    expect(await recent.findByText("Design sync")).toBeTruthy();
+    fireEvent.click(recent.getByRole("button", { name: labels.memorySeeAll }));
+    expect(await screen.findByRole("heading", { name: labels.library })).toBeTruthy();
+    expect(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("lists brain people in Connect and forwards a chat as text", async () => {
+    const copied: string[] = [];
+    render(<App data={fixtureData({
+      listChatThreads: async () => threads,
+      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 2 }],
+      copyMarkdownCode: async (text) => { copied.push(text); },
+    })} />);
+    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.connect }));
+    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
+    expect(await people.findByText("Yeo Joonho")).toBeTruthy();
+    expect(people.getByText(labels.connectOpenPromises.replace("{count}", "2"))).toBeTruthy();
+    const forward = within(screen.getByRole("region", { name: labels.connectForward }));
+    fireEvent.click(await forward.findByRole("button", { name: `${labels.connectForwardAction}: Release notes` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.connectCopy }));
+    expect(await screen.findByText(labels.connectCopied)).toBeTruthy();
+    expect(copied[0]).toContain("# Release notes");
+    expect(copied[0]).toContain("Body of Release notes");
+    // No Arca-to-Arca send exists, so there is no Send button; the share menu shows only when the shell has one.
+    expect(screen.queryByRole("button", { name: labels.connectShareMac })).toBeNull();
+  });
+
+  it("shows Insights from real sources and World's skills with Try it filling the composer", async () => {
+    render(<App data={fixtureData({
+      listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(), createdAt: new Date().toISOString() })),
+      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
+      promiseCounts: async () => ({ open: 1, done: 3, broken: 0, snoozed: 0 }),
+      skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
+        requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
+    })} />);
+    await screen.findByText(labels.pinnedThread);
+    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.insights }));
+    expect((await screen.findByText(labels.insightsStatChatsWeek)).nextElementSibling?.textContent).toBe("3");
+    expect(within(await screen.findByRole("region", { name: labels.insightsWhoMet })).getByText("Yeo Joonho")).toBeTruthy();
+    expect(within(await screen.findByRole("region", { name: labels.insightsProgress })).getByRole("progressbar", { name: labels.insightsPromisesKept }).getAttribute("aria-valuenow")).toBe("3");
+    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
+    expect(await screen.findByText(labels.worldStreakDays.replace("{count}", "1"))).toBeTruthy();
+    const skills = within(await screen.findByRole("region", { name: labels.worldSkills }));
+    expect(await skills.findByText("Web search")).toBeTruthy();
+    fireEvent.click(skills.getByRole("button", { name: labels.worldTry }));
+    expect(((await screen.findByRole("textbox", { name: labels.talkToArca })) as HTMLTextAreaElement).value).toBe("Check today's USD/KRW rate");
   });
 });
 

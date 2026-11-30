@@ -65,6 +65,11 @@ impl Service {
         }
         Ok(tokio::sync::MutexGuard::map(g, |e| e.as_mut().unwrap()))
     }
+    fn brain(&self) -> Result<arca_brain::BrainStore> {
+        let path = std::env::var_os("ARCA_BRAIN_DB")
+            .map_or_else(|| self.state.join("brain.sqlite3"), PathBuf::from);
+        arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))
+    }
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
     }
@@ -119,6 +124,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
         .route("/v3/gestures", post(gesture))
+        .route("/v3/brain/people", get(people))
+        .route("/v3/brain/promises", get(promise_counts))
+        .route("/v3/skills", get(skills))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
         .route(
             "/v3/chat/threads/{id}/workspace",
@@ -425,9 +433,7 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<V
         return Err(Failure("invalid gesture"));
     }
     let hash = gesture_hash(&body);
-    let path = brain_path(&s);
-    let store =
-        arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))?;
+    let store = s.brain()?;
     let input = arca_brain::GestureInput {
         user_id: s.owner.clone(),
         collection_id: collection.into(),
@@ -449,6 +455,51 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<V
         }
         Err(_) => return Err(Failure("could not save the gesture")),
     }))
+}
+
+/// The people the local brain knows (meeting notes add them), with how many promises are
+/// still open with each one, most open first.
+async fn people(State(s): State<App>) -> Result<Json<Value>> {
+    let store = s.brain()?;
+    let read = |_| Failure("could not read the local brain");
+    let promises = store.list_promises(None).map_err(read)?;
+    let mut rows: Vec<_> = store
+        .list_people()
+        .map_err(read)?
+        .into_iter()
+        .map(|p| {
+            let open = promises
+                .iter()
+                .filter(|q| q.status == arca_brain::PromiseStatus::Open)
+                .filter(|q| q.promisor_id == p.id || q.beneficiary_id == p.id)
+                .count();
+            (open, p)
+        })
+        .collect();
+    rows.sort_by_key(|(open, _)| std::cmp::Reverse(*open));
+    Ok(Json(json!(
+        rows.into_iter()
+            .map(|(open, p)| json!({"id":p.id,"name":p.display_name,"openPromises":open}))
+            .collect::<Vec<_>>()
+    )))
+}
+
+/// How many promises the local brain holds in each state: the Insights progress line.
+async fn promise_counts(State(s): State<App>) -> Result<Json<Value>> {
+    let promises = s
+        .brain()?
+        .list_promises(None)
+        .map_err(|_| Failure("could not read the local brain"))?;
+    let count = |status| promises.iter().filter(|p| p.status == status).count();
+    use arca_brain::PromiseStatus::*;
+    Ok(Json(
+        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed)}),
+    ))
+}
+
+/// The built-in skill catalog (ported from the Swift app), bilingual.
+async fn skills() -> Json<Value> {
+    Json(json!(&*arca_skills::SKILLS))
 }
 
 #[cfg(test)]

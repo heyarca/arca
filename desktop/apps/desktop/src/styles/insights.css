@@ -15,4 +15,33 @@
 .insights-empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
 .insights-empty h2 { font: 600 17px/22px var(--font); }
 .insights-empty p { color: var(--mute); font: 400 15px/20px var(--font); max-width: 46ch; }
-@media (max-width: 760px) { .insights-stats { grid-template-columns: 1fr; } }
+
+/* Insights control room: four real counts, then who/where/progress panels. */
+.insights > * { width: 100%; max-width: 980px; }
+.insights-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 980px; }
+.insights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.insights-grid:empty { display: none; }
+.insights-panel { display: grid; align-content: start; gap: 10px; padding: 16px 18px; border-radius: 22px; background: var(--surface); }
+.insights-panel h2 { font: 600 15px/20px var(--font); letter-spacing: -.15px; }
+.insights-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.insights-rows li { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.insights-avatar { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; background: var(--surface2); color: var(--agent); font: 700 13px/1 var(--font); }
+.insights-row-name { flex: 0 1 auto; min-width: 0; font: 500 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insights-row-meta { margin-inline-start: auto; flex: 0 0 auto; font: 400 13px/18px var(--font); color: var(--mute); }
+.insights-bar { position: relative; display: block; flex: 1; min-width: 40px; height: 6px; border-radius: 999px; background: var(--surface3); overflow: hidden; }
+.insights-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--agent); }
+.insights-rows .insights-bar { margin-inline-start: 8px; }
+.insights-progress { display: grid; gap: 6px; }
+.insights-progress-head { display: flex; justify-content: space-between; font: 500 14px/18px var(--font); }
+.insights-progress-head span:last-child { color: var(--mute); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) { .insights-bar > span { animation: insights-grow .7s cubic-bezier(.22, 1, .36, 1) both; transform-origin: left; } }
+@keyframes insights-grow { from { transform: scaleX(0); } }
+@media (max-width: 900px) { .insights-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .insights-stats { grid-template-columns: 1fr; } }
+
+/* The local meeting sections (promises this week, recent notes) as the same quiet panels. */
+.insights > .insights-list { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.insights > .insights-list > section { display: grid; align-content: start; gap: 8px; padding: 16px 18px; border-radius: 22px; background: var(--surface); }
+.insights > .insights-list > section > h2 { font: 600 15px/20px var(--font); letter-spacing: -.15px; }
+.insights > .insights-list > section > p { color: var(--mute); font: 400 14px/20px var(--font); }
+.insights > .insights-list > section .insights-card { background: var(--surface2); }

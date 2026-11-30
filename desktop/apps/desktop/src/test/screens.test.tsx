@@ -14,9 +14,23 @@ const attached: Partial<DesktopData> = {
 };
 
 // Profile and Settings live in the account sheet behind the bottom-left account row.
-function open(place: "chat" | "library" | "profile") {
+async function open(place: "chat" | "library" | "profile") {
   if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
+  else if (place === "library") await openLibrary();
   else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+}
+
+// Library is no longer in the nav: it opens from "See all" under Memory's recent recordings.
+// The workspace remounts once sign-in resolves, so the click is retried until Library opens
+// (Memory stays mounted but hidden while the Library chunk loads).
+async function openLibrary() {
+  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
+  let clicked = false;
+  await waitFor(() => {
+    const seeAll = document.querySelector<HTMLElement>(".memory-recent .text-button");
+    if (seeAll && document.querySelector<HTMLElement>(".memory-wiki")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
+    expect(clicked && document.querySelector(".memory-wiki") === null).toBe(true);
+  }, { timeout: 3000 });
 }
 
 // GitHub attach lives in the Swift-shaped settings detail behind the profile.
@@ -124,7 +138,7 @@ describe("GitHub attach and library", () => {
     await confirmRepo({ confirmRepository });
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
     expect(confirmRepository).toHaveBeenCalledWith(2, relayConnection.account.login, relayConnection.repository.fullName);
-    open("library");
+    await open("library");
     expect(await screen.findByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
@@ -134,7 +148,7 @@ describe("GitHub attach and library", () => {
     const listMeetings = vi.fn(fixtureData().listMeetings);
     await confirmRepo({ listMeetings, confirmRepository: async () => { throw { kind }; } });
     expect(await screen.findByText(copy)).toBeTruthy();
-    open("library");
+    await open("library");
     expect(await button(labels.setUpSync)).toBeTruthy();
     expect(listMeetings).not.toHaveBeenCalled();
   });
@@ -152,7 +166,7 @@ describe("GitHub attach and library", () => {
         .mockResolvedValue({ generation: 3, value: { kind: "empty" } }),
     });
     render(<App data={data} />);
-    open("library");
+    await open("library");
     await waitFor(() => expect(data.listMeetings).toHaveBeenCalledTimes(1));
     open("profile");
     fireEvent.click(await button(labels.signOut));
@@ -161,7 +175,7 @@ describe("GitHub attach and library", () => {
     await screen.findByText(identity.email, inAccountCard);
     openSettings();
     await screen.findByText(labels.syncOn);
-    open("library");
+    await open("library");
     await screen.findByText(labels.libraryUiEmptyList);
     await act(async () => { finish({ generation: 3, value: { kind: "ready", meetings: [meeting.summary] } }); });
     expect(screen.queryByText(meeting.summary.title)).toBeNull();
@@ -171,7 +185,7 @@ describe("GitHub attach and library", () => {
   it("distinguishes an offline empty cache from an empty repository", async () => {
     const listMeetings = vi.fn<DesktopData["listMeetings"]>(async () => ({ generation: 3, value: { kind: "offline", meetings: null } }));
     render(<App data={fixtureData({ ...attached, listMeetings })} />);
-    open("library");
+    await open("library");
     expect(await screen.findByText(labels.offlineNoCache)).toBeTruthy();
     expect(screen.queryByText(labels.emptyMeetings)).toBeNull();
     expect(listMeetings).toHaveBeenCalledTimes(1);
@@ -180,7 +194,7 @@ describe("GitHub attach and library", () => {
   it("marks the cached list offline and shows speaker labels and notes without polling", async () => {
     const listMeetings = vi.fn<DesktopData["listMeetings"]>(async () => ({ generation: 3, value: { kind: "offline", meetings: [meeting.summary] } }));
     render(<App data={fixtureData({ ...attached, listMeetings, readMeeting: async () => ({ generation: 3, value: { kind: "ready", meeting } }) })} />);
-    open("library");
+    await open("library");
     expect(await screen.findByText(labels.offline)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
     expect(await screen.findByText(/Example notes/)).toBeTruthy();

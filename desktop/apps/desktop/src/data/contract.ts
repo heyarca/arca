@@ -94,6 +94,16 @@ export type ChatProvider = {
   accessModes: string[];
 };
 
+/** A person the local brain knows (meeting notes add them). */
+export type BrainPerson = { id: string; name: string; openPromises: number };
+export type PromiseCounts = { open: number; done: number; broken: number; snoozed: number };
+/** One built-in skill (arca-skills catalog), bilingual. */
+export type SkillEntry = {
+  id: string; nameKo: string; nameEn: string; blurbKo: string; blurbEn: string;
+  requirement: { kind: "none" | "anthropic" | "openAi" | "connector" | "screenRecording" };
+  tryPromptKo: string | null; tryPromptEn: string | null;
+};
+
 export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
 export type SetupState = {
   phase: string; flowId?: string; authorizationUrl?: string; message?: string;
@@ -151,6 +161,14 @@ export interface DesktopData {
   cloudProfile(): Promise<CloudProfile>;
   connectCards(): Promise<ConnectOwnerCard[]>;
   peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
+  /** GET /v3/brain/people: the people on this Mac's brain. */
+  brainPeople?(): Promise<BrainPerson[]>;
+  /** GET /v3/brain/promises: promise counts by state. */
+  promiseCounts?(): Promise<PromiseCounts>;
+  /** GET /v3/skills: the built-in skill catalog. */
+  skillCatalog?(): Promise<SkillEntry[]>;
+  /** The macOS share menu (Messages, Mail, AirDrop…) for a piece of text. */
+  shareText?(text: string): Promise<void>;
 }
 
 async function unwrap<T, E>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: E }>): Promise<T> {

@@ -68,9 +68,11 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
+  /** A local recording to open first (Memory's recent recordings). */
+  focus?: string | null;
 }) {
   const { t } = useLanguage();
   const [searching, setSearching] = useState(false);
@@ -127,7 +129,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
       </div>
     </>
   );
-  if (data.localMeetings) return <LocalLibrary api={data.localMeetings} chrome={chrome} query={query} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+  if (data.localMeetings) return <LocalLibrary api={data.localMeetings} chrome={chrome} query={query} initial={focus} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
   if (relay && connected) {
     return (
       <div className="swiftLib">

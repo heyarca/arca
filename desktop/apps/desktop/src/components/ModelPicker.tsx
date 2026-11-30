@@ -19,6 +19,20 @@ type ProviderModels = Omit<PickerProvider, "models"> & { models: PickerModel[] }
 export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string };
 
 const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull", "auto": "aiAuto", "auto-accept-edits": "aiAutoEdits" };
+// Engine labels come in English, or as a gateway named the model ("GPT-6.2-Sol · 구독"); the words
+// Arca knows follow the UI language, anything else stays as the engine reported it.
+const OPTION_KEYS: Record<string, StringKey> = {
+  minimal: "modelLevelMinimal", low: "modelLevelLow", medium: "modelLevelMedium", high: "modelLevelHigh",
+  xhigh: "modelLevelXhigh", max: "modelLevelMax", standard: "modelSpeedStandard", fast: "modelSpeedFast",
+};
+const SUBSCRIPTION_SUFFIX = /\s*·\s*(구독|subscription)\s*$/i;
+export function modelLabel(name: string, t: (key: StringKey) => string) {
+  return name.replace(SUBSCRIPTION_SUFFIX, ` · ${t("modelSubscription")}`);
+}
+function optionLabel(option: Option, t: (key: StringKey) => string) {
+  const key = OPTION_KEYS[option.id.toLowerCase()];
+  return key ? t(key) : option.name;
+}
 const FAVOURITES_KEY = "arcaModelFavourites";
 const choiceKey = (threadId: string | null) => `arcaThreadModel:${threadId ?? "new"}`;
 export function markFor(driver: string): ProviderMark | null {
@@ -152,11 +166,12 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
   const accessLabel = (mode: string) => ACCESS_KEYS[mode] ? t(ACCESS_KEYS[mode]!) : mode;
-  const summary = resolved ? [resolved.model.name, resolved.reasoning?.name].filter(Boolean).join(" ") : t("modelPickerNone");
+  const summary = resolved ? [resolved.model.name.replace(SUBSCRIPTION_SUFFIX, ""), resolved.reasoning && optionLabel(resolved.reasoning, t)].filter(Boolean).join(" ") : t("modelPickerNone");
+  const spoken = resolved ? [modelLabel(resolved.model.name, t), resolved.reasoning && optionLabel(resolved.reasoning, t)].filter(Boolean).join(" ") : summary;
   return (
     <div className="model-picker" ref={wrapper}>
       <button type="button" className="model-picker-button" aria-haspopup="dialog" aria-expanded={open}
-        aria-label={`${t("modelPicker")}: ${summary}`} title={t("modelPicker")} onClick={() => onOpenChange(!open)}>
+        aria-label={`${t("modelPicker")}: ${spoken}`} title={spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
@@ -182,11 +197,11 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
                   return <li key={key} className="model-row" role="option" aria-selected={isSelected}>
                     <button type="button" className="model-row-pick" onClick={() => { pick({ provider: provider.id, model: model.id }); onOpenChange(false); }}>
                       <ProviderLogo mark={provider.mark} size={16} />
-                      <span className="model-row-name">{model.name}</span>
+                      <span className="model-row-name">{modelLabel(model.name, t)}</span>
                       {index < 9 && <kbd>{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
                     </button>
                     <button type="button" className="model-row-star" aria-pressed={favourites.includes(key)}
-                      aria-label={`${t("modelFavourite")}: ${model.name}`} onClick={() => toggleFavourite(key)}>
+                      aria-label={`${t("modelFavourite")}: ${modelLabel(model.name, t)}`} onClick={() => toggleFavourite(key)}>
                       <span className="model-star" data-on={favourites.includes(key) || undefined}><Icon name="star" /></span></button>
                   </li>;
                 })}</ul>}
@@ -194,13 +209,13 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
             {selected && selected.model.reasoning.length > 0 && <div className="model-reasoning" role="radiogroup" aria-label={t("modelReasoning")}>
               <h3>{t("modelReasoning")}</h3>
               {selected.model.reasoning.map((level) => <button key={level.id} type="button" role="radio" aria-checked={effective?.reasoning === level.id}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, reasoning: level.id })}>{level.name}</button>)}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, reasoning: level.id })}>{optionLabel(level, t)}</button>)}
             </div>}
           </div>
           {selected && (selected.model.speeds.length > 0 || selected.provider.access.length > 0) && <div className="model-footer">
             {selected.model.speeds.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelSpeed")}>
               {selected.model.speeds.map((speed) => <button key={speed.id} type="button" role="radio" aria-checked={effective?.speed === speed.id}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{speed.name}</button>)}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{optionLabel(speed, t)}</button>)}
             </div>}
             {selected.provider.access.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
               {selected.provider.access.map((access) => <button key={access} type="button" role="radio" aria-checked={effective?.access === access}

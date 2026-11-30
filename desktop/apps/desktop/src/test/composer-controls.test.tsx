@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { modelLabel } from "../components/ModelPicker";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
@@ -326,5 +327,16 @@ describe("terminal and documents", () => {
     fireEvent.click(panel.getByRole("radio", { name: labels.mdRendered }));
     body = "# Plan v2"; mtime = 2;
     expect(await panel.findByRole("heading", { name: "Plan v2" }, { timeout: 4000 })).toBeTruthy();
+  });
+});
+
+describe("model labels follow the UI language", () => {
+  it("translates the gateway subscription marker and Arca-known option names, and leaves other names as reported", () => {
+    const en = (key: keyof typeof labels) => catalogs.en[key];
+    const ko = (key: keyof typeof labels) => catalogs.ko[key];
+    expect(modelLabel("GPT-6.2-Sol · 구독", en)).toBe("GPT-6.2-Sol · Subscription");
+    expect(modelLabel("GPT-6.2-Sol · subscription", ko)).toBe("GPT-6.2-Sol · 구독");
+    expect(modelLabel("GPT-6.2-Sol · API", en)).toBe("GPT-6.2-Sol · API");
+    expect(modelLabel("Opus 5.5", ko)).toBe("Opus 5.5");
   });
 });
