@@ -92,7 +92,7 @@ struct Meetings {
     dir: PathBuf,
     model_dir: PathBuf,
     worker: Mutex<()>,
-    talk_worker: Mutex<()>,
+    talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
 }
 type MeetingsApp = Arc<Meetings>;
@@ -195,7 +195,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         dir,
         model_dir,
         worker: Mutex::new(()),
-        talk_worker: Mutex::new(()),
+        talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
     });
     if let Ok(ids) = app.ids() {
@@ -366,7 +366,7 @@ mod tests {
             dir: path.to_owned(),
             model_dir: path.join("models"),
             worker: Mutex::new(()),
-            talk_worker: Mutex::new(()),
+            talk_worker: Mutex::new(None),
             capture: Mutex::new(None),
         })
     }

@@ -5,3 +5,5 @@
 .talk-meter i { width: 2px; height: calc(3px + 6px * var(--talk-level, 0)); background: currentColor; border-radius: 2px; }
 .talk-meter i:nth-child(even) { height: calc(4px + 9px * var(--talk-level, 0)); }
 .talk-meter i:nth-child(3) { height: calc(5px + 11px * var(--talk-level, 0)); }
+
+.chat-canvas[data-talk-phase="listening"] .arca-pet[data-mood="idle"] .arca-pet-art { animation: none; }

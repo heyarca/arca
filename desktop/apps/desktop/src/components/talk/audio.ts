@@ -1,4 +1,4 @@
-// At 16 kHz the worklet posts 40 ms at a time, including in an unfocused window.
+// Active microphone frames carry 40 ms of mono 16 kHz PCM.
 export const sampleRate = 16000;
 export type MicFrame = { pcm: Float32Array; level: number };
 
@@ -23,7 +23,8 @@ export class VoiceActivity {
       return { start: true, frames: this.preRoll.splice(0), end: false, voiced: voice };
     }
     this.quiet = voice ? 0 : this.quiet + ms;
-    if (this.quiet < 700) return { start: false, frames: [pcm], end: false, voiced: voice };
+    if (voice) this.voiced += ms;
+    if (this.quiet < (this.voiced >= 240 ? 480 : 700)) return { start: false, frames: [pcm], end: false, voiced: voice };
     this.active = false;
     this.voiced = 0;
     return { start: false, frames: [pcm], end: true, voiced: false };

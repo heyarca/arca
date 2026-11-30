@@ -2,6 +2,7 @@
 export class Sentences {
   private buffer = "";
   private fence: string | null = null;
+  private started = false;
   private skippingLine = false;
   constructor(private details: string) {}
 
@@ -22,8 +23,11 @@ export class Sentences {
         continue;
       }
       const marker = /```|~~~/.exec(this.buffer);
+      const clause = !this.started && /^.{6,}?(?:[,，;；:](?=\s)|[，；])/u.exec(this.buffer);
       const sentence = /(?:[.!?](?=\s|$)|[。！？]|\n)/u.exec(this.buffer);
-      if (marker && (!sentence || marker.index <= sentence.index)) {
+      const endAt = Math.min(sentence ? sentence.index + 1 : Infinity, clause ? clause[0].length : Infinity);
+      if (marker && marker.index < endAt) {
+        this.started = true;
         const intro = this.buffer.slice(0, marker.index).trim();
         if (intro) out.push(intro);
         out.push(this.details);
@@ -31,16 +35,18 @@ export class Sentences {
         this.buffer = this.buffer.slice(marker.index + marker[0].length);
         continue;
       }
-      if (!sentence && !final && this.buffer.length <= 450) break;
-      const end = sentence ? sentence.index + 1 : this.buffer.length;
+      if (!Number.isFinite(endAt) && !final && this.buffer.length <= 450) break;
+      const end = Math.min(endAt, this.buffer.length);
       const raw = this.buffer.slice(0, end);
       this.buffer = this.buffer.slice(end);
       if (raw.length > 450 || /^\s*(?:\$ |\{["{]|at \S+ \(|\|.*\|)/u.test(raw)) {
         if (out.at(-1) !== this.details) out.push(this.details);
-        this.skippingLine = !sentence && !final;
+        this.started = true;
+        // A comma or period can occur inside shell output. Skip to the newline.
+        this.skippingLine = !raw.endsWith("\n");
       } else {
         const text = raw.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*#`]/g, "").trim();
-        if (text) out.push(text);
+        if (text) { this.started = true; out.push(text); }
       }
     }
     return out;

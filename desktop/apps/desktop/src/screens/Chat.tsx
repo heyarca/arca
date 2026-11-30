@@ -74,7 +74,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
     : undefined;
   const mood = chat.pending && !chat.pending.failed ? "thinking" : "idle";
   return (
-    <section className="chat-canvas" aria-label={t("chat")} data-detail={Boolean(thread)}>
+    <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)}>
       <header className="chat-canvas-header">
         <div className="chat-header-leading">{thread && <button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button>}</div>
         {thread && <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>}

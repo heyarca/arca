@@ -71,6 +71,10 @@ async fn model(dir: &FsPath) -> Result<PathBuf> {
     Ok(path)
 }
 pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
+    Ok(wav_pcm(bytes)?.len() as u64 / 32)
+}
+
+fn wav_pcm(bytes: &[u8]) -> Result<&[u8]> {
     let bad = || Failure("Import a mono, 16 kHz PCM16 WAV file");
     if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
         return Err(bad());
@@ -88,7 +92,7 @@ pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
                     && chunk[4..8] == 16000u32.to_le_bytes()
                     && chunk[14..16] == [16, 0];
             }
-            b"data" if fmt && size % 2 == 0 => return Ok(size as u64 / 32),
+            b"data" if fmt && size % 2 == 0 => return Ok(chunk),
             _ => {}
         }
         pos = start + size + (size % 2);
@@ -97,13 +101,7 @@ pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
 }
 #[derive(Deserialize)]
 struct Whisper {
-    #[serde(default)]
-    result: Language,
     transcription: Vec<Utterance>,
-}
-#[derive(Default, Deserialize)]
-struct Language {
-    language: String,
 }
 #[derive(Deserialize)]
 struct Utterance {
@@ -234,8 +232,69 @@ async fn recognize(
     result
 }
 
+// Taking the worker out of its slot while writing/reading is deliberate: a
+// cancelled request drops the pipes and child instead of reusing a partial reply.
+pub(super) struct TalkDecoder {
+    child: tokio::process::Child,
+    input: tokio::process::ChildStdin,
+    output: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl TalkDecoder {
+    async fn acquire(s: &MeetingsApp, cached: Option<Self>) -> Result<Self> {
+        use tokio::io::AsyncBufReadExt;
+        if let Some(mut worker) = cached
+            && worker.child.try_wait()?.is_none()
+        {
+            return Ok(worker);
+        }
+        let exe = s
+            .chat
+            .binary
+            .parent()
+            .and_then(FsPath::parent)
+            .ok_or(Failure("missing speech engine"))?
+            .join("whisper/talk-decoder");
+        let mut child = Command::new(exe)
+            .arg(model(&s.model_dir).await?)
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let input = child.stdin.take().ok_or(Failure("missing decoder pipe"))?;
+        let mut output =
+            tokio::io::BufReader::new(child.stdout.take().ok_or(Failure("missing decoder pipe"))?)
+                .lines();
+        if output.next_line().await?.as_deref() != Some("ready") {
+            return Err(Failure("local speech engine failed to load"));
+        }
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
+    }
+
+    async fn transcribe(&mut self, pcm: &[u8]) -> Result<Value> {
+        use tokio::io::AsyncWriteExt;
+        self.input
+            .write_all(&(pcm.len() as u32).to_le_bytes())
+            .await?;
+        self.input.write_all(pcm).await?;
+        self.input.flush().await?;
+        let reply = self
+            .output
+            .next_line()
+            .await?
+            .ok_or(Failure("local speech engine stopped"))?;
+        serde_json::from_str(&reply).map_err(|_| Failure("invalid speech result"))
+    }
+}
+
 pub(super) async fn prepare(State(s): State<MeetingsApp>) -> Result<Json<bool>> {
-    model(&s.model_dir).await?;
+    let mut slot = s.talk_worker.lock().await;
+    *slot = Some(TalkDecoder::acquire(&s, slot.take()).await?);
     Ok(Json(true))
 }
 
@@ -243,25 +302,25 @@ pub(super) async fn talk(
     State(s): State<MeetingsApp>,
     body: axum::body::Bytes,
 ) -> Result<Json<Value>> {
-    let duration = wav_duration(&body)?;
-    if duration == 0 || duration > 16000 {
+    let pcm = wav_pcm(&body)?;
+    if pcm.len() < 32 || pcm.len() > 16000 * 32 {
         return Err(Failure("invalid speech window"));
     }
-    let _permit = s
+    let mut slot = s
         .talk_worker
         .try_lock()
         .map_err(|_| Failure("speech engine busy"))?;
-    let model = model(&s.model_dir).await?;
-    let dir = tempfile::tempdir()?;
-    let wav = dir.path().join("mic.wav");
-    fs::write(&wav, body)?;
-    let result = recognize(&s, &model, &wav, &dir.path().join("result")).await?;
-    let text = result
-        .transcription
-        .into_iter()
-        .map(|u| u.text.trim().to_owned())
-        .filter(|t| !t.is_empty() && !(t.starts_with('[') && t.ends_with(']')))
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok(Json(json!({"text":text,"language":result.result.language})))
+    let mut worker = TalkDecoder::acquire(&s, slot.take()).await?;
+    let result = match worker.transcribe(pcm).await {
+        Ok(result) => result,
+        Err(_) => {
+            // The idle expiry can win the race between try_wait and write.
+            // Decoding local PCM has no externally visible side effects.
+            drop(worker);
+            worker = TalkDecoder::acquire(&s, None).await?;
+            worker.transcribe(pcm).await?
+        }
+    };
+    *slot = Some(worker);
+    Ok(Json(result))
 }

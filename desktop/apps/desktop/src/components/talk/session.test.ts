@@ -75,3 +75,34 @@ it("reuses a completed partial when only silence followed it", async () => {
   expect(recognize).toHaveBeenCalledOnce();
   session.close();
 });
+
+it("recognizes during the 480 ms endpoint window and commits once", async () => {
+  const recognize = vi.fn(async () => ({ text: "안녕하세요", language: "ko" }));
+  const send = vi.fn(async () => true);
+  const session = new TalkSession(
+    { recognize, prepare: vi.fn(), speak: vi.fn(), stopVoice: async () => {}, onSpeaking: () => () => {} },
+    { send, phase: vi.fn(), level: vi.fn(), draft: vi.fn(), interrupt: vi.fn(), error: vi.fn() },
+  );
+  for (let i = 0; i < 12; i++) session.frame(frame(0.12));
+  for (let i = 0; i < 2; i++) session.frame(frame(0));
+  await vi.waitFor(() => expect(recognize).toHaveBeenCalledOnce());
+  for (let i = 0; i < 9; i++) session.frame(frame(0));
+  expect(send).not.toHaveBeenCalled();
+  session.frame(frame(0));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith("안녕하세요", expect.any(Function)));
+  expect(recognize).toHaveBeenCalledOnce();
+  session.close();
+});
+
+it("starts on a leading clause and keeps later clauses together", () => {
+  const reader = new Sentences("Details.");
+  expect(reader.push("먼저 확인했고,")).toEqual([]);
+  expect(reader.push(" 다음으로")).toEqual(["먼저 확인했고,"]);
+  expect(reader.push(" 검토하고, 정리했습니다.")).toEqual(["다음으로 검토하고, 정리했습니다."]);
+});
+
+it("skips the rest of a command line after a clause boundary", () => {
+  const reader = new Sentences("Details.");
+  expect(reader.push("$ export A=foo, B=baz. ")).toEqual(["Details."]);
+  expect(reader.push("echo output\nAll done.")).toEqual(["All done."]);
+});

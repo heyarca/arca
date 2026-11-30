@@ -41,7 +41,7 @@ export function useTalk(api: TalkServices | undefined, generation: number, callb
     } catch { session.fail("voice"); return; }
     if (session.lifetime.signal.aborted) return;
     try {
-      await microphone(session.lifetime.signal, session.frame, () => session.fail("mic"));
+      session.microphonePlayback = await microphone(session.lifetime.signal, session.frame, () => session.fail("mic"));
       if (!session.lifetime.signal.aborted) phaseChanged("listening");
     } catch { session.fail("mic"); }
   }, [api, busy, stop]);
