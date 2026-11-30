@@ -4350,14 +4350,12 @@ async fn rr27_live_rollback_holds_the_run_at_its_position() {
     .await;
     until(
         async || {
-            ctx.core
-                .get_run(&user(), &run_id)
-                .await
-                .ok()
-                .filter(|summary| summary.state == RunState::NeedsReconciliation)
-                .map(|_| ())
+            let held = ctx.core.get_run(&user(), &run_id).await.ok()?.state
+                == RunState::NeedsReconciliation;
+            let mirrored = ctx.adapter.run_entry(&run_id.0)?.needs_reconciliation;
+            (held && mirrored).then_some(())
         },
-        "the live rollback holds the run",
+        "the live rollback and its ledger mirror settle",
     )
     .await;
     // The hold consumed the rollback's position, not the run.
