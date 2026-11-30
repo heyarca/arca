@@ -1294,6 +1294,7 @@ fn execute_workspace(thread: &Value) -> Result<(&str, Value)> {
 }
 
 async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> {
+    let turn = s.admit_turn()?;
     let _one = s.memory.executing.lock().await;
     if let Some(outcome) = s.memory.replay(g, &request_hash(g)).map_err(brain_err)?
         && !matches!(outcome, GestureOutcome::NeedsRun)
@@ -1332,6 +1333,7 @@ async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> 
         .map_err(brain_err)?;
     let app = s.clone();
     tokio::spawn(async move {
+        let _turn = turn;
         // Replay this new thread from its first event so a fast reply or approval
         // that arrived before the launch acknowledgement is still handled.
         if let Ok(mut stream) = rpc
@@ -1442,7 +1444,7 @@ pub(super) struct SummaryRequest {
     #[serde(default)]
     lang: String,
 }
-fn active_chat(path: &std::path::Path, hidden: Option<&str>) -> Result<bool> {
+pub(super) fn active_chat(path: &std::path::Path, hidden: Option<&str>) -> Result<bool> {
     if !path.try_exists()? {
         return Ok(false);
     }

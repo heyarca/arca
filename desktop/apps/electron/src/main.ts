@@ -2,6 +2,7 @@
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
+import { registerUpdates } from "./updates";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
@@ -200,7 +201,7 @@ app.on("before-quit", (event) => {
     await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {
-    app.exit(0);
+    app.quit();
   });
 });
 
@@ -222,6 +223,26 @@ app.whenReady().then(() => {
     },
   });
 
+  registerUpdates(() => mainWindow, async () => {
+    // A separately configured harness has independent admission. Defer its
+    // restart until that daemon supports the same reservation contract.
+    if (sidecar || !chatProxy) return null;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(chatProxy.url + "/desktop-update/reserve", {
+        method: "POST", signal: controller.signal, redirect: "error",
+      });
+      if (response.status === 200) return controller;
+      controller.abort();
+      return null;
+    } catch {
+      controller.abort();
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
   stopVoice = registerTalkVoice(() => mainWindow);
   registerIpc(signInStore, browserManager);
   endpoint = startBackend(signInStore).catch((error: unknown) => {

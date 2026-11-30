@@ -148,6 +148,7 @@ pub(super) async fn turn(
     Path(id): Path<String>,
     Json(input): Json<Utterance>,
 ) -> Result<Response> {
+    let turn = s.admit_turn()?;
     if input.text.trim().is_empty() || input.text.len() > 8192 {
         return Err(Failure("invalid voice message"));
     }
@@ -170,6 +171,7 @@ pub(super) async fn turn(
     voice.input.flush().await?;
     let (tx, rx) = mpsc::channel::<std::result::Result<Event, Infallible>>(16);
     tokio::spawn(async move {
+        let _turn = turn;
         loop {
             let packet = tokio::select! {
                 _ = tx.closed() => break,

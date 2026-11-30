@@ -8,9 +8,10 @@
   "main": "dist/electron/main.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dist": "bash scripts/release-mac.sh",
     "build:renderer": "vite build",
     "build:main": "node scripts/build-main.mjs",
-    "build": "pnpm build:renderer && pnpm build:main && electron-builder",
+    "build": "pnpm build:renderer && pnpm build:main && electron-builder --publish never",
     "package:dir": "pnpm build && electron-builder --dir",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
@@ -19,6 +20,7 @@
   "dependencies": {
     "@arca/markdown": "workspace:*",
     "@tauri-apps/api": "2.12.5",
+    "electron-updater": "6.8.3",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },

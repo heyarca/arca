@@ -42,3 +42,11 @@ contextBridge.exposeInMainWorld(
     },
   } satisfies ArcaBridge,
 );
+
+// Keep the native update menu in the language selected in Arca.
+globalThis.window?.addEventListener("DOMContentLoaded", () => {
+  const root = document.documentElement;
+  const sync = () => ipcRenderer.send("arca:update-language", root.lang);
+  new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ["lang"] });
+  sync();
+});

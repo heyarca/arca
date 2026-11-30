@@ -61,7 +61,7 @@ console.log(`[dev] vite renderer on ${devServerUrl}`);
 const mainBuild = await esbuildContext({
   bundle: true,
   platform: "node",
-  external: ["electron"],
+  external: ["electron", "electron-updater"],
   sourcemap: true,
   logLevel: "warning",
   entryPoints: [{ in: "src/main.ts", out: "main" }],

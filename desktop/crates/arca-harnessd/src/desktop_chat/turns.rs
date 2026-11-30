@@ -24,11 +24,13 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    let turn = s.admit_turn()?;
     s.require_visible(&id)?;
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
+        let _turn = turn;
         match follow(&rpc, &mut stream, &id, &mid, Some(&tx), true).await {
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
@@ -127,6 +129,7 @@ fn toolless_request(model: &Value, text: &str) -> Value {
 }
 
 pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
+    let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     let rpc = s.rpc().await?;
     let selection = Selection {

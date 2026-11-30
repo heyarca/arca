@@ -5,7 +5,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export default async ({ appOutDir, packager, arch }) => {
-  const source = path.join(packager.projectDir, "resources", "engine");
+  const source = process.env.ARCA_ENGINE_DIR || path.join(packager.projectDir, "resources", "engine");
+  await fs.access(path.join(source, "t3"), fs.constants.X_OK);
   const expectedPin = "8bbdd3366783449884645243a5b77666cb00844b";
   if ((await fs.readFile(path.join(source, "REVISION"), "utf8")).trim() !== expectedPin) {
     throw new Error("Stage the pinned engine with scripts/build-engine.sh before packaging.");
@@ -21,6 +22,7 @@ export default async ({ appOutDir, packager, arch }) => {
   }
   await fs.access(path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "whisper", "whisper-cli"), fs.constants.X_OK);
   const resources = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources");
+  await fs.access(path.join(resources, "harnessd", "arca-harnessd"), fs.constants.X_OK);
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
@@ -30,4 +32,6 @@ export default async ({ appOutDir, packager, arch }) => {
   const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
   await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });
+  // build-engine stages into mktemp (0700); a DMG is mounted by other users.
+  await fs.chmod(destination, 0o755);
 };
