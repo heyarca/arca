@@ -63,6 +63,7 @@ mod entities;
 mod error;
 mod events;
 mod gestures;
+mod memory;
 mod model;
 mod promises;
 mod schema;
@@ -72,6 +73,8 @@ mod store;
 mod vector;
 
 pub use error::BrainError;
+pub use gestures::gesture_id;
+pub use memory::{Decision, MemoryEntry, MemoryIndex};
 pub use model::{
     Alias, AliasKind, CONTACT_HALF_LIFE_DAYS, CONTACT_WINDOW_DAYS, ChangeEvent, Citation, Claim,
     ClaimCorrection, ClaimEvidence, ClaimEvidenceInput, ClaimPredicate, Commit, ContactHeat,

@@ -4,6 +4,7 @@ import { ArcaPet } from "../components/ArcaPet";
 import type { BrainPerson, ChatThread, DesktopData, PromiseCounts } from "../data/contract";
 import type { HarnessData, RunListItem } from "../data/harness";
 import type { MeetingRow } from "../data/localMeetings";
+import { hasMemory } from "../data/memory";
 import type { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -37,6 +38,9 @@ export function Insights({ data, memory, chat, harness }: {
   const [now] = useState(() => Date.now());
   const people = useSource<BrainPerson[]>(data.brainPeople, "people");
   const promises = useSource<PromiseCounts>(data.promiseCounts, "promises");
+  // The local Brain is the source of the Memories count wherever it exists.
+  const readIndex = useMemo(() => hasMemory(data) ? () => data.memoryIndex() : undefined, [data]);
+  const brain = useSource(readIndex, "memory");
   const readMeetings = useMemo(() => data.localMeetings ? () => data.localMeetings!.list().then((index) => index.meetings) : undefined, [data]);
   const readRuns = useMemo(() => harness ? () => harness.listRuns() : undefined, [harness]);
   const meetings = useSource<MeetingRow[]>(readMeetings, "recordings");
@@ -58,7 +62,7 @@ export function Insights({ data, memory, chat, harness }: {
     { label: t("insightsStatChatsWeek"), value: threads ? threads.filter((thread) => recent(thread.updatedAt)).length : null },
     { label: t("insightsStatRecordingsWeek"), value: meetings ? meetings.filter((row) => recent(row.createdAt)).length : null },
     { label: t("insightsStatPeople"), value: people ? people.length : null },
-    { label: t("insightsStatMemories"), value: memory ? nodes.length : null },
+    { label: t("insightsStatMemories"), value: brain ? brain.memoryCount ?? brain.decisions.length + brain.promises.length : memory ? nodes.length : null },
   ];
   const places = threads ? workPlaces(threads.filter((thread) => recent(thread.updatedAt)), chat.projects, t("projectScratch")) : [];
   const met = (people ?? []).slice(0, 6);

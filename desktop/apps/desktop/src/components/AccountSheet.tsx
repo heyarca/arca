@@ -10,14 +10,14 @@ import "../styles/account-sheet.css";
 
 // Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
 // This is the only way into Settings.
-export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenMemory }: {
+export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenPeople }: {
   data: DesktopData;
   section: "profile" | "settings";
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   cloudProfile?: CloudProfile | null;
   onClose: () => void;
-  onOpenMemory: () => void;
+  onOpenPeople: () => void;
 }) {
   const { t } = useLanguage();
   const panel = useRef<HTMLDivElement>(null);
@@ -36,7 +36,7 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClo
         <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <div className="account-sheet-body">
           <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
-            onNavigate={(place) => { if (place === "memory") onOpenMemory(); }} />
+            onOpenPeople={onOpenPeople} />
           {data.localMeetings && <MeetingPreferences api={data.localMeetings} />}
         </div>
       </div>

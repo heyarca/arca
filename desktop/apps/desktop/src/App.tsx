@@ -85,7 +85,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (welcome) dialog.current?.showModal(); }, [welcome]);
   const [place, setPlace] = useState<Place>("chat");
-  const [memoryView, setMemoryView] = useState<"pages" | "graph">("pages");
+  const [memoryEntry, setMemoryEntry] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [recordRequested, setRecordRequested] = useState(false);
   const [recordingRequest, setRecordingRequest] = useState(0);
@@ -114,7 +114,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") setMemoryView("pages"); }
+  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") setMemoryEntry((entry) => entry + 1); }
   const openChat = useCallback((id: string | null) => {
     setPlace("chat");
     setSheet(null);
@@ -183,13 +183,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-            memoryView={memoryView} sheet={sheet} closeSheet={() => setSheet(null)} openMemoryGraph={() => { setMemoryView("graph"); setPlace("memory"); setSheet(null); }}
+            memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft}
             onTry={(text) => { openChat(null); setDraft((current) => ({ text, id: (current?.id ?? 0) + 1 })); }} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-              memoryView={memoryView} sheet={sheet} closeSheet={() => setSheet(null)} openMemoryGraph={() => { setMemoryView("graph"); setPlace("memory"); setSheet(null); }}
+              memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft}
             onTry={(text) => { openChat(null); setDraft((current) => ({ text, id: (current?.id ?? 0) + 1 })); }} />}
         </main>
@@ -202,7 +202,7 @@ type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
   onRecord: () => void; recordingState: RecordingStatus; recordingRequest: number; localViews?: LocalViewData;
   cloudProfile?: CloudProfile | null; openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
-  memoryView: "pages" | "graph"; sheet: Sheet; closeSheet: () => void; openMemoryGraph: () => void;
+  memoryEntry: number; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
   /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
   onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
@@ -224,13 +224,13 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
           recordingRequest={props.recordingRequest} focus={props.libraryFocus} />
-          : place === "memory" ? <MemoryWiki key={props.memoryView} data={data} memory={props.localViews?.memory} initialView={props.memoryView} onOpenLibrary={props.onOpenLibrary} />
+          : place === "memory" ? <MemoryWiki key={props.memoryEntry} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />
                 : place === "world" ? <World data={data} chat={chat} onTry={props.onTry} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      onClose={props.closeSheet} onOpenMemory={props.openMemoryGraph} />}
+      onClose={props.closeSheet} onOpenPeople={props.openPeople} />}
   </>;
 }

@@ -18,39 +18,39 @@ import { Account } from "./Account";
 import { RelayAttach } from "./RelayAttach";
 import { ChatColorSection } from "../components/ChatColorSection";
 
-// MacProfileView.swift: centered identity with the Edit capsule over the exact
-// three-column board (My card + Settings | Arca + Connected apps | People you
-// met + Memory + Condition + Devices), adaptive below the wide breakpoint. It renders inside the
-// account sheet; Condition is no longer routed, so its pill stays disabled.
+// MacProfileView.swift: centered identity with the Edit capsule over the
+// board (My card + Settings | Arca | People you met + Devices), adaptive below
+// the wide breakpoint. It renders inside the account sheet. Minsung Park's
+// call: no connect step, no memory graph, no Condition card.
 // Values the desktop build has no source for render as em dashes and their
 // controls stay disabled with an unavailable tooltip; nothing is simulated.
 const UNKNOWN = "—";
-const SLACK_GLYPH = "#";
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onNavigate }: {
+export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onOpenPeople }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
   cloudProfile?: CloudProfile | null;
   data?: DesktopData;
   initialSection?: "profile" | "settings";
-  onNavigate?: (place: "memory") => void;
+  /** Opens Memory on its People section. */
+  onOpenPeople?: () => void;
 }) {
   const [section, setSection] = useState(initialSection);
   if (section === "settings") return <SettingsDetail data={data} relay={relay} onBack={() => setSection("profile")} />;
-  return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
+  return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onOpenPeople={onOpenPeople} />;
 }
 
-function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate }: {
+function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onOpenPeople }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   cloudProfile?: CloudProfile | null;
   onOpenSettings: () => void;
-  onNavigate?: (place: "memory") => void;
+  onOpenPeople?: () => void;
 }) {
   const { t } = useLanguage();
   // The saved display name stands in for the account label once it exists.
@@ -78,12 +78,9 @@ function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate 
         </div>
         <div className="swift-profile-column">
           <GrowthCard />
-          <ConnectedAppsCard />
         </div>
         <div className="swift-profile-column">
-          <PeopleCard />
-          <MemoryCard onOpen={onNavigate ? () => onNavigate("memory") : undefined} />
-          <ConditionCard />
+          <PeopleCard onOpen={onOpenPeople} />
           <DevicesCard />
         </div>
       </div>
@@ -158,33 +155,6 @@ function GrowthCard() {
   );
 }
 
-// Swift connectionsCard rows; connection state has no desktop source, so the
-// Connect controls stay disabled and never claim a connection.
-function ConnectedAppsCard() {
-  const { t } = useLanguage();
-  return (
-    <section className="swift-profile-card swift-profile-card--list">
-      <div className="swift-profile-card-header">
-        <h2 className="swift-profile-card-title"><Icon name="link" /><span>{t("profileUi.connectedApps")}</span></h2>
-      </div>
-      <ConnectorRow icon={<span className="swift-profile-brand swift-profile-glyph-mail" aria-hidden="true" />} label={t("profileUi.gmail")} />
-      <ConnectorRow icon={<span className="swift-profile-brand swift-profile-glyph-calendar" aria-hidden="true" />} label={t("profileUi.googleCalendar")} />
-      <ConnectorRow icon={<span className="swift-profile-brand-glyph" aria-hidden="true">{SLACK_GLYPH}</span>} label={t("profileUi.slack")} />
-    </section>
-  );
-}
-
-function ConnectorRow({ icon, label }: { icon: ReactNode; label: string }) {
-  const { t } = useLanguage();
-  return (
-    <button type="button" className="swift-profile-row" disabled title={t("profileUi.unavailable")}>
-      {icon}
-      <span className="swift-profile-row-title">{label}</span>
-      <span className="swift-profile-row-value swift-profile-connect">{t("profileUi.connect")}</span>
-    </button>
-  );
-}
-
 // Swift ArcaActionCard: mute caption row over one inset action pill.
 function ActionCard({ caption, symbol, children, onOpen }: { caption: string; symbol: ReactNode; children: ReactNode; onOpen?: () => void }) {
   const { t } = useLanguage();
@@ -201,35 +171,13 @@ function ActionCard({ caption, symbol, children, onOpen }: { caption: string; sy
   );
 }
 
-function PeopleCard() {
+function PeopleCard({ onOpen }: { onOpen?: () => void }) {
   const { t } = useLanguage();
   // Swift's person.2: two people side by side in the 18pt symbol slot.
   return (
-    <ActionCard caption={t("profileUi.peopleYouMet")}
+    <ActionCard caption={t("profileUi.peopleYouMet")} onOpen={onOpen}
       symbol={<span className="swift-profile-people"><Icon name="profile" /><Icon name="profile" /></span>}>
       <span className="swift-profile-pill-action">{t("profileUi.seeEveryone")}</span>
-    </ActionCard>
-  );
-}
-
-function MemoryCard({ onOpen }: { onOpen?: () => void }) {
-  const { t } = useLanguage();
-  return (
-    <ActionCard caption={t("profileUi.memory")} onOpen={onOpen}
-      symbol={<span className="swift-profile-symbol-asset swift-profile-glyph-memory" aria-hidden="true" />}>
-      <span className="swift-profile-pill-note">{fill(t("profileUi.memoriesCount"), { count: UNKNOWN })}</span>
-      <span className="swift-profile-pill-action">{t("profileUi.openTheGraph")}</span>
-    </ActionCard>
-  );
-}
-
-function ConditionCard({ onOpen }: { onOpen?: () => void }) {
-  const { t } = useLanguage();
-  return (
-    <ActionCard caption={t("profileUi.condition")} onOpen={onOpen}
-      symbol={<span className="swift-profile-symbol-asset swift-profile-glyph-condition" aria-hidden="true" />}>
-      <span className="swift-profile-pill-note">{fill(t("profileUi.readiness"), { value: UNKNOWN })}</span>
-      <span className="swift-profile-pill-action">{t("profileUi.seeToday")}</span>
     </ActionCard>
   );
 }

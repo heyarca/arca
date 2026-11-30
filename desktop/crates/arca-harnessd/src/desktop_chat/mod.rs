@@ -1,4 +1,5 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
+mod brain;
 mod engine;
 #[cfg(target_os = "macos")]
 mod meetings;
@@ -55,6 +56,7 @@ struct Service {
     owner: String,
     binary: PathBuf,
     engine: Mutex<Option<Engine>>,
+    memory: Arc<brain::Memory>,
 }
 type App = Arc<Service>;
 impl Service {
@@ -109,11 +111,17 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             .into(),
     );
     let secret = CallerSecret::new(key);
+    let memory = brain::Memory::open(
+        &crate::connectors::brain_path(&state),
+        state.join("memory-thread"),
+    )
+    .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
         binary: PathBuf::from(binary),
         engine: Mutex::new(None),
+        memory: Arc::new(memory),
     });
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
@@ -143,6 +151,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),
         )
+        .route("/v3/memory", get(brain::index))
+        .route("/v3/memory/search", get(brain::search))
+        .route("/v3/memory/writings", get(brain::writings))
+        .route("/v3/memory/days", get(brain::days))
+        .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
+        .route("/v3/memory/entities/{id}", get(brain::entity))
         .with_state(app.clone())
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
     #[cfg(target_os = "macos")]
@@ -182,11 +196,16 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         };
     };
     let v = engine.read("/api/orchestration/shell").await?;
+    let hidden = s.memory.memory_thread();
     let rows = v["threads"]
         .as_array()
         .ok_or(Failure("invalid thread list"))?
         .iter()
-        .filter(|t| t["id"].as_str().is_some_and(|id| id.len() == 64))
+        .filter(|t| {
+            t["id"]
+                .as_str()
+                .is_some_and(|id| id.len() == 64 && hidden.as_deref() != Some(id))
+        })
         .map(|t| thread(t, &Value::Null))
         .collect::<Vec<_>>();
     let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
@@ -413,7 +432,14 @@ fn reaction_state(receipts: Vec<arca_brain::GestureReceipt>) -> Value {
 
 /// Highlight and reaction gestures land as receipts in the local brain. The same command id
 /// with the same body replays its receipt; with another body it is rejected.
-async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<Value>> {
+async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Response> {
+    // Highlights commit to memory (remember, taste) or start a run (execute).
+    if body["kind"] == "highlight" {
+        let Ok(g) = serde_json::from_value(body) else {
+            return Err(Failure("invalid gesture"));
+        };
+        return Ok(brain::gestures(State(s), Json(g)).await);
+    }
     let text = |k: &str| body[k].as_str().filter(|v| !v.trim().is_empty());
     let (Some(kind), Some(command), Some(collection)) =
         (text("kind"), text("commandId"), text("collectionId"))
@@ -454,7 +480,8 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Json<V
             json!({"gestureId":"","acceptedSeq":0,"status":"rejected"})
         }
         Err(_) => return Err(Failure("could not save the gesture")),
-    }))
+    })
+    .into_response())
 }
 
 /// The people the local brain knows (meeting notes add them), with how many promises are
@@ -467,6 +494,8 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
         .list_people()
         .map_err(read)?
         .into_iter()
+        // The owner entity is the user, not someone they met.
+        .filter(|p| p.id != s.memory.owner)
         .map(|p| {
             let open = promises
                 .iter()

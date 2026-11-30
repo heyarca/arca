@@ -22,7 +22,10 @@ export type ClaimPredicate =
   | "works_on"
   | "knows"
   | "introduced_by"
-  | "related_to";
+  | "related_to"
+  | "decision"
+  | "note"
+  | "preference";
 
 export type EventChannel =
   | "recording"
@@ -105,6 +108,10 @@ export type RecentConversation = {
   occurredAt: string;
   title: string;
   quote: string | null;
+  // The chat thread the event came from, when it is a chat turn.
+  threadId?: string | null;
+  // The local meeting it came from, when it is a recording.
+  meetingId?: string | null;
 };
 
 export type PromiseState = "open" | "snoozed" | "done" | "broken";
@@ -163,6 +170,8 @@ export type GestureTarget = MessageRef & {
   startByte: number;
   endByte: number;
   quote: string;
+  // Who wrote the message: only the user's own words become Writings.
+  author?: "user" | "assistant";
 };
 
 export type GestureRequest =
@@ -187,6 +196,7 @@ export type HighlightSelection = {
   threadId: string;
   messageId: string;
   sourceRevision: string;
+  author?: "user" | "assistant";
   text: string;
   start: number;
   end: number;
@@ -258,6 +268,7 @@ export const BRAIN_LABELS = {
   unknownPerson: { ko: "알 수 없는 사람", en: "Unknown person" },
   sectionTasks: { ko: "지금 맡은 일", en: "Current tasks" },
   sectionConversations: { ko: "최근 대화", en: "Recent conversations" },
+  sectionEpisodes: { ko: "함께한 일", en: "Episodes" },
   sectionPromises: { ko: "서로 지킬 약속", en: "Mutual promises" },
   sectionChanges: { ko: "바뀐 정보", en: "Changed info" },
   sectionLinks: { ko: "관련 사람·프로젝트", en: "Related people & projects" },
@@ -330,7 +341,7 @@ export const CHANNEL_LABELS: Record<EventChannel, Bilingual> = {
   calendar: { ko: "캘린더", en: "Calendar" },
   meeting: { ko: "회의", en: "Meeting" },
   user: { ko: "직접", en: "Direct entry" },
-  t3: { ko: "T3", en: "T3" },
+  t3: { ko: "채팅", en: "Chat" },
   legacy: { ko: "기존 기록", en: "Legacy" },
 };
 
@@ -344,6 +355,9 @@ export const PREDICATE_LABELS: Record<ClaimPredicate, Bilingual> = {
   knows: { ko: "아는 사이", en: "Knows" },
   introduced_by: { ko: "소개", en: "Introduced by" },
   related_to: { ko: "관련", en: "Related to" },
+  decision: { ko: "결정", en: "Decision" },
+  note: { ko: "기억", en: "Remembered" },
+  preference: { ko: "취향", en: "Taste" },
 };
 
 export const ENTITY_KIND_LABELS: Record<EntityKind, Bilingual> = {
@@ -481,6 +495,7 @@ export function buildHighlightRequest(selection: HighlightSelection, options: { 
       startByte,
       endByte,
       quote: selection.quote,
+      ...(selection.author ? { author: selection.author } : {}),
     },
   };
 }
@@ -524,6 +539,8 @@ export type AddPromiseCommand = { promisorId: string; beneficiaryId: string; act
 export type AddSignalCommand = { personId: string; kind: RelationshipSignal["kind"]; occurredAt: string; weight?: number };
 
 export interface BrainData {
+  // A read-only brain (the desktop daemon) hides the dossier's edit controls.
+  readOnly?: boolean;
   listPeople(query?: string): Promise<PersonSummary[]>;
   getPersonDossier(personId: string, options?: { validAsOf?: string; knownSeq?: number }): Promise<PersonDossier | null>;
   dispatchGesture(request: GestureRequest): Promise<GestureReceipt>;

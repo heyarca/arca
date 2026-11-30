@@ -58,6 +58,15 @@ fn fetch_receipt_by_command_tx(
     .map_err(BrainError::from)
 }
 
+/// The receipt id of `(user_id, origin, command_id)`, so a caller can look a
+/// receipt up before it starts the work the receipt will record.
+pub fn gesture_id(user_id: &str, origin: &str, command_id: &str) -> String {
+    derived_id(
+        "gesture",
+        &format!("{user_id}\u{1f}{origin}\u{1f}{command_id}"),
+    )
+}
+
 fn validate_gesture_input(input: &GestureInput) -> Result<(), BrainError> {
     for (label, text) in [
         ("user_id", &input.user_id),
@@ -88,13 +97,7 @@ impl BrainStore {
         input: GestureInput,
     ) -> Result<WriteOutcome<GestureReceipt>, BrainError> {
         validate_gesture_input(&input)?;
-        let gesture_id = derived_id(
-            "gesture",
-            &format!(
-                "{}\u{1f}{}\u{1f}{}",
-                input.user_id, input.origin, input.command_id
-            ),
-        );
+        let gesture_id = gesture_id(&input.user_id, &input.origin, &input.command_id);
         self.with_tx(|tx, _| {
             if let Some(existing) =
                 fetch_receipt_by_command_tx(tx, &input.user_id, &input.origin, &input.command_id)?

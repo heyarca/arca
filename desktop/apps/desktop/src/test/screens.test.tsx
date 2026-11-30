@@ -27,9 +27,10 @@ async function openLibrary() {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
   let clicked = false;
   await waitFor(() => {
-    const seeAll = document.querySelector<HTMLElement>(".memory-recent .text-button");
-    if (seeAll && document.querySelector<HTMLElement>(".memory-wiki")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
-    expect(clicked && document.querySelector(".memory-wiki") === null).toBe(true);
+    const strip = document.querySelector<HTMLElement>(".memory-recent");
+    const seeAll = strip ? within(strip).queryByRole("button", { name: labels.memorySeeAll }) : null;
+    if (seeAll && document.querySelector<HTMLElement>(".memory")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
+    expect(clicked && document.querySelector(".memory") === null).toBe(true);
   }, { timeout: 3000 });
 }
 

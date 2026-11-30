@@ -1961,11 +1961,11 @@ fn file_store_reopens_and_keeps_data() {
     let jane_id;
     {
         let s = BrainStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 2);
+        assert_eq!(s.schema_version().unwrap(), 3);
         jane_id = person(&s, "p-1", "Jane Doe").id;
     }
     let reopened = BrainStore::open(&path).unwrap();
-    assert_eq!(reopened.schema_version().unwrap(), 2);
+    assert_eq!(reopened.schema_version().unwrap(), 3);
     let jane = reopened.get_entity(&jane_id).unwrap();
     assert_eq!(jane.display_name, "Jane Doe");
     let search = reopened.search("Jane").unwrap();
@@ -1975,7 +1975,7 @@ fn file_store_reopens_and_keeps_data() {
     let version: i64 = raw
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2, "schema version stamped on the file");
+    assert_eq!(version, 3, "schema version stamped on the file");
 }
 
 #[test]
@@ -2018,7 +2018,7 @@ fn migration_from_v1_preserves_rows_and_stamps_v2() {
     }
 
     let s = BrainStore::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.schema_version().unwrap(), 3);
 
     // Claims gain provenance with the user default and a backfilled evidence row.
     let claims = s.claims_for_subject("legacy-jane", None).unwrap();
@@ -2084,12 +2084,154 @@ fn migration_from_v1_preserves_rows_and_stamps_v2() {
         &meeting.id,
     );
     assert_eq!(s.claims_for_subject("legacy-jane", None).unwrap().len(), 2);
+    // The v3 rebuild widened the predicates and kept the evidence join.
+    fact_claim(
+        &s,
+        "cl-decision",
+        "legacy-jane",
+        "jane.decision.launch",
+        ClaimPredicate::Decision,
+        json!({"text": "We decided to launch on Monday."}),
+        BASE,
+        &meeting.id,
+    );
+    assert_eq!(s.memory_index().unwrap().decisions.len(), 1);
+}
+
+#[test]
+fn v2_store_migrates_to_v3_and_keeps_claims_and_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain-v2.sqlite3");
+    let (jane_id, claim_id);
+    {
+        let s = BrainStore::open(&path).unwrap();
+        let jane = person(&s, "p-v2", "Jane V2");
+        let meeting = event(&s, "ev-v2", BASE);
+        claim_id = fact_claim(
+            &s,
+            "cl-v2",
+            &jane.id,
+            "jane.role",
+            ClaimPredicate::Role,
+            json!("Engineer"),
+            BASE,
+            &meeting.id,
+        )
+        .id;
+        jane_id = jane.id;
+    }
+    {
+        // Put the file back on the v2 shape: the old predicate CHECK, stamp 2.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'claims'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let old = sql.replace(",\n    'decision','note','preference'", "");
+        assert_ne!(old, sql, "fixture rewrote the predicate CHECK");
+        conn.execute_batch("PRAGMA writable_schema = ON;").unwrap();
+        conn.execute(
+            "UPDATE sqlite_master SET sql = ?1 WHERE name = 'claims'",
+            [old],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA writable_schema = OFF; PRAGMA user_version = 2;")
+            .unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let rejected = conn.execute(
+            "UPDATE claims SET predicate = 'decision' WHERE id = ?1",
+            [&claim_id],
+        );
+        assert!(
+            rejected.is_err(),
+            "the v2 fixture rejects the new predicate"
+        );
+    }
+    let s = BrainStore::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 3);
+    let claims = s.claims_for_subject(&jane_id, None).unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(claims[0].id, claim_id);
+    assert_eq!(s.claim_evidence(&claim_id).unwrap().len(), 1);
+    assert_eq!(s.get_dossier(&jane_id).unwrap().facts.len(), 1);
+    let meeting = event(&s, "ev-v3", BASE + 1);
+    fact_claim(
+        &s,
+        "cl-v3",
+        &jane_id,
+        "jane.decision",
+        ClaimPredicate::Decision,
+        json!({"text": "We decided to ship."}),
+        BASE,
+        &meeting.id,
+    );
+    assert_eq!(s.memory_index().unwrap().decisions.len(), 1);
+}
+
+#[test]
+fn memory_index_orders_by_last_interaction_and_carries_the_company_line() {
+    let s = store();
+    let jane = person(&s, "p-jane", "Jane Doe");
+    let kim = person(&s, "p-kim", "Kim Lee");
+    let org = s
+        .create_entity(&commit("o-acme"), EntityKind::Org, "Acme")
+        .unwrap()
+        .value;
+    let old = event(&s, "ev-old", BASE);
+    let new = event(&s, "ev-new", BASE + 10);
+    s.link_event_entity(&commit("l-1"), &old.id, &jane.id, EventRole::Attendee)
+        .unwrap();
+    s.link_event_entity(&commit("l-2"), &new.id, &kim.id, EventRole::Attendee)
+        .unwrap();
+    s.add_claim(
+        &commit("c-works"),
+        &jane.id,
+        NewClaim {
+            slot_key: "jane.works_at".into(),
+            predicate: ClaimPredicate::WorksAt,
+            object_entity_id: Some(org.id.clone()),
+            value: None,
+            valid_from: Some(BASE),
+            confidence: 0.9,
+            provenance: Provenance::User,
+            source_event_id: old.id.clone(),
+            evidence: vec![evidence(&old.id)],
+        },
+    )
+    .unwrap();
+    let index = s.memory_index().unwrap();
+    let names: Vec<_> = index
+        .entries
+        .iter()
+        .map(|e| e.entity.display_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Kim Lee", "Jane Doe", "Acme"],
+        "newest interaction first, never-seen last"
+    );
+    let jane_row = index
+        .entries
+        .iter()
+        .find(|e| e.entity.id == jane.id)
+        .unwrap();
+    assert_eq!(
+        jane_row.org.as_ref().map(|o| o.display_name.as_str()),
+        Some("Acme")
+    );
+    assert_eq!(jane_row.last_interaction_at, Some(BASE));
+    assert_eq!(s.linked_entities(&org.id).unwrap()[0].id, jane.id);
 }
 
 #[test]
 fn bundled_sqlite_supports_the_documented_features() {
     let s = store();
-    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.schema_version().unwrap(), 3);
     // STRICT tables, json_valid, and trigram FTS5 are the engine features the
     // schema depends on; probe them directly so a bundled downgrade fails
     // loudly here.
