@@ -5,6 +5,7 @@ import { HighlightBar } from "../components/HighlightBar";
 import { ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
+import { QuestionCard } from "../components/QuestionCard";
 import { WorkLog } from "../components/WorkLog";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
@@ -86,7 +87,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     reasoningLevel: typeof savedEffort === "string" ? savedEffort : undefined,
   } : selection, [chat.detail, savedEffort, selection]);
   const talk = useTalk(data.talk, chat.viewGeneration, (text, callbacks) =>
-    chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true }, undefined, callbacks),
+    chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true, talkTurn: true }, undefined, callbacks),
     chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [reactionEdits, setReactionEdits] = useState<Record<string, ReactionEmoji | null>>({});
@@ -190,7 +191,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   useLayoutEffect(() => {
     const el = threadRef.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [live.length, smooth, chat.pending?.activity.length, chat.selectedId]);
+  }, [live.length, smooth, chat.pending?.activity.length, chat.detail?.pendingQuestions?.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
   // The first successful reply unlocks the phone offer, here and in every later chat.
   const hasReply = Array.isArray(chat.messages) && chat.messages.some(m => m.role === "assistant");
@@ -290,6 +291,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
               onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread} />;
           })}</ol>
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
+          {data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
+            <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}

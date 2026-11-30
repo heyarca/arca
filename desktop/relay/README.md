@@ -13,6 +13,12 @@ The disposable deployment is `arca-phone-link-test` on `arca-phone-link-test.arc
 
 The sender requires Cloudflare Worker secrets `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`. Use `npx wrangler secret put` in this directory, passing the key on stdin from its protected .p8 file. TestFlight uses the production APNs endpoint. The signed archive can carry development entitlements until Xcode re-signs for distribution. The account object queues delivery with a bounded retry window and drops obsolete tokens after an applicable HTTP 410. For a live Apple receipt, start `npx wrangler tail arca-phone-link-test --format json | jq -rc '(.logs // [])[] | .message | select(.[0] == "APNs HTTP 200")'` before triggering. This filter prints only Apple’s success status and apns-id. Never log the push URL or device token.
 
+## Answering a Mac question from iPhone
+
+The Mac keeps live `user_input` requests pending. Its authenticated thread detail includes `pendingQuestions` with each request ID, question IDs and options. The desktop submits `{ "answers": { "question-id": "option value or custom text" } }` to `POST /v3/chat/threads/{id}/questions/{request}`. A multi-select answer is an array of option values.
+
+The phone's current snapshot contains messages only. To enable answers, extend the relay allowlist and the paired Mac handler with a scoped answer operation, include pending questions in the phone snapshot and refresh them when requests change. The iPhone then needs the question card and submit action. Keep question text and answer values out of push payloads.
+
 ## Reproduce and move
 
 Run `npm ci && npm test` here. From `desktop` run `cargo test --locked -p arca-relay-link -p arca-harnessd`. The relay suite builds a debug `arca-harnessd` with loopback transport enabled for this test. It launches workerd, a temporary desktop profile, a deterministic T3 engine, a synthetic phone, and an APNs receiver. It checks reconnection both before and after a run finishes, one push job per visible turn, hidden memory threads, revocation and relay request counts. Release builds require WSS. A first Cargo build also needs time to compile dependencies.

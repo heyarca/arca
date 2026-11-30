@@ -1,7 +1,8 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
+import { chatAlertCoordinator } from "./chatAlerts";
+import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
 import { registerUpdates } from "./updates";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
@@ -9,7 +10,7 @@ import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -71,6 +72,38 @@ function focusMainWindow(): void {
   void window.focus();
 }
 
+let openFromAlert: string | null = null;
+let alertLanguage: string | undefined;
+const alertFile = () => join(app.getPath("userData"), "chat-notifications");
+function alertsEnabled() {
+  try { return readFileSync(alertFile(), "utf8") !== "off"; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+}
+const alerts = chatAlertCoordinator({
+  enabled: alertsEnabled,
+  focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+  badge: count => app.dock?.setBadge(count ? String(count) : ""),
+  refresh: thread => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:question-changed", thread);
+  },
+  show: (kind, open) => {
+    if (!Notification.isSupported()) return;
+    const ko = (alertLanguage ?? app.getLocale()).startsWith("ko");
+    const body = kind === "question"
+      ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
+      : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
+    const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
+    notification.once("click", open);
+    notification.show();
+  },
+  open: thread => {
+    openFromAlert = thread;
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    focusMainWindow();
+    mainWindow?.webContents.send("arca:open-chat");
+  },
+});
+
 function handleLinkUrl(url: string): void {
   if (!url.startsWith(`${LINK_SCHEME}://`)) return;
   focusMainWindow();
@@ -83,6 +116,26 @@ app.on("open-url", (event, url) => {
 });
 
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
+  const trusted = (event: Electron.IpcMainInvokeEvent) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+  };
+  ipcMain.handle("arca:chat-alerts", (event, value?: unknown) => {
+    trusted(event);
+    if (value === undefined) return alertsEnabled();
+    if (typeof value !== "boolean") throw new Error("invalid preference");
+    writeFileSync(alertFile(), value ? "on" : "off", { mode: 0o600 });
+    if (!value) alerts.clear();
+    return value;
+  });
+  ipcMain.handle("arca:take-open-chat", event => {
+    trusted(event);
+    const id = openFromAlert;
+    openFromAlert = null;
+    return id;
+  });
+  if (app.isPackaged) ipcMain.on("arca:update-language", (event, lang) => {
+    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) alertLanguage = lang;
+  });
   ipcMain.handle("arca:provider-login", async (event, driver: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
     const commands = new Map([["claudeAgent", "claude auth login"], ["codex", "codex login"], ["grok", "grok login"],
@@ -169,6 +222,7 @@ function createWindow(): BrowserWindow {
   });
   window.webContents.on("render-process-gone", () => stopVoice());
   window.on("closed", () => stopVoice());
+  window.on("focus", () => alerts.clear());
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
   guardShellWindow(window);
@@ -264,7 +318,7 @@ app.whenReady().then(() => {
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log, signal => alerts.receive(signal));
     attachPhoneLink(store, backend);
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };

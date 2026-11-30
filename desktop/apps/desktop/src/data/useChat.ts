@@ -277,6 +277,17 @@ export function useChat(data: DesktopData) {
     }
   }, [data, loadThreads, loadProjects, refresh]);
 
+  useEffect(() => {
+    let version = 0;
+    const stop = data.chatAlerts?.onQuestionsChanged(threadId => {
+      if (selectedRef.current !== threadId) return;
+      const latest = ++version;
+      void data.readChatThread(threadId).then(thread => {
+        if (latest === version && selectedRef.current === threadId) setDetail(thread);
+      }, () => undefined);
+    });
+    return () => { ++version; stop?.(); };
+  }, [data]);
   // The composer is already visible while the selected thread's detail is loading.
   const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
   const running = isRunning(detail ?? listed ?? null);

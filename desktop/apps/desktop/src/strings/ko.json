@@ -1,4 +1,11 @@
 {
+  "questionOther": "직접 입력",
+  "questionSend": "답변 보내기",
+  "questionAnswered": "답변을 보냈습니다",
+  "questionAnswerFailed": "답변을 보내지 못했습니다. 다시 시도해 주세요.",
+  "chatNotifications": "알림",
+  "chatNotificationToggle": "채팅이 끝나거나 답변이 필요할 때 알림 받기",
+  "chatNotificationError": "알림 설정을 읽거나 저장하지 못했습니다.",
   "talkStart": "음성 대화",
   "talkPreparing": "음성 준비 중…",
   "talkListening": "듣는 중",

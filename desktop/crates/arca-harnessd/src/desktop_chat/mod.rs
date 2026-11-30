@@ -6,6 +6,7 @@ mod git;
 mod meetings;
 mod picker;
 mod projects;
+mod questions;
 mod setup;
 mod talk;
 mod terminal;
@@ -153,6 +154,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route(
             "/v3/chat/threads/{id}/queue/{run}",
             post(turns::update_queued),
+        )
+        .route(
+            "/v3/chat/threads/{id}/questions/{request}",
+            post(questions::answer),
         )
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
@@ -422,6 +427,11 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .store
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
+    view["pendingQuestions"] = json!(
+        questions::pending(&p)
+            .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
+            .collect::<Vec<_>>()
+    );
     view["reactions"] = reaction_state(receipts);
     view["runInProgress"] = json!(
         p["runs"]
@@ -460,6 +470,8 @@ async fn providers(State(s): State<App>) -> Result<Json<Value>> {
 pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
+    #[serde(default, rename = "talkTurn")]
+    talk_turn: bool,
     #[serde(skip)]
     toolless: bool,
     provider: Option<String>,

@@ -1047,6 +1047,7 @@ impl T3Orchestrator {
             reconciliation
                 .pending_requests
                 .iter()
+                .filter(|p| p["kind"] != "user_input")
                 .filter_map(|payload| {
                     let id = payload.get("id").and_then(Value::as_str)?;
                     let session = payload
@@ -1374,7 +1375,7 @@ impl T3Orchestrator {
             );
             return Flow::Continue;
         };
-        if request.status != "pending" {
+        if request.status != "pending" || request.kind == policy::RequestKind::UserInput {
             // The request settled on the source: retire any intent we still
             // hold instead of answering a resolved request again, and drop
             // it from the live set.
@@ -1665,7 +1666,10 @@ impl T3Orchestrator {
         let Some(info) = policy::extract_runtime_request(request) else {
             return Flow::Continue;
         };
-        if info.capability != policy::Capability::Live || info.status != "pending" {
+        if info.kind == policy::RequestKind::UserInput
+            || info.capability != policy::Capability::Live
+            || info.status != "pending"
+        {
             return Flow::Continue;
         }
         // Stage only: the decision is re-derived and sent by the flush once

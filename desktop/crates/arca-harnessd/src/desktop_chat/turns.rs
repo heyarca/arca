@@ -29,13 +29,24 @@ pub(super) async fn send(
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
+    let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
     tokio::spawn(async move {
         let _turn = turn;
-        match follow(&rpc, &mut stream, &id, &mid, frames.as_ref(), true).await {
+        match follow(
+            &rpc,
+            &mut stream,
+            &id,
+            &mid,
+            frames.as_ref(),
+            true,
+            desktop_alert,
+        )
+        .await
+        {
             Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
@@ -237,7 +248,7 @@ pub(super) async fn background(
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible).await
+    follow(&rpc, &mut stream, id, &mid, None, visible, visible).await
 }
 
 pub(super) async fn follow(
@@ -247,6 +258,7 @@ pub(super) async fn follow(
     mid: &str,
     tx: Option<&Frames>,
     notify_phone: bool,
+    desktop_alert: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
@@ -285,6 +297,13 @@ pub(super) async fn follow(
             if notify_phone {
                 arca_relay_link::observe("run.updated", id, active);
             }
+            if desktop_alert {
+                report_event("run.updated", id, active);
+                for question in super::questions::pending(projection).filter(|q| q["runId"] == run)
+                {
+                    desktop_event("question", id, &question["requestId"]);
+                }
+            }
             match active["status"].as_str() {
                 Some("completed") if !last.is_null() => return Ok(message(&last)),
                 Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back") => {
@@ -318,6 +337,9 @@ pub(super) async fn follow(
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
+                if desktop_alert {
+                    report_event("run.updated", id, &p);
+                }
                 match p["status"].as_str() {
                     Some("completed") => {
                         if last.is_null() {
@@ -346,13 +368,25 @@ pub(super) async fn follow(
             }
             "turn-item.updated" if is_steer(&p, mid) => return Ok(Value::Null),
             "turn-item.updated" if !run.is_empty() && p["runId"] == run => {
+                if notify_phone && p["type"] == "user_input_request" {
+                    desktop_event("refresh", id, &p["requestId"]);
+                }
                 if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
                     emit(tx, "activity", row).await;
                 }
             }
             "runtime-request.created" | "runtime-request.updated"
-                if !run.is_empty() && p["runId"] == run =>
+                if !run.is_empty()
+                    && event.run_id.as_deref().or_else(|| p["runId"].as_str())
+                        == Some(run.as_str()) =>
             {
+                if notify_phone && p["kind"] == "user_input" {
+                    if desktop_alert {
+                        report_event("request", id, &p);
+                    } else {
+                        desktop_event("refresh", id, &p["id"]);
+                    }
+                }
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
@@ -374,8 +408,30 @@ pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
         )
 }
 
+// Private stdout pipe to the Electron parent. Only opaque IDs and a fixed event kind cross it.
+fn desktop_event(kind: &str, thread: &str, event: &Value) {
+    if let Some(id) = event.as_str() {
+        println!(
+            "chat-event {}",
+            json!({"kind":kind, "thread":thread, "id":id})
+        );
+    }
+}
+fn report_event(kind: &str, thread: &str, p: &Value) {
+    let signal = match (kind, p["status"].as_str()) {
+        ("run.updated", Some("completed" | "failed" | "cancelled" | "interrupted")) => "finished",
+        ("request", Some("pending")) if p["responseCapability"]["type"] == "live" => "question",
+        ("request", _) => "refresh",
+        _ => return,
+    };
+    desktop_event(signal, thread, &p["id"]);
+}
+
 async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
-    if p["status"] == "pending" && p["responseCapability"]["type"] == "live" {
+    if p["kind"] != "user_input"
+        && p["status"] == "pending"
+        && p["responseCapability"]["type"] == "live"
+    {
         let rid = p["id"]
             .as_str()
             .ok_or(Failure("missing approval identity"))?;
@@ -506,7 +562,7 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false),
+            follow(&rpc, &mut stream, "chat", "later", None, false, false),
         )
         .await
         .unwrap()
@@ -543,5 +599,39 @@ mod dispatch_mode_tests {
             ),
             mode
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/support/mod.rs"]
+mod fake_engine;
+
+#[cfg(test)]
+mod question_tests {
+    use super::*;
+    use arca_t3::T3Auth;
+
+    #[tokio::test]
+    async fn waiting_for_user_input() {
+        let server = super::fake_engine::start_fake_server().await;
+        let rpc = T3Client::connect(
+            server.url.parse().unwrap(),
+            T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let conn = server.next_connection().await;
+        let task = tokio::spawn(async move {
+            let request = json!({"kind":"user_input","id":"r1","status":"pending","responseCapability":{"type":"live"}});
+            handle_request(&rpc, "thread", &request).await.unwrap();
+        });
+        let wire = conn.next_request_within(Duration::from_secs(2)).await;
+        assert!(
+            wire.is_none(),
+            "unsolicited response: {:?}",
+            wire.map(|r| r["payload"].clone())
+        );
+        task.await.unwrap();
     }
 }

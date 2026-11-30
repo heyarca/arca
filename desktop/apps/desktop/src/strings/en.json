@@ -1,4 +1,11 @@
 {
+  "questionOther": "Other",
+  "questionSend": "Send answer",
+  "questionAnswered": "Answer sent",
+  "questionAnswerFailed": "Could not send your answer. Try again.",
+  "chatNotifications": "Notifications",
+  "chatNotificationToggle": "Notify me when a chat finishes or needs an answer",
+  "chatNotificationError": "Could not read or save this preference.",
   "talkStart": "Talk",
   "talkPreparing": "Preparing voice…",
   "talkListening": "Listening",
