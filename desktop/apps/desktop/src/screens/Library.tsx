@@ -128,10 +128,12 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   );
   if (relay && connected) {
     return (
-      <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
-        data={data} relay={relay} query={query}
-        onRecord={onRecord} recording={recording} stage={stage} live={live}
-        onExitStage={() => setRecordStage(false)} chrome={chrome} />
+      <div className="swiftLib">
+        <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
+          data={data} relay={relay} query={query}
+          onRecord={onRecord} recording={recording} stage={stage} live={live}
+          onExitStage={() => setRecordStage(false)} chrome={chrome} />
+      </div>
     );
   }
   return (
