@@ -1,0 +1,147 @@
+import { VoiceActivity, wav, type MicFrame } from "./audio";
+import { Sentences } from "./sentences";
+
+export type TalkPhase = "preparing" | "listening" | "thinking" | "speaking";
+export interface TalkServices {
+  prepare(): Promise<void>;
+  recognize(audio: File, signal: AbortSignal): Promise<{ text: string; language: string }>;
+  speak(text: string, language: string): Promise<void>;
+  stopVoice(): Promise<void>;
+  onSpeaking(listener: () => void): () => void;
+}
+export interface TalkView {
+  phase(value: TalkPhase): void;
+  level(value: number): void;
+  draft(value: string): void;
+  error(reason: "voice" | "mic" | "provider"): void;
+  send(text: string, delta: (text: string) => void): Promise<boolean>;
+  interrupt(): void;
+}
+
+// One active microphone, one decoder request, and one ordered queue per reply.
+export class TalkSession {
+  readonly lifetime = new AbortController();
+  private vad = new VoiceActivity();
+  private turn = 0;
+  private receiving = false;
+  private responding = false;
+  private buffer: Float32Array[] = [];
+  private samples = 0;
+  private committed = "";
+  private language = "en";
+  private voiceRevision = 0;
+  private partial: { revision: number; text: string; language: string } | null = null;
+  private decoding: Promise<void> = Promise.resolve();
+  private decodingCount = 0;
+  private sending: Promise<unknown> = Promise.resolve();
+  private disposeSpeaking: () => void;
+
+  constructor(private api: TalkServices, private view: TalkView) {
+    this.disposeSpeaking = api.onSpeaking(() => {
+      if (this.responding && !this.lifetime.signal.aborted) this.view.phase("speaking");
+    });
+  }
+
+  close() {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.disposeSpeaking();
+    void this.api.stopVoice().catch(() => {});
+    this.buffer = [];
+    this.view.draft("");
+  }
+
+  fail(reason: "voice" | "mic" | "provider") {
+    if (this.lifetime.signal.aborted) return;
+    this.close();
+    this.view.error(reason);
+  }
+
+  frame = (frame: MicFrame) => {
+    if (this.lifetime.signal.aborted) return;
+    this.view.level(frame.level);
+    const event = this.vad.push(frame);
+    if (event.start) {
+      this.turn++;
+      this.partial = null;
+      if (this.responding) {
+        this.responding = false;
+        void this.api.stopVoice().catch(() => {});
+        this.view.interrupt();
+      }
+      this.receiving = true;
+      this.committed = "";
+      this.buffer = [];
+      this.samples = 0;
+      this.view.draft("");
+      this.view.phase("listening");
+    }
+    if (!this.receiving) return;
+    if (event.voiced) this.voiceRevision++;
+    for (const pcm of event.frames) { this.buffer.push(pcm); this.samples += pcm.length; }
+    if (event.end) {
+      this.receiving = false;
+      this.view.phase("thinking");
+      this.decode("final");
+    } else if (this.samples >= 16000 * 12) {
+      this.decode("segment");
+    } else if (this.decodingCount === 0 && this.samples >= 16000 && this.samples % 16000 < frame.pcm.length) {
+      this.decode("partial");
+    }
+  };
+
+  private decode(kind: "partial" | "segment" | "final") {
+    const id = this.turn;
+    const revision = this.voiceRevision;
+    const frames = this.buffer.slice();
+    if (kind !== "partial") { this.buffer = []; this.samples = 0; }
+    this.decodingCount++;
+    const current = () => id === this.turn && !this.lifetime.signal.aborted;
+    this.decoding = this.decoding.then(async () => {
+      if (!current() || (kind === "partial" && !this.receiving)) return;
+      // Trailing silence adds no words. The last partial may already cover every voiced frame.
+      const cached = this.partial?.revision === revision ? this.partial : null;
+      const result = (kind === "final" && cached?.text ? cached : null) ??
+        await this.api.recognize(wav(frames), this.lifetime.signal);
+      if (!current()) return;
+      const text = [this.committed, result.text.trim()].filter(Boolean).join(" ");
+      if (result.language) this.language = result.language;
+      this.view.draft(text);
+      if (kind === "partial") this.partial = { revision, ...result };
+      if (kind === "segment") { this.committed = text; this.partial = null; }
+      if (kind === "final") {
+        if (text) void this.reply(id, text);
+        else this.view.phase("listening");
+      }
+    }).catch(() => { if (current()) this.fail("voice"); }).finally(() => { this.decodingCount--; });
+  }
+
+  private async reply(id: number, text: string) {
+    const current = () => id === this.turn && !this.lifetime.signal.aborted;
+    await this.sending;
+    if (!current()) return;
+    this.responding = true;
+    const language = this.language;
+    const sentences = new Sentences(language === "ko" ? "자세한 내용은 화면에 표시했어요." : "I've put the details on screen.");
+    let playback = Promise.resolve();
+    const enqueue = (delta: string, final = false) => {
+      if (!current()) return;
+      for (const sentence of sentences.push(delta, final)) {
+        playback = playback.then(async () => {
+          if (current()) await this.api.speak(sentence, language);
+        }).catch(() => { if (current()) this.fail("voice"); });
+      }
+    };
+    const send = this.view.send(text, enqueue);
+    this.sending = send.catch(() => false);
+    const ok = await this.sending;
+    if (!current()) return;
+    if (!ok) { this.fail("provider"); return; }
+    enqueue("", true);
+    await playback;
+    if (!current()) return;
+    this.responding = false;
+    this.view.draft("");
+    this.view.phase("listening");
+  }
+}

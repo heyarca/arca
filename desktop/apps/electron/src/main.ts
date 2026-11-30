@@ -1,7 +1,8 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, systemPreferences } from "electron";
+import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
@@ -42,6 +43,7 @@ let proxy: HarnessProxy | null = null;
 let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+let stopVoice = () => {};
 
 const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
 
@@ -122,6 +124,14 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission !== "media") { callback(contents === window.webContents); return; }
+    if (contents !== window.webContents || !details.isMainFrame || !("mediaTypes" in details) || !details.mediaTypes?.length ||
+        details.mediaTypes.some(type => type !== "audio")) { callback(false); return; }
+    void systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
+  });
+  window.webContents.on("render-process-gone", () => stopVoice());
+  window.on("closed", () => stopVoice());
   markStartup("window");
   guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
@@ -155,6 +165,7 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
+  stopVoice();
   event.preventDefault();
   const stopped = (async () => {
     await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
@@ -183,6 +194,7 @@ app.whenReady().then(() => {
     },
   });
 
+  stopVoice = registerTalkVoice(() => mainWindow);
   registerIpc(signInStore, browserManager);
   endpoint = startBackend(signInStore).catch((error: unknown) => {
     log(`harness proxy failed: ${describe(error)}`);

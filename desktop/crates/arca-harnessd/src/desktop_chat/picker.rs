@@ -44,6 +44,53 @@ pub(super) fn can_run(p: &Value) -> bool {
             || p["modelsRetained"] == true)
 }
 
+pub(super) fn subscription(p: &Value) -> bool {
+    if p["enabled"] != true
+        || p["installed"] != true
+        || p["auth"]["status"] != "authenticated"
+        || !p["auth"]["endpoint"].is_null()
+    {
+        return false;
+    }
+    let auth = p["auth"]["type"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match p["driver"].as_str() {
+        Some("codex") => {
+            // A stored ChatGPT login can coexist with a custom inference route.
+            // The bundled engine marks that route's native quota unsupported.
+            auth == "chatgpt"
+                && (p["auth"]["subscriptionSharing"] == true
+                    || (p["usageLimits"].is_object()
+                        && p["usageLimits"]["unavailable"]["reason"] != "unsupported"))
+        }
+        Some("claudeAgent") => matches!(
+            auth.as_str(),
+            "pro"
+                | "max"
+                | "max5"
+                | "max20"
+                | "team"
+                | "enterprise"
+                | "claude_max_subscription"
+                | "claude_pro_subscription"
+                | "claude_team_subscription"
+                | "claude_enterprise_subscription"
+                | "claude_max_5x_subscription"
+                | "claude_max_20x_subscription"
+        ),
+        Some("grok") => auth == "cached_token",
+        Some("antigravity") => matches!(auth.as_str(), "oauth-personal" | "oauth-business"),
+        Some("kiro") => {
+            auth.is_empty()
+                && p["auth"]["label"] == "Kiro account"
+                && p["auth"]["email"].is_string()
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn runtime_mode(
     p: &Value,
     requested: Option<&str>,
@@ -142,10 +189,7 @@ mod tests {
             "full-access"
         );
         p["supportedRuntimeModes"] = json!(["auto", "approval-required"]);
-        assert_eq!(
-            runtime_mode(&p, None, Some("full-access")).unwrap(),
-            "auto"
-        );
+        assert_eq!(runtime_mode(&p, None, Some("full-access")).unwrap(), "auto");
         assert!(runtime_mode(&p, Some("full-access"), None).is_err());
         p["auth"]["status"] = json!("unauthenticated");
         assert!(!can_run(&p));

@@ -92,6 +92,7 @@ struct Meetings {
     dir: PathBuf,
     model_dir: PathBuf,
     worker: Mutex<()>,
+    talk_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
 }
 type MeetingsApp = Arc<Meetings>;
@@ -194,6 +195,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         dir,
         model_dir,
         worker: Mutex::new(()),
+        talk_worker: Mutex::new(()),
         capture: Mutex::new(None),
     });
     if let Ok(ids) = app.ids() {
@@ -216,6 +218,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         }
     }
     Ok(Router::new()
+        .route("/v3/talk/prepare", post(inference::prepare))
+        .route(
+            "/v3/talk/transcribe",
+            post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
+        )
         .route("/v3/meetings", get(list))
         .route(
             "/v3/meetings/import",
@@ -359,6 +366,7 @@ mod tests {
             dir: path.to_owned(),
             model_dir: path.join("models"),
             worker: Mutex::new(()),
+            talk_worker: Mutex::new(()),
             capture: Mutex::new(None),
         })
     }

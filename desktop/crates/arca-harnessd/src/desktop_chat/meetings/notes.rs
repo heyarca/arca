@@ -16,72 +16,6 @@ fn date_ok(date: &str) -> bool {
     )
     .is_ok()
 }
-// The interactive picker may also advertise API-key providers. Recheck the
-// live authentication record before each automatic dispatch, including retries.
-async fn require_subscription(s: &MeetingsApp, id: &str) -> Result<()> {
-    let config = s
-        .chat
-        .rpc()
-        .await?
-        .unary("server.getConfig", &json!({}))
-        .await?;
-    if config["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|p| {
-            if p["instanceId"] != id
-                || p["enabled"] != true
-                || p["installed"] != true
-                || p["auth"]["status"] != "authenticated"
-                || !p["auth"]["endpoint"].is_null()
-            {
-                return false;
-            }
-            let auth = p["auth"]["type"]
-                .as_str()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            match p["driver"].as_str() {
-                Some("codex") => {
-                    // A stored ChatGPT login can coexist with a custom inference route.
-                    // The bundled engine marks that route's native quota unsupported.
-                    auth == "chatgpt"
-                        && (p["auth"]["subscriptionSharing"] == true
-                            || (p["usageLimits"].is_object()
-                                && p["usageLimits"]["unavailable"]["reason"] != "unsupported"))
-                }
-                Some("claudeAgent") => matches!(
-                    auth.as_str(),
-                    "pro"
-                        | "max"
-                        | "max5"
-                        | "max20"
-                        | "team"
-                        | "enterprise"
-                        | "claude_max_subscription"
-                        | "claude_pro_subscription"
-                        | "claude_team_subscription"
-                        | "claude_enterprise_subscription"
-                        | "claude_max_5x_subscription"
-                        | "claude_max_20x_subscription"
-                ),
-                Some("grok") => auth == "cached_token",
-                Some("antigravity") => matches!(auth.as_str(), "oauth-personal" | "oauth-business"),
-                Some("kiro") => {
-                    auth.is_empty()
-                        && p["auth"]["label"] == "Kiro account"
-                        && p["auth"]["email"].is_string()
-                }
-                _ => false,
-            }
-        })
-    {
-        Ok(())
-    } else {
-        Err(Failure("meeting notes require a signed-in subscription"))
-    }
-}
 fn prompt(segments: &[Segment], offset: usize, date: &str) -> String {
     let transcript = segments
         .iter()
@@ -98,6 +32,7 @@ fn prompt(segments: &[Segment], offset: usize, date: &str) -> String {
 
 pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let selection = Selection {
+        subscription_only: true,
         provider: m.choice.provider.clone(),
         model: m.choice.model.clone(),
         title: Some("Meeting notes".into()),
@@ -131,8 +66,8 @@ pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             }
             end = offset + (end - offset) / 2;
         };
-        require_subscription(s, &provider).await?;
         let selected = Selection {
+            subscription_only: true,
             provider: Some(provider.clone()),
             model: m.model.clone(),
             access: Some("approval-required".into()),

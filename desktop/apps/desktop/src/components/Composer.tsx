@@ -3,10 +3,11 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, leading, trailing, stop }: {
+export function Composer({ onSend, initialDraft = "", disabled = false, voiceDraft, leading, trailing, stop }: {
   onSend: (text: string) => void | boolean | Promise<void>;
   initialDraft?: string;
   disabled?: boolean;
+  voiceDraft?: string;
   /** Controls before the field (the chat's attach menu) and before Send (model picker, mic). */
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -51,7 +52,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, leading,
   return (
     <div className="composer">
       {leading}
-      <textarea
+      {voiceDraft !== undefined && <textarea aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
+      <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
         ref={editor}
         aria-label={t("talkToArca")}
         placeholder={t("talkToArca")}
@@ -74,7 +76,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, leading,
       {trailing}
       {stop ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
         <Icon name="stop" />
-      </button> : <button type="button" className="button primary send-button" disabled={disabled || !hasDraft} onClick={send}>
+      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !hasDraft} onClick={send}>
         <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
       </button>}
     </div>

@@ -10,6 +10,9 @@ export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
 export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string };
 
 export type ArcaBridge = {
+  speak(text: string, language: string): Promise<void>;
+  stopVoice(): Promise<void>;
+  onSpeaking(listener: () => void): () => void;
   deviceRequest(operation: DeviceOperation, token?: string): Promise<DeviceResponse>;
   loginInTerminal(driver: string): Promise<void>;
   appInfo(): Promise<ArcaAppInfo>;

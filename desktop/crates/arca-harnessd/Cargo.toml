@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+tempfile = "3"
 sha2 = "0.10"
 arca-audio = { path = "../arca-audio" }
 arca-brain = { path = "../arca-brain" }
@@ -40,6 +41,5 @@ keyring = "=4.2.0"
 
 [dev-dependencies]
 arca-core = { path = "../arca-core" }
-tempfile = "3"
 tokio = { version = "1", features = ["time"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }

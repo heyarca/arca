@@ -9,6 +9,13 @@ import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 contextBridge.exposeInMainWorld(
   "arca",
   {
+    speak: (text, language) => ipcRenderer.invoke("arca:talk-speak", text, language),
+    stopVoice: () => ipcRenderer.invoke("arca:talk-stop"),
+    onSpeaking: (listener) => {
+      const forward = () => listener();
+      ipcRenderer.on("arca:talk-speaking", forward);
+      return () => ipcRenderer.removeListener("arca:talk-speaking", forward);
+    },
     deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     loginInTerminal: (driver) => ipcRenderer.invoke("arca:provider-login", driver),
     appInfo: () => ipcRenderer.invoke("arca:app-info"),

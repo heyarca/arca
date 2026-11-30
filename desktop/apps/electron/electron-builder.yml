@@ -24,8 +24,9 @@ protocols:
     schemes:
       - arca-mac
 mac:
+  entitlements: build/entitlements.mac.plist
   extendInfo:
-    NSMicrophoneUsageDescription: Arca records meeting audio on this Mac.
+    NSMicrophoneUsageDescription: Arca uses your microphone for Talk and for meetings you choose to record.
     NSAudioCaptureUsageDescription: Arca records meeting audio from other apps on this Mac.
   category: public.app-category.productivity
   minimumSystemVersion: "15.0"
