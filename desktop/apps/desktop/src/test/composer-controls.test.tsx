@@ -74,6 +74,15 @@ describe("composer controls", () => {
     expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
   });
 
+  it("localizes both service tiers in Korean", async () => {
+    localStorage.setItem("appLanguage", "ko");
+    render(<App data={withProviders()} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(catalogs.ko.modelPicker + ": Fable") }));
+    const speed = within(screen.getByRole("radiogroup", { name: catalogs.ko.modelSpeed }));
+    expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedStandard })).toBeTruthy();
+    expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
+  });
+
   it("opens the plus menu and says attachments are not connected yet", async () => {
     render(<App data={fixtureData()} />);
     fireEvent.click(await screen.findByRole("button", { name: labels.attachMenu }));

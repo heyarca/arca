@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import type { DesktopData, SkillEntry } from "../data/contract";
-import type { MeetingRow } from "../data/localMeetings";
+import { useLocalToday, localDateOffset, type MeetingRow } from "../data/localMeetings";
 import type { useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -39,7 +39,9 @@ export function World({ data, chat, onTry }: {
 }) {
   const { lang, t } = useLanguage();
   const [skills, setSkills] = useState<SkillEntry[] | null>(null);
-  const [meetings, setMeetings] = useState<MeetingRow[]>([]);
+  const today = useLocalToday();
+  const [meetings, setMeetings] = useState<MeetingRow[] | null>(null);
+  const [messageDays, setMessageDays] = useState<string[] | null>(null);
   useEffect(() => {
     let current = true;
     if (data.skillCatalog) void Promise.resolve().then(() => data.skillCatalog!()).then(
@@ -47,27 +49,38 @@ export function World({ data, chat, onTry }: {
       (error: unknown) => { console.warn("Arca world: the skill catalog could not be read", error); if (current) setSkills([]); },
     );
     else setSkills([]);
-    if (data.localMeetings) void Promise.resolve().then(() => data.localMeetings!.list()).then(
-      (index) => { if (current) setMeetings(index.meetings); }, () => undefined,
-    );
     return () => { current = false; };
   }, [data]);
-  const threads = Array.isArray(chat.threads) ? chat.threads : [];
-  const active = new Set([...threads.flatMap((thread) => [day(thread.createdAt), day(thread.updatedAt)]), ...meetings.map((row) => day(row.createdAt))]);
-  const days = streak(active);
-  const monthAgo = Date.now() - 30 * 86_400_000;
-  const month = [...active].filter((value) => new Date(`${value}T12:00:00`).getTime() >= monthAgo).length;
+  useEffect(() => {
+    let current = true;
+    if (data.chatActivityDays) void data.chatActivityDays().then(
+      (days) => { if (current) setMessageDays(days); },
+      () => { if (current) setMessageDays(null); },
+    );
+    if (data.localMeetings) void Promise.resolve().then(() => data.localMeetings!.list()).then(
+      (index) => { if (current) setMeetings(index.meetings); }, () => { if (current) setMeetings(null); },
+    );
+    return () => { current = false; };
+  }, [data, today]);
+  const chatDays = data.chatActivityDays ? messageDays : Array.isArray(chat.threads)
+    ? chat.threads.flatMap(thread => thread.messages.map(message => day(message.createdAt))) : null;
+  const ready = chatDays !== null && (!data.localMeetings || meetings !== null);
+  const active = new Set([...(chatDays ?? []), ...(meetings ?? []).map(row => day(row.createdAt))]);
+  const days = streak(active, today);
+  const first = day(localDateOffset(today, -29).getTime());
+  const last = day(today.getTime());
+  const month = [...active].filter(value => value >= first && value <= last).length;
   const number = (value: number) => new Intl.NumberFormat(lang).format(value);
   return (
     <div className="insights world">
       <header className="insights-header"><h1>{t("world")}</h1></header>
-      <section className="world-streak" aria-label={t("worldStreak")}>
+      {ready && <section className="world-streak" aria-label={t("worldStreak")}>
         <span className="world-streak-pet"><ArcaPet size="card" mood={days > 0 ? "listening" : "idle"} /></span>
         <div>
           <p className="world-streak-value">{t("worldStreakDays").replace("{count}", number(days))}</p>
-          <p className="connect-note">{days > 0 ? t("worldStreakDetail").replace("{count}", number(month)) : t("worldStreakStart")}</p>
+          <p className="connect-note">{month > 0 ? t("worldStreakDetail").replace("{count}", number(month)) : t("worldStreakStart")}</p>
         </div>
-      </section>
+      </section>}
       <section className="world-section" aria-label={t("worldSkills")}>
         <h2>{t("worldSkills")}</h2>
         <p className="connect-note">{t("worldSkillsDetail")}</p>

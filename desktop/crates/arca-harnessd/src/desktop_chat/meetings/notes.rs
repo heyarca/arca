@@ -121,7 +121,7 @@ fn parse_notes(reply: &Value, indices: std::ops::Range<usize>) -> Result<Notes> 
     Ok(notes)
 }
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    let brain = s.brain()?;
+    let brain = s.brain();
     let id = m.id.to_string();
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let err = |_: arca_brain::BrainError| Failure("could not save meeting to the local brain");

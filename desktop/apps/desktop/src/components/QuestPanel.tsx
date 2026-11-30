@@ -35,28 +35,31 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
 }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(readOpen);
-  const [runs, setRuns] = useState<RunListItem[] | null>(null);
+  const [runs, setRuns] = useState<RunListItem[] | "error" | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
+    let latest = 0;
     const load = () => {
+      const request = ++latest;
       void Promise.resolve().then(() => harness.listRuns()).then(
-        (items) => { if (current) setRuns(items); },
+        (items) => { if (current && request === latest) setRuns(items); },
         (error: unknown) => {
           console.warn("Arca quests: the run list could not be read", error);
-          if (current) setRuns((previous) => Array.isArray(previous) ? previous : []);
+          if (current && request === latest) setRuns("error");
         },
       );
     };
     load();
     window.addEventListener("focus", load);
     return () => { current = false; window.removeEventListener("focus", load); };
-  }, [harness]);
+  }, [harness, attempt]);
   function toggle() {
     const next = !open;
     setOpen(next);
     try { localStorage.setItem(STORAGE_KEY, next ? "open" : "closed"); } catch { /* per-viewer convenience only */ }
   }
-  const list = runs ?? [];
+  const list = Array.isArray(runs) ? runs : [];
   const today = list.filter(({ run }) => NEEDS_YOU.includes(run.state));
   const workers = list.filter(({ run }) => WORKING.includes(run.state));
   const threads = runningThreads(chat.threads);
@@ -74,9 +77,10 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
         <h2>{t("quests")}</h2>
         <button type="button" className="icon-button subtle" onClick={toggle} aria-expanded="true" aria-label={t("questHide")} title={t("questHide")}><Icon name="sidebarRight" /></button>
       </header>
-      <QuestSection title={t("questToday")} count={runs === null ? null : today.length}
+      <QuestSection title={t("questToday")} count={!Array.isArray(runs) ? null : today.length}
         action={<button type="button" className="text-button" onClick={onOpenActions}>{t("questAll")}</button>}>
-        {runs === null ? <p className="quest-note" role="status">{t("loading")}</p>
+        {runs === "error" ? <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button>
+          : runs === null ? <p className="quest-note" role="status">{t("loading")}</p>
             : today.length === 0 ? <p className="quest-note">{t("questTodayEmpty")}</p>
               : <ul className="quest-items">{today.map(({ run, title }) => <li key={run.runId}>
                 <button type="button" className="quest-item" onClick={onOpenActions}>
@@ -86,8 +90,8 @@ export function QuestPanel({ harness = nativeHarnessData, chat, onOpenActions, o
                 </button>
               </li>)}</ul>}
       </QuestSection>
-      <QuestSection title={t("questWorkers")} count={runs === null ? null : workers.length + threads.length}>
-        {workers.length + threads.length === 0 ? <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>
+      <QuestSection title={t("questWorkers")} count={!Array.isArray(runs) ? null : workers.length + threads.length}>
+        {workers.length + threads.length === 0 ? runs === "error" ? null : <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>
           : <ul className="quest-items">
             {threads.map((thread) => <li key={thread.id}><button type="button" className="quest-item" onClick={() => onOpenChat(thread.id)}>
               <span className="quest-live" aria-hidden="true" />

@@ -215,7 +215,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
           {selected && (selected.model.speeds.length > 0 || selected.provider.access.length > 0) && <div className="model-footer">
             {selected.model.speeds.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelSpeed")}>
               {selected.model.speeds.map((speed) => <button key={speed.id} type="button" role="radio" aria-checked={effective?.speed === speed.id}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{optionLabel(speed, t)}</button>)}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{speed.id === "default" ? t("modelSpeedStandard") : speed.id === "priority" ? t("modelSpeedFast") : optionLabel(speed, t)}</button>)}
             </div>}
             {selected.provider.access.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
               {selected.provider.access.map((access) => <button key={access} type="button" role="radio" aria-checked={effective?.access === access}

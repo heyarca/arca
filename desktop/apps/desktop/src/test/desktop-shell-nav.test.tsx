@@ -1,5 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { Insights } from "../screens/Insights";
+import { World } from "../screens/World";
+import { useChat } from "../data/useChat";
 import { App } from "../App";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
@@ -103,11 +106,16 @@ describe("desktop shell navigation", () => {
     expect(document.querySelector(".insights button")).toBeNull();
   });
 
-  it("keeps a failed task read off the first screen: the quest panel shows an empty day", async () => {
-    const harness = { listRuns: async () => { throw new Error("engine starting"); } } as unknown as HarnessData;
+  it("only shows an empty quest list after a successful retry", async () => {
+    const listRuns = vi.fn().mockRejectedValueOnce(new Error("engine starting")).mockResolvedValue([]);
+    const harness = { listRuns } as unknown as HarnessData;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     render(<App data={fixtureData()} harness={harness} />);
     const panel = within(screen.getByRole("region", { name: labels.quests }));
+    const retry = await panel.findByRole("button", { name: labels.tryAgain });
+    expect(panel.queryByText(labels.questTodayEmpty)).toBeNull();
+    expect(panel.queryByText(labels.questWorkersEmpty)).toBeNull();
+    fireEvent.click(retry);
     expect(await panel.findByText(labels.questTodayEmpty)).toBeTruthy();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
@@ -123,6 +131,23 @@ describe("desktop shell navigation", () => {
     localStorage.clear();
     render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [provider(false)] })} />);
     await waitFor(() => expect(document.querySelector("dialog.ai-welcome")).not.toBeNull());
+  });
+
+  it("waits for checking, recognizes an offline signed-in provider and reopens after sign-out", async () => {
+    let provider: ChatProvider = { id: "p", name: "P", available: false, authStatus: "unknown", state: "checking", models: [], accessModes: [] };
+    const list = vi.fn(async () => [provider]);
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: list })} />);
+    await screen.findByText(labels.emptyChats);
+    expect(document.querySelector(".ai-welcome")).toBeNull();
+    provider = { ...provider, authStatus: "authenticated", state: "attention" };
+    await act(async () => window.dispatchEvent(new Event("arca:providers-changed")));
+    expect(document.querySelector(".ai-welcome")).toBeNull();
+    provider = { ...provider, authStatus: "unauthenticated", state: "signIn" };
+    await act(async () => window.dispatchEvent(new Event("arca:providers-changed")));
+    expect(await screen.findByRole("heading", { name: labels.aiConnect })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: labels.aiSkip }));
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(document.querySelector(".ai-welcome")).toBeNull();
   });
 
   it("puts recent recordings on Memory and opens Library from See all", async () => {
@@ -159,11 +184,70 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("button", { name: labels.connectShareMac })).toBeNull();
   });
 
+  it("keeps forward actions disabled until retry can read the full message", async () => {
+    const detail = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(threads[0]);
+    const copy = vi.fn();
+    render(<App data={fixtureData({ listChatThreads: async () => [{ ...threads[0]!, messages: [] }],
+      readChatThread: detail, copyMarkdownCode: copy, shareText: async () => {} })} />);
+    fireEvent.click(screen.getByRole("button", { name: labels.connect }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.connectForwardAction + ": Release notes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: labels.connectForward }));
+    const retry = await dialog.findByRole("button", { name: labels.tryAgain });
+    const copyButton = dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectCopy });
+    expect(copyButton.disabled).toBe(true);
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectShareMac }).disabled).toBe(true);
+    fireEvent.click(copyButton);
+    expect(copy).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(copyButton.disabled).toBe(false));
+    fireEvent.click(copyButton);
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining("Body of Release notes"));
+  });
+
+  it("rolls all weekly metrics over at local Monday midnight and counts every run state", async () => {
+    vi.useFakeTimers();
+    const sunday = new Date(2026, 10, 29, 23, 59, 59);
+    vi.setSystemTime(sunday);
+    const row = { id: "meeting", title: "Design", tldr: null, createdAt: sunday.getTime(), phase: "complete" as const, provider: null, model: null };
+    const data = fixtureData({ listChatThreads: async () => [thread("sun", "Sunday", { updatedAt: sunday.toISOString() })],
+      localMeetings: { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error(); },
+        import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false } });
+    const states: RunSummary["state"][] = ["accepted", "queued", "running", "awaitingApproval", "needsReconciliation", "failed", "stopped", "succeeded"];
+    const harness = { listRuns: async () => states.map(state => ({ run: { state } })) } as unknown as HarnessData;
+    function View() { return <Insights data={data} chat={useChat(data)} harness={harness} />; }
+    await act(async () => { render(<View />); });
+    const count = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+    expect(count(labels.insightsStatChatsWeek)).toBe("1");
+    expect(count(labels.insightsStatRecordingsWeek)).toBe("1");
+    expect(screen.getByRole("region", { name: labels.insightsWhereWorked })).toBeTruthy();
+    const progress = screen.getByRole("progressbar", { name: labels.insightsTasksDone });
+    expect([progress.getAttribute("aria-valuenow"), progress.getAttribute("aria-valuemax")]).toEqual(["1", "8"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(count(labels.insightsStatChatsWeek)).toBe("0");
+    expect(count(labels.insightsStatRecordingsWeek)).toBe("0");
+    expect(screen.queryByRole("region", { name: labels.insightsWhereWorked })).toBeNull();
+  });
+
+  it("counts the 30 local dates ending today and expires old activity at midnight", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 59));
+    const data = fixtureData({ chatActivityDays: async () => ["2026-10-31", "2026-11-01", "2026-11-10", "2026-11-28", "2026-11-29"],
+      listChatThreads: async () => [thread("metadata", "Renamed", { updatedAt: new Date().toISOString(), messages: [] })] });
+    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} />; }
+    await act(async () => { render(<View />); });
+    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "2"))).toBeTruthy();
+    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "4"))).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "0"))).toBeTruthy();
+    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "3"))).toBeTruthy();
+  });
+
   it("shows Insights from real sources and World's skills with Try it filling the composer", async () => {
     render(<App data={fixtureData({
-      listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(), createdAt: new Date().toISOString() })),
+      listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
+        messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
       brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
-      promiseCounts: async () => ({ open: 1, done: 3, broken: 0, snoozed: 0 }),
+      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0 }),
       skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
         requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
     })} />);
@@ -172,12 +256,20 @@ describe("desktop shell navigation", () => {
     expect((await screen.findByText(labels.insightsStatChatsWeek)).nextElementSibling?.textContent).toBe("3");
     expect(within(await screen.findByRole("region", { name: labels.insightsWhoMet })).getByText("Yeo Joonho")).toBeTruthy();
     expect(within(await screen.findByRole("region", { name: labels.insightsProgress })).getByRole("progressbar", { name: labels.insightsPromisesKept }).getAttribute("aria-valuenow")).toBe("3");
+    expect(screen.getByRole("progressbar", { name: labels.insightsPromisesKept }).getAttribute("aria-valuemax")).toBe("11");
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
     expect(await screen.findByText(labels.worldStreakDays.replace("{count}", "1"))).toBeTruthy();
     const skills = within(await screen.findByRole("region", { name: labels.worldSkills }));
     expect(await skills.findByText("Web search")).toBeTruthy();
     fireEvent.click(skills.getByRole("button", { name: labels.worldTry }));
-    expect(((await screen.findByRole("textbox", { name: labels.talkToArca })) as HTMLTextAreaElement).value).toBe("Check today's USD/KRW rate");
+    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    expect(composer.value).toBe("Check today's USD/KRW rate");
+    fireEvent.input(composer, { target: { value: "" } });
+    const nav = within(screen.getByRole("navigation", { name: labels.primaryNavigation }));
+    fireEvent.click(nav.getByRole("button", { name: labels.memory }));
+    await screen.findByRole("heading", { name: labels.memory });
+    fireEvent.click(nav.getByRole("button", { name: labels.chat }));
+    expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca })).value).toBe("");
   });
 });
 

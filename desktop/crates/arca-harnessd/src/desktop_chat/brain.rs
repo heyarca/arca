@@ -156,6 +156,7 @@ fn clean(text: &str) -> String {
 }
 
 impl Memory {
+    #[cfg(test)]
     pub fn open(
         path: &std::path::Path,
         thread_file: PathBuf,

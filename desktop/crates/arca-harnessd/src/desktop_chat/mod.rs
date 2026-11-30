@@ -68,11 +68,6 @@ impl Service {
         }
         Ok(tokio::sync::MutexGuard::map(g, |e| e.as_mut().unwrap()))
     }
-    fn brain(&self) -> Result<arca_brain::BrainStore> {
-        let path = std::env::var_os("ARCA_BRAIN_DB")
-            .map_or_else(|| self.state.join("brain.sqlite3"), PathBuf::from);
-        arca_brain::BrainStore::open(&path).map_err(|_| Failure("could not open local brain"))
-    }
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
     }
@@ -112,11 +107,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             .into(),
     );
     let secret = CallerSecret::new(key);
-    let memory = brain::Memory::open(
-        &crate::connectors::brain_path(&state),
-        state.join("memory-thread"),
-    )
-    .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
+    let brain_path = state.join("brain.sqlite3");
+    let memory = arca_brain::BrainStore::open_for_owner(&brain_path, &uid.0)
+        .and_then(|store| brain::Memory::with_store(store, state.join("memory-thread")))
+        .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
@@ -126,6 +120,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     });
     let routes = Router::new()
         .route("/v3/chat/threads", get(list).post(create))
+        .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/chat/providers", get(providers))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
@@ -160,7 +155,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/memory/entities/{id}", get(brain::entity))
         .with_state(app.clone())
-        .merge(crate::connectors::router(&state.join("harness.sqlite")));
+        .merge(crate::connectors::router(brain_path, &app.owner));
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app)?);
     let routes = routes
@@ -180,6 +175,39 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{}}
     Ok(())
 }
+/// Read only calendar days from the pinned engine projection. World does not
+/// need to launch the engine or transfer every conversation's message bodies.
+async fn activity_days(State(s): State<App>) -> Result<Json<Vec<String>>> {
+    let path = s.state.join("engine/userdata/statev2.sqlite");
+    let hidden = s.memory.memory_thread();
+    tokio::task::spawn_blocking(move || {
+        if !path.try_exists()? {
+            return Ok(Json(Vec::new()));
+        }
+        let read = |_| Failure("could not read chat activity");
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(read)?;
+        let mut query = db
+            .prepare(
+                "SELECT DISTINCT date(m.created_at, 'localtime') AS day
+             FROM orchestration_v2_projection_messages m
+             JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+             WHERE t.deleted_at IS NULL AND t.thread_id IS NOT ?1
+               AND m.role IN ('user', 'assistant') ORDER BY day",
+            )
+            .map_err(read)?;
+        let days = query
+            .query_map([hidden], |r| r.get::<_, String>(0))
+            .map_err(read)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(read)?;
+        Ok(Json(days))
+    })
+    .await
+    .map_err(|_| Failure("could not read chat activity"))?
+}
+
 async fn list(State(s): State<App>) -> Result<Json<Value>> {
     let mut guard = s.engine.lock().await;
     let cache = s.state.join("thread-list.json");
@@ -269,15 +297,12 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
-    let db = brain_path(&s);
-    if db.exists() {
-        let store =
-            arca_brain::BrainStore::open(&db).map_err(|_| Failure("could not open local brain"))?;
-        let receipts = store
-            .chat_reactions(&s.owner, &id)
-            .map_err(|_| Failure("could not read reactions"))?;
-        view["reactions"] = reaction_state(receipts);
-    }
+    let receipts = s
+        .memory
+        .store
+        .chat_reactions(&s.owner, &id)
+        .map_err(|_| Failure("could not read reactions"))?;
+    view["reactions"] = reaction_state(receipts);
     Ok(Json(view))
 }
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
@@ -379,10 +404,6 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
 }
 
-fn brain_path(s: &Service) -> PathBuf {
-    std::env::var_os("ARCA_BRAIN_DB").map_or_else(|| s.state.join("brain.sqlite3"), PathBuf::from)
-}
-
 fn gesture_hash(body: &Value) -> String {
     use sha2_11::Digest;
     sha2_11::Sha256::digest(body.to_string().as_bytes())
@@ -461,7 +482,7 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Respon
         return Err(Failure("invalid gesture"));
     }
     let hash = gesture_hash(&body);
-    let store = s.brain()?;
+    let store = &s.memory.store;
     let input = arca_brain::GestureInput {
         user_id: s.owner.clone(),
         collection_id: collection.into(),
@@ -489,23 +510,23 @@ async fn gesture(State(s): State<App>, Json(body): Json<Value>) -> Result<Respon
 /// The people the local brain knows (meeting notes add them), with how many promises are
 /// still open with each one, most open first.
 async fn people(State(s): State<App>) -> Result<Json<Value>> {
-    let store = s.brain()?;
+    let store = &s.memory.store;
     let read = |_| Failure("could not read the local brain");
-    let promises = store.list_promises(None).map_err(read)?;
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for promise in store.list_promises(None).map_err(read)? {
+        if promise.status == arca_brain::PromiseStatus::Open {
+            if promise.beneficiary_id != promise.promisor_id {
+                *counts.entry(promise.beneficiary_id).or_default() += 1;
+            }
+            *counts.entry(promise.promisor_id).or_default() += 1;
+        }
+    }
     let mut rows: Vec<_> = store
         .list_people()
         .map_err(read)?
         .into_iter()
-        // The owner entity is the user, not someone they met.
         .filter(|p| p.id != s.memory.owner)
-        .map(|p| {
-            let open = promises
-                .iter()
-                .filter(|q| q.status == arca_brain::PromiseStatus::Open)
-                .filter(|q| q.promisor_id == p.id || q.beneficiary_id == p.id)
-                .count();
-            (open, p)
-        })
+        .map(|person| (counts.remove(&person.id).unwrap_or_default(), person))
         .collect();
     rows.sort_by_key(|(open, _)| std::cmp::Reverse(*open));
     Ok(Json(json!(
@@ -518,7 +539,8 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
 /// How many promises the local brain holds in each state: the Insights progress line.
 async fn promise_counts(State(s): State<App>) -> Result<Json<Value>> {
     let promises = s
-        .brain()?
+        .memory
+        .store
         .list_promises(None)
         .map_err(|_| Failure("could not read the local brain"))?;
     let count = |status| promises.iter().filter(|p| p.status == status).count();

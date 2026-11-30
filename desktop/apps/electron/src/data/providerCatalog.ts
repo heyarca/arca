@@ -28,7 +28,8 @@ export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
     const available = p.enabled && p.installed && p.availability !== "unavailable" && p.auth.status !== "unauthenticated"
       && (p.auth.status === "authenticated" || p.status === "ready" || p.modelsRetained === true);
     const state = !p.enabled || p.status === "disabled" ? "disabled"
-      : !p.installed ? (p.status === "warning" && p.auth.status === "unknown" ? "checking" : "install")
+      : p.auth.status === "unknown" && (p.status === "checking" || (!p.installed && p.status === "warning")) ? "checking"
+      : !p.installed ? "install"
       : p.auth.status === "unauthenticated" ? "signIn" : available ? "ready" : "attention";
     return { id: p.instanceId, driver: p.driver, name: p.displayName ?? p.driver, available, state, setup: p.setup,
       authStatus: p.auth.status, message: p.unavailableReason ?? p.message, models: p.models.map(model),

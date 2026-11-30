@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import type { BrainPerson, ChatThread, DesktopData, PromiseCounts } from "../data/contract";
 import type { HarnessData, RunListItem } from "../data/harness";
-import type { MeetingRow } from "../data/localMeetings";
+import { localDateOffset, localWeekStart, useLocalToday, type MeetingRow } from "../data/localMeetings";
 import { hasMemory } from "../data/memory";
 import type { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
@@ -14,7 +14,6 @@ import "../styles/insights.css";
 // Insights, the life control room: who you met, where you worked, what moved forward, and what
 // Arca connected. Every number is read from this Mac (chat threads, recordings, the local brain,
 // the run list); a source that is missing shows a dash and its section stays out. Nothing is guessed.
-const WEEK_MS = 7 * 86_400_000;
 
 /** Reads an optional source once; null while loading or when it is missing or fails. */
 function useSource<T>(read: (() => Promise<T>) | undefined, label: string): T | null {
@@ -35,7 +34,7 @@ export function Insights({ data, memory, chat, harness }: {
   data: DesktopData; memory?: MemoryViewData | null; chat: ReturnType<typeof useChat>; harness?: HarnessData;
 }) {
   const { lang, t } = useLanguage();
-  const [now] = useState(() => Date.now());
+  const today = useLocalToday();
   const people = useSource<BrainPerson[]>(data.brainPeople, "people");
   const promises = useSource<PromiseCounts>(data.promiseCounts, "promises");
   // The local Brain is the source of the Memories count wherever it exists.
@@ -46,7 +45,12 @@ export function Insights({ data, memory, chat, harness }: {
   const meetings = useSource<MeetingRow[]>(readMeetings, "recordings");
   const runs = useSource<RunListItem[]>(readRuns, "tasks");
   const threads = Array.isArray(chat.threads) ? chat.threads : null;
-  const recent = (iso: string | number) => now - new Date(iso).getTime() < WEEK_MS;
+  const weekStart = localWeekStart(today).getTime();
+  const tomorrow = localDateOffset(today, 1).getTime();
+  const recent = (iso: string | number) => {
+    const time = new Date(iso).getTime();
+    return time >= weekStart && time < tomorrow;
+  };
   const format = (value: number | null) => value === null ? "—" : new Intl.NumberFormat(lang).format(value);
 
   const nodes = memory?.nodes ?? [];
@@ -58,19 +62,20 @@ export function Insights({ data, memory, chat, harness }: {
       link: [labels.get(edge.a), labels.get(edge.b)].filter(Boolean).join(" ↔ ") || null,
     })),
   ];
+  const weeklyThreads = threads?.filter(thread => recent(thread.updatedAt));
   const stats = [
-    { label: t("insightsStatChatsWeek"), value: threads ? threads.filter((thread) => recent(thread.updatedAt)).length : null },
+    { label: t("insightsStatChatsWeek"), value: weeklyThreads?.length ?? null },
     { label: t("insightsStatRecordingsWeek"), value: meetings ? meetings.filter((row) => recent(row.createdAt)).length : null },
     { label: t("insightsStatPeople"), value: people ? people.length : null },
     { label: t("insightsStatMemories"), value: brain ? brain.memoryCount ?? brain.decisions.length + brain.promises.length : memory ? nodes.length : null },
   ];
-  const places = threads ? workPlaces(threads.filter((thread) => recent(thread.updatedAt)), chat.projects, t("projectScratch")) : [];
+  const places = weeklyThreads ? workPlaces(weeklyThreads, chat.projects, t("projectScratch")) : [];
   const met = (people ?? []).slice(0, 6);
   const done = promises ? promises.done : 0;
-  const owed = promises ? promises.open + promises.snoozed : 0;
+  const promiseTotal = promises ? done + promises.open + promises.snoozed + promises.broken : 0;
   const finished = runs ? runs.filter(({ run }) => run.state === "succeeded").length : 0;
-  const waiting = runs ? runs.filter(({ run }) => ["awaitingApproval", "needsReconciliation", "failed"].includes(run.state)).length : 0;
-  const nothingYet = !insights.length && !met.length && !places.length && !(done + owed) && !(finished + waiting) && !data.localMeetings;
+  const taskTotal = runs?.length ?? 0;
+  const nothingYet = !insights.length && !met.length && !places.length && !promiseTotal && !taskTotal && !data.localMeetings;
   return (
     <div className="insights">
       <header className="insights-header"><h1>{t("insights")}</h1></header>
@@ -96,10 +101,10 @@ export function Insights({ data, memory, chat, harness }: {
             <span className="insights-row-meta">{t("insightsChatsCount").replace("{count}", format(place.count))}</span>
           </li>)}</ul>
         </section>}
-        {(done + owed > 0 || finished + waiting > 0) && <section className="insights-panel" aria-label={t("insightsProgress")}>
+        {(promiseTotal > 0 || taskTotal > 0) && <section className="insights-panel" aria-label={t("insightsProgress")}>
           <h2>{t("insightsProgress")}</h2>
-          {done + owed > 0 && <Progress label={t("insightsPromisesKept")} value={done} total={done + owed} format={format} />}
-          {finished + waiting > 0 && <Progress label={t("insightsTasksDone")} value={finished} total={finished + waiting} format={format} />}
+          {promiseTotal > 0 && <Progress label={t("insightsPromisesKept")} value={done} total={promiseTotal} format={format} />}
+          {taskTotal > 0 && <Progress label={t("insightsTasksDone")} value={finished} total={taskTotal} format={format} />}
         </section>}
       </div>
       {data.localMeetings && <LocalInsights api={data.localMeetings} />}

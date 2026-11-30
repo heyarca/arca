@@ -118,6 +118,7 @@ impl Default for Status {
 
 pub struct Connectors {
     brain_path: PathBuf,
+    owner: Option<String>,
     recordings: Box<dyn Source>,
     calendar: Box<dyn Source>,
     status: Mutex<[Status; 2]>,
@@ -131,10 +132,16 @@ impl Connectors {
     ) -> Self {
         Self {
             brain_path,
+            owner: None,
             recordings,
             calendar,
             status: Mutex::default(),
         }
+    }
+
+    pub fn for_owner(mut self, owner: &str) -> Self {
+        self.owner = Some(owner.to_owned());
+        self
     }
 
     pub fn status(&self) -> [Status; 2] {
@@ -185,7 +192,10 @@ impl Connectors {
         if items.is_empty() {
             return Ok(());
         }
-        let brain = BrainStore::open(&self.brain_path)?;
+        let brain = match &self.owner {
+            Some(owner) => BrainStore::open_for_owner(&self.brain_path, owner)?,
+            None => BrainStore::open(&self.brain_path)?,
+        };
         for mut item in items {
             item.account = hash(item.account.as_bytes());
             item.id = hash(item.id.as_bytes());

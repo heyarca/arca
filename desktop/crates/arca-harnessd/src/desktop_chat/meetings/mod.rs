@@ -176,8 +176,8 @@ impl Meetings {
         self.queue(id);
         Ok(())
     }
-    fn brain(&self) -> Result<arca_brain::BrainStore> {
-        self.chat.brain()
+    fn brain(&self) -> &arca_brain::BrainStore {
+        &self.chat.memory.store
     }
 }
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
@@ -265,7 +265,7 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     rows.sort_by_key(|v| std::cmp::Reverse(v["createdAt"].as_i64()));
     if !open.is_empty() {
         let ids = s
-            .brain()?
+            .brain()
             .list_promises(None)
             .map_err(|_| Failure("could not read promise states"))?
             .into_iter()
@@ -425,7 +425,7 @@ mod tests {
             .clone()
             .unwrap();
         notes::persist(&s, &mut m).unwrap();
-        let rows = s.brain().unwrap().list_promises(None).unwrap();
+        let rows = s.brain().list_promises(None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, first);
         assert_eq!(

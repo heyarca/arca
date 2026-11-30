@@ -148,6 +148,7 @@ export interface DesktopData {
   disconnectRelay(generation: number): Promise<Scoped<null>>;
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
+  chatActivityDays?(): Promise<string[]>;
   listChatThreads(): Promise<ChatThread[]>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
   loginInTerminal?(driver: string): Promise<void>;

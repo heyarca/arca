@@ -90,16 +90,20 @@ function ForwardSheet({ data, thread, onClose }: { data: DesktopData; thread: Ch
   const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState<string | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     let current = true;
+    setReadFailed(false);
+    setText(null);
     void Promise.resolve().then(() => data.readChatThread(thread.id)).then(
       (full) => { if (current) setText(forwardText(full, t)); },
-      () => { if (current) setText(forwardText(thread, t)); },
+      () => { if (current) setReadFailed(true); },
     );
     return () => { current = false; };
-  }, [data, thread, t]);
+  }, [data, thread, t, attempt]);
   async function run(action: () => Promise<void>, done: "copied" | null) {
     try { await action(); setStatus(done); if (!done) onClose(); } catch { setStatus("failed"); }
   }
@@ -111,7 +115,8 @@ function ForwardSheet({ data, thread, onClose }: { data: DesktopData; thread: Ch
       </header>
       <div className="forward-preview" aria-live="polite">
         <span className="insights-row-name">{thread.title || t("newChat")}</span>
-        <p>{text === null ? t("loading") : text.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>
+        {readFailed ? <><p>{t("loadError")}</p><button type="button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button></>
+          : <p>{text === null ? t("loading") : text.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>}
       </div>
       <div className="forward-actions">
         <button type="button" className="forward-action" disabled={text === null} onClick={() => void run(() => data.copyMarkdownCode(text!), "copied")}>

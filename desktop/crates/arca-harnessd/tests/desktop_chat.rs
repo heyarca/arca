@@ -7,7 +7,18 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[tokio::test]
 async fn authenticated_history_does_not_launch_an_engine() {
     let profile = tempfile::tempdir().unwrap();
+    let inherited = tempfile::tempdir().unwrap();
+    let other_db = inherited.path().join("brain.sqlite3");
+    arca_brain::BrainStore::open(&other_db)
+        .unwrap()
+        .create_entity(
+            &arca_brain::Commit::new("test", "foreign", "f"),
+            arca_brain::EntityKind::Person,
+            "Other profile",
+        )
+        .unwrap();
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+        .env("ARCA_BRAIN_DB", &other_db)
         .arg("--desktop-chat")
         .arg(profile.path())
         .arg(profile.path().join("no-engine"))
@@ -94,6 +105,79 @@ async fn authenticated_history_does_not_launch_an_engine() {
         read("/v3/brain/promises").await,
         serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0})
     );
+    let commit = |tag: &str| arca_brain::Commit::new("test", tag, tag);
+    let other = brain
+        .create_entity(&commit("person-2"), arca_brain::EntityKind::Person, "Alice")
+        .unwrap()
+        .value;
+    let event = brain
+        .record_event(
+            &commit("source"),
+            arca_brain::NewEvent {
+                channel: arca_brain::EventChannel::Meeting,
+                source_account: "local".into(),
+                source_object: "meeting".into(),
+                source_revision: "1".into(),
+                segment_key: "1".into(),
+                thread_key: None,
+                occurred_at: 1,
+                trust: arca_brain::EventTrust::Direct,
+                source_ref: serde_json::json!({}),
+                content_hash: "sample".into(),
+            },
+        )
+        .unwrap()
+        .value;
+    brain
+        .add_promise(
+            &commit("promise"),
+            arca_brain::NewPromise {
+                commitment_key: "first".into(),
+                promisor_id: people[0]["id"].as_str().unwrap().into(),
+                beneficiary_id: other.id,
+                action: "Review".into(),
+                source_event_id: event.id,
+                source_span: arca_brain::SourceSpan::Record,
+                due: None,
+            },
+            None,
+        )
+        .unwrap();
+    let people = read("/v3/brain/people").await;
+    assert_eq!(people.as_array().unwrap().len(), 2);
+    assert!(
+        people
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|person| person["openPromises"] == 1)
+    );
+    assert_eq!(read("/v3/brain/promises").await["open"], 1);
+    // Only local dates of actual messages in live threads count.
+    assert_eq!(read("/v3/chat/activity-days").await, serde_json::json!([]));
+    let dir = profile.path().join("engine/userdata");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("statev2.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE orchestration_v2_projection_messages(thread_id, role, created_at);
+        CREATE TABLE orchestration_v2_projection_threads(thread_id, deleted_at);
+        INSERT INTO orchestration_v2_projection_threads VALUES ('chat',NULL),('deleted','y');
+        INSERT INTO orchestration_v2_projection_messages VALUES
+        ('chat','user','2026-11-02T12:00:00'),('chat','assistant','2026-11-02T12:01:00'),
+        ('chat','assistant','2026-11-03T12:00:00'),('chat','system','2026-11-04T12:00:00'),
+        ('deleted','user','2026-11-05T12:00:00');",
+    )
+    .unwrap();
+    let expected_days = ["2026-11-02T12:00:00", "2026-11-03T12:00:00"].map(|stamp| {
+        db.query_row("SELECT date(?1, 'localtime')", [stamp], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap()
+    });
+    assert_eq!(
+        read("/v3/chat/activity-days").await,
+        serde_json::json!(expected_days)
+    );
     child.kill().await.unwrap();
 }
 
@@ -102,12 +186,13 @@ async fn authenticated_history_does_not_launch_an_engine() {
 #[tokio::test]
 async fn gestures_route_remembers_and_dedupes_without_an_engine() {
     let profile = tempfile::tempdir().unwrap();
+    let ignored = profile.path().join("ignored-override.sqlite3");
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
         .arg("--desktop-chat")
         .arg(profile.path())
         .arg(profile.path().join("no-engine"))
         .arg("local")
-        .env("ARCA_BRAIN_DB", profile.path().join("brain.sqlite3"))
+        .env("ARCA_BRAIN_DB", &ignored)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -187,5 +272,7 @@ async fn gestures_route_remembers_and_dedupes_without_an_engine() {
         .await
         .unwrap();
     assert!(index["ownerId"].is_string());
+    assert!(!ignored.exists());
+    assert!(profile.path().join("brain.sqlite3").is_file());
     child.kill().await.unwrap();
 }

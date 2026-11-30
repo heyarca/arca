@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tempfile = "3"
 sha2 = "0.10"
 arca-audio = { path = "../arca-audio" }

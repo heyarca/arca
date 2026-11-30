@@ -555,7 +555,10 @@ pub async fn serve_core(
     // on the fail-closed path, and close on their own once their runs go terminal
     // otherwise. Every branch aborts every loop, so no accept task can survive with a
     // listener still open.
-    let connectors = crate::connectors::router(&config.database_path);
+    let connectors = crate::connectors::router(
+        config.database_path.with_file_name("brain.sqlite3"),
+        &config.user_id,
+    );
     let mut unix_server = tokio::spawn({
         let service = Arc::clone(&service);
         let identity = identity.clone();

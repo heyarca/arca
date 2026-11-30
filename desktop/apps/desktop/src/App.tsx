@@ -41,32 +41,52 @@ const places = ["chat", "memory", "insights", "connect", "world"] as const;
 type Place = typeof places[number] | "library" | "actions";
 const SETUP_SEEN = "arcaAiSetupSeen";
 
-function setupSeen() {
-  try { return localStorage.getItem(SETUP_SEEN) !== null; } catch { return false; }
-}
-
-/// The "Connect your AI" welcome opens only on a first run with no provider signed in. The engine
-/// can still be starting, so the catalog is read a few times before giving up (and staying shut).
+// Dismissal lasts for this signed-out period. A successful connection re-arms
+// the welcome so signing out of the last provider can bring it back.
 function useWelcome(data: DesktopData) {
   const [open, setOpen] = useState(false);
+  const dismissed = useRef(false);
   useEffect(() => {
-    if (!data.providerAction || !data.listChatProviders || setupSeen()) return;
-    let current = true;
-    void (async () => {
-      for (let attempt = 0; attempt < 10 && current; attempt++) {
-        try {
-          const providers = await data.listChatProviders!();
-          if (!current) return;
-          if (providers.some((p) => p.available)) { try { localStorage.setItem(SETUP_SEEN, "1"); } catch { /* shown again next run */ } return; }
-          // A provider still being probed may turn out signed in, so wait for every answer.
-          if (providers.length > 0 && !providers.some((p) => p.state === "checking")) { setOpen(true); return; }
-        } catch { /* the engine is still starting */ }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-      }
-    })();
-    return () => { current = false; };
+    if (!data.providerAction || !data.listChatProviders) return;
+    const list = data.listChatProviders;
+    try { dismissed.current = localStorage.getItem(SETUP_SEEN) === "dismissed"; } catch { /* storage unavailable */ }
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      clearTimeout(timer);
+      const request = ++generation;
+      let delay = 3000;
+      try {
+        const providers = await list();
+        if (request !== generation) return;
+        if (providers.some(p => p.authStatus === "authenticated" || (p.authStatus === "unknown" && p.available && p.state === "ready"))) {
+          dismissed.current = false;
+          try { localStorage.setItem(SETUP_SEEN, "1"); } catch { /* per-session fallback */ }
+          setOpen(false);
+          delay = 60_000;
+        } else if (providers.length && providers.every(p => p.state !== "checking" &&
+          (p.authStatus === "unauthenticated" || p.state === "install" || p.state === "disabled"))) {
+          setOpen(!dismissed.current);
+          delay = 60_000;
+        }
+      } catch { /* retry after the engine starts */ }
+      if (request === generation) timer = setTimeout(refresh, delay);
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("arca:providers-changed", refresh);
+    return () => {
+      generation++;
+      clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("arca:providers-changed", refresh);
+    };
   }, [data]);
-  const close = useCallback(() => { try { localStorage.setItem(SETUP_SEEN, "1"); } catch { /* per-viewer only */ } setOpen(false); }, []);
+  const close = useCallback(() => {
+    dismissed.current = true;
+    try { localStorage.setItem(SETUP_SEEN, "dismissed"); } catch { /* per-session fallback */ }
+    setOpen(false);
+  }, []);
   return [open, close] as const;
 }
 
@@ -91,7 +111,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [recordingRequest, setRecordingRequest] = useState(0);
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
   const openLibrary = useCallback((recordingId: string | null) => { setLibraryFocus(recordingId); setPlace("library"); setSheet(null); }, []);
-  const [draft, setDraft] = useState<{ text: string; id: number } | null>(null);
+  const [draft, setDraft] = useState("");
+  const consumeDraft = useCallback(() => setDraft(""), []);
   const { t } = useLanguage();
   const signIn = useSignIn(data);
   const capture = useRecording(recording, signIn.ownerGeneration);
@@ -116,10 +137,15 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
   function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") setMemoryEntry((entry) => entry + 1); }
   const openChat = useCallback((id: string | null) => {
+    setDraft("");
     setPlace("chat");
     setSheet(null);
     if (id) void chat.openThread(id); else chat.newChat();
   }, [chat]);
+  function trySkill(text: string) {
+    openChat(null);
+    setDraft(text);
+  }
   const startRecording = () => {
     if (!identity && !data.localMeetings) { openProfile(); return; }
     setLibraryFocus(null);
@@ -184,14 +210,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft}
-            onTry={(text) => { openChat(null); setDraft((current) => ({ text, id: (current?.id ?? 0) + 1 })); }} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft}
-            onTry={(text) => { openChat(null); setDraft((current) => ({ text, id: (current?.id ?? 0) + 1 })); }} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} />}
         </main>
       </div>
     </OwnerGenerationContext.Provider>
@@ -206,7 +230,7 @@ type WorkspaceProps = {
   /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
   onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
-  onTry: (prompt: string) => void; draft: { text: string; id: number } | null;
+  onTry: (prompt: string) => void; draft: string; onDraftUsed: () => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -219,7 +243,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   return <>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
-        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} />
+        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} />
         <QuestPanel key={signIn.ownerGeneration} harness={harness} chat={chat} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}

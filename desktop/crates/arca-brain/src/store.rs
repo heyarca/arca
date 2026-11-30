@@ -131,6 +131,40 @@ impl BrainStore {
         Self::initialize(conn)
     }
 
+    /// Desktop entities and promises belong to one collection. Bind a legacy
+    /// account-directory database on first use and reject a different owner.
+    pub fn open_for_owner(path: &Path, owner: &str) -> Result<BrainStore, BrainError> {
+        let store = Self::open(path)?;
+        store.with_tx(|tx, _| {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS desktop_owner (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), owner TEXT NOT NULL
+            ) STRICT",
+            )?;
+            tx.execute(
+                // Older highlight receipts used the collection's synthetic "Me"
+                // entity. Reaction receipts carry the signed-in account id.
+                "INSERT OR IGNORE INTO desktop_owner
+                 SELECT 1, ?1 WHERE NOT EXISTS (SELECT 1 FROM desktop_owner)
+                 AND NOT EXISTS (SELECT 1 FROM gesture_receipts
+                     WHERE action LIKE 'reaction:%' AND user_id <> ?1)",
+                [owner],
+            )?;
+            let matches: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM desktop_owner WHERE owner = ?1)",
+                [owner],
+                |r| r.get(0),
+            )?;
+            if !matches {
+                return Err(BrainError::Conflict(
+                    "desktop collection owner mismatch".into(),
+                ));
+            }
+            Ok(())
+        })?;
+        Ok(store)
+    }
+
     fn initialize(conn: Connection) -> Result<BrainStore, BrainError> {
         let mut conn = conn;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;

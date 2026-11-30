@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
 
-const { loadFile, waitForEndpoint } = vi.hoisted(() => ({
+const { loadFile, waitForEndpoint, contents, handlers, popup } = vi.hoisted(() => ({
   loadFile: vi.fn(),
+  contents: { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn() }, on: vi.fn(), setWindowOpenHandler: vi.fn() },
+  handlers: new Map<string, (event: unknown, payload: unknown) => unknown>(),
+  popup: vi.fn(),
   waitForEndpoint: vi.fn(() => new Promise<boolean>(() => {})),
 }));
 
@@ -19,10 +22,11 @@ vi.mock("electron", () => ({
     once = vi.fn();
     on = vi.fn();
     loadFile = loadFile;
-    webContents = { session: { setPermissionRequestHandler: vi.fn() }, on: vi.fn(), setWindowOpenHandler: vi.fn() };
+    webContents = contents;
   },
   nativeTheme: { shouldUseDarkColors: false },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: { handle: (name: string, fn: (event: unknown, payload: unknown) => unknown) => handlers.set(name, fn) },
+  ShareMenu: class { popup = popup; },
   safeStorage: {},
   shell: {},
 }));
@@ -42,4 +46,16 @@ it("loads the window while the daemon readiness probe is pending", async () => {
   await import("../src/main");
   expect(waitForEndpoint).toHaveBeenCalledOnce();
   expect(loadFile).toHaveBeenCalledOnce();
+});
+
+it("shares only bounded text from the main frame", async () => {
+  await import("../src/main");
+  const share = handlers.get("arca:share-text")!;
+  const main = { sender: contents, senderFrame: contents.mainFrame };
+  expect(() => share({ ...main, senderFrame: {} }, "sample")).toThrow("unknown caller");
+  expect(() => share(main, " ".repeat(100_001))).toThrow("nothing to share");
+  expect(() => share(main, "   ")).toThrow("nothing to share");
+  expect(popup).not.toHaveBeenCalled();
+  share(main, "sample");
+  expect(popup).toHaveBeenCalledOnce();
 });

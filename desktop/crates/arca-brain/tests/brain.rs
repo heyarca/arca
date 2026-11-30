@@ -2298,3 +2298,48 @@ fn rrf_fusion_combines_ranked_lists() {
         "both are rank 3 of one list"
     );
 }
+
+#[test]
+fn an_account_collection_rejects_another_owner_when_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain.sqlite3");
+    let first = BrainStore::open_for_owner(&path, "account-a").unwrap();
+    first
+        .create_entity(&Commit::new("test", "1", "h"), EntityKind::Person, "First")
+        .unwrap();
+    drop(first);
+    assert!(BrainStore::open_for_owner(&path, "account-b").is_err());
+    assert_eq!(
+        BrainStore::open_for_owner(&path, "account-a")
+            .unwrap()
+            .list_people()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_legacy_collection_with_foreign_reactions_is_not_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain.sqlite3");
+    let legacy = BrainStore::open(&path).unwrap();
+    legacy
+        .add_gesture_receipt(GestureInput {
+            user_id: "first".into(),
+            collection_id: "chat".into(),
+            origin: "desktop".into(),
+            command_id: "1".into(),
+            request_hash: "h".into(),
+            target_ref: "{}".into(),
+            action: "reaction:add:ok".into(),
+            mapping_version: 1,
+            state: "received".into(),
+            memory_ref: None,
+            run_id: None,
+        })
+        .unwrap();
+    drop(legacy);
+    assert!(BrainStore::open_for_owner(&path, "other").is_err());
+    assert!(BrainStore::open_for_owner(&path, "first").is_ok());
+}

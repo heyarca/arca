@@ -124,8 +124,8 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     shell.showItemInFolder(value.folder);
   });
   ipcMain.handle("arca:share-text", (event, text: unknown) => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
-    if (typeof text !== "string" || !text.trim() || text.length > 100_000) throw new Error("nothing to share");
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    if (typeof text !== "string" || text.length > 100_000 || !text.trim()) throw new Error("nothing to share");
     new ShareMenu({ texts: [text] }).popup({ window: mainWindow });
   });
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
