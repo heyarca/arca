@@ -9,6 +9,7 @@ tempfile = "3"
 sha2 = "0.10"
 arca-audio = { path = "../arca-audio" }
 arca-brain = { path = "../arca-brain" }
+arca-skills = { path = "../arca-skills" }
 uuid = { version = "1", features = ["v4", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 arca-relay-link = { path = "../arca-relay-link" }

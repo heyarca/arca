@@ -1,7 +1,7 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
@@ -115,6 +115,11 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (typeof path !== "string" || !isAbsolute(path) || !existsSync(path) || !statSync(path).isDirectory()) throw new Error("not a folder");
     shell.showItemInFolder(path);
   });
+  ipcMain.handle("arca:share-text", (event, text: unknown) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    if (typeof text !== "string" || !text.trim() || text.length > 100_000) throw new Error("nothing to share");
+    new ShareMenu({ texts: [text] }).popup({ window: mainWindow });
+  });
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }
 
@@ -148,7 +153,7 @@ function createWindow(): BrowserWindow {
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     void window.loadURL(devServerUrl);
-    window.webContents.openDevTools({ mode: "detach" });
+    if (process.env.ARCA_DEVTOOLS === "1") window.webContents.openDevTools({ mode: "detach" });
   } else {
     void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
   }

@@ -35,6 +35,8 @@ export type ArcaBridge = {
   // The system folder picker; null when cancelled. Reveal shows an existing folder in Finder.
   pickFolder(): Promise<string | null>;
   revealPath(path: string): Promise<void>;
+  // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
+  shareText(text: string): Promise<void>;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
 };

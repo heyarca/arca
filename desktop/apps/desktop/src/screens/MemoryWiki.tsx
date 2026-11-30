@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
-import type { DesktopData } from "../data/contract";
+import type { BrainPerson, DesktopData } from "../data/contract";
+import type { MeetingRow } from "../data/localMeetings";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -15,7 +16,8 @@ import "../styles/memory-wiki.css";
 type Person = Awaited<ReturnType<DesktopData["peoplePage"]>>["people"][number];
 type Page =
   | { id: string; group: Group; title: string; kind: "node"; node: MemoryNode }
-  | { id: string; group: "people"; title: string; kind: "person"; person: Person };
+  | { id: string; group: "people"; title: string; kind: "person"; person: Person }
+  | { id: string; group: "people"; title: string; kind: "brainPerson"; person: BrainPerson };
 type Group = "people" | "projects" | "decisions" | "notes";
 
 const GROUPS: { id: Group; label: StringKey }[] = [
@@ -39,12 +41,23 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function MemoryWiki({ data, memory, initialView = "pages" }: {
+export function MemoryWiki({ data, memory, initialView = "pages", onOpenLibrary }: {
   data: DesktopData; memory?: MemoryViewData | null; initialView?: "pages" | "graph";
+  onOpenLibrary?: (recordingId: string | null) => void;
 }) {
   const { lang, t } = useLanguage();
   const [view, setView] = useState(initialView);
   const [people, setPeople] = useState<Person[]>([]);
+  const [brainPeople, setBrainPeople] = useState<BrainPerson[]>([]);
+  useEffect(() => {
+    let current = true;
+    if (!data.brainPeople) return;
+    void Promise.resolve().then(() => data.brainPeople!()).then(
+      (rows) => { if (current) setBrainPeople(rows); },
+      (error: unknown) => { console.warn("Arca memory: people could not be read", error); },
+    );
+    return () => { current = false; };
+  }, [data]);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   useEffect(() => {
@@ -61,13 +74,17 @@ export function MemoryWiki({ data, memory, initialView = "pages" }: {
       return group ? [{ id: `node:${node.id}`, group, title: node.label, kind: "node", node }] : [];
     });
     const fromPeople = people.map((person): Page => ({ id: `person:${person.id}`, group: "people", title: person.name, kind: "person", person }));
-    return [...fromPeople, ...fromNodes];
-  }, [memory, people]);
+    const cloudNames = new Set(people.map(({ name }) => name.trim().toLowerCase()));
+    const fromBrain = brainPeople.filter(({ name }) => !cloudNames.has(name.trim().toLowerCase()))
+      .map((person): Page => ({ id: `brain:${person.id}`, group: "people", title: person.name, kind: "brainPerson", person }));
+    return [...fromPeople, ...fromBrain, ...fromNodes];
+  }, [memory, people, brainPeople]);
   const needle = query.trim().toLocaleLowerCase(lang);
-  const visible = needle ? pages.filter((page) => [page.title, page.kind === "node" ? page.node.text ?? "" : page.person.company ?? ""]
+  const visible = needle ? pages.filter((page) => [page.title, page.kind === "node" ? page.node.text ?? "" : page.kind === "person" ? page.person.company ?? "" : ""]
     .some((value) => value.toLocaleLowerCase(lang).includes(needle))) : pages;
   const selected = pages.find(({ id }) => id === selectedId) ?? visible[0] ?? null;
-  const unavailable = !memory && people.length === 0;
+  // With local recordings there is always somewhere to start, so a missing graph is an empty memory.
+  const unavailable = !memory && people.length === 0 && brainPeople.length === 0 && !data.localMeetings;
   return (
     <div className="memory-wiki">
       <header className="memory-wiki-header">
@@ -77,6 +94,7 @@ export function MemoryWiki({ data, memory, initialView = "pages" }: {
             onClick={() => setView(option)}>{t(option === "pages" ? "memoryWikiPages" : "memoryWikiGraph")}</button>)}
         </div>
       </header>
+      {view === "pages" && (data.localMeetings || onOpenLibrary) && <RecentRecordings data={data} onOpen={onOpenLibrary} />}
       {view === "graph" ? <div className="memory-wiki-graph"><Memory data={memory} /></div>
         : unavailable ? <WikiEmpty title={t("memoryWikiUnavailable")} />
           : pages.length === 0 ? <WikiEmpty title={t("memoryWikiEmpty")} detail={t("memoryWikiEmptyDetail")} />
@@ -112,6 +130,13 @@ function WikiPage({ page, pages, memory, onOpen, lang }: {
 }) {
   const { t } = useLanguage();
   const group = GROUPS.find(({ id }) => id === page.group)!;
+  if (page.kind === "brainPerson") {
+    return <>
+      <p className="memory-wiki-eyebrow">{t(group.label)}</p>
+      <h2 className="memory-wiki-title">{page.person.name}</h2>
+      <p className="memory-wiki-meta">{page.person.openPromises > 0 ? fill(t("connectOpenPromises"), { count: String(page.person.openPromises) }) : t("memoryWikiFromMeetings")}</p>
+    </>;
+  }
   if (page.kind === "person") {
     const { person } = page;
     const facts = [person.role, person.company].filter(Boolean).join(" · ");
@@ -139,6 +164,38 @@ function WikiPage({ page, pages, memory, onOpen, lang }: {
       <ul>{linked.map((other) => <li key={other.id}><button type="button" className="memory-wiki-chip" onClick={() => onOpen(other.id)}>{other.title}</button></li>)}</ul>
     </section>}
   </>;
+}
+
+/// The three newest recordings on this Mac; "See all" opens Library with its search (and, without
+/// local recordings, the synced meetings Library reads from the GitHub relay).
+function RecentRecordings({ data, onOpen }: { data: DesktopData; onOpen?: (recordingId: string | null) => void }) {
+  const { lang, t } = useLanguage();
+  const [rows, setRows] = useState<MeetingRow[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (!data.localMeetings) return;
+    void Promise.resolve().then(() => data.localMeetings!.list()).then(
+      (index) => { if (current) setRows(index.meetings.slice(0, 3)); },
+      (error: unknown) => { console.warn("Arca memory: recordings could not be read", error); if (current) setRows([]); },
+    );
+    return () => { current = false; };
+  }, [data]);
+  return <section className="memory-recent" aria-label={t("memoryRecentRecordings")}>
+    <div className="memory-recent-head">
+      <h2>{t("memoryRecentRecordings")}</h2>
+      {onOpen && <button type="button" className="text-button" onClick={() => onOpen(null)}>{t("memorySeeAll")}</button>}
+    </div>
+    {!data.localMeetings ? <p className="memory-wiki-note">{t("memoryRecordingsInLibrary")}</p>
+      : rows === null ? <p className="memory-wiki-note" role="status">{t("loading")}</p>
+      : rows.length === 0 ? <p className="memory-wiki-note">{t("memoryNoRecordings")}</p>
+        : <ul className="memory-recent-list">{rows.map((row) => <li key={row.id}>
+          <button type="button" className="memory-recent-card" disabled={!onOpen} onClick={() => onOpen?.(row.id)}>
+            <strong>{row.title || t("meetingUntitled")}</strong>
+            {row.tldr && <span className="memory-recent-tldr">{row.tldr}</span>}
+            <small>{dateAndTime(new Date(row.createdAt).toISOString(), lang)}</small>
+          </button>
+        </li>)}</ul>}
+  </section>;
 }
 
 function WikiEmpty({ title, detail }: { title: string; detail?: string }) {

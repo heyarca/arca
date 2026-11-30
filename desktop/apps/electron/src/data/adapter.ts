@@ -45,6 +45,7 @@ export interface ArcaElectronBridge {
   onLinked?(listener: () => void): () => void;
   pickFolder?: ArcaBridge["pickFolder"];
   revealPath?: ArcaBridge["revealPath"];
+  shareText?: ArcaBridge["shareText"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -133,7 +134,7 @@ export async function createElectronRuntime(
         client: local ?? client,
         baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
         signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath },
+        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

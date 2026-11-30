@@ -84,15 +84,17 @@ export function LocalLibrary({
   chrome,
   query,
   liveStage,
+  initial = null,
 }: {
   api: LocalMeetings;
   chrome: ReactNode;
   query: string;
   liveStage: ReactNode;
+  initial?: string | null;
 }) {
   const { t, lang } = useLanguage();
   const { value, error } = useRead(api.list, true);
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<string | null>(initial);
   const [failed, setFailed] = useState(false);
   const rows = value?.meetings ?? [];
   const id = selected ?? rows[0]?.id;

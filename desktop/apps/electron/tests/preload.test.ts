@@ -38,6 +38,7 @@ const members = [
   "openExternal",
   "pickFolder",
   "revealPath",
+  "shareText",
   "loadSignInRecord",
   "saveSignInRecord",
   "deleteSignInRecord",

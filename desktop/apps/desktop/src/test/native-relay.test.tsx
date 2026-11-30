@@ -11,9 +11,23 @@ const labels = catalogs.en;
 const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
 
 // Profile and Settings live in the account sheet behind the bottom-left account row.
-function open(place: "library" | "profile") {
+async function open(place: "library" | "profile") {
   if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
+  else if (place === "library") await openLibrary();
   else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+}
+
+// Library is no longer in the nav: it opens from "See all" under Memory's recent recordings.
+// The workspace remounts once sign-in resolves, so the click is retried until Library opens
+// (Memory stays mounted but hidden while the Library chunk loads).
+async function openLibrary() {
+  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
+  let clicked = false;
+  await waitFor(() => {
+    const seeAll = document.querySelector<HTMLElement>(".memory-recent .text-button");
+    if (seeAll && document.querySelector<HTMLElement>(".memory-wiki")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
+    expect(clicked && document.querySelector(".memory-wiki") === null).toBe(true);
+  }, { timeout: 3000 });
 }
 
 // GitHub attach lives in the Swift-shaped settings detail behind the profile.
@@ -52,7 +66,7 @@ it("drops a list response when a native generation event invalidates its attache
     restoreRelay: async (generation) => { current = linked(generation + 1); return { generation: generation + 1, value: relayConnection }; },
     listMeetings,
   })} />);
-  open("library");
+  await open("library");
   await waitFor(() => expect(listMeetings).toHaveBeenCalledTimes(1));
   await act(async () => {
     current = linked(3);
@@ -70,7 +84,7 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
     restoreRelay: async () => ({ generation: 3, value: relayConnection }),
     listMeetings,
   })} />);
-  open("library");
+  await open("library");
   expect(await screen.findByText(labels.relayRetryAfter.replace("{seconds}", "15"))).toBeTruthy();
   expect(listMeetings).toHaveBeenCalledTimes(1);
   open("profile");
@@ -117,7 +131,7 @@ it("reports unreadable notes and shows the available transcript", async () => {
       ...meeting, summaryMarkdown: null, omittedNoteSections: ["actionItems", "decisions"],
     } } }),
   })} />);
-  open("library");
+  await open("library");
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
   expect(await screen.findByText(labels.omittedActionItems)).toBeTruthy();
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();

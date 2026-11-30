@@ -58,5 +58,41 @@ async fn authenticated_history_does_not_launch_an_engine() {
         .await
         .unwrap();
     assert_eq!(first_task.status(), 503);
+    let read = |path: &'static str| {
+        let (http, bearer) = (http.clone(), bearer.clone());
+        async move {
+            http.get(format!("http://127.0.0.1:{port}{path}"))
+                .bearer_auth(&bearer)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap()
+        }
+    };
+    // The World screen's skills come from the built-in catalog, no engine needed.
+    let skills = read("/v3/skills").await;
+    assert_eq!(skills.as_array().unwrap().len(), arca_skills::SKILLS.len());
+    assert_eq!(skills[0]["nameEn"], "Brain");
+    // Connect's people come from the local brain: empty first, then what meeting notes added.
+    assert_eq!(read("/v3/brain/people").await, serde_json::json!([]));
+    let brain = arca_brain::BrainStore::open(&profile.path().join("brain.sqlite3")).unwrap();
+    brain
+        .create_entity(
+            &arca_brain::Commit::new("test", "person-1", "h1"),
+            arca_brain::EntityKind::Person,
+            "Yeo Joonho",
+        )
+        .unwrap();
+    let people = read("/v3/brain/people").await;
+    assert_eq!(people[0]["name"], "Yeo Joonho");
+    assert_eq!(people[0]["openPromises"], 0);
+    assert_eq!(
+        read("/v3/brain/promises").await,
+        serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0})
+    );
     child.kill().await.unwrap();
 }

@@ -233,7 +233,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(path: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(path: string): Promise<void>; shareText?(text: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -318,6 +318,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     } } : {}),
     openFileInEditor: async (path) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path }); },
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
+    brainPeople: () => daemon().json("GET", "/v3/brain/people"),
+    promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
+    skillCatalog: () => daemon().json("GET", "/v3/skills"),
+    ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
     sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
       const reader = response.body?.getReader();
