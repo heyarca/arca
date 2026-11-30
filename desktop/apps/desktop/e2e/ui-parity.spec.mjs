@@ -45,12 +45,34 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       assert.ok(meetings.length >= 2, "The synthetic library must contain both recordings");
       await meetings[0].click();
       await $(".swiftLib-noteBody").waitForDisplayed();
+      const tabGeometry = await browser.execute(() => [...document.querySelectorAll('.swiftLib-tabs [role="tab"]')].map((tab) => {
+        const rect = tab.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      }));
+      assert.equal(tabGeometry.length, 2, "Both meeting tabs must exist");
+      assert.ok(Math.abs(tabGeometry[0].y - tabGeometry[1].y) < 2, "Meeting tabs must share one horizontal row");
+      assert.ok(tabGeometry[1].x >= tabGeometry[0].x + tabGeometry[0].width - 1, "Meeting tabs must not overlap");
       await snapshot(`${language}-${appearance}-meeting-wide`);
       await nav[2].click();
       await $(".actions-split").waitForDisplayed();
       await snapshot(`${language}-${appearance}-actions-wide`);
       await nav[3].click();
       await $(".swift-profile").waitForDisplayed();
+      const maskSources = await browser.execute(() => [...document.querySelectorAll('.swift-profile-brand, .swift-profile-symbol-asset')].map((icon) => {
+        const style = window.getComputedStyle(icon);
+        return style.maskImage || style.webkitMaskImage;
+      }));
+      assert.equal(maskSources.length, 4, "All four Swift template assets must be rendered");
+      assert.ok(maskSources.every((source) => source && source !== "none" && !source.includes("data:")), "Template masks must use emitted same-origin files");
+      const loadedMasks = await browser.executeAsync((sources, done) => {
+        Promise.all(sources.map((source) => new Promise((resolve) => {
+          const image = new window.Image();
+          image.onload = () => resolve(true);
+          image.onerror = () => resolve(false);
+          image.src = source.slice(4, -1).replace(/^"|"$/g, "");
+        }))).then(done);
+      }, maskSources);
+      assert.ok(loadedMasks.every(Boolean), "The packaged CSP must permit the actual mask assets");
       await snapshot(`${language}-${appearance}-profile-wide`);
       await browser.setWindowSize(900, 700);
       await snapshot(`${language}-${appearance}-profile-compact`);

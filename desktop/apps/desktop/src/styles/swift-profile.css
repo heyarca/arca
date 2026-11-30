@@ -259,7 +259,7 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
 .swift-profile-growth-rows { margin-inline: -18px; }
 
 /* Connected apps brand glyphs, template-recolored like the Swift assets.
-   The mask image comes from a ?no-inline import (inline styles), CSP-safe. */
+   The mask URL is emitted as a same-origin asset by Vite. */
 .swift-profile-brand {
   flex: 0 0 auto;
   width: 18px;
@@ -492,3 +492,11 @@ button.swift-profile-row:not(:disabled) { cursor: pointer; }
   font: 500 15px/20px var(--font);
   letter-spacing: -.15px;
 }
+
+.swift-profile-glyph-mail { -webkit-mask-image: url("../assets/swift/MacChatMail.svg?no-inline"); mask-image: url("../assets/swift/MacChatMail.svg?no-inline"); }
+
+.swift-profile-glyph-calendar { -webkit-mask-image: url("../assets/swift/MacActionsCalendar.svg?no-inline"); mask-image: url("../assets/swift/MacActionsCalendar.svg?no-inline"); }
+
+.swift-profile-glyph-memory { -webkit-mask-image: url("../assets/swift/MacSidebarMemory.svg?no-inline"); mask-image: url("../assets/swift/MacSidebarMemory.svg?no-inline"); }
+
+.swift-profile-glyph-condition { -webkit-mask-image: url("../assets/swift/MacSidebarCondition.svg?no-inline"); mask-image: url("../assets/swift/MacSidebarCondition.svg?no-inline"); }

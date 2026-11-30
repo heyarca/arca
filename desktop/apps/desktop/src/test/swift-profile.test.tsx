@@ -125,7 +125,7 @@ describe("Swift profile board", () => {
     const brands = document.querySelectorAll(".swift-profile-brand");
     expect(brands.length).toBe(2);
     for (const brand of brands) {
-      expect(brand.getAttribute("style")).toContain("mask-image");
+      expect(brand.getAttribute("aria-hidden")).toBe("true");
     }
     const slack = document.querySelector(".swift-profile-brand-glyph");
     expect(slack?.textContent).toBe("#");
