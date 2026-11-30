@@ -8,7 +8,6 @@ const common = {
   bundle: true,
   platform: "node",
   external: ["electron"],
-  sourcemap: true,
   logLevel: "warning",
 };
 

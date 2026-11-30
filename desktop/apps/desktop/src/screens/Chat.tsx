@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { HighlightBar } from "../components/HighlightBar";
@@ -7,8 +7,6 @@ import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { WorkLog } from "../components/WorkLog";
 import { ChangedFiles } from "../components/ChangedFiles";
-import { TerminalPanel } from "../components/TerminalPanel";
-import { MarkdownPanel } from "../components/MarkdownPanel";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
 import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
 import { arcaReaction } from "../data/reaction";
@@ -25,6 +23,10 @@ import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
+
+const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
+const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then(m => ({ default: m.MarkdownPanel })));
+const NO_WORK: ChatActivity[] = [];
 
 function greeting(hour: number) {
   return hour >= 5 && hour < 11 ? "goodMorning" : hour < 17 && hour >= 11 ? "goodAfternoon"
@@ -115,7 +117,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
       if (action === "execute" && executeRequest.current?.commandId === request.commandId) executeRequest.current.pending = false;
     }
   }
-  async function onReact(emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) {
+  const onReact = useCallback(async (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => {
     if (!data.dispatchGesture) {
       setReactionEdits((current) => ({ ...current, [message.messageId]: operation === "add" ? emoji : null }));
       return;
@@ -130,7 +132,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
     } catch {
       if (writes === reactionWrites.current) setNotice({ ok: false, text: t("highlightError").replace("{action}", emoji) });
     } finally { writes.delete(message.messageId); }
-  }
+  }, [data, t]);
   const stored = Array.isArray(chat.messages) ? chat.messages : [];
   const lastReplies = useMemo(() => {
     const replies = new Map<string, string>();
@@ -178,7 +180,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
         .then(() => resolve(false));
     });
   }
-  const openThread = (id: string) => { void chat.openThread(id); };
+  const openThread = chat.openThread;
   return (<>
     <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)}>
       <header className="chat-canvas-header">
@@ -195,24 +197,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
               || new Date(message.createdAt).toDateString() !== new Date(previous.createdAt).toDateString();
             const pendingReply = message.id === "pending-reply";
-            const fresh = pendingReply || message.id.startsWith("sending-");
             const runId = message.runId;
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
-            const work = pendingReply ? chat.pending?.activity ?? [] : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? [] : [];
-            const ref = { threadId: thread.id, messageId: message.id, sourceRevision: message.revision ?? message.createdAt };
-            return <li key={message.id} data-role={message.role} data-fresh={fresh || undefined}>
-              {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
-              {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
-              {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
-                : <>
-                  <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
-                    <div data-message-id={message.id} data-thread-id={thread.id} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={data.readMarkdownFile ? setMdFile : undefined} /></div>
-                  </div>
-                  {message.role === "user" && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
-                  {pendingReply && <WorkingRow since={message.createdAt} />}
-                  {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reactions[message.id] ?? null} visible={Boolean(reactions[message.id])} onReact={(emoji, operation, target) => { void onReact(emoji, operation, target); }} /></div>}
-                </>}
-            </li>;
+            const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
+            return <MessageRow key={message.id} message={message} threadId={thread.id} showTime={showTime}
+              work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
+              onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread} />;
           })}</ol>
           {chat.running && !chat.pending && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
@@ -238,12 +228,36 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
         {!talk.error && chat.pending?.failed && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
-      {terminal && <TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
-        folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} />}
+      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
+        folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
-    {mdFile && chat.selectedId && <MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} />}
+    {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }
+
+const MessageRow = memo(function MessageRow({ message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+  message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
+  data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
+  onOpenFile?: (path: string) => void; openThread: (id: string) => void;
+}) {
+  const { lang, t } = useLanguage();
+  const pendingReply = message.id === "pending-reply";
+  const fresh = pendingReply || message.id.startsWith("sending-");
+  const ref = { threadId, messageId: message.id, sourceRevision: message.revision ?? message.createdAt };
+  return <li data-role={message.role} data-fresh={fresh || undefined}>
+    {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
+    {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
+    {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
+      : <>
+        <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
+          <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
+        </div>
+        {message.role === "user" && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
+        {pendingReply && <WorkingRow since={message.createdAt} />}
+        {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
+      </>}
+  </li>;
+});
 
 /// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
 function RunsIn({ chat }: { chat: ChatState }) {

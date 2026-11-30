@@ -268,6 +268,25 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     if (!options.client) throw { kind: "notConfigured" };
     return options.client;
   }
+  // Welcome, Settings and the picker share one catalog read. While the window is
+  // hidden, keep their outstanding refresh pending until the user returns.
+  let providers: Promise<ReturnType<typeof normalizeCatalog>> | undefined;
+  const listChatProviders = () => {
+    providers ??= (async () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        await new Promise<void>(resolve => {
+          const resume = () => {
+            if (document.hidden) return;
+            document.removeEventListener("visibilitychange", resume);
+            resolve();
+          };
+          document.addEventListener("visibilitychange", resume);
+        });
+      }
+      return normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers"));
+    })().finally(() => { providers = undefined; });
+    return providers;
+  };
   return {
     signInState: async () => signIn.snapshot(),
     subscribeSignIn: async (onState) => signIn.subscribe(onState),
@@ -288,7 +307,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
-    listChatProviders: async () => normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers")),
+    listChatProviders,
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),

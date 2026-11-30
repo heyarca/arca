@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../data/visiblePolling";
 import { checkProviderModels } from "../data/checkProviderModels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER_MARKS } from "../assets/providerMarks";
@@ -102,13 +103,13 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   // picker opens and when the window regains focus.
   const [reads, setReads] = useState(0);
 
-  const waiting = providers === null || !providers.some(p => p.available);
+  const waiting = !providers?.length || providers.some(p => p.state === "checking");
   useEffect(() => {
     const again = () => setReads(v => v + 1);
     window.addEventListener("focus", again);
     window.addEventListener("arca:providers-changed", again);
-    const timer = open || waiting ? setInterval(again, 4000) : undefined;
-    return () => { clearInterval(timer); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
+    const stop = open || waiting ? pollWhileVisible(again, 4000, false) : undefined;
+    return () => { stop?.(); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
   }, [open, waiting]);
   useEffect(() => {
     let current = true;

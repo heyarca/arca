@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, DesktopData } from "./contract";
 
@@ -211,19 +212,19 @@ export function useChat(data: DesktopData) {
   useEffect(() => {
     if (!running || !selectedId || pending) return;
     let current = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let reading = false;
     const refresh = async () => {
+      if (reading) return;
+      reading = true;
       try {
         const thread = await data.readChatThread(selectedId);
         if (current && selectedRef.current === selectedId) {
           setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread);
         }
-      } finally {
-        if (current) timer = setTimeout(() => { void refresh().catch(() => {}); }, 1000);
-      }
+      } finally { reading = false; }
     };
-    timer = setTimeout(() => { void refresh().catch(() => {}); }, 1000);
-    return () => { current = false; clearTimeout(timer); };
+    const stop = pollWhileVisible(() => { void refresh().catch(() => {}); }, 1000, false);
+    return () => { current = false; stop(); };
   }, [running, selectedId, pending, data]);
 
   return {
