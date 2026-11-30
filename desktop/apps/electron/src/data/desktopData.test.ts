@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { DaemonClient } from "./daemon";
 import { describe, expect, it, vi } from "vitest";
 import { electronDesktopData, electronRecordingData } from "./electronData";
 import type { ElectronSignIn } from "./electronSignIn";
@@ -6,7 +9,7 @@ import type { SignInSnapshot } from "../../../desktop/src/data/contract";
 const snapshot = (state: SignInSnapshot["state"]["status"]): SignInSnapshot => ({
   revision: 1,
   state: state === "linked"
-    ? { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", plan: null, stats: null } }
+    ? { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", name: null, plan: null, stats: null } }
     : { status: state } as SignInSnapshot["state"],
   error: null,
   relayGeneration: 5,
@@ -52,6 +55,34 @@ describe("electronDesktopData", () => {
     expect(listeners).toHaveLength(1);
     unsubscribe();
     expect(listeners).toHaveLength(0);
+  });
+
+  it("streams cumulative replies as deltas over HTTP and returns the persisted result", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      for (const [event, markdown] of [["reply", "Ar"], ["reply", "Arca"], ["done", "Arca"]]) {
+        response.write(`event: ${event}\ndata: ${JSON.stringify({ id: "a", role: "assistant", markdown, createdAt: "2026-01-01" })}\n\n`);
+      }
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("missing port");
+      const data = electronDesktopData({
+        client: new DaemonClient({ baseUrl: `http://127.0.0.1:${address.port}` }),
+        signIn: signIn(),
+        shell: { openExternal: async () => undefined },
+        clipboard: { writeText: async () => undefined },
+      });
+      const deltas: string[] = [];
+      const reply = await data.sendChatMessage("thread", "Hi", delta => deltas.push(delta));
+      expect(deltas).toEqual(["Ar", "ca"]);
+      expect(reply.markdown).toBe("Arca");
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 
   it("keeps chat threads empty like the native implementation", async () => {

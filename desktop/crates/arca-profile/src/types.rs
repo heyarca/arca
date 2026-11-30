@@ -27,8 +27,20 @@ pub struct Profile {
 /// Where a profile field was learned from, as the cloud validates it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSource {
+    pub kind: ProfileSourceKind,
+    pub label: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    pub confidence: f64,
+}
+
+/// Which lookup produced the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
-pub enum ProfileSource {
+pub enum ProfileSourceKind {
     Google,
     Gravatar,
     Domain,
@@ -142,9 +154,7 @@ pub enum ProfileError {
         status: u16,
     },
     #[error("Arca Cloud returned an invalid response from {endpoint}.")]
-    InvalidResponse {
-        endpoint: ProfileEndpoint,
-    },
+    InvalidResponse { endpoint: ProfileEndpoint },
     #[error("This device is not signed in to an Arca account.")]
     SignInRequired,
 }

@@ -3,16 +3,12 @@
 use serde::Deserialize;
 use url::Url;
 
-use arca_core::arca::{
-    DeviceCredential, ARCA_ORIGIN_ENV, DEFAULT_ARCA_ORIGIN, parse_cloud_origin,
-};
+use arca_core::arca::{ARCA_ORIGIN_ENV, DEFAULT_ARCA_ORIGIN, DeviceCredential, parse_cloud_origin};
 use arca_core::transport::{
     HttpClient, HttpRequest, HttpResponse, Method, MethodPolicy, ReqwestTransport,
 };
 
-use crate::types::{
-    ConnectOwnerCard, PeoplePage, Profile, ProfileEndpoint, ProfileError,
-};
+use crate::types::{ConnectOwnerCard, PeoplePage, Profile, ProfileEndpoint, ProfileError};
 
 /// Where the ARCA Connect relay lives; the Swift client's constant.
 pub const CONNECT_RELAY_URL: &str = "https://arca-connect.arca-labs.workers.dev";
@@ -103,10 +99,7 @@ impl ProfileClient {
     }
 
     /// The saved profile. A user with no profile yet is an empty `Profile`.
-    pub async fn get_profile(
-        &self,
-        credential: DeviceCredential,
-    ) -> Result<Profile, ProfileError> {
+    pub async fn get_profile(&self, credential: DeviceCredential) -> Result<Profile, ProfileError> {
         let endpoint = ProfileEndpoint::Profile;
         let request = credential.authorize(HttpRequest::new(
             Method::GET,
@@ -165,10 +158,11 @@ impl ProfileClient {
         let mut request = HttpRequest::new(Method::GET, Self::url(&self.relay, "owners/mine"));
         request.headers.insert(
             PROOF_HEADER,
-            arca_core::transport::HeaderValue::from_str(&proof)
-                .map_err(|_| ProfileError::InvalidResponse {
+            arca_core::transport::HeaderValue::from_str(&proof).map_err(|_| {
+                ProfileError::InvalidResponse {
                     endpoint: ProfileEndpoint::ConnectProof,
-                })?,
+                }
+            })?,
         );
         let reply: OwnersReply = self.read_json(endpoint, request).await?;
         Ok(reply.owners)
@@ -247,9 +241,8 @@ impl ProfileClient {
         endpoint: ProfileEndpoint,
         response: HttpResponse,
     ) -> Result<T, ProfileError> {
-        serde_json::from_slice(&response.body).map_err(|_| ProfileError::InvalidResponse {
-            endpoint,
-        })
+        serde_json::from_slice(&response.body)
+            .map_err(|_| ProfileError::InvalidResponse { endpoint })
     }
 
     fn url(origin: &Url, path: &str) -> Url {
@@ -258,7 +251,6 @@ impl ProfileClient {
         url
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -269,10 +261,10 @@ mod tests {
     use arca_core::arca::DeviceCredential;
     use arca_core::transport::{HttpError, InProcessTransport, ReqwestTransport};
 
+    use crate::client::{CONNECT_RELAY_URL, ProfileClient};
     use crate::types::{
         ConnectCard, Profile, ProfileEndpoint, ProfileError, ProfileSource, ProfileSourceKind,
     };
-    use crate::client::{ProfileClient, CONNECT_RELAY_URL};
 
     // d1.<id>.<signature>: the token shape DeviceCredential::parse accepts.
     const TOKEN: &str = "d1.device0001.a-valid-signature-b64url";
@@ -337,10 +329,16 @@ mod tests {
         let empty = origin_server().await;
         Mock::given(method("GET"))
             .and(path("/api/arca/profile"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"email": null, "profile": null})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"email": null, "profile": null})),
+            )
             .mount(&empty)
             .await;
-        let profile = client_with(&empty, &relay).get_profile(credential()).await.expect("profile");
+        let profile = client_with(&empty, &relay)
+            .get_profile(credential())
+            .await
+            .expect("profile");
         assert_eq!(profile, Profile::default());
     }
 
@@ -432,16 +430,22 @@ mod tests {
         assert_eq!(owners[0].owner_id, "owner-1");
         assert_eq!(owners[0].handle, "jules");
         let card = owners[0].card.as_ref().expect("card");
-        assert_eq!(card, &ConnectCard {
-            name: "Jules".into(),
-            role: "Founder".into(),
-            company: "Arca Labs".into(),
-            bio: "Building ARCA".into(),
-            links: vec!["https://arca.example".into()],
-            avatar: avatar.clone(),
-            socials: serde_json::json!({"x": "@jules"}),
-        });
-        assert_eq!(owners[0].photo_url.as_deref(), Some("https://cdn.example/p.jpg"));
+        assert_eq!(
+            card,
+            &ConnectCard {
+                name: "Jules".into(),
+                role: "Founder".into(),
+                company: "Arca Labs".into(),
+                bio: "Building ARCA".into(),
+                links: vec!["https://arca.example".into()],
+                avatar: avatar.clone(),
+                socials: serde_json::json!({"x": "@jules"}),
+            }
+        );
+        assert_eq!(
+            owners[0].photo_url.as_deref(),
+            Some("https://cdn.example/p.jpg")
+        );
         // A paired owner with no card content stays a listed owner.
         assert!(owners[1].card.is_none());
     }
@@ -453,7 +457,8 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/brain/connect/proof"))
             .respond_with(
-                ResponseTemplate::new(403).set_body_json(serde_json::json!({"error": "sign_in_required"})),
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"error": "sign_in_required"})),
             )
             .mount(&origin)
             .await;
@@ -510,12 +515,16 @@ mod tests {
         // assertion because wiremock matches the newest mock first.
         Mock::given(method("GET"))
             .and(path("/api/brain/people"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"people": [], "nextOffset": null}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"people": [], "nextOffset": null})),
+            )
             .mount(&origin)
             .await;
-        let page = client.people_page(credential(), None, 0).await.expect("page");
+        let page = client
+            .people_page(credential(), None, 0)
+            .await
+            .expect("page");
         assert!(page.people.is_empty());
         assert_eq!(page.next_offset, None);
     }
@@ -545,7 +554,9 @@ mod tests {
             .await;
         assert!(matches!(
             client.people_page(credential(), None, 0).await,
-            Err(ProfileError::InvalidResponse { endpoint: ProfileEndpoint::People })
+            Err(ProfileError::InvalidResponse {
+                endpoint: ProfileEndpoint::People
+            })
         ));
     }
 
@@ -576,6 +587,9 @@ mod tests {
     #[test]
     fn from_env_defaults_to_the_production_cloud() {
         // The relay constant must stay the Swift client's relay.
-        assert_eq!(CONNECT_RELAY_URL, "https://arca-connect.arca-labs.workers.dev");
+        assert_eq!(
+            CONNECT_RELAY_URL,
+            "https://arca-connect.arca-labs.workers.dev"
+        );
     }
 }

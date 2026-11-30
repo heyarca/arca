@@ -41,7 +41,8 @@ function thrownArcaFailure(error: unknown): ArcaFailure {
   return { kind: "http", error: { kind: "requestFailed" } };
 }
 
-export const DEFAULT_ARCA_ORIGIN = "https://arca-the-zone-bio.vercel.app";
+export { ARCA_DEVICE_ORIGIN as DEFAULT_ARCA_ORIGIN } from "../deviceRequest";
+import { ARCA_DEVICE_ORIGIN as DEFAULT_ARCA_ORIGIN } from "../deviceRequest";
 
 /// Matches the Google sign-in state cookie lifetime on the Arca server.
 export const SIGN_IN_LIFETIME_MS = 5 * 60 * 1000;
@@ -246,7 +247,9 @@ export class ElectronSignInController {
       const failure = thrownArcaFailure(error);
       return this.#failIdle(failure, { kind: "arca", error: failure });
     }
-    const url = `${this.#options.origin}/api/arca/auth/google?flow=device&device=${encodeURIComponent(minted.token)}`;
+    // `flow=mac` lands on the minimal "connected" page; a server without it
+    // treats the flow as the web app, and polling still detects the link.
+    const url = `${this.#options.origin}/api/arca/auth/google?flow=mac&device=${encodeURIComponent(minted.token)}`;
     try {
       await this.#options.shell.openExternal(url);
     } catch {
@@ -523,6 +526,7 @@ function identityFromBody(fields: Record<string, unknown>): AccountIdentity | nu
   const organizationId = required(fields.organizationId);
   const email = required(fields.email);
   if (userId === null || organizationId === null || email === null) return null;
+  const name = typeof fields.name === "string" && fields.name.trim() !== "" ? fields.name : null;
   const plan = typeof fields.plan === "string" ? fields.plan : null;
   let stats: AccountIdentity["stats"] = null;
   if (typeof fields.stats === "object" && fields.stats !== null) {
@@ -532,7 +536,7 @@ function identityFromBody(fields: Record<string, unknown>): AccountIdentity | nu
       audioHours: typeof raw.audioHours === "number" ? raw.audioHours : null,
     };
   }
-  return { userId, organizationId, email, plan, stats };
+  return { userId, organizationId, email, name, plan, stats };
 }
 
 function parseRecord(raw: string): StoredRecord {

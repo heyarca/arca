@@ -5,6 +5,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
+sha2 = "0.10"
+arca-audio = { path = "../arca-audio" }
+arca-brain = { path = "../arca-brain" }
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+arca-relay-link = { path = "../arca-relay-link" }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "form"] }
+tokio-stream = "0.1"
+arca-connectors = { path = "../arca-connectors" }
 arca-harness = { path = "../arca-harness" }
 arca-harness-api = { path = "../arca-harness-api" }
 arca-harness-http = { path = "../arca-harness-http" }
@@ -23,7 +32,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 subtle = "2.6"
 thiserror = "2.0"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "process", "io-util", "time"] }
 url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -31,9 +40,6 @@ keyring = "=4.2.0"
 
 [dev-dependencies]
 arca-core = { path = "../arca-core" }
-reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
-sha2 = "0.10"
 tempfile = "3"
-time = "0.3"
 tokio = { version = "1", features = ["time"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }

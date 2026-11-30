@@ -35,6 +35,9 @@ fn config_path() -> Result<PathBuf, Error> {
 }
 
 async fn run() -> Result<(), Error> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--desktop-chat")) {
+        return arca_harnessd::desktop_chat::serve(std::env::args_os().skip(2).collect()).await;
+    }
     let path = config_path()?;
     let config = DaemonConfig::load(&path)?;
     let Some(t3) = &config.t3 else {

@@ -39,7 +39,8 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
   useEffect(() => {
     if (variant !== "sidebar") return;
     const shortcut = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "n" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat) return;
+      // ⇧⌘N records; plain ⌘N is a new chat (App.tsx).
+      if (event.key.toLowerCase() !== "n" || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.repeat) return;
       event.preventDefault();
       if (!busy) start();
     };

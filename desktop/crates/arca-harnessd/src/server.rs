@@ -36,7 +36,7 @@ use crate::policy::ConfigProjectPolicy;
 use crate::secret::CallerSecret;
 use crate::secret::load_caller_secret;
 use crate::socket::prepare_socket_path;
-use crate::tcp::tcp_router;
+use crate::tcp::tcp_router_with_routes;
 
 /// Resolves when the daemon must stop accepting and shut down. Production wires
 /// [`shutdown_signal`]; tests inject a oneshot.
@@ -555,10 +555,12 @@ pub async fn serve_core(
     // on the fail-closed path, and close on their own once their runs go terminal
     // otherwise. Every branch aborts every loop, so no accept task can survive with a
     // listener still open.
+    let connectors = crate::connectors::router(&config.database_path);
     let mut unix_server = tokio::spawn({
         let service = Arc::clone(&service);
         let identity = identity.clone();
-        async move { serve_unix(listener, local_router(service, identity)).await }
+        let connectors = connectors.clone();
+        async move { serve_unix(listener, local_router(service, identity).merge(connectors)).await }
     });
     let mut tcp_server: Vec<tokio::task::JoinHandle<std::io::Result<()>>> = Vec::new();
     for endpoint in tcp {
@@ -568,11 +570,12 @@ pub async fn serve_core(
         // The port was held since startup; the listener opens here, so a client never
         // reaches a port that is not yet serving HTTP.
         let listener = endpoint.socket.listen(ACCEPT_BACKLOG)?;
-        let router = tcp_router(
+        let router = tcp_router_with_routes(
             Arc::clone(&service),
             endpoint.authenticator,
             identity.clone(),
             endpoint.secret,
+            connectors.clone(),
         );
         tcp_server.push(tokio::spawn(async move {
             arca_harness_http::serve(listener, router).await

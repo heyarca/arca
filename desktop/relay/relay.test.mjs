@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { Miniflare } from "miniflare";
+import { fileURLToPath } from "node:url";
+import { generateKeyPairSync } from "node:crypto";
+import { authenticate } from "./worker.mjs";
+
+test("only a linked device confirmed by the configured Arca server is admitted", async () => {
+  const req = new Request("https://relay", { headers: { "x-arca-device": "d1.mac.sig", "x-owner-account": "fake" } });
+  for (const identity of [{}, { linked: false }, { linked: true, deviceId: "other", userId: "A" }]) {
+    assert.equal(await authenticate(req, { IDENTITY_ORIGIN: "https://auth" }, async (url, options) => {
+      assert.equal(url, "https://auth/api/arca/me"); assert.equal(options.redirect, "manual");
+      return Response.json(identity);
+    }), null);
+  }
+});
+
+test("workerd isolates accounts, streams frames, queues a private alert, replaces tokens and removes 410s", { timeout: 25000 }, async t => {
+  const pushes = [];
+  let gone = false;
+  const pem = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
+  const em = new Miniflare({ modules: true, scriptPath: fileURLToPath(new URL("./worker.mjs", import.meta.url)),
+    modulesRules: [{ type: "ESModule", include: ["**/*.mjs"] }], compatibilityDate: "2026-02-01",
+    durableObjects: { ACCOUNTS: { className: "Account", useSQLite: true }, INSTALLS: { className: "Install", useSQLite: true } },
+    bindings: { IDENTITY_ORIGIN: "https://identity.invalid", APNS_TOPIC: "com.thezone.arca.voice", APNS_TEAM_ID: "test", APNS_KEY_ID: "test", APNS_PRIVATE_KEY: pem },
+    outboundService: async request => {
+      if (new URL(request.url).host === "identity.invalid") {
+        const token = request.headers.get("x-arca-device");
+        const device = token?.split(".")[1];
+        if (!["mac","phone","stranger"].includes(device)) return new Response(null, { status: 401 });
+        return Response.json({ linked: true, userId: device === "stranger" ? "B" : "A", deviceId: device });
+      }
+      pushes.push({ url: request.url, payload: await request.json(), priority: request.headers.get("apns-priority") });
+      if (!gone) return new Response(null, { headers: { "apns-id": "test-accepted" } });
+      return Response.json({ reason: "Unregistered", timestamp: Date.now() }, { status: 410 });
+    }
+  });
+  t.after(() => em.dispose());
+  const req = (path, device, extra = {}) => em.dispatchFetch("https://relay.invalid" + path, { ...extra, headers: {
+    "x-owner-account": "A", "x-owner-device": "mac", "x-arca-device": "d1." + device + ".sig", ...extra.headers
+  } });
+  const ws = async (path, device) => {
+    const r = await req(path, device, { headers: { Upgrade: "websocket" } }); assert.equal(r.status, 101);
+    r.webSocket.accept(); return r.webSocket;
+  };
+  const read = async socket => JSON.parse((await once(socket, "message"))[0].data);
+  const send = (socket, value) => socket.send(JSON.stringify(value));
+  assert.equal((await req("/hosts","unknown")).status, 401);
+  assert.equal((await req("/hosts","phone",{headers:{"x-expected-account":"B"}})).status,403);
+  const mac = await ws("/host","mac");
+  assert.deepEqual(await (await req("/hosts","stranger")).json(), []);
+  assert.equal((await req("/phone?host=mac","stranger",{headers:{Upgrade:"websocket"}})).status,404);
+  assert.deepEqual(await (await req("/hosts","phone")).json(), ["mac"]);
+  const phone = await ws("/phone?host=mac","phone");
+  for (const [type, reply] of [["list","threads"],["open","snapshot"],["send","delta"]]) {
+    const received = read(mac);
+    send(phone,{ request: "req1", type, thread: "thread1", text: "synthetic", channel: "forged" });
+    const frame = await received; assert.notEqual(frame.channel, "forged");
+    const returned = read(phone);
+    send(mac,{ ...frame, type: reply, text: "synthetic reply" });
+    assert.equal((await returned).type, reply);
+  }
+  for (const token of ["ab".repeat(32),"cd".repeat(32)]) assert.equal((await req("/push","phone",{
+    method: "PUT", body: JSON.stringify({token,sandbox:false})
+  })).status,200);
+  const trigger = async (event,kind) => {
+    const ack = read(mac);
+    send(mac,{type:"event",kind,event,thread:"thread1",text:"must stay private"});
+    assert.equal((await ack).type,"queued");
+  };
+  await trigger("run:thread:" + "a".repeat(64) + ":ordinal:1","finished");
+  for(let i=0;i<80 && !pushes.length;i++) await new Promise(r=>setTimeout(r,100));
+  assert.equal(pushes.length,1);
+  assert.equal(pushes[0].url,"https://api.push.apple.com/3/device/"+"cd".repeat(32));
+  assert.deepEqual(pushes[0].payload,{aps:{alert:{title:"Arca · Run finished"},sound:"default"},host:"mac",thread:"thread1",account:"A"});
+  gone = true;
+  await trigger("request:provider:codex:1","approval");
+  for(let i=0;i<40 && pushes.length<2;i++) await new Promise(r=>setTimeout(r,50));
+  assert.equal(pushes[1]?.payload.aps.alert.title,"Arca · Approval needed");
+  await trigger("event3","finished");
+  await new Promise(r=>setTimeout(r,400));
+  assert.equal(pushes.length,2, "410 registrations receive no subsequent alerts");
+  assert.equal((await req("/revoke?device=mac","phone",{method:"DELETE"})).status,200);
+  assert.equal((await req("/host","mac",{headers:{Upgrade:"websocket"}})).status,403);
+  assert.deepEqual(await (await req("/hosts","phone")).json(),[]);
+  phone.close(); mac.close();
+});

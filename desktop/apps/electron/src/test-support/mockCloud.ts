@@ -10,6 +10,7 @@ export interface MockCloudIdentity {
   userId: string;
   organizationId: string;
   email: string;
+  name?: string | null;
   plan?: string;
   stats?: { sessionCount: number; audioHours: number | null };
 }
@@ -92,6 +93,7 @@ export class MockCloud {
         userId: linked.userId,
         organizationId: linked.organizationId,
         email: linked.email,
+        ...(linked.name ? { name: linked.name } : {}),
         plan: linked.plan ?? null,
         stats: linked.stats ?? null,
       });

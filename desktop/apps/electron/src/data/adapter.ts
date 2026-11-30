@@ -13,6 +13,8 @@ import { recordingData } from "../../../desktop/src/data/recording";
 import type { DesktopData } from "../../../desktop/src/data/contract";
 import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
+import type { ArcaBridge } from "../bridge";
+import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
@@ -29,12 +31,15 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  loginInTerminal?: ArcaBridge["loginInTerminal"];
+  deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
-  harnessEndpoint(): Promise<{ baseUrl: string } | null>;
+  harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string } | null>;
   openExternal(url: string): Promise<void>;
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
   deleteSignInRecord(): Promise<void>;
+  onLinked?(listener: () => void): () => void;
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -83,6 +88,14 @@ export async function createElectronRuntime(
   const cloudOrigin = config?.cloudOrigin ?? DEFAULT_ARCA_ORIGIN;
   const signIn = createElectronSignIn({
     origin: cloudOrigin,
+    fetch: resolved.deviceRequest && cloudOrigin === DEFAULT_ARCA_ORIGIN ? async (input, init) => {
+      const path = String(input);
+      const mint = path === cloudOrigin + "/api/arca/device" && init?.method === "POST";
+      if (!mint && path !== cloudOrigin + "/api/arca/me") throw new Error("unknown sign-in endpoint");
+      const token = new Headers(init?.headers).get("x-arca-device") ?? undefined;
+      const result = await resolved.deviceRequest!(mint ? "mint" : "status", token);
+      return new Response(result.body, { status: result.status });
+    } : undefined,
     shell: { openExternal: (url) => resolved.openExternal(url) },
     secrets: {
       get: () => resolved.loadSignInRecord(),
@@ -90,8 +103,10 @@ export async function createElectronRuntime(
       delete: () => resolved.deleteSignInRecord(),
     },
   });
-  const client = new DaemonClient({
-    baseUrl: daemonBaseUrl,
+  // `arca-mac://linked` from the browser: check now instead of waiting for the next poll.
+  resolved.onLinked?.(() => void signIn.checkAgain().catch(() => undefined));
+  const createClient = (baseUrl: string) => new DaemonClient({
+    baseUrl,
     // No bearer here: the proxy is the auth boundary and injects the caller
     // secret in the main process. The renderer-side server-proof check is
     // impossible without the secret (the proof is HMAC-keyed with it) and
@@ -104,15 +119,21 @@ export async function createElectronRuntime(
         : null;
     },
   });
+  const client = createClient(daemonBaseUrl);
+  const local = endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : null;
   const built: ElectronRuntime = {
     signIn,
-    data: electronDesktopData({
-      signIn,
-      shell: { openExternal: (url) => resolved.openExternal(url) },
-      clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
-    }),
+    data: {
+      ...electronDesktopData({
+        client: local ?? client,
+        signIn,
+        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
+        clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
+      }),
+      ...(local ? { localMeetings: localMeetings(local) } : {}),
+    },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration() }),
-    recording: electronRecordingData,
+    recording: local ? localCapture(local, () => signIn.ownerGeneration()) : electronRecordingData,
     dispose: () => signIn.dispose(),
   };
   runtime = built;

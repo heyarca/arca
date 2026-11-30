@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { ChatMessage, ChatStreamFrame, ChatThread, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -13,6 +13,10 @@ export type Repository = RelayRepository;
 export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
 export type SignInState = SignInState_Serialize;
 export type SignInSnapshot = SignInStateChanged_Serialize;
+export type MemoryGraph = MemoryGraph_Serialize;
+export type CloudProfile = Profile_Serialize;
+export type ConnectOwnerCard = ConnectOwnerCard_Serialize;
+export type PeoplePage = PeoplePage_Serialize;
 
 export type AttachState =
   | { status: "needsAuthorization" }
@@ -22,9 +26,51 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type { ChatMessage, ChatThread } from "../bindings";
+export type { ChatMessage } from "../bindings";
+export type ChatThread = NativeChatThread & {
+  projectId?: string;
+  provider?: string;
+  model?: string;
+  status?: string;
+  lastActivity?: string;
+  options?: { id: string; value: string | boolean }[];
+  accessMode?: string;
+};
+export type ChatSelection = {
+  provider?: string;
+  model?: string;
+  title?: string;
+  reasoningLevel?: string;
+  speed?: string;
+  accessMode?: string;
+};
+export type ChatOption = { id: string; name: string; isDefault?: boolean };
+export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
+export type ChatProvider = {
+  id: string;
+  name: string;
+  available: boolean;
+  authStatus: "authenticated" | "unauthenticated" | "unknown";
+  models: ChatModel[];
+  driver?: string;
+  state?: "ready" | "disabled" | "install" | "signIn" | "checking" | "attention";
+  message?: string;
+  defaultMode?: string;
+  setup?: { canAuthenticate: boolean; canInstall: boolean; documentationUrl?: string };
+  reportedRuntimeModes?: string[];
+  accessModes: string[];
+};
+
+export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
+export type SetupState = {
+  phase: string; flowId?: string; authorizationUrl?: string; message?: string;
+  methods?: { id: string; name: string }[];
+  interaction?: { type: string; id: string; url?: string; userCode?: string; output?: string;
+    requiresConsent?: boolean; acceptsCallback?: boolean; fields?: { name: string; label: string; secret: boolean }[] };
+} | null;
 
 export interface DesktopData {
+  localMeetings?: import("./localMeetings").LocalMeetings;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;
@@ -41,12 +87,20 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   listChatThreads(): Promise<ChatThread[]>;
-  createChatThread(): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void): Promise<ChatMessage>;
+  providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
+  loginInTerminal?(driver: string): Promise<void>;
+  listChatProviders?(): Promise<ChatProvider[]>;
+  stopChatRun?(threadId: string): Promise<void>;
+  createChatThread(selection?: ChatSelection): Promise<ChatThread>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection): Promise<ChatMessage>;
   readChatThread(threadId: string): Promise<ChatThread>;
   deleteChatThread(threadId: string): Promise<void>;
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
+  memoryGraph(): Promise<MemoryGraph>;
+  cloudProfile(): Promise<CloudProfile>;
+  connectCards(): Promise<ConnectOwnerCard[]>;
+  peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
 }
 
 async function unwrap<T, E>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: E }>): Promise<T> {
@@ -82,6 +136,10 @@ export const desktopData: DesktopData = {
   deleteChatThread: async (threadId) => { await unwrap(commands.chatDeleteThread(threadId)); },
   copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
+  memoryGraph: () => unwrap(commands.memoryListNodes()),
+  cloudProfile: () => unwrap(commands.profileGet()),
+  connectCards: () => unwrap(commands.connectListCards()),
+  peoplePage: (query, offset) => unwrap(commands.peopleList(query, offset)),
 };
 
 export function errorKind(error: unknown) {

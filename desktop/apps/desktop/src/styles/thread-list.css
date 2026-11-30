@@ -1,0 +1,32 @@
+/* Thread list under Chat (T3 Code sidebar rows): project glyph, project over a bold title, a meta line. */
+.thread-list { display: flex; flex-direction: column; min-height: 0; flex: 1; margin-top: 14px; }
+.thread-list-header { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 12px; }
+.thread-list-header h2 { flex: 1; font: 500 13px/18px var(--font); color: var(--mute); letter-spacing: 0; }
+.thread-list-header .icon-button.subtle .icon { width: 16px; height: 16px; }
+.thread-search { margin: 0 4px 6px; padding: 7px 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 13px/18px var(--font); min-width: 0; }
+.thread-note { padding: 8px 12px; color: var(--mute); font: 400 13px/18px var(--font); display: grid; gap: 10px; }
+.thread-rows { list-style: none; margin: 0; padding: 0 0 8px; display: grid; gap: 2px; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
+.thread-row { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 7px 10px 7px 8px; border: 0; border-radius: 14px; background: transparent; text-align: start; transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+.thread-row:hover { background: var(--surface); }
+.thread-row:active { transform: scale(.985); }
+.thread-row[aria-current] { background: var(--surface3); }
+.thread-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 10px; background: var(--surface); color: #fff; font: 700 13px/1 var(--font); }
+.thread-row[aria-current] .thread-avatar { background: var(--surface2); }
+.thread-avatar .arca-pet--nav { width: 24px; height: 24px; }
+.thread-live { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--surface2); }
+.thread-stack { flex: 1; min-width: 0; display: grid; }
+.thread-stack > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-project { display: flex; align-items: center; gap: 3px; font: 500 12px/16px var(--font); color: var(--mute); }
+.thread-project .icon { width: 11px; height: 11px; color: var(--agent); }
+.thread-title { font: 600 14px/19px var(--font); color: var(--ink); letter-spacing: -.14px; }
+.thread-meta { font: 400 12px/16px var(--font); color: var(--mute); }
+.thread-row[data-running] .thread-meta { color: var(--live); }
+.thread-kbd { position: absolute; top: 8px; right: 10px; font: 500 11px/14px var(--font); color: var(--mute); opacity: 0; transition: opacity .18s ease; }
+.thread-row:hover .thread-kbd, .thread-row:focus-visible .thread-kbd { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .thread-live { animation: thread-live 1.6s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) { .thread-row { transition: none; } .thread-row:active { transform: none; } }
+@keyframes thread-live { 0%, 100% { box-shadow: 0 0 0 2px var(--surface2), 0 0 0 2px color-mix(in srgb, var(--live) 40%, transparent); } 50% { box-shadow: 0 0 0 2px var(--surface2), 0 0 0 6px transparent; } }
+/* Standalone Chat (tests, previews): the list sits in its own column. */
+.swift-chat > .thread-list { margin: 0; padding: 14px 8px; border-inline-end: 1px solid var(--line); overflow: hidden; }

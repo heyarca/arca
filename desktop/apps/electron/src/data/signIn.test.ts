@@ -7,6 +7,7 @@ const identity = {
   userId: "user-1",
   organizationId: "org-1",
   email: "user-1@arca.test",
+  name: "User One",
   plan: "pro",
   stats: { sessionCount: 2, audioHours: 1.5 },
 };
@@ -78,7 +79,7 @@ describe("ElectronSignInController", () => {
     const state = await built.start();
     expect(state).toEqual({ status: "waiting" });
     expect(opened).toHaveLength(1);
-    expect(opened[0]).toBe(`${origin}/api/arca/auth/google?flow=device&device=${encodeURIComponent(cloud.currentToken())}`);
+    expect(opened[0]).toBe(`${origin}/api/arca/auth/google?flow=mac&device=${encodeURIComponent(cloud.currentToken())}`);
     expect(built.snapshot()).toMatchObject({
       state: { status: "waiting" },
       error: null,

@@ -1,0 +1,43 @@
+/* Settings > Chat color: a two-bubble preview and the 18 swatches. Colors come from the tokens. */
+.color-preview { display: grid; gap: 6px; padding: 14px; border-radius: 20px; background: var(--surface2); border: 1px solid var(--line); }
+.color-preview-bubble {
+  width: fit-content; max-width: 80%; padding: 11px 14px; border-radius: var(--radius-bubble);
+  background: var(--surface); color: var(--ink); font: 400 16px/20px var(--font); letter-spacing: -.16px;
+  border-bottom-left-radius: var(--radius-joined); word-break: keep-all; overflow-wrap: anywhere;
+}
+.color-preview-bubble[data-mine] {
+  justify-self: end; background: var(--userBubble); color: var(--userInk);
+  border-bottom-left-radius: var(--radius-bubble); border-bottom-right-radius: var(--radius-joined);
+}
+.color-swatches { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 760px) { .color-swatches { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.color-swatch { display: grid; place-items: center; cursor: pointer; }
+.color-swatch-dot {
+  display: grid; place-items: center; width: 100%; max-width: 40px; aspect-ratio: 1; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line2); transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), box-shadow .16s ease;
+}
+.color-swatch-dot { background: var(--surface2); color: var(--ink); }
+.color-swatch:active .color-swatch-dot { transform: scale(.94); }
+.color-swatch-dot[data-picked] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.color-swatch:has(input:focus-visible) .color-swatch-dot { outline: 2px solid var(--link); outline-offset: 5px; }
+.color-swatch .arca-pet--nav { width: 24px; height: 24px; }
+.color-swatch .arca-pet::before { display: none; }
+.color-swatch-check { width: 9px; height: 15px; margin-top: -3px; border: solid currentColor; border-width: 0 3px 3px 0; border-radius: 1px; transform: rotate(45deg); }
+.color-preview-bubble { transition: background-color .3s ease, color .3s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .color-swatch-dot, .color-preview-bubble { transition: none; }
+  .color-swatch:active .color-swatch-dot { transform: none; }
+}
+/* Preview: the character in its saved color beside the two bubbles; then one row per pick. */
+.color-section { display: grid; gap: 14px; }
+.color-preview { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+.color-preview-bubbles { display: grid; gap: 6px; min-width: 0; }
+.color-preview .arca-pet::before { display: none; }
+.color-row { display: grid; gap: 8px; }
+.color-row-label { font: 500 13px/18px var(--font); color: var(--mute); }
+.color-swatch-dot[data-character] { background: var(--surface); }
+.color-swatch-dot[data-character] .arca-pet--nav { width: 30px; height: 30px; }
+.color-section[data-compact] .color-swatches { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; }
+.color-section[data-compact] .color-swatch-dot { max-width: 30px; }
+.color-section[data-compact] .color-swatch-dot[data-character] .arca-pet--nav { width: 24px; height: 24px; }
+.color-section[data-compact] .color-swatch .arca-pet--nav { width: 20px; height: 20px; }

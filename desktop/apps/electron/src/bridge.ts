@@ -1,3 +1,4 @@
+import type { DeviceOperation, DeviceResponse } from "./deviceRequest";
 // The only API surface the renderer sees across the context bridge; everything
 // else stays behind the isolation boundary. No Node.js APIs cross it.
 export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
@@ -6,9 +7,11 @@ export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
 // the paths after it are exactly the daemon's /v3 routes. The base URL points
 // at the shell's loopback proxy, which injects the caller secret: the bearer
 // never crosses this bridge, and null means the proxy is not up yet.
-export type HarnessEndpointInfo = { baseUrl: string };
+export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string };
 
 export type ArcaBridge = {
+  deviceRequest(operation: DeviceOperation, token?: string): Promise<DeviceResponse>;
+  loginInTerminal(driver: string): Promise<void>;
   appInfo(): Promise<ArcaAppInfo>;
   harnessEndpoint(): Promise<HarnessEndpointInfo | null>;
   // Opens a web URL through the OS; the main process refuses non-http(s)
@@ -26,6 +29,8 @@ export type ArcaBridge = {
   browserOpenUrl(url: string): Promise<BrowserOpenResult>;
   // Subscribes to browser window events; the returned function unsubscribes.
   onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
+  // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
+  onLinked(listener: () => void): () => void;
 };
 
 // The browser launcher result mirrors the Tauri typedError envelope for a

@@ -8,6 +8,7 @@
 // CORS preflights, and fails fast with a JSON error body when the daemon is
 // unreachable - the UI sees the same ErrorBody codes the daemon itself emits.
 
+import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { HarnessTarget } from "./harnessEndpoint";
 
@@ -36,7 +37,14 @@ const CORS_HEADERS: Record<string, string> = {
 const HOP_HEADERS = new Set(["host", "connection", "keep-alive", "transfer-encoding", "upgrade"]);
 
 export function startHarnessProxy(options: HarnessProxyOptions): Promise<HarnessProxy> {
+  const prefix = "/" + randomBytes(32).toString("hex");
   const server = createServer((clientRequest, clientResponse) => {
+    const path = clientRequest.url ?? "";
+    if (path !== prefix && !path.startsWith(prefix + "/")) {
+      clientResponse.writeHead(404).end();
+      return;
+    }
+    clientRequest.url = path.slice(prefix.length) || "/";
     forward(clientRequest, clientResponse, options).catch(() => {
       if (!clientResponse.headersSent) {
         answerUnavailable(clientResponse);
@@ -55,7 +63,7 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : options.port ?? 0;
       resolve({
-        url: `http://127.0.0.1:${port}`,
+        url: `http://127.0.0.1:${port}${prefix}`,
         close: () =>
           new Promise((done) => {
             server.close(() => done());
@@ -108,6 +116,10 @@ async function forward(
     upstream.destroy(new Error(`the harness endpoint did not accept within ${connectTimeoutMs}ms`));
   }, connectTimeoutMs);
 
+  upstream.on("socket", (socket) => {
+    if (socket.connecting) socket.once("connect", () => clearTimeout(connectTimer));
+    else clearTimeout(connectTimer);
+  });
   clientRequest.pipe(upstream);
   await new Promise<void>((resolve, reject) => {
     upstream.once("response", (upstreamResponse) => {
@@ -123,7 +135,7 @@ async function forward(
 }
 
 function pumpResponse(
-  clientRequest: IncomingMessage,
+  _clientRequest: IncomingMessage,
   clientResponse: ServerResponse,
   upstreamResponse: IncomingMessage,
 ): void {
@@ -139,7 +151,7 @@ function pumpResponse(
   // A broken upstream ends the client stream; the UI surfaces it as unavailable.
   upstreamResponse.on("error", () => clientResponse.destroy());
   // A client that walks away must not keep the upstream stream alive.
-  clientRequest.on("close", () => upstreamResponse.destroy());
+  clientResponse.on("close", () => upstreamResponse.destroy());
 }
 
 // The JSON error body shape of the daemon's own gate, so renderer error

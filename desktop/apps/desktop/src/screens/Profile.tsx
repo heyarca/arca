@@ -1,3 +1,5 @@
+import { ProviderSetup } from "../components/ProviderSetup";
+import type { DesktopData } from "../data/contract";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import "../styles/swift-profile.css";
@@ -7,16 +9,19 @@ import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { useAppearance } from "../design/appearance";
 import type { Appearance } from "../design/appearance";
+import type { CloudProfile } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import type { LanguageChoice, StringKey } from "../strings/catalog";
 import { Account } from "./Account";
 import { RelayAttach } from "./RelayAttach";
+import { ChatColorSection } from "../components/ChatColorSection";
 
 // MacProfileView.swift: centered identity with the Edit capsule over the exact
 // three-column board (My card + Settings | Arca + Connected apps | People you
-// met + Memory + Condition + Devices), adaptive below the wide breakpoint.
+// met + Memory + Condition + Devices), adaptive below the wide breakpoint. It renders inside the
+// account sheet; Condition is no longer routed, so its pill stays disabled.
 // Values the desktop build has no source for render as em dashes and their
 // controls stay disabled with an unavailable tooltip; nothing is simulated.
 const UNKNOWN = "—";
@@ -26,25 +31,31 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
-export function Profile({ signIn, relay, initialSection = "profile", onNavigate }: {
+export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
+  /** The linked account's saved profile card; absent while loading or offline. */
+  cloudProfile?: CloudProfile | null;
+  data?: DesktopData;
   initialSection?: "profile" | "settings";
-  onNavigate?: (place: "memory" | "condition") => void;
+  onNavigate?: (place: "memory") => void;
 }) {
   const [section, setSection] = useState(initialSection);
-  if (section === "settings") return <SettingsDetail relay={relay} onBack={() => setSection("profile")} />;
-  return <ProfileBoard relay={relay} signIn={signIn} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
+  if (section === "settings") return <SettingsDetail data={data} relay={relay} onBack={() => setSection("profile")} />;
+  return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onNavigate={onNavigate} />;
 }
 
-function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
+function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
+  cloudProfile?: CloudProfile | null;
   onOpenSettings: () => void;
-  onNavigate?: (place: "memory" | "condition") => void;
+  onNavigate?: (place: "memory") => void;
 }) {
   const { t } = useLanguage();
-  const name = t("me");
+  // The saved display name stands in for the account label once it exists.
+  const savedName = cloudProfile?.displayName.trim() ?? "";
+  const name = savedName !== "" ? savedName : (signIn.state.status === "linked" && signIn.state.identity.name) || t("me");
   return (
     <div className="swift-profile">
       <h1 className="swift-profile-visually-hidden">{t("profile")}</h1>
@@ -62,7 +73,7 @@ function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
       </header>
       <div className="swift-profile-board">
         <div className="swift-profile-column">
-          <Account signIn={signIn} relay={relay} />
+          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
           <SettingsCard onOpen={onOpenSettings} />
         </div>
         <div className="swift-profile-column">
@@ -72,7 +83,7 @@ function ProfileBoard({ signIn, relay, onOpenSettings, onNavigate }: {
         <div className="swift-profile-column">
           <PeopleCard />
           <MemoryCard onOpen={onNavigate ? () => onNavigate("memory") : undefined} />
-          <ConditionCard onOpen={onNavigate ? () => onNavigate("condition") : undefined} />
+          <ConditionCard />
           <DevicesCard />
         </div>
       </div>
@@ -243,7 +254,8 @@ function DevicesCard() {
 }
 
 // MacSettingsPage: Sync (shared attach flow), then Appearance and Language.
-function SettingsDetail({ relay, onBack }: {
+function SettingsDetail({ data, relay, onBack }: {
+  data?: DesktopData;
   relay: ReturnType<typeof useRelay> | null;
   onBack: () => void;
 }) {
@@ -258,7 +270,9 @@ function SettingsDetail({ relay, onBack }: {
       </header>
       <div className="swift-profile-detail">
         {relay && <RelayAttach relay={relay} />}
+        {data?.providerAction && <ProviderSetup data={data} />}
         <AppearanceSection />
+        <ChatColorSection />
         <LanguageSection />
         <details className="licenses">
           <summary>{t("fontLicenses")}</summary>

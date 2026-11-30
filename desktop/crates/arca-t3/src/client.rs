@@ -253,6 +253,37 @@ impl T3Client {
         }
     }
 
+    /// Unary calls used by the desktop daemon. RPC tags and payloads remain server-side.
+    pub async fn unary(&self, tag: &str, payload: &Value) -> Result<Value, T3Error> {
+        let (_, mut events) = self.send_request(tag, payload).await?;
+        match events.recv().await {
+            Some(ServerEvent::Exit(exit)) => Ok(exit
+                .into_outcome()
+                .map_err(T3Error::rejected)?
+                .unwrap_or(Value::Null)),
+            Some(ServerEvent::Failed(error)) => Err(error),
+            _ => Err(T3Error::protocol(tag, "missing unary exit")),
+        }
+    }
+
+    /// Reads the initial snapshot of a setup subscription and releases the stream.
+    pub async fn first_snapshot(&self, tag: &str, input: &Value) -> Result<Value, T3Error> {
+        let (request_id, mut events) = self.send_request(tag, input).await?;
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv()).await;
+        let frame = serde_json::to_string(&ClientFrame::Interrupt { request_id })
+            .map_err(|_| T3Error::protocol(tag, "invalid interrupt"))?;
+        let _ = self
+            .shared
+            .commands
+            .send(ConnectionCommand::Send(frame))
+            .await;
+        match event {
+            Ok(Some(ServerEvent::Value(value))) => Ok(value),
+            Ok(Some(ServerEvent::Failed(error))) => Err(error),
+            _ => Err(T3Error::protocol(tag, "missing setup snapshot")),
+        }
+    }
+
     /// Sends the launch RPC and returns the created or resumed thread.
     pub async fn launch_thread(
         &self,

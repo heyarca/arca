@@ -150,9 +150,21 @@ targets:
       - target: ArcaVoiceWatch
         embed: true
         destinationFilters: [iOS]
+    entitlements:
+      path: ArcaVoice/Support/ArcaVoice-iOS.entitlements
+      properties:
+        aps-environment: $(ARCA_APS_ENVIRONMENT)
+        com.apple.developer.applesignin: [Default]
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.thezone.arca.voice
+          - $(AppIdentifierPrefix)app.heyarca.shared
+        com.apple.security.application-groups: [group.com.thezone.arca.voice]
     info:
       path: ArcaVoice/Support/Info.plist
       properties:
+        ArcaPhoneRelayURL: $(ARCA_PHONE_RELAY_URL)
         CFBundleDisplayName: Arca
         CFBundleVersion: "33"
         INAlternativeAppNames:
@@ -193,7 +205,13 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         LSMinimumSystemVersion: "15.0"
     settings:
+      configs:
+        Debug:
+          ARCA_APS_ENVIRONMENT: development
+        Release:
+          ARCA_APS_ENVIRONMENT: production
       base:
+        ARCA_PHONE_RELAY_URL: https://arca-phone-link-test.arca-labs.workers.dev
         SWIFT_VERSION: "6.0"
         PRODUCT_NAME: ARCA
         PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice

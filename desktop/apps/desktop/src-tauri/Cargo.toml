@@ -15,6 +15,8 @@ e2e = ["dep:serde_json", "dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriv
 arca-audio = { path = "../../../crates/arca-audio" }
 arca-chat = { path = "../../../crates/arca-chat", features = ["specta"] }
 arca-core = { path = "../../../crates/arca-core", features = ["specta"] }
+arca-memory = { path = "../../../crates/arca-memory", features = ["specta"] }
+arca-profile = { path = "../../../crates/arca-profile", features = ["specta"] }
 arca-harness-api = { path = "../../../crates/arca-harness-api", features = ["specta"] }
 arca-store = { path = "../../../crates/arca-store", features = ["specta"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

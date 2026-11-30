@@ -1,0 +1,7 @@
+{
+  "name": "arca-phone-link",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test relay.test.mjs" },
+  "devDependencies": { "miniflare": "4.20260625.0" }
+}

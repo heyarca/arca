@@ -1,7 +1,13 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
+import { attachPhoneLink } from "../../../relay/desktop-session";
+import { deviceRequest } from "./deviceRequest";
+import { startBundledChat, chatOwner } from "./bundledChat";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -20,9 +26,20 @@ function log(line: string): void {
   console.log(`[arca] ${line}`);
 }
 
+function markStartup(phase: string): void {
+  if (process.argv.includes("--arca-startup-bench")) {
+    console.log(`[arca-startup] ${phase} ${Date.now()}`);
+  }
+}
+
+markStartup("main");
+if (process.argv.includes("--arca-startup-bench")) process.on("SIGTERM", () => app.quit());
+
 let sidecar: ChildProcess | null = null;
+let chatSidecar: ChildProcess | null = null;
+let chatProxy: HarnessProxy | null = null;
 let proxy: HarnessProxy | null = null;
-let endpointInfo: HarnessEndpointInfo | null = null;
+let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 
@@ -34,13 +51,58 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+// The Google sign-in page (/arca/linked) opens `arca-mac://linked` to bring
+// the app forward; the renderer re-checks the link instead of waiting a poll.
+const LINK_SCHEME = "arca-mac";
+app.setAsDefaultProtocolClient(LINK_SCHEME);
+
+function focusMainWindow(): void {
+  const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  void window.focus();
+}
+
+function handleLinkUrl(url: string): void {
+  if (!url.startsWith(`${LINK_SCHEME}://`)) return;
+  focusMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:linked");
+}
+
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  handleLinkUrl(url);
+});
+
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
+  ipcMain.handle("arca:provider-login", async (event, driver: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    const commands = new Map([["claudeAgent", "claude auth login"], ["codex", "codex login"], ["grok", "grok login"],
+      ["kiro", "kiro-cli login"], ["fx", "fx login"], ["muse", "muse login"], ["cursor", "cursor-agent login"],
+      ["opencode", "opencode auth login"], ["pi", "pi"]]);
+    const command = typeof driver === "string" && commands.get(driver);
+    if (!command) throw new Error("unknown login command");
+    await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
+  });
+  ipcMain.handle("arca:device-request", (event, operation, token) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
+    return deviceRequest(operation, token);
+  });
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
-  ipcMain.handle("arca:harness-endpoint", (): HarnessEndpointInfo | null => endpointInfo);
+  ipcMain.handle("arca:harness-endpoint", () => endpoint);
   ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
   ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
-  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
-  ipcMain.handle("arca:sign-in-record:delete", () => signInStore.delete());
+  function changeOwner(update: () => void) {
+    const before = JSON.stringify(chatOwner(signInStore.load()));
+    update();
+    if (app.isPackaged && before !== JSON.stringify(chatOwner(signInStore.load())) && !process.env.ARCA_HARNESSD_CONFIG) {
+      app.relaunch();
+      app.quit();
+    }
+  }
+  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => changeOwner(() => signInStore.save(record)));
+  ipcMain.handle("arca:sign-in-record:delete", () => changeOwner(() => signInStore.delete()));
   ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
 }
 
@@ -52,6 +114,7 @@ function createWindow(): BrowserWindow {
     minHeight: 648,
     title: "Arca",
     show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#101113" : "#ffffff",
     webPreferences: {
       preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
@@ -59,6 +122,7 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  markStartup("window");
   guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -72,12 +136,10 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-app.on("second-instance", () => {
-  const [window] = BrowserWindow.getAllWindows();
-  if (window) {
-    if (window.isMinimized()) window.restore();
-    void window.focus();
-  }
+app.on("second-instance", (_event, argv) => {
+  focusMainWindow();
+  const link = argv.find((arg) => arg.startsWith(`${LINK_SCHEME}://`));
+  if (link) handleLinkUrl(link);
 });
 
 app.on("window-all-closed", () => {
@@ -95,16 +157,48 @@ app.on("before-quit", (event) => {
   quitting = true;
   event.preventDefault();
   const stopped = (async () => {
-    await proxy?.close();
-    if (sidecar) await shutdownSidecar(sidecar, SHUTDOWN_GRACE_MS);
+    await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
+    await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {
     app.exit(0);
   });
 });
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
+  markStartup("ready");
+  // The store falls back to plaintext 0600 per save when the keyring cannot
+  // encrypt; safeStorage itself stays wired so encrypted records still decode.
+  const signInStore = createSignInStore({
+    directory: app.getPath("userData"),
+    safeStorage,
+  });
+  // The browser launcher owns one BrowserWindow per accepted https address;
+  // its events stream to the main window's renderer over the bridge.
+  const browserManager = createBrowserManager({
+    onEvent: (event) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("arca:browser-event", event);
+      }
+    },
+  });
+
+  registerIpc(signInStore, browserManager);
+  endpoint = startBackend(signInStore).catch((error: unknown) => {
+    log(`harness proxy failed: ${describe(error)}`);
+    return null;
+  });
+  createWindow();
+});
+
+async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
+  if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
+    attachPhoneLink(store, backend);
+    chatProxy = await startHarnessProxy(backend);
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url };
+  }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;
 
@@ -135,32 +229,21 @@ app.whenReady().then(async () => {
     log(binaryPath ? "no harnessd config; the sidecar will not start" : "no sidecar binary; run a daemon separately or set ARCA_HARNESSD_BIN");
   }
 
-  const ready = await waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS });
-  log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms; the UI will show unavailable until it does`);
+  markStartup("sidecar");
+  void waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS, pollMs: 25 }).then((ready) => {
+    if (ready) markStartup("daemon");
+    log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms`);
+  });
 
   proxy = await startHarnessProxy({ target, bearer });
-  endpointInfo = { baseUrl: proxy.url };
-  log(`harness proxy listening at ${proxy.url} (target ${target.host}:${target.port})`);
+  if (quitting) {
+    await proxy.close();
+    return null;
+  }
+  log(`harness proxy ready (target ${target.host}:${target.port})`);
+  return { baseUrl: proxy.url, chatBaseUrl: chatProxy?.url };
+}
 
-  // The store falls back to plaintext 0600 per save when the keyring cannot
-  // encrypt; safeStorage itself stays wired so encrypted records still decode.
-  const signInStore = createSignInStore({
-    directory: app.getPath("userData"),
-    safeStorage,
-  });
-  // The browser launcher owns one BrowserWindow per accepted https address;
-  // its events stream to the main window's renderer over the bridge.
-  const browserManager = createBrowserManager({
-    onEvent: (event) => {
-      if (mainWindow !== null && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("arca:browser-event", event);
-      }
-    },
-  });
-
-  registerIpc(signInStore, browserManager);
-  createWindow();
-});
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -1368,6 +1368,16 @@ async fn every_tcp_route_refuses_a_missing_or_wrong_bearer() {
     let routes: Vec<(reqwest::Method, String, Option<String>)> = vec![
         (reqwest::Method::GET, format!("{base}/v3/identity"), None),
         (
+            reqwest::Method::GET,
+            format!("{base}/v3/connectors/status"),
+            None,
+        ),
+        (
+            reqwest::Method::POST,
+            format!("{base}/v3/connectors/sync"),
+            Some(json!({"kind":"recordings"}).to_string()),
+        ),
+        (
             reqwest::Method::POST,
             format!("{base}/v3/runs"),
             Some(create.to_string()),

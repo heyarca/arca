@@ -8,6 +8,7 @@ mod commands;
 mod harness;
 mod instance;
 mod links;
+mod memory;
 mod navigation;
 mod profile;
 mod recording;
@@ -43,6 +44,7 @@ fn main() {
             app.manage(lock);
             bindings.mount_events(app);
             sign_in::initialize(app.handle())?;
+            memory::initialize(app.handle())?;
             recording::initialize(app.handle())?;
             chat::initialize(app.handle())?;
             navigation::create_main_window(app.handle())?;

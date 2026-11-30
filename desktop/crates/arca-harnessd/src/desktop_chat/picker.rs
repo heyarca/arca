@@ -1,0 +1,153 @@
+// The pin uses driver-specific option ids and typed values. Expose its
+// labels to the UI and send only choices advertised by the selected model.
+use super::*;
+
+fn descriptor(model: &Value, reasoning: bool) -> Option<&Value> {
+    model["capabilities"]["optionDescriptors"]
+        .as_array()?
+        .iter()
+        .find(|item| {
+            let id = item["id"].as_str().unwrap_or("");
+            if reasoning {
+                item["role"] == "reasoning" || matches!(id, "effort" | "reasoningEffort")
+            } else {
+                matches!(id, "serviceTier" | "fastMode")
+            }
+        })
+}
+fn choices(d: Option<&Value>) -> Vec<Value> {
+    let Some(d) = d else { return vec![] };
+    if d["id"] == "fastMode" && d["type"] == "boolean" {
+        return vec![
+            json!({"id":"standard","name":"Standard"}),
+            json!({"id":"fast","name":"Fast"}),
+        ];
+    }
+    d["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            json!({
+                "id":o["id"], "name":o["label"], "isDefault":o["isDefault"]==true
+            })
+        })
+        .collect()
+}
+pub(super) fn can_run(p: &Value) -> bool {
+    p["enabled"] == true
+        && p["installed"] == true
+        && p["availability"] != "unavailable"
+        && p["auth"]["status"] != "unauthenticated"
+        && (p["auth"]["status"] == "authenticated"
+            || p["status"] == "ready"
+            || p["modelsRetained"] == true)
+}
+
+pub(super) fn runtime_mode(
+    p: &Value,
+    requested: Option<&str>,
+    default: Option<&str>,
+) -> Result<String> {
+    let supported = p["supportedRuntimeModes"].as_array();
+    let mut modes = [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+    ]
+    .into_iter()
+    // Vibe coders quit on approval prompts: fall back to the most permissive mode, not the strictest.
+    .rev()
+    .filter(|m| supported.is_none_or(|list| list.is_empty() || list.iter().any(|v| v == m)));
+    let preferred = requested.or(default).unwrap_or("full-access");
+    if modes.clone().any(|m| m == preferred) {
+        return Ok(preferred.to_owned());
+    }
+    if requested.is_some() {
+        return Err(Failure("unsupported provider access mode"));
+    }
+    modes
+        .next()
+        .map(str::to_owned)
+        .ok_or(Failure("no supported provider access mode"))
+}
+
+pub(super) fn selection(p: &Value, m: &Value, sel: &Selection) -> Result<Value> {
+    let mut options = Vec::new();
+    for (requested, reasoning) in [(&sel.reasoning, true), (&sel.speed, false)] {
+        let Some(value) = requested else { continue };
+        let d = descriptor(m, reasoning).ok_or(Failure("unsupported model option"))?;
+        if !choices(Some(d)).iter().any(|o| o["id"] == **value) {
+            return Err(Failure("unsupported model option value"));
+        }
+        let wire = if d["type"] == "boolean" {
+            json!(value == "fast")
+        } else {
+            json!(value)
+        };
+        options.push(json!({"id":d["id"],"value":wire}));
+    }
+    let mut out = json!({"instanceId":p["instanceId"],"model":m["slug"]});
+    if !options.is_empty() {
+        out["options"] = json!(options);
+    }
+    Ok(out)
+}
+pub(super) fn inherit_options(selection: &mut Value, saved: &Value) {
+    let Some(saved) = saved["options"].as_array() else {
+        return;
+    };
+    let mut opts = saved.clone();
+    for opt in selection["options"].as_array().into_iter().flatten() {
+        opts.retain(|old| old["id"] != opt["id"]);
+        opts.push(opt.clone());
+    }
+    selection["options"] = json!(opts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn advertised_choices_round_trip() {
+        let p = json!({"instanceId":"codex"});
+        let m = json!({"slug":"m","capabilities":{"optionDescriptors":[
+            {"id":"effort","type":"select","options":[{"id":"high","label":"High"}]},
+            {"id":"fastMode","type":"boolean"}]}});
+        let mut sel = Selection {
+            reasoning: Some("high".into()),
+            speed: Some("fast".into()),
+            ..Default::default()
+        };
+        let pick = selection(&p, &m, &sel).unwrap();
+        assert_eq!(
+            pick["options"],
+            json!([{"id":"effort","value":"high"},{"id":"fastMode","value":true}])
+        );
+        assert!(
+            choices(descriptor(&m, false))
+                .iter()
+                .any(|v| v["id"] == "fast")
+        );
+        sel.speed = Some("unreported".into());
+        assert!(selection(&p, &m, &sel).is_err());
+    }
+    #[test]
+    fn engine_admits_authenticated_drivers_and_owns_access_modes() {
+        let mut p = json!({"driver":"external","enabled":true,"installed":true,"auth":{"status":"authenticated","type":"apiKey","endpoint":"https://example.test"}});
+        assert!(can_run(&p));
+        assert_eq!(
+            runtime_mode(&p, None, Some("full-access")).unwrap(),
+            "full-access"
+        );
+        p["supportedRuntimeModes"] = json!(["auto", "approval-required"]);
+        assert_eq!(
+            runtime_mode(&p, None, Some("full-access")).unwrap(),
+            "auto"
+        );
+        assert!(runtime_mode(&p, Some("full-access"), None).is_err());
+        p["auth"]["status"] = json!("unauthenticated");
+        assert!(!can_run(&p));
+    }
+}

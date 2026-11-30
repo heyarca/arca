@@ -1,0 +1,210 @@
+use super::*;
+use arca_t3::{ThreadId, ThreadItem, ThreadStream};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use std::convert::Infallible;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+
+#[derive(Deserialize)]
+pub(super) struct Send {
+    text: String,
+    selection: Option<Selection>,
+    #[serde(rename = "messageId")]
+    message_id: String,
+}
+type Frames = mpsc::Sender<std::result::Result<Event, Infallible>>;
+async fn emit(tx: &Frames, kind: &str, data: Value) {
+    let _ = tx
+        .send(Ok(Event::default().event(kind).data(data.to_string())))
+        .await;
+}
+
+pub(super) async fn send(
+    State(s): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<Send>,
+) -> Result<Response> {
+    let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        match follow(&rpc, &mut stream, &id, &mid, Some(&tx)).await {
+            Ok(reply) => emit(&tx, "done", reply).await,
+            Err(e) => emit(&tx, "failure", json!(e.0)).await,
+        }
+    });
+    Ok(Sse::new(ReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
+        .into_response())
+}
+async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
+    if input.text.trim().is_empty()
+        || input.text.len() > 128 * 1024
+        || input.message_id.len() != 36
+        || !input
+            .message_id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err(Failure("invalid chat message"));
+    }
+    let p = s.detail(id).await?;
+    let rpc = s.rpc().await?;
+    let saved = &p["thread"]["modelSelection"];
+    let mut requested = input.selection.unwrap_or_default();
+    let original_provider = saved["instanceId"]
+        .as_str()
+        .ok_or(Failure("missing provider"))?;
+    let provider = requested
+        .provider
+        .get_or_insert_with(|| original_provider.to_owned());
+    if provider == original_provider && requested.model.is_none() {
+        requested.model = Some(
+            saved["model"]
+                .as_str()
+                .ok_or(Failure("missing model"))?
+                .to_owned(),
+        );
+    }
+    if requested.access.is_none() && requested.provider.as_deref() == Some(original_provider) {
+        requested.access = p["thread"]["runtimeMode"].as_str().map(str::to_owned);
+    }
+    let (mut selection, mode) = choose(&rpc, &requested).await?;
+    if selection["model"] == saved["model"] && selection["instanceId"] == saved["instanceId"] {
+        picker::inherit_options(&mut selection, saved);
+    }
+    if &selection != saved {
+        rpc.unary("orchestration.dispatchCommand", &json!({
+            "type":"thread.model-selection.set","threadId":id,"commandId":random_id(),"modelSelection":selection
+        })).await?;
+    }
+    if p["thread"]["runtimeMode"] != mode {
+        rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
+    }
+    let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(item) = stream.next().await {
+            if matches!(item?, ThreadItem::Synchronized) {
+                return Ok(());
+            }
+        }
+        Err(Failure("thread subscription ended"))
+    })
+    .await
+    .map_err(|_| Failure("thread subscription timed out"))??;
+    let mid = input.message_id;
+    rpc.unary("orchestration.dispatchCommand",&json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":[],"dispatchMode":{"type":"start_immediately"},"createdBy":"user","creationSource":"web"})).await?;
+    eprintln!(
+        "Arca chat dispatched via {}",
+        selection["instanceId"].as_str().unwrap_or("unknown")
+    );
+    Ok((rpc, stream, mid))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn background(
+    s: &App,
+    id: &str,
+    text: String,
+    selection: Selection,
+) -> Result<Value> {
+    let (rpc, mut stream, mid) = dispatch(
+        s,
+        id,
+        Send {
+            text,
+            selection: Some(selection),
+            message_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await?;
+    follow(&rpc, &mut stream, id, &mid, None).await
+}
+
+async fn follow(
+    rpc: &T3Client,
+    stream: &mut ThreadStream,
+    id: &str,
+    mid: &str,
+    tx: Option<&Frames>,
+) -> Result<Value> {
+    let mut run = String::new();
+    let mut last = Value::Null;
+    let mut first = true;
+    while let Some(item) = stream.next().await {
+        let ThreadItem::Event { event, .. } = item? else {
+            continue;
+        };
+        if event.thread_id.as_str() != id {
+            continue;
+        }
+        let p = event.payload;
+        arca_relay_link::observe(&event.event_type, id, &p);
+        match event.event_type.as_str() {
+            "run.created" | "run.updated" if p["userMessageId"] == mid => {
+                run = p["id"]
+                    .as_str()
+                    .ok_or(Failure("invalid run identity"))?
+                    .to_string();
+                match p["status"].as_str() {
+                    Some("completed") => {
+                        if last.is_null() {
+                            return Err(Failure("run completed without an assistant message"));
+                        }
+                        eprintln!("Arca chat completed");
+                        return Ok(message(&last));
+                    }
+                    Some("failed" | "cancelled" | "interrupted" | "rolled_back") => {
+                        return Err(Failure("provider run ended without completion"));
+                    }
+                    _ => {}
+                }
+            }
+            "message.created" | "message.updated"
+                if !run.is_empty() && p["runId"] == run && p["role"] == "assistant" =>
+            {
+                if first && p["text"].as_str().is_some_and(|s| !s.is_empty()) {
+                    eprintln!("Arca chat first assistant text");
+                    first = false
+                }
+                if let Some(tx) = tx {
+                    emit(tx, "reply", message(&p)).await;
+                }
+                last = p;
+            }
+            "runtime-request.created" | "runtime-request.updated"
+                if p["status"] == "pending" && p["responseCapability"]["type"] == "live" =>
+            {
+                let rid = p["id"]
+                    .as_str()
+                    .ok_or(Failure("missing approval identity"))?;
+                rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+            }
+            _ => {}
+        }
+    }
+    Err(Failure(
+        "engine stream disconnected; check the thread before retrying",
+    ))
+}
+pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    let p = s.detail(&id).await?;
+    let rpc = s.rpc().await?;
+    if let Some(run) = p["runs"].as_array().into_iter().flatten().rev().find(|r| {
+        matches!(
+            r["status"].as_str(),
+            Some("preparing" | "queued" | "starting" | "running" | "waiting")
+        )
+    }) {
+        let tag = if run["status"] == "queued" {
+            "queued-run.cancel"
+        } else {
+            "run.interrupt"
+        };
+        rpc.unary(
+            "orchestration.dispatchCommand",
+            &json!({"type":tag,"commandId":random_id(),"threadId":id,"runId":run["id"]}),
+        )
+        .await?;
+    }
+    Ok(Json(Value::Null))
+}

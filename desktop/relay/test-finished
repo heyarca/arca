@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+socket=${ARCA_PHONE_TRIGGER_SOCKET:-"$HOME/Library/Application Support/Arca/PhoneLink/test.sock"}
+curl --fail-with-body --show-error --silent --unix-socket "$socket" -X POST \
+  -w 'Mac test trigger returned HTTP %{http_code}\n' http://localhost/finished

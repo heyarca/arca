@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { Chat } from "../screens/Chat";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
@@ -13,15 +13,13 @@ const threads: ChatThread[] = [
   { id: "two", title: "Weekend plan", createdAt: "2026-11-26T13:08:00Z", updatedAt: "2026-11-26T13:08:00Z", messages: [] },
 ];
 
-it("keeps the Swift welcome and history structure with sending available", async () => {
-  const onRecord = vi.fn();
-  render(<LanguageProvider><Chat data={fixtureData()} onRecord={onRecord} /></LanguageProvider>);
+it("keeps the welcome and history structure with sending available", async () => {
+  render(<LanguageProvider><Chat data={fixtureData()} /></LanguageProvider>);
   expect(await screen.findByText(labels.emptyChats)).toBeTruthy();
   expect(screen.getByRole("region", { name: labels.recentChats })).toBeTruthy();
   const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
   expect(editor.disabled).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: labels.chatRecordHint }));
-  expect(onRecord).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: labels.characterEditorOpen })).toBeTruthy();
 });
 
 it("sends a message, streams the reply, and lists the thread in the history", async () => {
@@ -115,5 +113,5 @@ it("shows the welcome instead of a blank transcript for an empty saved conversat
   render(<LanguageProvider><Chat data={fixtureData({ listChatThreads: async () => threads })} /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Weekend plan" }));
   expect(screen.queryByRole("article")).toBeNull();
-  expect(screen.getByRole("button", { name: labels.chatRecordHint })).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.characterEditorOpen })).toBeTruthy();
 });
