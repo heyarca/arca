@@ -14,3 +14,9 @@ Copied unchanged from `apps/arca/ArcaVoice/Assets.xcassets` at `b1e13eaa`.
 - `MacInspector.svg`: `MacInspector.imageset/MacInspector.svg`
 
 `ArcaPet.tsx` uses the body artwork and the eye-box, spread and scale values from `DesignSystem/ArcaPet.swift`. No screenshots or substitute character artwork are used.
+
+- `alert.svg`: `MacActionsAlert.imageset/glyph.svg`
+- `checklist.svg`: `MacActionsChecklist.imageset/glyph.svg`
+- `calendar.svg`: `MacActionsCalendar.imageset/calendar.svg`
+- `mail.svg`: `MacChatMail.imageset/mail.svg`
+- `done.svg`: `MacActionsDone.imageset/glyph.svg`
