@@ -297,6 +297,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const path = await shell.pickFolder!();
       return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
     } } : {}),
+    threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
+    runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),

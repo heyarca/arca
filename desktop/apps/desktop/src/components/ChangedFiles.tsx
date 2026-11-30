@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ChatDiff, ChatThread, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
+import { GitCard } from "./GitCard";
 import { Icon } from "./Icon";
 
 /// What the agent changed in this thread: files with +/- counts, the patch on demand, and the
@@ -10,7 +11,9 @@ export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: Deskt
   const [diff, setDiff] = useState<ChatDiff | "loading" | "error" | null>(null);
   const [error, setError] = useState(false);
   const files = thread.changes ?? [];
-  if (files.length === 0 && !thread.missingChanges) return null;
+  const git = folder && data.threadGit && data.runGit && (files.length > 0 || thread.messages.some((m) => m.role === "assistant"))
+    ? <GitCard data={data} thread={thread} standalone={!files.length && !thread.missingChanges} /> : null;
+  if (files.length === 0 && !thread.missingChanges) return git;
   const add = files.reduce((n, f) => n + f.additions, 0);
   const del = files.reduce((n, f) => n + f.deletions, 0);
   const toggle = async () => {
@@ -43,6 +46,7 @@ export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: Deskt
       {diff && typeof diff === "object" && (patch ? <pre className="diff-view">{patch.split("\n").map((line, i) =>
         <span key={i} data-line={line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : line.startsWith("@@") ? "hunk" : undefined}>{`${line}\n`}</span>)}</pre>
         : <p className="changed-note">{t("diffEmpty")}</p>)}
+      {git}
     </section>
   );
 }

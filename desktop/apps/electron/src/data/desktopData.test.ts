@@ -30,6 +30,20 @@ const signIn = (overrides: Partial<ElectronSignIn> = {}): ElectronSignIn => ({
 });
 
 describe("electronDesktopData", () => {
+  it("sends Git actions to the authenticated chat endpoint for the selected thread", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(null));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.threadGit!("a/b");
+    await data.runGit!("a/b", { kind: "push", branch: "fix" });
+    const calls = transport.mock.calls;
+    expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "GET"],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "POST"],
+    ]);
+    expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ kind: "push", branch: "fix" });
+  });
+
   it("delegates the sign-in commands to the controller", async () => {
     const start = vi.fn(async () => ({ status: "waiting" as const }));
     const signOut = vi.fn(async () => ({ status: "idle" as const }));

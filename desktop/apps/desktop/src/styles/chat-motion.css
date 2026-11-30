@@ -100,3 +100,17 @@
 @media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
 .changed-file-open { flex: 1; min-width: 0; display: flex; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .changed-file-open code { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }
+
+.git-card { display: grid; gap: 8px; }
+.changed-files > .git-card { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.git-meta, .git-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.git-meta { color: var(--dim); overflow-wrap: anywhere; }
+.git-meta b { color: var(--ink); }
+.git-meta code { font-size: 12px; }
+.git-form, .git-form label { display: grid; gap: 4px; }
+.git-form { gap: 8px; }
+.git-form input:not([type=checkbox]), .git-form textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--surface); font: inherit; }
+.git-form textarea { resize: vertical; }
+.git-form .git-checkbox { display: flex; align-items: center; }
+.git-primary, .git-primary:hover { background: var(--ink); color: var(--surface); }
+.git-card button:disabled { opacity: .45; }

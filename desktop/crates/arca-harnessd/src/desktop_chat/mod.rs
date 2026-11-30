@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
 mod engine;
+mod git;
 #[cfg(target_os = "macos")]
 mod meetings;
 mod picker;
@@ -141,6 +142,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             get(projects::workspace_folder),
         )
         .route("/v3/chat/threads/{id}/diff", get(projects::diff))
+        .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
