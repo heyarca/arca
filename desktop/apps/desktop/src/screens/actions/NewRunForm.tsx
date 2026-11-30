@@ -6,9 +6,10 @@ import type { StringKey } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
 import { errorKey } from "../../components/runs/labels";
 
-export function NewRunForm({ data, onCreated }: {
+export function NewRunForm({ data, onCreated, initialDraft = "" }: {
   data: HarnessData;
   onCreated: (run: RunSummary, text: string) => void;
+  initialDraft?: string;
 }) {
   const { t } = useLanguage();
   const [project, setProject] = useState("");
@@ -45,7 +46,7 @@ export function NewRunForm({ data, onCreated }: {
       {missingProject && <p role="alert">{t("projectRequired")}</p>}
       {error && <p role="alert">{t(error)}</p>}
       <fieldset className="composer-locked" disabled={busy}>
-        <Composer onSend={send} />
+        <Composer onSend={send} initialDraft={initialDraft} />
       </fieldset>
     </div>
   );

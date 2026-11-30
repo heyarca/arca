@@ -12,6 +12,11 @@ import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
 
 const labels = catalogs.en;
+const segmentNames: Record<"needsYou" | "running" | "done", string> = {
+  needsYou: catalogs.en["actionsUi.needsYou"],
+  running: catalogs.en["actionsUi.running"],
+  done: catalogs.en["actionsUi.done"],
+};
 const at = "2026-11-26T09:00:00Z";
 const runId = "run-fixture";
 const title = "Fix the login bug";
@@ -46,6 +51,14 @@ function baseEvents(): RunEvent[] {
   ];
 }
 
+// The screen opens on Needs you like the Swift pane; tests pick the segment
+// that holds the fixture run.
+function segmentOf(state: RunState): "needsYou" | "running" | "done" {
+  if (["awaitingApproval", "needsReconciliation", "failed"].includes(state)) return "needsYou";
+  if (["accepted", "queued", "running"].includes(state)) return "running";
+  return "done";
+}
+
 function harnessFixture(options: {
   runs?: RunListItem[];
   events?: RunEvent[];
@@ -78,8 +91,12 @@ function harnessFixture(options: {
     stopRun: options.stopRun ?? (async () => { throw unused; }),
     respondApproval: options.respondApproval ?? (async () => { throw unused; }),
   };
+  const segment = options.runs !== undefined && options.runs.length > 0
+    ? segmentOf(options.runs[0]!.run.state)
+    : null;
   return {
     data,
+    segment,
     emit(id: string, page: EventsPage) { for (const onItem of subscribers.get(id) ?? []) onItem(page); },
     subscriberCount(id: string) { return (subscribers.get(id) ?? []).length; },
   };
@@ -91,6 +108,9 @@ function renderActions(fx: ReturnType<typeof harnessFixture>) {
 
 async function openRun(fx: ReturnType<typeof harnessFixture>) {
   renderActions(fx);
+  if (fx.segment !== null && fx.segment !== "needsYou") {
+    fireEvent.click(screen.getByRole("button", { name: segmentNames[fx.segment] }));
+  }
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
   return await screen.findByRole("article");
 }
@@ -106,6 +126,7 @@ describe("Actions list", () => {
   it("lists runs with the state badge and updated time and opens the detail", async () => {
     const fx = harnessFixture({ runs: [{ run: summary("running"), title }], events: baseEvents() });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     const row = await screen.findByRole("button", { name: new RegExp(title) });
     expect(within(row).getByText(labels.stateRunning)).toBeTruthy();
     expect(row.querySelector("time")?.getAttribute("datetime")).toBe(at);
@@ -235,6 +256,7 @@ describe("Run detail", () => {
       },
     });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     expect(within(article).getByText(labels.stateRunning)).toBeTruthy();
@@ -283,6 +305,7 @@ describe("Run detail", () => {
         <LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>
       </OwnerGenerationContext.Provider>,
     );
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     fireEvent.click(within(article).getByRole("button", { name: labels.stopRun }));
@@ -316,6 +339,7 @@ describe("Run detail", () => {
         <LanguageProvider><Actions harness={fx.data} desktop={desktop} /></LanguageProvider>
       </OwnerGenerationContext.Provider>,
     );
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
 
@@ -345,6 +369,7 @@ describe("Run detail", () => {
       },
     });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     await act(async () => {
@@ -371,6 +396,7 @@ describe("Run detail", () => {
       },
     });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.done }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     expect(within(article).getByText(labels.stateSucceeded)).toBeTruthy();
@@ -509,6 +535,7 @@ describe("Run detail", () => {
       },
     });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     await act(async () => {
@@ -536,6 +563,7 @@ describe("Run detail", () => {
       },
     });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const article = await screen.findByRole("article");
     const field = within(article).getByRole("textbox", { name: labels.talkToArca });
@@ -584,6 +612,7 @@ describe("Diff viewer", () => {
     ];
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const diff = await screen.findByRole("region", { name: labels.changes });
     expect(within(diff).getByText("src/app.ts")).toBeTruthy();
@@ -606,6 +635,7 @@ describe("Diff viewer", () => {
     ];
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const diff = await screen.findByRole("region", { name: labels.changes });
     const rename = interpolate(labels.renamePath, { old: "src/original.ts", new: "src/renamed.ts" });
@@ -629,6 +659,7 @@ describe("Diff viewer", () => {
     ];
     const fx = harnessFixture({ runs: [{ run: summary(), title }], events: [...baseEvents(), event(4, { type: "diffAvailable", files })] });
     renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: catalog["actionsUi.running"] }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(title) }));
     const diff = await screen.findByRole("region", { name: catalog.changes });
     expect(within(diff).getAllByText(note)).toHaveLength(2);

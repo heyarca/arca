@@ -156,6 +156,8 @@
  "actionsUi.viewDetails": "자세히 보기",
  "actionsUi.review": "검토하기",
  "actionsUi.separator": " · ",
+ "actionsUi.handoff": "맡길 일을 적어주세요",
+ "actionsUi.handoffSend": "맡기기",
  "workflow": "작업 단계",
  "activity": "활동",
  "changes": "변경 사항",

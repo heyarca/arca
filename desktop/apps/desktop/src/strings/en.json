@@ -156,6 +156,8 @@
  "actionsUi.viewDetails": "View details",
  "actionsUi.review": "Review",
  "actionsUi.separator": " · ",
+ "actionsUi.handoff": "Hand something off",
+ "actionsUi.handoffSend": "Hand off",
  "workflow": "Workflow",
  "activity": "Activity",
  "changes": "Changes",
