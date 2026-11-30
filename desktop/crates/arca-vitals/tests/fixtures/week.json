@@ -1,0 +1,23 @@
+{
+  "weekOf": "2026-11-23",
+  "ledger": {
+    "zoneMinutes": 200,
+    "absorbed": 4,
+    "escalated": 1,
+    "loopsClosed": 2,
+    "absorbRate": 0.8,
+    "bestDay": { "day": "Tue", "minutes": 95 },
+    "delta": { "improving": true, "percent": 12, "minutes": 35 }
+  },
+  "coach": {
+    "headline": "Sleep is your lever this week",
+    "sleepAdvice": ["Lights out by 11"],
+    "focusAdvice": [],
+    "oneThing": "Protect 9-11am",
+    "generatedAt": "2026-11-30T06:00:00Z"
+  },
+  "days": [
+    { "day": "2026-11-23", "readiness": 61, "stress": 40, "sleep": 55, "liveFocus": 80 },
+    { "day": "2026-11-24", "readiness": 72, "stress": 30, "sleep": 77, "liveFocus": null }
+  ]
+}

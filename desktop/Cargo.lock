@@ -149,6 +149,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-brain"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "arca-chat"
 version = "0.1.0"
 dependencies = [
@@ -188,6 +200,23 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
+ "wiremock",
+]
+
+[[package]]
+name = "arca-daylog"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "objc2",
+ "objc2-app-kit",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
  "wiremock",
 ]
 
@@ -343,6 +372,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "arca-memory"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "arca-profile"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "arca-skills"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+]
+
+[[package]]
 name = "arca-store"
 version = "0.1.0"
 dependencies = [
@@ -372,6 +441,20 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
+]
+
+[[package]]
+name = "arca-vitals"
+version = "0.1.0"
+dependencies = [
+ "arca-core",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "wiremock",
 ]
 
 [[package]]

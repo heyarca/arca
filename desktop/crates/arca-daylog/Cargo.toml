@@ -1,0 +1,31 @@
+[package]
+name = "arca-daylog"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+specta = ["dep:specta"]
+
+[dependencies]
+arca-core = { path = "../arca-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# The crates.io manifest for tauri-specta =2.0.0-rc.29 pins this exact version.
+specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+thiserror = "2.0"
+time = { version = "0.3.47", default-features = false, features = ["std", "local-offset"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSWorkspace",
+    "NSRunningApplication",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6.5"

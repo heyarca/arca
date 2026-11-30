@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import { electronDesktopData, electronRecordingData } from "./electronData";
+import type { ElectronSignIn } from "./electronSignIn";
+import type { SignInSnapshot } from "../../../desktop/src/data/contract";
+
+const snapshot = (state: SignInSnapshot["state"]["status"]): SignInSnapshot => ({
+  revision: 1,
+  state: state === "linked"
+    ? { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", plan: null, stats: null } }
+    : { status: state } as SignInSnapshot["state"],
+  error: null,
+  relayGeneration: 5,
+  relayConfigured: false,
+  ownerGeneration: 7,
+});
+
+const signIn = (overrides: Partial<ElectronSignIn> = {}): ElectronSignIn => ({
+  snapshot: () => snapshot("idle"),
+  subscribe: () => () => undefined,
+  start: async () => ({ status: "idle" }),
+  checkAgain: async () => ({ status: "idle" }),
+  cancel: () => ({ status: "idle" }),
+  signOut: async () => ({ status: "idle" }),
+  ownerGeneration: () => 7,
+  relayGeneration: () => 5,
+  ...overrides,
+});
+
+describe("electronDesktopData", () => {
+  it("delegates the sign-in commands to the controller", async () => {
+    const start = vi.fn(async () => ({ status: "waiting" as const }));
+    const signOut = vi.fn(async () => ({ status: "idle" as const }));
+    const listeners: ((snapshot: SignInSnapshot) => void)[] = [];
+    const data = electronDesktopData({
+      signIn: signIn({
+        start,
+        signOut,
+        subscribe: (listener) => {
+          listeners.push(listener);
+          return () => listeners.splice(listeners.indexOf(listener), 1);
+        },
+      }),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText: async () => undefined },
+    });
+    await data.signInState();
+    await data.startSignIn();
+    await data.signOut();
+    expect(start).toHaveBeenCalledExactlyOnceWith();
+    expect(signOut).toHaveBeenCalledExactlyOnceWith();
+    const unsubscribe = await data.subscribeSignIn(() => undefined);
+    expect(listeners).toHaveLength(1);
+    unsubscribe();
+    expect(listeners).toHaveLength(0);
+  });
+
+  it("keeps chat threads empty like the native implementation", async () => {
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText: async () => undefined },
+    });
+    await expect(data.listChatThreads()).resolves.toEqual([]);
+  });
+
+  it.each([
+    (data: ReturnType<typeof electronDesktopData>) => data.restoreRelay(5),
+    (data: ReturnType<typeof electronDesktopData>) => data.startRelayAuthorization(5),
+    (data: ReturnType<typeof electronDesktopData>) => data.pollRelayAuthorization(5),
+    (data: ReturnType<typeof electronDesktopData>) => data.cancelRelayAuthorization(5),
+    (data: ReturnType<typeof electronDesktopData>) => data.listRepositories(),
+    (data: ReturnType<typeof electronDesktopData>) => data.confirmRepository(5, "login", "owner/repo"),
+    (data: ReturnType<typeof electronDesktopData>) => data.disconnectRelay(5),
+  ])("refuses relay commands with notConfigured %#", async (action) => {
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText: async () => undefined },
+    });
+    await expect(action(data)).rejects.toEqual({ kind: "notConfigured" });
+  });
+
+  it("reports meetings offline under the relay generation", async () => {
+    const data = electronDesktopData({
+      signIn: signIn({ relayGeneration: () => 5 }),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText: async () => undefined },
+    });
+    await expect(data.listMeetings()).resolves.toEqual({
+      generation: 5,
+      value: { kind: "offline", meetings: null },
+    });
+    await expect(data.readMeeting("uid-1")).resolves.toEqual({
+      generation: 5,
+      value: { kind: "offline" },
+    });
+  });
+
+  it("copies code through the clipboard port", async () => {
+    const writeText = vi.fn(async () => undefined);
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText },
+    });
+    await data.copyMarkdownCode("const a = 1;");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("const a = 1;");
+    const failing = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal: async () => undefined },
+      clipboard: { writeText: async () => { throw new Error("denied"); } },
+    });
+    await expect(failing.copyMarkdownCode("x")).rejects.toEqual({ kind: "clipboardUnavailable" });
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "file:///tmp/test",
+    "data:text/plain,hello",
+    "//example.test",
+    " https://example.test",
+    "https:/example.test",
+    "https:///example.test",
+    "https://user@example.test",
+    "https://bad_host.test",
+    "https://example..test",
+    "https://example.test/%%%",
+    "mailto:name@example.test?subject=Notes",
+    "mailto:name@localhost",
+    "mailto:.name@example.test",
+  ])("refuses the unsafe destination %s", async (destination) => {
+    const openExternal = vi.fn(async () => undefined);
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal },
+      clipboard: { writeText: async () => undefined },
+    });
+    await expect(data.openMarkdownLink(destination)).rejects.toEqual({ kind: "invalidLink" });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://example.test/a%20b?q=%25#part",
+    "http://127.0.0.1:8000/",
+    "https://arca-the-zone-bio.vercel.app/api/arca/auth/google?flow=device&device=d1.a.b",
+    "mailto:person+notes@example.test",
+  ])("opens the safe destination %s through the shell", async (destination) => {
+    const openExternal = vi.fn(async () => undefined);
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal },
+      clipboard: { writeText: async () => undefined },
+    });
+    await data.openMarkdownLink(destination);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(destination);
+  });
+
+  it("reports a failed shell open", async () => {
+    const data = electronDesktopData({
+      signIn: signIn(),
+      shell: { openExternal: async () => { throw new Error("no shell"); } },
+      clipboard: { writeText: async () => undefined },
+    });
+    await expect(data.openMarkdownLink("https://example.test")).rejects
+      .toEqual({ kind: "openExternalLink" });
+  });
+});
+
+describe("electronRecordingData", () => {
+  it("refuses every command as not implemented", async () => {
+    await expect(electronRecordingData.status()).rejects.toThrow(/not implemented.*recording\.status/);
+    await expect(electronRecordingData.start(true)).rejects.toThrow(/not implemented/);
+    await expect(electronRecordingData.pause()).rejects.toThrow(/not implemented/);
+    await expect(electronRecordingData.resume()).rejects.toThrow(/not implemented/);
+    await expect(electronRecordingData.stop()).rejects.toThrow(/not implemented/);
+    await expect(electronRecordingData.recover()).rejects.toThrow(/not implemented/);
+    const unsubscribe = await electronRecordingData.subscribe(() => {
+      throw new Error("the recorder must never deliver state in this build");
+    });
+    expect(() => unsubscribe()).not.toThrow();
+  });
+});

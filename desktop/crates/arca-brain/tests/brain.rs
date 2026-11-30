@@ -1,0 +1,2158 @@
+//! Integration tests for the Brain store. In-memory SQLite, a migrated
+//! version 1 fixture, and synthetic data only.
+
+use arca_brain::{
+    AliasKind, BrainStore, ChangeEvent, Citation, ClaimCorrection, ClaimEvidenceInput,
+    ClaimPredicate, Commit, ContactHeat, DueSpec, EMBEDDING_DIMENSION, Entity, EntityKind, Event,
+    EventChannel, EventRole, EventTrust, EvidencePolarity, GestureInput, GestureMarkInput,
+    NewAlias, NewClaim, NewEvent, NewPromise, NewSearchDoc, Promise, PromiseState, PromiseStatus,
+    Provenance, RelationshipTemperature, SearchResults, SignalInput, SignalKind, SourceSpan,
+    rrf_fuse,
+};
+use serde_json::json;
+
+/// Fixed synthetic epoch: 2023-11-14T22:13:20Z.
+const BASE: i64 = 1_700_000_000_000;
+
+/// The version 1 schema as committed (1323d88d), kept verbatim so the
+/// migration runs against the real shipped shape.
+const SCHEMA_V1: &str = r#"
+
+CREATE TABLE IF NOT EXISTS commits (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  recorded_at INTEGER NOT NULL,
+  device_id TEXT NOT NULL,
+  command_id TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  UNIQUE(device_id, command_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL CHECK(channel IN (
+    'recording','telegram','slack','imessage','email','browser',
+    'calendar','meeting','user','t3','legacy'
+  )),
+  source_account TEXT NOT NULL,
+  source_object TEXT NOT NULL,
+  source_revision TEXT NOT NULL,
+  segment_key TEXT NOT NULL,
+  thread_key TEXT,
+  occurred_at INTEGER NOT NULL,
+  recorded_seq INTEGER NOT NULL REFERENCES commits(seq),
+  trust TEXT NOT NULL CHECK(trust IN ('verified','direct','external','derived')),
+  source_ref TEXT NOT NULL CHECK(json_valid(source_ref)),
+  content_hash TEXT NOT NULL,
+  UNIQUE(channel, source_account, source_object, source_revision, segment_key)
+) STRICT;
+CREATE INDEX IF NOT EXISTS events_by_thread ON events(thread_key, occurred_at);
+
+CREATE TABLE IF NOT EXISTS event_revocations (
+  event_id TEXT PRIMARY KEY REFERENCES events(id),
+  revoked_seq INTEGER NOT NULL REFERENCES commits(seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS entities (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('person','org','project','topic')),
+  display_name TEXT NOT NULL,
+  created_seq INTEGER NOT NULL REFERENCES commits(seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS entity_aliases (
+  id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL REFERENCES entities(id),
+  kind TEXT NOT NULL CHECK(kind IN ('name','email','phone','handle','speaker')),
+  namespace TEXT NOT NULL,
+  lookup_key TEXT NOT NULL,
+  verified INTEGER NOT NULL CHECK(verified IN (0,1)),
+  valid_from INTEGER NOT NULL,
+  valid_to INTEGER CHECK(valid_to IS NULL OR valid_to > valid_from),
+  source_event_id TEXT NOT NULL REFERENCES events(id),
+  CHECK(verified = 0 OR kind IN ('email','phone','handle'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS aliases_lookup
+  ON entity_aliases(kind, namespace, lookup_key, valid_to);
+CREATE UNIQUE INDEX IF NOT EXISTS verified_identity_active
+  ON entity_aliases(kind, namespace, lookup_key)
+  WHERE verified = 1 AND valid_to IS NULL;
+
+CREATE TABLE IF NOT EXISTS entity_redirects (
+  from_id TEXT NOT NULL REFERENCES entities(id),
+  to_id TEXT NOT NULL REFERENCES entities(id),
+  recorded_from INTEGER NOT NULL REFERENCES commits(seq),
+  recorded_to INTEGER REFERENCES commits(seq),
+  source_event_id TEXT NOT NULL REFERENCES events(id),
+  PRIMARY KEY(from_id, recorded_from),
+  CHECK(from_id <> to_id),
+  CHECK(recorded_to IS NULL OR recorded_to > recorded_from)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS redirect_open
+  ON entity_redirects(from_id) WHERE recorded_to IS NULL;
+
+CREATE TABLE IF NOT EXISTS event_entities (
+  event_id TEXT NOT NULL REFERENCES events(id),
+  entity_id TEXT NOT NULL REFERENCES entities(id),
+  role TEXT NOT NULL CHECK(role IN ('speaker','sender','recipient','attendee','mentioned')),
+  PRIMARY KEY(event_id, entity_id, role)
+) STRICT;
+CREATE INDEX IF NOT EXISTS entity_events ON event_entities(entity_id, event_id);
+
+CREATE TABLE IF NOT EXISTS claims (
+  id TEXT PRIMARY KEY,
+  slot_key TEXT NOT NULL,
+  subject_id TEXT NOT NULL REFERENCES entities(id),
+  predicate TEXT NOT NULL CHECK(predicate IN (
+    'role','affiliation','contact_preference','contract_term',
+    'works_at','works_on','knows','introduced_by','related_to'
+  )),
+  object_entity_id TEXT REFERENCES entities(id),
+  value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
+  valid_from INTEGER NOT NULL,
+  valid_to INTEGER CHECK(valid_to IS NULL OR valid_to > valid_from),
+  recorded_from INTEGER NOT NULL REFERENCES commits(seq),
+  recorded_to INTEGER REFERENCES commits(seq),
+  superseded_by TEXT REFERENCES claims(id),
+  confidence REAL NOT NULL CHECK(confidence BETWEEN 0.0 AND 1.0),
+  source_event_id TEXT NOT NULL REFERENCES events(id),
+  CHECK((object_entity_id IS NULL) <> (value_json IS NULL)),
+  CHECK((object_entity_id IS NOT NULL) = (predicate IN (
+    'works_at','works_on','knows','introduced_by','related_to'
+  ))),
+  CHECK(recorded_to IS NULL OR recorded_to > recorded_from),
+  CHECK(superseded_by IS NULL OR (superseded_by <> id AND recorded_to IS NOT NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS claims_by_slot
+  ON claims(slot_key, recorded_to, valid_from, valid_to);
+CREATE INDEX IF NOT EXISTS edge_from
+  ON claims(subject_id, predicate, recorded_to, valid_from);
+CREATE INDEX IF NOT EXISTS edge_to
+  ON claims(object_entity_id, predicate, recorded_to, valid_from);
+
+CREATE TABLE IF NOT EXISTS promises (
+  id TEXT PRIMARY KEY,
+  creditor_id TEXT NOT NULL REFERENCES entities(id),
+  debtor_id TEXT NOT NULL REFERENCES entities(id),
+  description TEXT NOT NULL CHECK(length(trim(description)) > 0),
+  due_date INTEGER,
+  status TEXT NOT NULL CHECK(status IN ('pending','done','canceled','expired')),
+  evidence_event_id TEXT REFERENCES events(id),
+  created_seq INTEGER NOT NULL REFERENCES commits(seq),
+  CHECK(creditor_id <> debtor_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS promises_by_creditor ON promises(creditor_id, status);
+CREATE INDEX IF NOT EXISTS promises_by_debtor ON promises(debtor_id, status);
+
+CREATE TABLE IF NOT EXISTS relationship_signals (
+  id TEXT PRIMARY KEY,
+  viewer_id TEXT NOT NULL REFERENCES entities(id),
+  person_id TEXT NOT NULL REFERENCES entities(id),
+  direction TEXT NOT NULL CHECK(direction IN ('give','take')),
+  weight INTEGER NOT NULL CHECK(weight BETWEEN 1 AND 3),
+  occurred_at INTEGER NOT NULL,
+  source_ref TEXT NOT NULL CHECK(json_valid(source_ref)),
+  CHECK(viewer_id <> person_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS signals_recent
+  ON relationship_signals(viewer_id, person_id, occurred_at);
+
+CREATE TABLE IF NOT EXISTS gesture_receipts (
+  gesture_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  collection_id TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  command_id TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  target_ref TEXT NOT NULL,
+  action TEXT NOT NULL,
+  mapping_version INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  memory_ref TEXT,
+  run_id TEXT,
+  UNIQUE(user_id, origin, command_id)
+) STRICT;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS entity_fts USING fts5(body, entity_id UNINDEXED);
+CREATE VIRTUAL TABLE IF NOT EXISTS claim_fts USING fts5(body, claim_id UNINDEXED);
+
+"#;
+
+fn store() -> BrainStore {
+    BrainStore::open_in_memory().unwrap()
+}
+
+fn commit(tag: &str) -> Commit {
+    Commit::new("test-device", format!("cmd-{tag}"), format!("hash-{tag}"))
+}
+
+fn person(s: &BrainStore, tag: &str, name: &str) -> Entity {
+    s.create_entity(&commit(tag), EntityKind::Person, name)
+        .unwrap()
+        .value
+}
+
+fn event(s: &BrainStore, tag: &str, occurred_at: i64) -> Event {
+    s.record_event(
+        &commit(tag),
+        NewEvent {
+            channel: EventChannel::Meeting,
+            source_account: "acct".to_string(),
+            source_object: format!("obj-{tag}"),
+            source_revision: "1".to_string(),
+            segment_key: format!("seg-{tag}"),
+            thread_key: Some(format!("thread-{tag}")),
+            occurred_at,
+            trust: EventTrust::Direct,
+            source_ref: json!({ "kind": "test", "tag": tag }),
+            content_hash: format!("content-{tag}"),
+        },
+    )
+    .unwrap()
+    .value
+}
+
+fn evidence(event_id: &str) -> ClaimEvidenceInput {
+    ClaimEvidenceInput {
+        event_id: event_id.to_string(),
+        span: SourceSpan::Record,
+        polarity: EvidencePolarity::Supports,
+        extractor_version: "test-extractor-1".to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // helper over a synthetic corpus
+fn fact_claim(
+    s: &BrainStore,
+    tag: &str,
+    subject: &str,
+    slot: &str,
+    predicate: ClaimPredicate,
+    value: serde_json::Value,
+    valid_from: i64,
+    source_event_id: &str,
+) -> arca_brain::Claim {
+    s.add_claim(
+        &commit(tag),
+        subject,
+        NewClaim {
+            slot_key: slot.to_string(),
+            predicate,
+            object_entity_id: None,
+            value: Some(value),
+            valid_from: Some(valid_from),
+            confidence: 0.9,
+            provenance: Provenance::User,
+            source_event_id: source_event_id.to_string(),
+            evidence: vec![evidence(source_event_id)],
+        },
+    )
+    .unwrap()
+    .value
+}
+
+fn open_promise(
+    s: &BrainStore,
+    tag: &str,
+    promisor: &str,
+    beneficiary: &str,
+    action: &str,
+    source_event: &str,
+    due: Option<DueSpec>,
+) -> Promise {
+    s.add_promise(
+        &commit(tag),
+        NewPromise {
+            commitment_key: format!("key-{tag}"),
+            promisor_id: promisor.to_string(),
+            beneficiary_id: beneficiary.to_string(),
+            action: action.to_string(),
+            source_event_id: source_event.to_string(),
+            source_span: SourceSpan::Record,
+            due,
+        },
+        None,
+    )
+    .unwrap()
+    .value
+}
+
+fn owner_of_the_world(s: &BrainStore) -> String {
+    person(s, "p-2", "Owner").id
+}
+
+#[test]
+fn entity_alias_claim_dossier_roundtrip() {
+    let s = store();
+    let acme = s
+        .create_entity(&commit("org-1"), EntityKind::Org, "Acme Corp")
+        .unwrap()
+        .value;
+    let jane = person(&s, "p-1", "Jane Doe");
+    let owner_id = owner_of_the_world(&s);
+
+    let meeting = event(&s, "ev-1", BASE);
+    s.link_event_entity(
+        &commit("link-1"),
+        &meeting.id,
+        &jane.id,
+        EventRole::Attendee,
+    )
+    .unwrap();
+
+    let alias = s
+        .add_alias(
+            &commit("al-1"),
+            &jane.id,
+            NewAlias {
+                kind: AliasKind::Email,
+                namespace: "gmail".to_string(),
+                lookup_key: "jane@example.test".to_string(),
+                verified: true,
+                valid_from: BASE,
+                valid_to: None,
+            },
+            &meeting.id,
+        )
+        .unwrap();
+    assert!(!alias.existed);
+
+    let role = fact_claim(
+        &s,
+        "cl-1",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("CTO"),
+        BASE,
+        &meeting.id,
+    );
+    let works_at = s
+        .add_claim(
+            &commit("cl-2"),
+            &jane.id,
+            NewClaim {
+                slot_key: format!("jane.works_at.{}", acme.id),
+                predicate: ClaimPredicate::WorksAt,
+                object_entity_id: Some(acme.id.clone()),
+                value: None,
+                valid_from: Some(BASE),
+                confidence: 1.0,
+                provenance: Provenance::Ai,
+                source_event_id: meeting.id.clone(),
+                evidence: vec![evidence(&meeting.id)],
+            },
+        )
+        .unwrap()
+        .value;
+
+    let promise = open_promise(
+        &s,
+        "pr-1",
+        &jane.id,
+        &owner_id,
+        "Send the proposal",
+        &meeting.id,
+        Some(DueSpec::At(BASE + 3 * 86_400_000)),
+    );
+
+    s.add_signal(SignalInput {
+        viewer_id: owner_id.clone(),
+        person_id: jane.id.clone(),
+        kind: SignalKind::Give,
+        event_id: meeting.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+
+    let dossier = s.get_dossier_as_of(&jane.id, BASE + 86_400_000).unwrap();
+    assert_eq!(dossier.entity, jane);
+    assert_eq!(dossier.facts.len(), 2);
+    assert_eq!(dossier.facts[0].slot_key, "jane.role");
+    assert_eq!(dossier.facts[0].value, Some(json!("CTO")));
+    assert_eq!(dossier.facts[0].provenance, Provenance::User);
+    assert_eq!(dossier.facts[1].predicate, ClaimPredicate::WorksAt);
+    assert_eq!(
+        dossier.facts[1].provenance,
+        Provenance::Ai,
+        "AI facts arrive badged"
+    );
+    assert_eq!(dossier.open_promises_as_promisor, vec![promise]);
+    assert!(dossier.open_promises_as_beneficiary.is_empty());
+    assert_eq!(dossier.recent_signals.len(), 1);
+    assert_eq!(dossier.recent_signals[0].kind, SignalKind::Give);
+    assert_eq!(dossier.recent_events.len(), 1);
+    assert_eq!(dossier.recent_events[0].event.id, meeting.id);
+    assert_eq!(dossier.recent_events[0].roles, vec![EventRole::Attendee]);
+    assert_eq!(role.recorded_to, None);
+    assert_eq!(works_at.valid_to, None);
+
+    let people = s.list_people().unwrap();
+    assert_eq!(
+        people
+            .iter()
+            .map(|p| p.display_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Jane Doe", "Owner"]
+    );
+}
+
+#[test]
+fn bitemporal_supersede_preserves_history() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let e1 = event(&s, "ev-1", BASE);
+    let e2 = event(&s, "ev-2", BASE + 86_400_000);
+
+    let a = fact_claim(
+        &s,
+        "cl-1",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("Engineer"),
+        BASE,
+        &e1.id,
+    );
+    let known_before = a.recorded_from;
+
+    let t2 = BASE + 10 * 86_400_000;
+    let b = s
+        .supersede_claim(
+            &commit("cl-2"),
+            &a.id,
+            ClaimCorrection {
+                object_entity_id: None,
+                value: Some(json!("VP Engineering")),
+                valid_from: Some(t2),
+                confidence: 1.0,
+                provenance: Provenance::User,
+                source_event_id: e2.id.clone(),
+                evidence: vec![evidence(&e2.id)],
+            },
+        )
+        .unwrap();
+    assert!(!b.existed);
+    let known_after = b.value.recorded_from;
+    assert!(known_after > known_before);
+
+    let history = s.claims_for_subject(&jane.id, None).unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[0].id, a.id);
+    assert_eq!(
+        history[0].valid_to, None,
+        "the original row keeps its as-known validity"
+    );
+    assert_eq!(history[0].recorded_to, Some(known_after));
+    let correction_id = history[0].superseded_by.clone().unwrap();
+    assert_eq!(
+        history[1].id, correction_id,
+        "the correction copy preserves the old value"
+    );
+    assert_eq!(history[1].value, Some(json!("Engineer")));
+    assert_eq!(history[1].valid_from, BASE);
+    assert_eq!(history[1].valid_to, Some(t2));
+    assert_eq!(history[1].recorded_from, known_after);
+    assert_eq!(history[2].id, b.value.id);
+    assert_eq!(history[2].valid_from, t2);
+
+    let before = s
+        .claims_as_of(&jane.id, BASE + 86_400_000, known_before)
+        .unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].value, Some(json!("Engineer")));
+
+    let mid = s
+        .claims_as_of(&jane.id, BASE + 86_400_000, known_after)
+        .unwrap();
+    assert_eq!(mid.len(), 1);
+    assert_eq!(mid[0].value, Some(json!("Engineer")));
+    assert_eq!(mid[0].valid_to, Some(t2));
+
+    let after = s
+        .claims_as_of(&jane.id, t2 + 86_400_000, known_after)
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].value, Some(json!("VP Engineering")));
+
+    let old_belief = s
+        .claims_as_of(&jane.id, t2 + 86_400_000, known_before)
+        .unwrap();
+    assert_eq!(old_belief.len(), 1);
+    assert_eq!(old_belief[0].value, Some(json!("Engineer")));
+
+    // The correction copy inherits the old claim's evidence rows.
+    let copy_evidence = s.claim_evidence(&correction_id).unwrap();
+    assert_eq!(copy_evidence.len(), 1);
+    assert_eq!(copy_evidence[0].event_id, e1.id);
+}
+
+#[test]
+fn add_claim_supersedes_a_conflicting_slot() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let e1 = event(&s, "ev-1", BASE);
+
+    let first = fact_claim(
+        &s,
+        "cl-1",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("Engineer"),
+        BASE,
+        &e1.id,
+    );
+
+    let again = s
+        .add_claim(
+            &commit("cl-2"),
+            &jane.id,
+            NewClaim {
+                slot_key: "jane.role".to_string(),
+                predicate: ClaimPredicate::Role,
+                object_entity_id: None,
+                value: Some(json!("Engineer")),
+                valid_from: Some(BASE),
+                confidence: 0.9,
+                provenance: Provenance::User,
+                source_event_id: e1.id.clone(),
+                evidence: vec![evidence(&e1.id)],
+            },
+        )
+        .unwrap();
+    assert!(again.existed);
+    assert_eq!(again.value.id, first.id);
+
+    let second = fact_claim(
+        &s,
+        "cl-3",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("CTO"),
+        BASE,
+        &e1.id,
+    );
+    let closed = s.claims_for_subject(&jane.id, None).unwrap();
+    assert_eq!(closed.len(), 2);
+    assert_eq!(
+        closed[0].id, first.id,
+        "history keeps the superseded generation"
+    );
+    assert_eq!(closed[0].recorded_to, Some(second.recorded_from));
+    assert_eq!(closed[0].superseded_by, Some(second.id.clone()));
+    assert_eq!(closed[1].id, second.id);
+    let current = s
+        .claims_as_of(&jane.id, BASE + 86_400_000, second.recorded_from)
+        .unwrap();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].value, Some(json!("CTO")));
+
+    let t3 = BASE + 30 * 86_400_000;
+    let third = fact_claim(
+        &s,
+        "cl-4",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("Advisor"),
+        t3,
+        &e1.id,
+    );
+    let history = s.claims_for_subject(&jane.id, None).unwrap();
+    assert_eq!(history.len(), 4); // first, second, correction of second, third
+    let correction = history
+        .iter()
+        .find(|c| c.valid_to == Some(t3))
+        .expect("correction copy");
+    assert_eq!(correction.value, Some(json!("CTO")));
+    let mid = s
+        .claims_as_of(&jane.id, BASE + 86_400_000, third.recorded_from)
+        .unwrap();
+    assert_eq!(mid.len(), 1);
+    assert_eq!(mid[0].value, Some(json!("CTO")));
+    let late = s
+        .claims_as_of(&jane.id, t3 + 86_400_000, third.recorded_from)
+        .unwrap();
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].value, Some(json!("Advisor")));
+}
+
+#[test]
+fn claim_evidence_multisource_and_revocation_reevaluation() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let e1 = event(&s, "ev-1", BASE);
+    let e2 = event(&s, "ev-2", BASE);
+
+    let claim = s
+        .add_claim(
+            &commit("cl-1"),
+            &jane.id,
+            NewClaim {
+                slot_key: "jane.contract".to_string(),
+                predicate: ClaimPredicate::ContractTerm,
+                object_entity_id: None,
+                value: Some(json!({ "term": "pilot", "discount": "20%" })),
+                valid_from: Some(BASE),
+                confidence: 0.9,
+                provenance: Provenance::Ai,
+                source_event_id: e1.id.clone(),
+                evidence: vec![evidence(&e1.id), evidence(&e2.id)],
+            },
+        )
+        .unwrap()
+        .value;
+
+    let rows = s.claim_evidence(&claim.id).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.polarity == EvidencePolarity::Supports)
+    );
+
+    let known = s.current_seq().unwrap();
+    assert!(s.claim_is_visible(&claim.id, known).unwrap());
+    assert_eq!(s.claims_as_of(&jane.id, BASE, known).unwrap().len(), 1);
+    assert_eq!(s.get_dossier_as_of(&jane.id, BASE).unwrap().facts.len(), 1);
+
+    // Revoke one of two sources: the claim survives on the other citation.
+    s.revoke_event(&commit("rv-1"), &e1.id).unwrap();
+    let known = s.current_seq().unwrap();
+    assert!(s.claim_is_visible(&claim.id, known).unwrap());
+    assert_eq!(s.claims_as_of(&jane.id, BASE, known).unwrap().len(), 1);
+    assert_eq!(s.get_dossier_as_of(&jane.id, BASE).unwrap().facts.len(), 1);
+
+    // A contradicting citation does not keep a claim alive, but it is stored.
+    let e3 = event(&s, "ev-3", BASE);
+    let attached = s
+        .attach_claim_evidence(
+            &commit("ce-1"),
+            &claim.id,
+            ClaimEvidenceInput {
+                event_id: e3.id.clone(),
+                span: SourceSpan::Text {
+                    start_byte: 0,
+                    end_byte: 5,
+                },
+                polarity: EvidencePolarity::Contradicts,
+                extractor_version: "test-extractor-1".to_string(),
+            },
+        )
+        .unwrap();
+    assert!(!attached.existed);
+    assert_eq!(s.claim_evidence(&claim.id).unwrap().len(), 3);
+
+    // Revoke the last surviving support: the claim disappears from every read.
+    s.revoke_event(&commit("rv-2"), &e2.id).unwrap();
+    let known = s.current_seq().unwrap();
+    assert!(!s.claim_is_visible(&claim.id, known).unwrap());
+    assert!(s.claims_as_of(&jane.id, BASE, known).unwrap().is_empty());
+    assert!(
+        s.get_dossier_as_of(&jane.id, BASE)
+            .unwrap()
+            .facts
+            .is_empty()
+    );
+
+    // Re-attaching the identical citation replays; flipping polarity on the
+    // same span conflicts.
+    let replay = s
+        .attach_claim_evidence(
+            &commit("ce-2"),
+            &claim.id,
+            ClaimEvidenceInput {
+                event_id: e3.id.clone(),
+                span: SourceSpan::Text {
+                    start_byte: 0,
+                    end_byte: 5,
+                },
+                polarity: EvidencePolarity::Contradicts,
+                extractor_version: "test-extractor-1".to_string(),
+            },
+        )
+        .unwrap();
+    assert!(replay.existed);
+    let conflict = s.attach_claim_evidence(
+        &commit("ce-3"),
+        &claim.id,
+        ClaimEvidenceInput {
+            event_id: e3.id.clone(),
+            span: SourceSpan::Text {
+                start_byte: 0,
+                end_byte: 5,
+            },
+            polarity: EvidencePolarity::Supports,
+            extractor_version: "test-extractor-1".to_string(),
+        },
+    );
+    assert!(conflict.is_err());
+}
+
+#[test]
+fn promise_lifecycle_and_optimistic_concurrency() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let jane = person(&s, "p-2", "Jane Doe");
+    let meeting = event(&s, "ev-1", BASE);
+    let evidence_event = event(&s, "ev-2", BASE);
+    let day = 86_400_000;
+
+    let promise = open_promise(
+        &s,
+        "pr-1",
+        &jane.id,
+        &owner.id,
+        "Send the proposal",
+        &meeting.id,
+        Some(DueSpec::At(BASE + 3 * day)),
+    );
+    assert_eq!(promise.status, PromiseStatus::Open);
+    assert_eq!(promise.due_at, Some(BASE + 3 * day));
+
+    // Stale views conflict with both sequences carried, per the command API.
+    let stale = s.set_promise_state(
+        &commit("pr-2"),
+        &promise.id,
+        promise.seq - 1,
+        PromiseState::Open,
+    );
+    match stale {
+        Err(arca_brain::BrainError::VersionConflict {
+            expected_seq,
+            current_seq,
+        }) => {
+            assert_eq!(expected_seq, promise.seq - 1);
+            assert_eq!(current_seq, promise.seq);
+        }
+        other => panic!("expected version conflict, got {other:?}"),
+    }
+
+    // Snooze, then wake, then close on evidence.
+    let snoozed = s
+        .set_promise_state(
+            &commit("pr-3"),
+            &promise.id,
+            promise.seq,
+            PromiseState::Snoozed { until: BASE + day },
+        )
+        .unwrap()
+        .value;
+    assert_eq!(snoozed.status, PromiseStatus::Snoozed);
+    assert_eq!(snoozed.snooze_until, Some(BASE + day));
+    assert_eq!(snoozed.due_at, Some(BASE + 3 * day), "due carried forward");
+
+    let awake = s
+        .set_promise_state(
+            &commit("pr-4"),
+            &promise.id,
+            snoozed.seq,
+            PromiseState::Open,
+        )
+        .unwrap()
+        .value;
+    assert_eq!(awake.status, PromiseStatus::Open);
+
+    // done without a real evidence event is rejected.
+    let no_evidence = s.set_promise_state(
+        &commit("pr-5"),
+        &promise.id,
+        awake.seq,
+        PromiseState::Done {
+            evidence: Citation {
+                event_id: String::new(),
+                span: SourceSpan::Record,
+            },
+        },
+    );
+    assert!(no_evidence.is_err());
+    let unknown_evidence = s.set_promise_state(
+        &commit("pr-6"),
+        &promise.id,
+        awake.seq,
+        PromiseState::Done {
+            evidence: Citation {
+                event_id: "no-such-event".to_string(),
+                span: SourceSpan::Record,
+            },
+        },
+    );
+    assert!(unknown_evidence.is_err());
+
+    let done = s
+        .set_promise_state(
+            &commit("pr-7"),
+            &promise.id,
+            awake.seq,
+            PromiseState::Done {
+                evidence: Citation {
+                    event_id: evidence_event.id.clone(),
+                    span: SourceSpan::Record,
+                },
+            },
+        )
+        .unwrap()
+        .value;
+    assert_eq!(done.status, PromiseStatus::Done);
+    assert_eq!(done.evidence_event_id, Some(evidence_event.id.clone()));
+
+    // done is a verdict: no further transitions.
+    let terminal = s.set_promise_state(&commit("pr-8"), &promise.id, done.seq, PromiseState::Open);
+    assert!(terminal.is_err());
+
+    let history = s.promise_history(&promise.id).unwrap();
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[0].status, PromiseStatus::Open);
+    assert_eq!(history[1].status, PromiseStatus::Snoozed);
+    assert_eq!(history[2].status, PromiseStatus::Open);
+    assert_eq!(history[3].status, PromiseStatus::Done);
+    assert_eq!(
+        history[3].evidence_event_id,
+        Some(evidence_event.id.clone())
+    );
+
+    // The commitment key deduplicates re-extractions of the same promise.
+    let duplicate = s
+        .add_promise(
+            &commit("pr-9"),
+            NewPromise {
+                commitment_key: "key-pr-1".to_string(),
+                promisor_id: jane.id.clone(),
+                beneficiary_id: owner.id.clone(),
+                action: "Send the proposal".to_string(),
+                source_event_id: meeting.id.clone(),
+                source_span: SourceSpan::Record,
+                due: None,
+            },
+            None,
+        )
+        .unwrap();
+    assert!(duplicate.existed);
+    assert_eq!(duplicate.value.id, promise.id);
+
+    // Deadline edits are transitions that keep the status.
+    let second = open_promise(
+        &s,
+        "pr-10",
+        &owner.id,
+        &jane.id,
+        "Review the draft",
+        &meeting.id,
+        None,
+    );
+    assert_eq!(second.due_at, None);
+    let redued = s
+        .set_promise_due(
+            &commit("pr-11"),
+            &second.id,
+            second.seq,
+            Some(DueSpec::LocalDate {
+                date: "2026-12-04".to_string(),
+                timezone: "Asia/Seoul".to_string(),
+            }),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(redued.status, PromiseStatus::Open);
+    assert_eq!(redued.due_local_date, Some("2026-12-04".to_string()));
+    assert_eq!(redued.due_timezone, Some("Asia/Seoul".to_string()));
+
+    let ledger = s.list_promises(None).unwrap();
+    assert_eq!(ledger.len(), 2, "closed promises stay on the ledger");
+    assert_eq!(
+        ledger[0].status,
+        PromiseStatus::Open,
+        "open rows sort first"
+    );
+
+    let owned = s.list_promises(Some(&owner.id)).unwrap();
+    assert_eq!(
+        owned.len(),
+        2,
+        "owner is promisor of one and beneficiary of the other"
+    );
+
+    let dossier = s.get_dossier(&owner.id).unwrap();
+    assert_eq!(dossier.open_promises_as_promisor.len(), 1);
+    assert_eq!(dossier.open_promises_as_promisor[0].id, second.id);
+    assert_eq!(
+        dossier.open_promises_as_beneficiary.len(),
+        0,
+        "done promises leave the open sections"
+    );
+}
+
+#[test]
+fn fts_search_finds_entities_claims_and_short_aliases() {
+    let s = store();
+    let beatrice = person(&s, "p-1", "Beatrice Kwon");
+    let _org = s
+        .create_entity(&commit("org-1"), EntityKind::Org, "Northwind Labs")
+        .unwrap();
+    let meeting = event(&s, "ev-1", BASE);
+    let claim = fact_claim(
+        &s,
+        "cl-1",
+        &beatrice.id,
+        "deal.note",
+        ClaimPredicate::ContactPreference,
+        json!({ "title": "quarterly contract review" }),
+        BASE,
+        &meeting.id,
+    );
+
+    let hits: SearchResults = s.search("Beatrice").unwrap();
+    assert_eq!(hits.entities.len(), 1);
+    assert_eq!(hits.entities[0].id, beatrice.id);
+    assert_eq!(hits.claims.len(), 0);
+
+    let case_folded = s.search("kwon").unwrap();
+    assert_eq!(case_folded.entities.len(), 1, "trigram search folds case");
+
+    let value_hits = s.search("contract review").unwrap();
+    assert_eq!(value_hits.claims.len(), 1);
+    assert_eq!(value_hits.claims[0].id, claim.id);
+
+    // One and two character queries fall back to alias and name prefixes.
+    s.add_alias(
+        &commit("al-1"),
+        &beatrice.id,
+        NewAlias {
+            kind: AliasKind::Name,
+            namespace: "speaker".to_string(),
+            lookup_key: "BK".to_string(),
+            verified: false,
+            valid_from: BASE,
+            valid_to: None,
+        },
+        &meeting.id,
+    )
+    .unwrap();
+    let alias_hits = s.search("BK").unwrap();
+    assert_eq!(alias_hits.entities.len(), 1);
+    assert_eq!(alias_hits.entities[0].id, beatrice.id);
+    let prefix_hits = s.search("Be").unwrap();
+    assert_eq!(prefix_hits.entities.len(), 1);
+
+    let empty = s.search("   ").unwrap();
+    assert!(empty.entities.is_empty() && empty.claims.is_empty());
+}
+
+#[test]
+fn search_documents_and_revocation() {
+    let s = store();
+    let meeting = event(&s, "ev-1", BASE);
+    let transcript = event(&s, "ev-2", BASE);
+
+    let doc = s
+        .add_search_doc(
+            &commit("sd-1"),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: "seg-0001".to_string(),
+                normalized_text: "The pilot contract starts in March".to_string(),
+            },
+        )
+        .unwrap();
+    assert!(!doc.existed);
+    s.add_search_doc(
+        &commit("sd-2"),
+        NewSearchDoc {
+            event_id: transcript.id.clone(),
+            span_key: "seg-0001".to_string(),
+            normalized_text: "Jane will send the revised proposal".to_string(),
+        },
+    )
+    .unwrap();
+    // Same (event, span) re-delivered: same document.
+    let replay = s
+        .add_search_doc(
+            &commit("sd-3"),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: "seg-0001".to_string(),
+                normalized_text: "The pilot contract starts in March".to_string(),
+            },
+        )
+        .unwrap();
+    assert!(replay.existed);
+    assert_eq!(replay.value.id, doc.value.id);
+
+    let hits = s.search_documents("pilot contract").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].event_id, meeting.id);
+
+    // Short queries return nothing instead of guessing.
+    assert!(s.search_documents("pi").unwrap().is_empty());
+
+    // Revoking the source hides its documents from the span index.
+    s.revoke_event(&commit("rv-1"), &meeting.id).unwrap();
+    assert!(s.search_documents("pilot contract").unwrap().is_empty());
+    let other = s.search_documents("revised proposal").unwrap();
+    assert_eq!(other.len(), 1, "unrelated documents stay searchable");
+}
+
+#[test]
+fn gesture_receipts_marks_and_dedup() {
+    let s = store();
+    let meeting = event(&s, "ev-1", BASE);
+    let input = GestureInput {
+        user_id: "user-1".to_string(),
+        collection_id: "personal-01".to_string(),
+        origin: "desktop".to_string(),
+        command_id: "cmd-01".to_string(),
+        request_hash: "req-hash".to_string(),
+        target_ref: json!({ "threadId": "thread-01", "messageId": "msg-42" }).to_string(),
+        action: "remember".to_string(),
+        mapping_version: 1,
+        state: "accepted".to_string(),
+        memory_ref: Some(meeting.id.clone()),
+        run_id: None,
+    };
+
+    let first = s.add_gesture_receipt(input.clone()).unwrap();
+    assert!(!first.existed);
+
+    let replay = s.add_gesture_receipt(input.clone()).unwrap();
+    assert!(replay.existed);
+    assert_eq!(replay.value.gesture_id, first.value.gesture_id);
+
+    let mut conflicting = input.clone();
+    conflicting.request_hash = "other-body".to_string();
+    assert!(s.add_gesture_receipt(conflicting).is_err());
+
+    // The Brain-side projection dedups on the action-family tuple.
+    let mark_input = GestureMarkInput {
+        gesture_id: first.value.gesture_id.clone(),
+        user_id: "user-1".to_string(),
+        collection_id: "personal-01".to_string(),
+        action_family: "remember".to_string(),
+        canonical_target: "thread-01/msg-42/rev-3".to_string(),
+        event_id: meeting.id.clone(),
+    };
+    let mark = s
+        .record_gesture_mark(&commit("gm-1"), mark_input.clone())
+        .unwrap();
+    assert!(!mark.existed);
+    let mark_replay = s
+        .record_gesture_mark(&commit("gm-2"), mark_input.clone())
+        .unwrap();
+    assert!(mark_replay.existed);
+    assert_eq!(mark_replay.value.id, mark.value.id);
+
+    // A different gesture id for the same target tuple reuses the stored
+    // mark, per the doc's receipt-reuse rule.
+    let second_receipt = s
+        .add_gesture_receipt(GestureInput {
+            command_id: "cmd-02".to_string(),
+            request_hash: "req-hash-2".to_string(),
+            ..input.clone()
+        })
+        .unwrap();
+    let reused = s
+        .record_gesture_mark(
+            &commit("gm-3"),
+            GestureMarkInput {
+                gesture_id: second_receipt.value.gesture_id.clone(),
+                ..mark_input
+            },
+        )
+        .unwrap();
+    assert!(reused.existed);
+    assert_eq!(reused.value.id, mark.value.id);
+    assert_eq!(
+        reused.value.gesture_id, mark.value.gesture_id,
+        "the stored mark is reused, not replaced"
+    );
+
+    let fetched = s.get_gesture_receipt(&first.value.gesture_id).unwrap();
+    assert_eq!(fetched, first.value);
+    let fetched_mark = s.get_gesture_mark(&mark.value.id).unwrap();
+    assert_eq!(fetched_mark, mark.value);
+    assert!(s.get_gesture_receipt("missing").is_err());
+    assert!(s.get_gesture_mark("missing").is_err());
+
+    let blank = s.add_gesture_receipt(GestureInput {
+        action: String::new(),
+        ..input
+    });
+    assert!(blank.is_err());
+}
+
+#[test]
+fn event_and_commit_dedup() {
+    let s = store();
+    let input = NewEvent {
+        channel: EventChannel::Telegram,
+        source_account: "bot".to_string(),
+        source_object: "chat-1".to_string(),
+        source_revision: "1".to_string(),
+        segment_key: "msg-7".to_string(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Verified,
+        source_ref: json!({ "text": "hello" }),
+        content_hash: "h".to_string(),
+    };
+
+    let first = s.record_event(&commit("ev-1"), input.clone()).unwrap();
+    assert!(!first.existed);
+
+    // Same source identity re-delivered under a new command: same row.
+    let redelivered = s.record_event(&commit("ev-2"), input.clone()).unwrap();
+    assert!(redelivered.existed);
+    assert_eq!(redelivered.value.id, first.value.id);
+
+    // Same commit replayed: same row, marked as existing.
+    let replay = s.record_event(&commit("ev-1"), input.clone()).unwrap();
+    assert!(replay.existed);
+    assert_eq!(replay.value.id, first.value.id);
+
+    // The same command id with a different request hash is a conflict.
+    let mut edited = input.clone();
+    edited.content_hash = "changed".to_string();
+    let conflict = s.record_event(
+        &Commit::new("test-device", "cmd-ev-1", "different-body"),
+        edited,
+    );
+    assert!(conflict.is_err());
+
+    // Entity dedup behaves the same way.
+    let entity = s
+        .create_entity(&commit("p-1"), EntityKind::Person, "Jane Doe")
+        .unwrap();
+    let entity_replay = s
+        .create_entity(&commit("p-1"), EntityKind::Person, "Jane Doe")
+        .unwrap();
+    assert!(entity_replay.existed);
+    assert_eq!(entity_replay.value.id, entity.value.id);
+    let entity_conflict = s.create_entity(
+        &Commit::new("test-device", "cmd-p-1", "different-body"),
+        EntityKind::Person,
+        "Jane Doe",
+    );
+    assert!(entity_conflict.is_err());
+
+    // Empty commit fields are rejected before touching the ledger.
+    let blank = s.create_entity(&Commit::new("", "cmd", "hash"), EntityKind::Person, "X");
+    assert!(blank.is_err());
+}
+
+#[test]
+fn change_feed_publishes_affected_entities_in_commit_order() {
+    let s = store();
+    let mut feed = s.subscribe();
+
+    let jane = person(&s, "p-1", "Jane Doe");
+    let acme = s
+        .create_entity(&commit("org-1"), EntityKind::Org, "Acme Corp")
+        .unwrap()
+        .value;
+    let meeting = event(&s, "ev-1", BASE);
+
+    let first: ChangeEvent = feed.try_recv().expect("create_entity published");
+    assert_eq!(first.entity_ids, vec![jane.id.clone()]);
+    assert!(first.seq.is_some());
+    assert_eq!(first.command_id.as_deref(), Some("cmd-p-1"));
+    let second: ChangeEvent = feed.try_recv().expect("second entity published");
+    assert_eq!(second.entity_ids, vec![acme.id.clone()]);
+
+    s.add_claim(
+        &commit("cl-1"),
+        &jane.id,
+        NewClaim {
+            slot_key: format!("jane.works_at.{}", acme.id),
+            predicate: ClaimPredicate::WorksAt,
+            object_entity_id: Some(acme.id.clone()),
+            value: None,
+            valid_from: Some(BASE),
+            confidence: 1.0,
+            provenance: Provenance::Ai,
+            source_event_id: meeting.id.clone(),
+            evidence: vec![evidence(&meeting.id)],
+        },
+    )
+    .unwrap();
+    let third: ChangeEvent = feed.try_recv().expect("claim published both subjects");
+    assert_eq!(third.entity_ids, vec![jane.id.clone(), acme.id.clone()]);
+
+    // A replayed command changes nothing and publishes nothing.
+    s.create_entity(&commit("p-1"), EntityKind::Person, "Jane Doe")
+        .unwrap();
+    let drain = feed.try_recv();
+    assert!(drain.is_err(), "no event after replay: {drain:?}");
+
+    // A promise status flip publishes its two parties without commit fields.
+    let owner = person(&s, "p-2", "Owner");
+    let _ = feed.try_recv().expect("owner creation published");
+    let promise = open_promise(&s, "pr-1", &jane.id, &owner.id, "action", &meeting.id, None);
+    let _ = feed.try_recv().expect("promise creation published");
+    s.set_promise_state(
+        &commit("pr-2"),
+        &promise.id,
+        promise.seq,
+        PromiseState::Snoozed { until: BASE },
+    )
+    .unwrap();
+    let flip: ChangeEvent = feed.try_recv().expect("status flip published");
+    assert_eq!(flip.command_id.as_deref(), Some("cmd-pr-2"));
+    assert!(
+        flip.seq.is_some_and(|seq| seq > promise.seq),
+        "flips ride their own commit"
+    );
+    assert_eq!(flip.entity_ids.len(), 2);
+
+    // Gesture receipts touch no entities, so they publish nothing.
+    s.add_gesture_receipt(GestureInput {
+        user_id: "user-1".to_string(),
+        collection_id: "personal-01".to_string(),
+        origin: "desktop".to_string(),
+        command_id: "cmd-01".to_string(),
+        request_hash: "hash".to_string(),
+        target_ref: "{}".to_string(),
+        action: "remember".to_string(),
+        mapping_version: 1,
+        state: "accepted".to_string(),
+        memory_ref: None,
+        run_id: None,
+    })
+    .unwrap();
+    assert!(
+        feed.try_recv().is_err(),
+        "gestures publish no entity change"
+    );
+
+    // Dropping the receiver prunes the subscriber; the store keeps working,
+    // and a fresh subscription sees the writes made after it joined.
+    drop(feed);
+    let _ = person(&s, "p-3", "Sam Lee");
+    let mut again = s.subscribe();
+    let _ = person(&s, "p-5", "Pat Kim");
+    let next: ChangeEvent = again.try_recv().expect("new subscription sees new writes");
+    assert_eq!(next.entity_ids.len(), 1);
+}
+
+#[test]
+fn merge_entities_moves_the_graph_and_drops_cross_pairs() {
+    let s = store();
+    let alice = person(&s, "p-1", "Alice A");
+    let bob = person(&s, "p-2", "Bob B");
+    let carol = person(&s, "p-3", "Carol C");
+    let owner = person(&s, "p-4", "Owner");
+    let acme = s
+        .create_entity(&commit("org-1"), EntityKind::Org, "Acme Corp")
+        .unwrap()
+        .value;
+    let meeting = event(&s, "ev-1", BASE);
+
+    s.add_alias(
+        &commit("al-1"),
+        &alice.id,
+        NewAlias {
+            kind: AliasKind::Email,
+            namespace: "work".to_string(),
+            lookup_key: "alice@example.test".to_string(),
+            verified: true,
+            valid_from: BASE,
+            valid_to: None,
+        },
+        &meeting.id,
+    )
+    .unwrap();
+    s.add_alias(
+        &commit("al-2"),
+        &bob.id,
+        NewAlias {
+            kind: AliasKind::Email,
+            namespace: "work".to_string(),
+            lookup_key: "bob@example.test".to_string(),
+            verified: true,
+            valid_from: BASE,
+            valid_to: None,
+        },
+        &meeting.id,
+    )
+    .unwrap();
+
+    fact_claim(
+        &s,
+        "cl-1",
+        &alice.id,
+        "alice.role",
+        ClaimPredicate::Role,
+        json!("Founder"),
+        BASE,
+        &meeting.id,
+    );
+    s.add_claim(
+        &commit("cl-2"),
+        &alice.id,
+        NewClaim {
+            slot_key: format!("alice.works_at.{}", acme.id),
+            predicate: ClaimPredicate::WorksAt,
+            object_entity_id: Some(acme.id.clone()),
+            value: None,
+            valid_from: Some(BASE),
+            confidence: 1.0,
+            provenance: Provenance::User,
+            source_event_id: meeting.id.clone(),
+            evidence: vec![evidence(&meeting.id)],
+        },
+    )
+    .unwrap();
+
+    s.add_signal(SignalInput {
+        viewer_id: owner.id.clone(),
+        person_id: alice.id.clone(),
+        kind: SignalKind::Give,
+        event_id: meeting.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+    s.add_signal(SignalInput {
+        viewer_id: alice.id.clone(),
+        person_id: bob.id.clone(),
+        kind: SignalKind::Take,
+        event_id: meeting.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(1),
+    })
+    .unwrap();
+
+    let cross = open_promise(
+        &s,
+        "pr-1",
+        &alice.id,
+        &bob.id,
+        "Cross promise",
+        &meeting.id,
+        None,
+    );
+    let to_owner = open_promise(
+        &s,
+        "pr-2",
+        &alice.id,
+        &owner.id,
+        "Alice owes the owner",
+        &meeting.id,
+        None,
+    );
+
+    s.link_event_entity(
+        &commit("link-1"),
+        &meeting.id,
+        &alice.id,
+        EventRole::Attendee,
+    )
+    .unwrap();
+
+    let merged = s
+        .merge_entities(&commit("mg-1"), &alice.id, &bob.id, &meeting.id)
+        .unwrap();
+    assert!(!merged.existed);
+    assert_eq!(merged.value.id, bob.id);
+
+    let people = s.list_people().unwrap();
+    let names: Vec<&str> = people.iter().map(|p| p.display_name.as_str()).collect();
+    assert!(
+        !names.contains(&"Alice A"),
+        "merged entity leaves list_people: {names:?}"
+    );
+    assert!(names.contains(&"Bob B"));
+
+    let bob_aliases = s.list_aliases(&bob.id).unwrap();
+    let keys: Vec<&str> = bob_aliases.iter().map(|a| a.lookup_key.as_str()).collect();
+    assert!(keys.contains(&"alice@example.test"));
+    assert!(keys.contains(&"bob@example.test"));
+
+    let bob_claims = s.claims_for_subject(&bob.id, None).unwrap();
+    assert_eq!(bob_claims.len(), 2, "claims follow the merge");
+
+    let dossier = s.get_dossier_as_of(&bob.id, BASE + 86_400_000).unwrap();
+    assert_eq!(dossier.facts.len(), 2);
+    assert_eq!(dossier.recent_events.len(), 1);
+    assert_eq!(dossier.recent_events[0].roles, vec![EventRole::Attendee]);
+    assert_eq!(
+        dossier.open_promises_as_promisor.len(),
+        1,
+        "the promise owed to the owner moved"
+    );
+    assert_eq!(dossier.open_promises_as_promisor[0].id, to_owner.id);
+    assert_eq!(
+        dossier.recent_signals.len(),
+        1,
+        "signals between the sides were removed"
+    );
+    assert_eq!(dossier.recent_signals[0].viewer_id, owner.id);
+
+    // The cross promise is gone from the ledger entirely: the doc's ledger
+    // has no retraction status, so the merge re-derives the pair away.
+    let ledger = s.list_promises(None).unwrap();
+    assert!(ledger.iter().all(|p| p.id != cross.id));
+
+    // Re-merging onto the same target replays; a different target conflicts.
+    let replay = s
+        .merge_entities(&commit("mg-1"), &alice.id, &bob.id, &meeting.id)
+        .unwrap();
+    assert!(replay.existed);
+    let conflict = s.merge_entities(&commit("mg-2"), &alice.id, &carol.id, &meeting.id);
+    assert!(conflict.is_err());
+
+    let self_merge = s.merge_entities(&commit("mg-3"), &bob.id, &bob.id, &meeting.id);
+    assert!(self_merge.is_err());
+
+    // The merged name is no longer searchable; the survivor is.
+    let search = s.search("Alice A").unwrap();
+    assert!(search.entities.is_empty());
+    let search_bob = s.search("Bob B").unwrap();
+    assert_eq!(search_bob.entities.len(), 1);
+}
+
+#[test]
+#[allow(clippy::too_many_arguments)] // the signal helper mirrors the doc's row
+fn relationship_temperature_and_contact_heat() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let jane = person(&s, "p-2", "Jane Doe");
+    let sam = person(&s, "p-3", "Sam Lee");
+    let day = 86_400_000;
+
+    let e = event(&s, "ev-1", BASE - 200 * day);
+    let e2 = event(&s, "ev-2", BASE - 3 * day);
+    let e3 = event(&s, "ev-3", BASE - 10 * day);
+    let e4 = event(&s, "ev-4", BASE - 2 * day);
+    let e5 = event(&s, "ev-5", BASE - day);
+    let e6 = event(&s, "ev-6", BASE);
+    let add = |viewer: &str,
+               person: &str,
+               kind: SignalKind,
+               weight: Option<i64>,
+               at: i64,
+               event_id: &str,
+               reply_to: Option<&str>,
+               reply_ms: Option<i64>| {
+        s.add_signal(SignalInput {
+            viewer_id: viewer.to_string(),
+            person_id: person.to_string(),
+            kind,
+            event_id: event_id.to_string(),
+            occurred_at: at,
+            reply_to_event_id: reply_to.map(|id| id.to_string()),
+            reply_ms,
+            weight,
+        })
+        .unwrap();
+    };
+    // One help per event: (viewer, person, kind, event) is the identity.
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::Take,
+        Some(3),
+        BASE - 30 * day,
+        &e2.id,
+        None,
+        None,
+    );
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::Give,
+        Some(1),
+        BASE - 10 * day,
+        &e3.id,
+        None,
+        None,
+    );
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::Give,
+        Some(1),
+        BASE - 2 * day,
+        &e4.id,
+        None,
+        None,
+    );
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::Give,
+        Some(2),
+        BASE - day,
+        &e5.id,
+        None,
+        None,
+    );
+    // Outside the 90-day window.
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::Take,
+        Some(1),
+        BASE - 200 * day,
+        &e.id,
+        None,
+        None,
+    );
+
+    // Duplicate observation of the same help deduplicates.
+    let again = s
+        .add_signal(SignalInput {
+            viewer_id: owner.id.clone(),
+            person_id: jane.id.clone(),
+            kind: SignalKind::Give,
+            event_id: e5.id.clone(),
+            occurred_at: BASE - day,
+            reply_to_event_id: None,
+            reply_ms: None,
+            weight: Some(2),
+        })
+        .unwrap();
+    assert!(again.existed);
+
+    let temp: RelationshipTemperature = s
+        .relationship_temperature_as_of(&owner.id, &jane.id, BASE)
+        .unwrap();
+    assert_eq!(temp.samples, 4);
+    let expected_give = 1.0 * 0.5f64.powf(10.0 / 45.0)
+        + 1.0 * 0.5f64.powf(2.0 / 45.0)
+        + 2.0 * 0.5f64.powf(1.0 / 45.0);
+    let expected_take = 3.0 * 0.5f64.powf(30.0 / 45.0);
+    assert!(
+        (temp.give - expected_give).abs() < 1e-9,
+        "give {} vs {expected_give}",
+        temp.give
+    );
+    assert!(
+        (temp.take - expected_take).abs() < 1e-9,
+        "take {} vs {expected_take}",
+        temp.take
+    );
+    let expected_balance = (expected_give - expected_take) / (expected_give + expected_take);
+    assert!((temp.balance.unwrap() - expected_balance).abs() < 1e-9);
+
+    // Too few observed helps: insufficient observation.
+    add(
+        &owner.id,
+        &sam.id,
+        SignalKind::Give,
+        Some(3),
+        BASE - day,
+        &e.id,
+        None,
+        None,
+    );
+    let sparse = s
+        .relationship_temperature_as_of(&owner.id, &sam.id, BASE)
+        .unwrap();
+    assert_eq!(sparse.samples, 1);
+    assert_eq!(sparse.balance, None);
+
+    // Contact heat: same-day contact counts once, the 200-day-old day is out.
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::DirectContact,
+        None,
+        BASE - day,
+        &e6.id,
+        None,
+        None,
+    );
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::DirectContact,
+        None,
+        BASE - day + 1,
+        &e5.id,
+        None,
+        None,
+    );
+    add(
+        &owner.id,
+        &jane.id,
+        SignalKind::DirectContact,
+        None,
+        BASE - 3 * day,
+        &e2.id,
+        None,
+        None,
+    );
+    let heat: ContactHeat = s.contact_heat_as_of(&owner.id, &jane.id, BASE).unwrap();
+    assert_eq!(heat.contact_days, 2);
+    // Mirror the day-bucket arithmetic: a day is (occurred_at / DAY_MS), so
+    // ages are measured from the bucket start, not from the raw timestamps.
+    let expected_heat = [(BASE - day) / day, (BASE - 3 * day) / day]
+        .iter()
+        .map(|bucket| {
+            let age_days = (BASE - bucket * day).max(0) as f64 / day as f64;
+            0.5f64.powf(age_days / 30.0)
+        })
+        .sum::<f64>();
+    assert!((heat.heat - expected_heat).abs() < 1e-9);
+
+    // Reply signals validate their pair.
+    let missing_reply = s.add_signal(SignalInput {
+        viewer_id: owner.id.clone(),
+        person_id: sam.id.clone(),
+        kind: SignalKind::Reply,
+        event_id: e.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: None,
+    });
+    assert!(missing_reply.is_err());
+    add(
+        &owner.id,
+        &sam.id,
+        SignalKind::Reply,
+        None,
+        BASE,
+        &e.id,
+        Some(&e2.id),
+        Some(4_200),
+    );
+    let weighted_reply = s.add_signal(SignalInput {
+        viewer_id: owner.id.clone(),
+        person_id: sam.id.clone(),
+        kind: SignalKind::Reply,
+        event_id: e2.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: Some(e2.id.clone()),
+        reply_ms: Some(4_200),
+        weight: Some(2),
+    });
+    assert!(weighted_reply.is_err(), "replies carry no weight");
+    let self_pair = s.add_signal(SignalInput {
+        viewer_id: owner.id.clone(),
+        person_id: owner.id.clone(),
+        kind: SignalKind::Give,
+        event_id: e.id.clone(),
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(1),
+    });
+    assert!(self_pair.is_err());
+}
+
+#[test]
+fn provenance_filters_for_badges() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let meeting = event(&s, "ev-1", BASE);
+    fact_claim(
+        &s,
+        "cl-1",
+        &jane.id,
+        "jane.role",
+        ClaimPredicate::Role,
+        json!("CTO"),
+        BASE,
+        &meeting.id,
+    );
+    let ai_claim = s
+        .add_claim(
+            &commit("cl-2"),
+            &jane.id,
+            NewClaim {
+                slot_key: "jane.funding".to_string(),
+                predicate: ClaimPredicate::Affiliation,
+                object_entity_id: None,
+                value: Some(json!("Series A")),
+                valid_from: Some(BASE),
+                confidence: 0.6,
+                provenance: Provenance::Ai,
+                source_event_id: meeting.id.clone(),
+                evidence: vec![evidence(&meeting.id)],
+            },
+        )
+        .unwrap()
+        .value;
+
+    let ai = s
+        .claims_for_subject(&jane.id, Some(Provenance::Ai))
+        .unwrap();
+    assert_eq!(ai.len(), 1);
+    assert_eq!(ai[0].slot_key, "jane.funding");
+    let user = s
+        .claims_for_subject(&jane.id, Some(Provenance::User))
+        .unwrap();
+    assert_eq!(user.len(), 1);
+    assert_eq!(user[0].slot_key, "jane.role");
+    let all = s.claims_for_subject(&jane.id, None).unwrap();
+    assert_eq!(all.len(), 2);
+
+    // The confirmation path: supersede the AI claim with verified provenance.
+    let e2 = event(&s, "ev-2", BASE);
+    let confirmed = s
+        .supersede_claim(
+            &commit("cl-3"),
+            &ai_claim.id,
+            ClaimCorrection {
+                object_entity_id: None,
+                value: Some(json!("Series A")),
+                valid_from: Some(BASE + 86_400_000),
+                confidence: 1.0,
+                provenance: Provenance::Verified,
+                source_event_id: e2.id.clone(),
+                evidence: vec![evidence(&e2.id)],
+            },
+        )
+        .unwrap()
+        .value;
+    assert_eq!(confirmed.provenance, Provenance::Verified);
+    // History keeps the AI row for its interval, but the current fact reads
+    // verified: the dossier badge flips after confirmation.
+    let current = s
+        .claims_as_of(&jane.id, BASE + 365 * 86_400_000, s.current_seq().unwrap())
+        .unwrap();
+    assert_eq!(current.len(), 2);
+    let funding = current
+        .iter()
+        .find(|c| c.slot_key == "jane.funding")
+        .unwrap();
+    assert_eq!(funding.provenance, Provenance::Verified);
+    let verified = s
+        .claims_for_subject(&jane.id, Some(Provenance::Verified))
+        .unwrap();
+    assert_eq!(verified.len(), 1);
+}
+
+#[test]
+fn verified_alias_identity_conflicts() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let sam = person(&s, "p-2", "Sam Lee");
+    let e1 = event(&s, "ev-1", BASE);
+    let alias_input = |verified: bool| NewAlias {
+        kind: AliasKind::Email,
+        namespace: "work".to_string(),
+        lookup_key: "shared@example.test".to_string(),
+        verified,
+        valid_from: BASE,
+        valid_to: None,
+    };
+
+    let first = s
+        .add_alias(&commit("al-1"), &jane.id, alias_input(true), &e1.id)
+        .unwrap();
+    assert!(!first.existed);
+    // Same identity, same entity, new command: already present.
+    let again = s
+        .add_alias(&commit("al-2"), &jane.id, alias_input(true), &e1.id)
+        .unwrap();
+    assert!(again.existed);
+    // Same identity, different entity: conflict.
+    let stolen = s.add_alias(&commit("al-3"), &sam.id, alias_input(true), &e1.id);
+    assert!(stolen.is_err());
+    // Unverified duplicates on another entity are allowed.
+    let loose = s
+        .add_alias(&commit("al-4"), &sam.id, alias_input(false), &e1.id)
+        .unwrap();
+    assert!(!loose.existed);
+    // A name alias cannot be verified.
+    let bad_kind = s.add_alias(
+        &commit("al-5"),
+        &sam.id,
+        NewAlias {
+            kind: AliasKind::Name,
+            namespace: "speaker".to_string(),
+            lookup_key: "SL".to_string(),
+            verified: true,
+            valid_from: BASE,
+            valid_to: None,
+        },
+        &e1.id,
+    );
+    assert!(bad_kind.is_err());
+    let expired = s.add_alias(
+        &commit("al-6"),
+        &sam.id,
+        NewAlias {
+            kind: AliasKind::Phone,
+            namespace: "e164".to_string(),
+            lookup_key: "+15550100".to_string(),
+            verified: true,
+            valid_from: BASE,
+            valid_to: Some(BASE - 1),
+        },
+        &e1.id,
+    );
+    assert!(expired.is_err());
+}
+
+#[test]
+fn claim_and_link_input_validation() {
+    let s = store();
+    let jane = person(&s, "p-1", "Jane Doe");
+    let acme = s
+        .create_entity(&commit("org-1"), EntityKind::Org, "Acme Corp")
+        .unwrap()
+        .value;
+    let e1 = event(&s, "ev-1", BASE);
+    let contradicting = |event_id: &str| ClaimEvidenceInput {
+        event_id: event_id.to_string(),
+        span: SourceSpan::Record,
+        polarity: EvidencePolarity::Contradicts,
+        extractor_version: "test-extractor-1".to_string(),
+    };
+    let claim_input = |_tag: &str,
+                       slot: &str,
+                       predicate: ClaimPredicate,
+                       object: Option<String>,
+                       value: Option<serde_json::Value>,
+                       confidence: f64,
+                       evidence: Vec<ClaimEvidenceInput>| NewClaim {
+        slot_key: slot.to_string(),
+        predicate,
+        object_entity_id: object,
+        value,
+        valid_from: Some(BASE),
+        confidence,
+        provenance: Provenance::User,
+        source_event_id: e1.id.clone(),
+        evidence,
+    };
+
+    // Object predicate without an object.
+    let missing_object = s.add_claim(
+        &commit("cl-bad-1"),
+        &jane.id,
+        claim_input(
+            "1",
+            "jane.works_at",
+            ClaimPredicate::WorksAt,
+            None,
+            Some(json!("Acme")),
+            1.0,
+            vec![evidence(&e1.id)],
+        ),
+    );
+    assert!(missing_object.is_err());
+
+    // Fact predicate with an object.
+    let extra_object = s.add_claim(
+        &commit("cl-bad-2"),
+        &jane.id,
+        claim_input(
+            "2",
+            "jane.role",
+            ClaimPredicate::Role,
+            Some(acme.id.clone()),
+            None,
+            1.0,
+            vec![evidence(&e1.id)],
+        ),
+    );
+    assert!(extra_object.is_err());
+
+    // Confidence outside [0, 1].
+    let bad_confidence = s.add_claim(
+        &commit("cl-bad-3"),
+        &jane.id,
+        claim_input(
+            "3",
+            "jane.role",
+            ClaimPredicate::Role,
+            None,
+            Some(json!("CTO")),
+            1.5,
+            vec![evidence(&e1.id)],
+        ),
+    );
+    assert!(bad_confidence.is_err());
+
+    // A claim without supporting evidence would never be readable.
+    let no_support = s.add_claim(
+        &commit("cl-bad-4"),
+        &jane.id,
+        claim_input(
+            "4",
+            "jane.role",
+            ClaimPredicate::Role,
+            None,
+            Some(json!("CTO")),
+            0.9,
+            vec![contradicting(&e1.id)],
+        ),
+    );
+    assert!(no_support.is_err());
+
+    // Unknown subject or source event.
+    let missing_subject = s.add_claim(
+        &commit("cl-bad-5"),
+        "no-such-entity",
+        claim_input(
+            "5",
+            "x.role",
+            ClaimPredicate::Role,
+            None,
+            Some(json!("CTO")),
+            1.0,
+            vec![evidence(&e1.id)],
+        ),
+    );
+    assert!(missing_subject.is_err());
+    let missing_event = s.add_claim(
+        &commit("cl-bad-6"),
+        &jane.id,
+        claim_input(
+            "6",
+            "jane.role",
+            ClaimPredicate::Role,
+            None,
+            Some(json!("CTO")),
+            1.0,
+            vec![evidence("no-such-event")],
+        ),
+    );
+    assert!(missing_event.is_err());
+
+    // Superseding an unknown claim is a not-found; a link dedups.
+    let missing_claim = s.supersede_claim(
+        &commit("cl-bad-7"),
+        "no-such-claim",
+        ClaimCorrection {
+            object_entity_id: None,
+            value: Some(json!("x")),
+            valid_from: None,
+            confidence: 1.0,
+            provenance: Provenance::User,
+            source_event_id: e1.id.clone(),
+            evidence: vec![evidence(&e1.id)],
+        },
+    );
+    assert!(missing_claim.is_err());
+
+    let first = s
+        .link_event_entity(&commit("link-1"), &e1.id, &jane.id, EventRole::Speaker)
+        .unwrap();
+    assert!(!first.existed);
+    let second = s
+        .link_event_entity(&commit("link-2"), &e1.id, &jane.id, EventRole::Speaker)
+        .unwrap();
+    assert!(second.existed);
+    // A different role on the same pair is a separate link.
+    let third = s
+        .link_event_entity(&commit("link-3"), &e1.id, &jane.id, EventRole::Mentioned)
+        .unwrap();
+    assert!(!third.existed);
+
+    let empty_name = s.create_entity(&commit("p-bad"), EntityKind::Person, "   ");
+    assert!(empty_name.is_err());
+}
+
+#[test]
+fn file_store_reopens_and_keeps_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain.sqlite3");
+    let jane_id;
+    {
+        let s = BrainStore::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 2);
+        jane_id = person(&s, "p-1", "Jane Doe").id;
+    }
+    let reopened = BrainStore::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), 2);
+    let jane = reopened.get_entity(&jane_id).unwrap();
+    assert_eq!(jane.display_name, "Jane Doe");
+    let search = reopened.search("Jane").unwrap();
+    assert_eq!(search.entities.len(), 1, "FTS content survives a reopen");
+    drop(reopened);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let version: i64 = raw
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2, "schema version stamped on the file");
+}
+
+#[test]
+fn migration_from_v1_preserves_rows_and_stamps_v2() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain-v1.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+        // A valid v1 world: two entities, one commit, one event, one claim,
+        // one done promise with evidence, one give signal.
+        conn.execute_batch(
+            "INSERT INTO commits (recorded_at, device_id, command_id, request_hash)
+             VALUES (1700000000000, 'legacy-device', 'legacy-cmd', 'legacy-hash');
+            INSERT INTO entities (id, kind, display_name, created_seq)
+             VALUES ('legacy-jane', 'person', 'Jane Legacy', 1);
+            INSERT INTO entities (id, kind, display_name, created_seq)
+             VALUES ('legacy-owner', 'person', 'Owner Legacy', 1);
+            INSERT INTO events (id, channel, source_account, source_object, source_revision,
+                                segment_key, occurred_at, recorded_seq, trust, source_ref, content_hash)
+             VALUES ('legacy-event', 'meeting', 'acct', 'obj', '1', 'seg', 1700000000000, 1,
+                     'direct', '{}', 'hash');
+            INSERT INTO claims (id, slot_key, subject_id, predicate, object_entity_id, value_json,
+                                valid_from, valid_to, recorded_from, recorded_to, superseded_by,
+                                confidence, source_event_id)
+             VALUES ('legacy-claim', 'jane.role', 'legacy-jane', 'role', NULL, '\"Engineer\"',
+                     1700000000000, NULL, 1, NULL, NULL, 0.9, 'legacy-event');
+            INSERT INTO promises (id, creditor_id, debtor_id, description, due_date, status,
+                                  evidence_event_id, created_seq)
+             VALUES ('legacy-promise', 'legacy-owner', 'legacy-jane', 'Send the proposal',
+                     1700001000000, 'done', 'legacy-event', 1);
+            INSERT INTO relationship_signals (id, viewer_id, person_id, direction, weight,
+                                              occurred_at, source_ref)
+             VALUES ('legacy-signal', 'legacy-owner', 'legacy-jane', 'give', 2,
+                     1700000000000, '{}');
+            ",
+        )
+        .unwrap();
+    }
+
+    let s = BrainStore::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 2);
+
+    // Claims gain provenance with the user default and a backfilled evidence row.
+    let claims = s.claims_for_subject("legacy-jane", None).unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(
+        claims[0].provenance,
+        Provenance::User,
+        "v1 rows migrate as user-asserted"
+    );
+    let evidence_rows = s.claim_evidence("legacy-claim").unwrap();
+    assert_eq!(evidence_rows.len(), 1);
+    assert_eq!(evidence_rows[0].event_id, "legacy-event");
+    assert_eq!(evidence_rows[0].polarity, EvidencePolarity::Supports);
+
+    // Promises land on the doc shape: promisor/beneficiary, done with evidence.
+    let ledger = s.list_promises(None).unwrap();
+    assert_eq!(ledger.len(), 1);
+    assert_eq!(ledger[0].id, "legacy-promise");
+    assert_eq!(ledger[0].promisor_id, "legacy-jane");
+    assert_eq!(ledger[0].beneficiary_id, "legacy-owner");
+    assert_eq!(ledger[0].action, "Send the proposal");
+    assert_eq!(ledger[0].status, PromiseStatus::Done);
+    assert_eq!(
+        ledger[0].evidence_event_id,
+        Some("legacy-event".to_string())
+    );
+    assert_eq!(ledger[0].due_at, Some(1_700_001_000_000));
+    assert_eq!(
+        ledger[0].due_timezone,
+        Some("UTC".to_string()),
+        "v1 UTC due dates keep a zone"
+    );
+    let history = s.promise_history("legacy-promise").unwrap();
+    assert_eq!(history.len(), 1);
+
+    // Signals land on the doc shape pointing at the synthetic legacy event.
+    let temp = s
+        .relationship_temperature_as_of("legacy-owner", "legacy-jane", 1_700_100_000_000)
+        .unwrap();
+    assert_eq!(temp.samples, 1);
+    assert!(temp.give > 0.0, "the migrated row keeps its give direction");
+    assert_eq!(temp.take, 0.0);
+    // Signals are the viewer's own observations, not symmetric edges: the
+    // reverse perspective has no row of its own.
+    let from_jane = s
+        .relationship_temperature_as_of("legacy-jane", "legacy-owner", 1_700_100_000_000)
+        .unwrap();
+    assert_eq!(from_jane.samples, 0);
+    assert_eq!(from_jane.balance, None);
+
+    // And the migrated store keeps accepting writes.
+    let jane = s.get_entity("legacy-jane").unwrap();
+    assert_eq!(jane.display_name, "Jane Legacy");
+    let meeting = event(&s, "ev-new", BASE);
+    fact_claim(
+        &s,
+        "cl-new",
+        "legacy-jane",
+        "jane.title",
+        ClaimPredicate::Role,
+        json!("CTO"),
+        BASE,
+        &meeting.id,
+    );
+    assert_eq!(s.claims_for_subject("legacy-jane", None).unwrap().len(), 2);
+}
+
+#[test]
+fn bundled_sqlite_supports_the_documented_features() {
+    let s = store();
+    assert_eq!(s.schema_version().unwrap(), 2);
+    // STRICT tables, json_valid, and trigram FTS5 are the engine features the
+    // schema depends on; probe them directly so a bundled downgrade fails
+    // loudly here.
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    let version: String = conn
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .unwrap();
+    let parts: Vec<i64> = version.split('.').map(|p| p.parse().unwrap()).collect();
+    assert!(
+        parts[0] > 3 || (parts[0] == 3 && parts[1] >= 40),
+        "sqlite too old: {version}"
+    );
+    conn.execute_batch(
+        "CREATE TABLE probe(x INTEGER NOT NULL) STRICT;
+         CREATE VIRTUAL TABLE probe_fts USING fts5(body, tokenize='trigram');
+         INSERT INTO probe_fts VALUES ('quarterly contract review');",
+    )
+    .unwrap();
+    let valid: i64 = conn
+        .query_row("SELECT json_valid('{\"a\": 1}')", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(valid, 1);
+    let matched: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM probe_fts WHERE probe_fts MATCH '\"ract rev\"'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(matched, 1, "trigram substring match works");
+}
+
+#[test]
+fn vector_mode_degrades_without_the_extension() {
+    let s = store();
+    assert!(!s.vector_search_enabled().unwrap());
+    // Loading a missing file degrades to false instead of failing the store.
+    let bogus = std::path::Path::new("/nonexistent/sqlite-vec.dylib");
+    assert!(!s.enable_vector_search(bogus).unwrap());
+    // Dimension and enabled checks fire before any write.
+    let short = vec![0.0_f32; EMBEDDING_DIMENSION - 1];
+    assert!(s.set_document_embedding(1, &short).is_err());
+    assert!(
+        s.search_similar(&vec![0.0_f32; EMBEDDING_DIMENSION], 5)
+            .is_err()
+    );
+}
+
+#[test]
+fn rrf_fusion_combines_ranked_lists() {
+    let fused = rrf_fuse(&[vec![10, 20, 30], vec![40, 10, 50]]);
+    let ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids[0], 10, "10 is rank 1 in both lists: {fused:?}");
+    let score_of = |id: i64| fused.iter().find(|(doc, _)| *doc == id).unwrap().1;
+    assert!((score_of(10) - (1.0 / 61.0 + 1.0 / 62.0)).abs() < 1e-12);
+    assert!((score_of(40) - 1.0 / 61.0).abs() < 1e-12);
+    assert!((score_of(20) - 1.0 / 62.0).abs() < 1e-12);
+    assert!(
+        score_of(40) > score_of(20),
+        "rank 1 of one list beats rank 2 of another"
+    );
+    assert!(
+        (score_of(30) - score_of(50)).abs() < 1e-12,
+        "both are rank 3 of one list"
+    );
+}
