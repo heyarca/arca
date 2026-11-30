@@ -1,8 +1,10 @@
 .arca-pet { display: inline-block; position: relative; flex: 0 0 auto; }
+.arca-pet::before { content: ""; position: absolute; top: 87%; left: 11%; width: 78%; height: 12%; border-radius: 50%; background: radial-gradient(ellipse, rgb(0 0 0 / 55%), transparent 70%); }
 .arca-pet--hero { width: 176px; height: 176px; }
 .arca-pet--avatar { width: 58px; height: 58px; }
 .arca-pet--nav { width: 26px; height: 26px; }
-.arca-pet--card { width: 72px; height: 72px; }
+.arca-pet--card { width: 64px; height: 64px; }
+.arca-pet--empty { width: 104px; height: 104px; }
 .arca-pet-art, .arca-pet img, .arca-pet svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .arca-pet img { object-fit: contain; }
 .arca-pet-eye { fill: #fff7e6; filter: drop-shadow(0 0 10px rgb(255 217 153 / 65%)); }
