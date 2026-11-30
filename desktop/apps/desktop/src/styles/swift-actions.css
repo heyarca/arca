@@ -1,0 +1,272 @@
+/* Swift MacActionsPane port for the Actions screen (apps/arca/ArcaVoice/
+   Features/Tasks/MacActionsPane.swift at b1e13eaa). Everything is scoped to
+   .swift-actions or .actions-split; colors and type come from design/tokens.css. */
+
+.swift-actions {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+}
+.actions-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+/* The Swift pane widens its list from 300 to 374 at a 1000 pt center pane. */
+@container (min-width: 1000px) {
+  .actions-split { grid-template-columns: 374px minmax(0, 1fr); }
+}
+
+.actions-split .split-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 12px 12px;
+  border-inline-end: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.swift-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding-inline: var(--space-sm);
+}
+.swift-heading h2 { font: 700 1.375rem / 1.2727 var(--font); letter-spacing: -0.016em; }
+
+/* Native glass material: translucent surface over a blurred backdrop. */
+.swift-segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+}
+.swift-segment {
+  min-height: 36px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--mute);
+  font: 500 0.9375rem / 1.3333 var(--font);
+  letter-spacing: -0.01em;
+}
+.swift-segment[aria-pressed="true"] { background: var(--surface3); color: var(--ink); }
+
+.swift-run-list { display: grid; align-content: start; gap: 12px; list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
+/* ArcaActionCard: surface radius 26, 16h/20t/16b padding, min height 126,
+   caption row over a 20 gap and an inset capsule pill. */
+.swift-run-card {
+  display: grid;
+  justify-items: stretch;
+  gap: 20px;
+  width: 100%;
+  max-width: 342px;
+  min-height: 126px;
+  padding: 20px 16px 16px;
+  border: 1.5px solid transparent;
+  border-radius: 26px;
+  background: var(--surface);
+  text-align: start;
+}
+.swift-run-card:hover { background: var(--surface3); }
+.swift-run-card[aria-current] {
+  border-color: color-mix(in srgb, var(--ink) 85%, transparent);
+  background: var(--surface2);
+  transform: translate(1.5px, 1.5px);
+}
+.swift-caption {
+  display: flex;
+  align-items: center;
+  gap: 7.33px;
+  height: 20px;
+  min-width: 0;
+  color: var(--mute);
+  font: 500 0.9375rem / 1.3333 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.swift-caption .swift-glyph { flex: 0 0 auto; width: 18px; height: 18px; }
+.swift-caption-label { flex: 1 1 auto; overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+.swift-caption-trailing {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  font: 400 0.8125rem / 1.2308 var(--font);
+}
+.swift-caption-trailing time { font-variant-numeric: tabular-nums; }
+/* ArcaInsetPill: surface2 capsule, min height 50, light-mode hairline and shadow. */
+.swift-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 var(--space-md);
+  border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 100px;
+  background: var(--surface2);
+  color: var(--ink);
+  font: 500 0.9375rem / 1.3333 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.swift-pill-muted { color: var(--mute); font-weight: 400; }
+@media (prefers-color-scheme: dark) {
+  .swift-pill { border-color: transparent; box-shadow: none; }
+}
+:root[data-appearance="dark"] .swift-pill { border-color: transparent; box-shadow: none; }
+
+.swift-empty-list { padding: 20px; color: var(--mute); font: 400 0.9375rem / 1.3333 var(--font); }
+
+/* Hand-off composer: 52-high floating capsule at the bottom of the list
+   (MacActionsPane bottom composer). It only hands text to the New run form. */
+.swift-handoff {
+  margin-top: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  max-width: 342px;
+  min-height: 52px;
+  padding: 7px 7px 7px 20px;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+}
+.swift-handoff-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: 400 1rem / 1.25 var(--font);
+  letter-spacing: -0.01em;
+}
+.swift-handoff-input::placeholder { color: var(--placeholder); }
+.swift-handoff-send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 100px;
+  background: var(--primaryButton);
+  color: var(--primaryGlyph);
+}
+
+.swift-empty-detail { display: flex; flex-direction: column; flex: 1; align-items: center; min-width: 0; }
+.swift-detail-head { display: flex; justify-content: center; width: 100%; padding: 14px 16px 8px; }
+.swift-pill {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: 100px;
+  background: var(--surface2);
+  font: 600 0.9375rem / 1.3333 var(--font);
+}
+.swift-empty-body {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 20px;
+  color: var(--mute);
+  font: 400 0.9375rem / 1.3333 var(--font);
+  text-align: center;
+}
+
+/* Run detail framing (MacActionsPane.detailHeader + task body): a 65px header
+   with a compact round Back, a centered glass title pill and the real Stop
+   action, over a centered 434px body column. Scoped overrides for the shared
+   actions.css rules; the reducer, fields and aria names are unchanged. */
+.swift-actions .run-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.swift-actions .run-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  min-height: 65px;
+  padding: 14px 16px 8px;
+}
+.swift-actions .run-title {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding-inline: 67px; /* 43px round button + 16px gutter + 8px gap */
+  pointer-events: none;
+}
+.swift-actions .detail-title-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+  font: 500 1.0625rem / 1.294 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swift-actions .detail-back,
+.swift-actions .detail-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-height: 43px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 21.5px;
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+  color: var(--ink);
+  font: 500 0.9375rem / 1.3333 var(--font);
+}
+.swift-actions .detail-back {
+  width: 43px;
+  padding: 0;
+}
+.swift-actions .detail-back .icon { width: 20px; height: 20px; }
+.swift-actions .run-body {
+  display: grid;
+  align-content: start;
+  justify-items: stretch;
+  gap: var(--space-lg);
+  flex: 1;
+  width: 100%;
+  max-width: 434px;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: auto;
+  padding: 4px 20px 24px;
+  overflow-y: auto;
+}

@@ -19,6 +19,8 @@ describe("language catalog and preference", () => {
     const first = render(<App data={data} />);
     expect(document.documentElement.lang).toBe("ko");
     fireEvent.click(screen.getByRole("button", { name: catalogs.ko.profile }));
+    // Swift profile rows navigate to Settings, where the real picker lives.
+    fireEvent.click(screen.getByRole("button", { name: (accessible) => accessible.startsWith(catalogs.ko.language) }));
     fireEvent.change(screen.getByRole("combobox", { name: catalogs.ko.language }), { target: { value: "en" } });
     expect(document.documentElement.lang).toBe("en");
     first.unmount();

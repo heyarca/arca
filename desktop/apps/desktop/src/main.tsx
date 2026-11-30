@@ -17,6 +17,12 @@ const renderApp = () => appRoot.render(<StrictMode><App /></StrictMode>);
 if (import.meta.env.MODE === "e2e") {
   const harnessRoute = "#ime-harness";
   async function renderRoute() {
+    if (window.location.hash === "#ui-fixture") {
+      appRoot.render(null);
+      const { UiFixture } = await import("../e2e/ui-fixture");
+      if (window.location.hash === "#ui-fixture") appRoot.render(<StrictMode><UiFixture /></StrictMode>);
+      return;
+    }
     if (window.location.hash !== harnessRoute) {
       renderApp();
       return;

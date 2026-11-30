@@ -17,6 +17,11 @@ function open(place: "chat" | "library" | "profile") {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
 }
 
+// GitHub attach lives in the Swift-shaped settings detail behind the profile.
+function openSettings() {
+  fireEvent.click(screen.getByRole("button", { name: labels["profileUi.allSettings"] }));
+}
+
 async function button(name: string) {
   const element = await screen.findByRole<HTMLButtonElement>("button", { name });
   await waitFor(() => expect(element.disabled).toBe(false));
@@ -84,6 +89,8 @@ describe("GitHub attach and library", () => {
   async function confirmRepo(overrides: Partial<DesktopData> = {}) {
     render(<App data={fixtureData({ signInState: linkedSnapshot, ...overrides })} />);
     open("profile");
+    await screen.findByText(identity.email);
+    openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(relayConnection.repository.fullName) }));
     expect(await screen.findByRole("heading", { name: labels.repoConfirmation })).toBeTruthy();
@@ -98,6 +105,8 @@ describe("GitHub attach and library", () => {
       generation: 2, value: { userCode: "TEST-ONLY", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 30, expiresInSeconds: 600 },
     }) })} />);
     open("profile");
+    await screen.findByText(identity.email);
+    openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
     expect(await screen.findByText("TEST-ONLY")).toBeTruthy();
     expect(screen.getByText("https://fixture.invalid/authorize")).toBeTruthy();
@@ -114,7 +123,7 @@ describe("GitHub attach and library", () => {
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
     expect(confirmRepository).toHaveBeenCalledWith(2, relayConnection.account.login, relayConnection.repository.fullName);
     open("library");
-    expect(await screen.findByRole("heading", { name: labels.emptyMeetings })).toBeTruthy();
+    expect(await screen.findByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
   it.each([
@@ -147,12 +156,14 @@ describe("GitHub attach and library", () => {
     fireEvent.click(await button(labels.signOut));
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
+    await screen.findByText(identity.email);
+    openSettings();
     await screen.findByText(labels.syncOn);
     open("library");
-    await screen.findByText(labels.emptyMeetings);
+    await screen.findByText(labels.libraryUiEmptyList);
     await act(async () => { finish({ generation: 3, value: { kind: "ready", meetings: [meeting.summary] } }); });
     expect(screen.queryByText(meeting.summary.title)).toBeNull();
-    expect(screen.getByText(labels.emptyMeetings)).toBeTruthy();
+    expect(screen.getByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
   it("distinguishes an offline empty cache from an empty repository", async () => {
@@ -170,10 +181,11 @@ describe("GitHub attach and library", () => {
     open("library");
     expect(await screen.findByText(labels.offline)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
+    expect(await screen.findByText(/Example notes/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
     expect(await screen.findByRole("heading", { name: labels.transcript })).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.speakerName!)).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.text)).toBeTruthy();
-    expect(screen.getByText(/Example notes/)).toBeTruthy();
     expect(listMeetings).toHaveBeenCalledTimes(1);
   });
 });

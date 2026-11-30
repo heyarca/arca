@@ -3,9 +3,10 @@ import type { KeyboardEvent } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "" }: {
-  onSend: (text: string) => void;
+export function Composer({ onSend, initialDraft = "", disabled = false }: {
+  onSend: (text: string) => void | boolean | Promise<void>;
   initialDraft?: string;
+  disabled?: boolean;
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -24,11 +25,11 @@ export function Composer({ onSend, initialDraft = "" }: {
 
   function send() {
     const field = editor.current;
-    if (!field) return;
+    if (!field || disabled) return;
     if (composing.current) field.blur();
     const text = field.value;
     if (!text.trim()) return;
-    onSend(text);
+    if (onSend(text) === false) return;
     field.value = "";
     setHasDraft(false);
   }
@@ -61,10 +62,11 @@ export function Composer({ onSend, initialDraft = "" }: {
         }}
         onKeyDown={keyDown}
         onKeyUp={(event) => { if (event.key === "Enter") clearBoundary(); }}
-        rows={2}
+        disabled={disabled}
+        rows={1}
       />
-      <button type="button" className="button primary send-button" disabled={!hasDraft} onClick={send}>
-        <Icon name="arrow" />{t("send")}
+      <button type="button" className="button primary send-button" disabled={disabled || !hasDraft} onClick={send}>
+        <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
       </button>
     </div>
   );

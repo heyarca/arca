@@ -132,8 +132,11 @@ function runViewReducer(state: RunViewState, action: RunViewAction): RunViewStat
   }
 }
 
-export function RunDetail({ data, desktop, runId, onBack }: {
+export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
   data: HarnessData; desktop: Desktop; runId: string; onBack: () => void;
+  // Presentation-only notification of the applied run state for the list pane;
+  // the reducer, requests and epoch fences are unaffected.
+  onRunChange?: (summary: RunSummary) => void;
 }) {
   const { t } = useLanguage();
   const [view, dispatch] = useReducer(runViewReducer, null, emptyRunView);
@@ -223,6 +226,13 @@ export function RunDetail({ data, desktop, runId, onBack }: {
     return derived.approval;
   }, [derived.approval, view.outcomes]);
 
+  // The list pane mirrors the run state this view has actually applied.
+  const liveRun = view.run;
+  useEffect(() => {
+    if (!onRunChange || liveRun === null) return;
+    onRunChange({ ...liveRun.summary, state: liveRun.state, lastEventSequence: view.sequence });
+  }, [onRunChange, liveRun, view.sequence]);
+
   async function respond(decision: ApprovalDecision) {
     if (!approval || view.pending !== null) return;
     const atIssue = epoch.current;
@@ -271,36 +281,42 @@ export function RunDetail({ data, desktop, runId, onBack }: {
   if (view.error && view.run === null && view.events.length === 0) {
     return (
       <article className="run-detail">
-        <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
-        <StatusPanel title={t(errorKey(view.error.code))} icon="check">
-          <button type="button" className="button" onClick={() => {
-            epoch.current += 1;
-            dispatch({ type: "retry" });
-            setAttempt((value) => value + 1);
-          }}>{t("tryAgain")}</button>
-        </StatusPanel>
+        <header className="run-header">
+          <button type="button" className="detail-back" aria-label={t("back")} onClick={onBack}><Icon name="back" /></button>
+        </header>
+        <div className="run-body">
+          <StatusPanel title={t(errorKey(view.error.code))} icon="check">
+            <button type="button" className="button" onClick={() => {
+              epoch.current += 1;
+              dispatch({ type: "retry" });
+              setAttempt((value) => value + 1);
+            }}>{t("tryAgain")}</button>
+          </StatusPanel>
+        </div>
       </article>
     );
   }
   const terminal = view.run !== null && isTerminal(view.run.state);
   return (
     <article className="run-detail">
-      <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
       <header className="run-header">
+        <button type="button" className="detail-back" aria-label={t("back")} onClick={onBack}><Icon name="back" /></button>
         <div className="run-title">
-          <h2>{derived.title ?? t("untitledRun")}</h2>
+          <h2 className="detail-title-pill">{derived.title ?? t("untitledRun")}</h2>
           {view.run && <span className="badge state-badge" data-state={view.run.state}>{t(runStateKey[view.run.state])}</span>}
         </div>
-        {view.run && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
+        {view.run && !terminal && <button type="button" className="detail-stop" onClick={stop}>{t("stopRun")}</button>}
       </header>
       {view.notice && <p className="run-notice" role="alert">{t(view.notice)}</p>}
-      <WorkflowGraph steps={derived.steps} />
-      <RunTimeline events={view.events} desktop={desktop} />
-      {derived.files && <DiffViewer files={derived.files} />}
-      {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={view.pending?.decision ?? null} notice={view.approvalNotice} />}
-      <fieldset className="composer-locked" disabled={terminal}>
-        <Composer onSend={send} />
-      </fieldset>
+      <div className="run-body">
+        <WorkflowGraph steps={derived.steps} />
+        <RunTimeline events={view.events} desktop={desktop} />
+        {derived.files && <DiffViewer files={derived.files} />}
+        {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={view.pending?.decision ?? null} notice={view.approvalNotice} />}
+        <fieldset className="composer-locked" disabled={terminal}>
+          <Composer onSend={send} />
+        </fieldset>
+      </div>
     </article>
   );
 }

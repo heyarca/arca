@@ -1,17 +1,64 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { ComponentProps } from "react";
 import { Icon } from "../../components/Icon";
+import { SwiftGlyph } from "../../components/SwiftGlyph";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
 import { asErrorBody, nativeHarnessData } from "../../data/harness";
-import type { ErrorBody, HarnessData, RunListItem } from "../../data/harness";
+import type { ErrorBody, HarnessData, RunListItem, RunState, RunSummary } from "../../data/harness";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
+import type { StringKey } from "../../strings/catalog";
 import { errorKey, runStateKey } from "../../components/runs/labels";
 import { NewRunForm } from "./NewRunForm";
 import { RunDetail } from "./RunDetail";
 import "../../styles/actions.css";
+import "../../styles/swift-actions.css";
 
-type Detail = { kind: "new" } | { kind: "run"; runId: string };
+// The segment groups follow the Swift MacActionsPane tabs; every real run
+// state lands in exactly one group.
+const segmentIds = ["needsYou", "running", "done"] as const;
+type SegmentId = (typeof segmentIds)[number];
+const segmentStates: Record<SegmentId, readonly RunState[]> = {
+  needsYou: ["awaitingApproval", "needsReconciliation", "failed"],
+  running: ["accepted", "queued", "running"],
+  done: ["succeeded", "stopped"],
+};
+const watchedStates = [...segmentStates.running, ...segmentStates.done];
+const segmentLabelKey: Record<SegmentId, StringKey> = {
+  needsYou: "actionsUi.needsYou",
+  running: "actionsUi.running",
+  done: "actionsUi.done",
+};
+const segmentEmptyKey: Record<SegmentId, StringKey> = {
+  needsYou: "actionsUi.emptyNeedsYou",
+  running: "actionsUi.emptyRunning",
+  done: "actionsUi.emptyDone",
+};
+type GlyphName = ComponentProps<typeof SwiftGlyph>["name"];
+// Swift card artwork per state (MacActionsPane.card): failed alerts, finished
+// tasks use the done glyph, needs-user uses mail, everything else checklist.
+const cardGlyph: Record<RunState, GlyphName> = {
+  accepted: "checklist",
+  queued: "checklist",
+  running: "checklist",
+  awaitingApproval: "mail",
+  needsReconciliation: "checklist",
+  failed: "alert",
+  succeeded: "done",
+  stopped: "done",
+};
+// Inset pill titles follow the Swift action verbs; "tryAgain" reuses the shared string.
+const pillActionKey: Record<RunState, StringKey> = {
+  accepted: "actionsUi.viewProgress",
+  queued: "actionsUi.viewProgress",
+  running: "actionsUi.viewProgress",
+  awaitingApproval: "actionsUi.review",
+  needsReconciliation: "actionsUi.review",
+  failed: "tryAgain",
+  succeeded: "actionsUi.viewResult",
+  stopped: "actionsUi.viewDetails",
+};
 
 export function Actions({ harness = nativeHarnessData, desktop }: {
   harness?: HarnessData;
@@ -20,7 +67,12 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
   const { lang, t } = useLanguage();
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
   const [error, setError] = useState<ErrorBody | null>(null);
-  const [detail, setDetail] = useState<Detail>({ kind: "new" });
+  const [segment, setSegment] = useState<SegmentId>("needsYou");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [handoff, setHandoff] = useState("");
+  const [handoffNonce, setHandoffNonce] = useState(0);
+  const [handoffDraft, setHandoffDraft] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -33,74 +85,170 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
     return () => { current = false; };
   }, [harness, attempt]);
 
-  if (runs === null) {
-    return error ? (
-      <>
-        <header className="pane-header"><h1>{t("actions")}</h1></header>
-        <StatusPanel title={t(errorKey(error.code))} icon="check">
-          <button type="button" className="button" onClick={() => { setError(null); setAttempt((value) => value + 1); }}>{t("tryAgain")}</button>
-        </StatusPanel>
-      </>
-    ) : <p className="loading" role="status">{t("loading")}</p>;
+  // Choosing New run (or backing out of a run) pins the form open so the
+  // automatic first-card selection cannot pull the pane away from it.
+  function openForm() {
+    setSelectedId(null);
+    setFormOpen(true);
   }
-  if (runs.length === 0) {
+
+  // The hand-off composer only hands the text to the real form; a project is
+  // still required before anything is created.
+  function handOff() {
+    const text = handoffDraft.trim();
+    if (!text) return;
+    setHandoff(text);
+    setHandoffNonce((value) => value + 1);
+    setSelectedId(null);
+    setFormOpen(true);
+    setHandoffDraft("");
+  }
+
+  function createRun(run: RunSummary, text: string) {
+    setRuns((current) => [{ run, title: text }, ...(current ?? [])]);
+    // A just-created run is in flight, so select the segment that shows it.
+    setSegment("running");
+    setSelectedId(run.runId);
+    setFormOpen(false);
+  }
+
+  // The open run's applied state feeds its own list row; older replies never
+  // move a row backwards. The callback stays stable so RunDetail notifies once
+  // per applied change.
+  const handleRunChange = useCallback((changed: RunSummary) => {
+    setRuns((current) => {
+      if (current === null) return current;
+      const index = current.findIndex(({ run }) => run.runId === changed.runId);
+      if (index === -1) return current;
+      const row = current[index]!;
+      if (changed.lastEventSequence < row.run.lastEventSequence) return current;
+      if (changed.state === row.run.state && changed.lastEventSequence === row.run.lastEventSequence) return current;
+      const next = current.slice();
+      next[index] = {
+        run: { ...row.run, state: changed.state, lastEventSequence: changed.lastEventSequence },
+        title: row.title,
+      };
+      return next;
+    });
+  }, []);
+
+  const pane = (
+    <div className="swift-segments" role="group" aria-label={t("actionsUi.segmentGroup")}>
+      {segmentIds.map((id) => (
+        <button key={id} type="button" className="swift-segment"
+          aria-pressed={segment === id || undefined} onClick={() => { setSegment(id); setSelectedId(null); setFormOpen(false); }}>
+          {t(segmentLabelKey[id])}
+        </button>
+      ))}
+    </div>
+  );
+
+  const handoffComposer = (
+    <form className="swift-handoff" onSubmit={(event) => { event.preventDefault(); handOff(); }}>
+      <input type="text" className="swift-handoff-input" value={handoffDraft}
+        placeholder={t("actionsUi.handoff")} aria-label={t("actionsUi.handoff")}
+        onChange={(event) => setHandoffDraft(event.target.value)} />
+      <button type="submit" className="swift-handoff-send" aria-label={t("actionsUi.handoffSend")}
+        disabled={handoffDraft.trim().length === 0}>
+        <Icon name="arrow" />
+      </button>
+    </form>
+  );
+
+  if (runs === null) {
     return (
-      <>
-        <header className="pane-header"><h1>{t("actions")}</h1></header>
-        <StatusPanel title={t("emptyRuns")} icon="check" />
-        <div className="actions-empty">
-          <NewRunForm data={harness} onCreated={(run, text) => {
-            setRuns([{ run, title: text }]);
-            setDetail({ kind: "run", runId: run.runId });
-          }} />
+      <div className="swift-actions">
+        <div className="actions-split" data-detail="false">
+          <section className="split-list">
+            <div className="swift-heading"><h2>{t("actions")}</h2></div>
+            {pane}
+          </section>
+          <section className="split-detail">
+            {error ? (
+              <StatusPanel title={t(errorKey(error.code))} icon="check">
+                <button type="button" className="button" onClick={() => { setError(null); setAttempt((value) => value + 1); }}>
+                  {t("tryAgain")}
+                </button>
+              </StatusPanel>
+            ) : (
+              <p className="loading" role="status">{t("loading")}</p>
+            )}
+          </section>
         </div>
-      </>
+      </div>
     );
   }
-  const list = runs;
+
+  const visible = runs.filter(({ run }) => segmentStates[segment].includes(run.state));
+  const selected = selectedId !== null ? runs.find(({ run }) => run.runId === selectedId) : undefined;
+  const selectedVisible = selected !== undefined && segmentStates[segment].includes(selected.run.state);
+  // Like MacActionsPane.active, a watched in-progress or finished run stays on
+  // screen in a non-Done segment, and an unselected or stranded view falls back
+  // to the first visible card unless the New run form was chosen explicitly.
+  const selectedSticky = selected !== undefined && segment !== "done"
+    && watchedStates.includes(selected.run.state);
+  const activeRunId = selected !== undefined && (selectedVisible || selectedSticky)
+    ? selected.run.runId
+    : formOpen ? null : visible[0]?.run.runId ?? null;
+
   return (
-    <>
-      <header className="pane-header"><h1>{t("actions")}</h1></header>
-      <div className="split-pane actions-split" data-detail={detail.kind === "run"}>
+    <div className="swift-actions">
+      <div className="actions-split" data-detail={activeRunId !== null}>
         <section className="split-list">
-          <div className="list-heading runs-heading">
-            <h2>{t("recentRuns")}</h2>
-            <button type="button" className={`button${detail.kind === "new" ? " primary" : ""}`}
-              aria-pressed={detail.kind === "new" || undefined} onClick={() => setDetail({ kind: "new" })}>
+          <div className="swift-heading">
+            <h2>{t("actions")}</h2>
+            <button type="button" className={`button${formOpen ? " primary" : ""}`}
+              aria-pressed={formOpen || undefined} onClick={openForm}>
               {t("newRun")}
             </button>
           </div>
-          <ul className="action-list">
-            {list.map(({ run, title }) => (
-              <li key={run.runId}>
-                <button type="button" className="list-button run-row"
-                  aria-current={detail.kind === "run" && detail.runId === run.runId || undefined}
-                  onClick={() => setDetail({ kind: "run", runId: run.runId })}>
-                  <span className="run-row-main">
-                    <strong>{title ?? t("untitledRun")}</strong>
-                    <span className="run-meta">
-                      <span className="badge state-badge" data-state={run.state}>{t(runStateKey[run.state])}</span>
-                      <time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time>
+          {pane}
+          {runs.length === 0 ? (
+            <p className="swift-empty-list">{t("emptyRuns")}</p>
+          ) : visible.length === 0 ? (
+            <p className="swift-empty-list">{t(segmentEmptyKey[segment])}</p>
+          ) : (
+            <ul className="swift-run-list" aria-label={t("actionsUi.runList")}>
+              {visible.map(({ run, title }) => (
+                <li key={run.runId}>
+                  <button type="button" className="swift-run-card"
+                    aria-current={activeRunId === run.runId || undefined}
+                    onClick={() => { setSelectedId(run.runId); setFormOpen(false); }}>
+                    <span className="swift-caption">
+                      <SwiftGlyph name={cardGlyph[run.state]} />
+                      <span className="swift-caption-label">{title ?? t("untitledRun")}</span>
+                      <span className="swift-caption-trailing">{run.projectId}{t("actionsUi.separator")}<time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time></span>
                     </span>
-                  </span>
-                  <Icon name="chevron" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                    <span className="swift-pill">
+                      <span className="swift-pill-muted" data-state={run.state}>{t(runStateKey[run.state])}</span>
+                      {t("actionsUi.separator")}
+                      <span className="swift-pill-action">{t(pillActionKey[run.state])}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {handoffComposer}
         </section>
         <section className="split-detail">
-          {detail.kind === "run" ? (
-            <RunDetail key={detail.runId} data={harness} desktop={desktop} runId={detail.runId}
-              onBack={() => setDetail({ kind: "new" })} />
+          {activeRunId !== null ? (
+            <RunDetail key={activeRunId} data={harness} desktop={desktop} runId={activeRunId}
+              onBack={openForm} onRunChange={handleRunChange} />
+          ) : formOpen || runs.length === 0 ? (
+            <NewRunForm key={handoffNonce} data={harness} initialDraft={handoff} onCreated={createRun} />
           ) : (
-            <NewRunForm data={harness} onCreated={(run, text) => {
-              setRuns((current) => [{ run, title: text }, ...(current ?? [])]);
-              setDetail({ kind: "run", runId: run.runId });
-            }} />
+            <div className="swift-empty-detail">
+              <header className="swift-detail-head">
+                <span className="swift-pill">{t(segmentLabelKey[segment])}</span>
+              </header>
+              <div className="swift-empty-body">
+                <p>{t("actionsUi.chooseRun")}</p>
+              </div>
+            </div>
           )}
         </section>
       </div>
-    </>
+    </div>
   );
 }

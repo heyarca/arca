@@ -1,0 +1,74 @@
+import { useMemo } from "react";
+import { App } from "../src/App";
+import type { LocalViewData } from "../src/App";
+import type { Meeting } from "../src/data/contract";
+import type { ApprovalSummary, EventsPage, HarnessData, RunEvent, RunSummary } from "../src/data/harness";
+import type { RecordingData, RecordingStatus } from "../src/data/recording";
+import { fixtureData, identity, meeting, relayConnection, snapshot } from "../src/test/fixtures";
+
+function fixture() {
+  const meetingOne: Meeting = { ...meeting, summary: { ...meeting.summary, title: "Product planning", duration: 1890, meetingApp: "Google Meet" },
+    summaryMarkdown: "## Launch priorities\nWe reviewed the prototype and agreed on the next release.\n\n- Keep the recording controls visible.\n- Test the account switch before shipping.\n\n> All content in this screen is synthetic.",
+    decisions: ["Test the complete flow before release."],
+    actionItems: [{ id: "synthetic-action", text: "Prepare the release checklist", assigneeName: "Example colleague", due: null, dueText: null, todoTaskUID: null, calendarEventID: null }],
+    segments: [...meeting.segments, { ...meeting.segments[0]!, text: "I will share the updated checklist tomorrow.", speakerName: "Me", speakerKey: "speaker_0", channelRaw: "microphone", start: 42, end: 45 }],
+  };
+  const meetingTwo: Meeting = { ...meetingOne, summary: { ...meetingOne.summary, uid: "fixture-two", title: "Design handoff", sourceRaw: "voiceMemo", meetingApp: null, duration: 741, createdAt: "2026-11-25T09:00:00Z" } };
+  const data = fixtureData({
+    signInState: async () => snapshot({ status: "linked", identity }, { relayGeneration: 3, ownerGeneration: 1 }),
+    restoreRelay: async () => ({ generation: 3, value: relayConnection }),
+    listChatThreads: async () => [{ id: "fixture-chat", title: "Prepare the release", messages: [
+      { id: "m1", role: "user", markdown: "Help me plan the next Arca release.", createdAt: "2026-11-26T13:00:00Z" },
+      { id: "m2", role: "assistant", markdown: "## Release checklist\n1. Review the recording controls.\n2. Confirm account isolation.\n3. Share the signed build.\n\nThe design handoff is ready for review.", createdAt: "2026-11-26T13:00:02Z" },
+    ] }, { id: "fixture-chat-2", title: "Notes from the design meeting", messages: [] }],
+    listMeetings: async () => ({ generation: 3, value: { kind: "ready", meetings: [meetingOne.summary, meetingTwo.summary] } }),
+    readMeeting: async (id) => ({ generation: 3, value: { kind: "ready", meeting: id === meetingTwo.summary.uid ? meetingTwo : meetingOne } }),
+  });
+  let status: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, generation: 1, recoverable: false };
+  const recordingSubscribers = new Set<(s: RecordingStatus) => void>();
+  function record(next: RecordingStatus) { status = next; for (const cb of recordingSubscribers) cb(status); return status; }
+  const recording: RecordingData = {
+    status: async () => status, subscribe: async (cb) => { recordingSubscribers.add(cb); return () => { recordingSubscribers.delete(cb); }; },
+    start: async () => record({ ...status, phase: "recording", sessionId: "synthetic-recording", elapsedMs: 38000 }),
+    pause: async () => record({ ...status, phase: "paused" }), resume: async () => record({ ...status, phase: "recording" }),
+    stop: async () => { record({ ...status, phase: "finished" }); return "synthetic-recording"; }, recover: async () => "synthetic-recording",
+  };
+  const at = "2026-11-26T13:15:00Z";
+  const approval: ApprovalSummary = { approvalId: "fixture-approval", runId: "fixture-run", state: "pending", action: { type: "gitPush", remote: "origin", branch: "feature/recording-controls", commit: "0123456789abcdef" }, expiresAt: "2027-01-01T00:00:00Z" };
+  let run: RunSummary = { runId: "fixture-run", projectId: "synthetic-project", threadId: "fixture-thread", state: "awaitingApproval", lastEventSequence: 6, createdAt: at, updatedAt: at };
+  const runEvents: RunEvent[] = [
+    { sequence: 1, runId: run.runId, at, kind: { type: "userMessage", text: "Update the recording controls" } },
+    { sequence: 2, runId: run.runId, at, kind: { type: "stateChanged", from: "queued", to: "running" } },
+    { sequence: 3, runId: run.runId, at, kind: { type: "workflowStep", step: "test", status: "succeeded" } },
+    { sequence: 4, runId: run.runId, at, kind: { type: "agentMessage", text: "The recording controls are ready. Tests pass and the changes are ready to push." } },
+    { sequence: 5, runId: run.runId, at, kind: { type: "approvalRequested", approval } },
+    { sequence: 6, runId: run.runId, at, kind: { type: "stateChanged", from: "running", to: "awaitingApproval" } },
+  ];
+  const callbacks = new Set<(p: EventsPage) => void>();
+  const harness: HarnessData = {
+    listRuns: async () => [{ run, title: "Update the recording controls" }, { run: { ...run, runId: "finished-run", state: "succeeded" }, title: "Review the meeting notes" }],
+    getRun: async (id) => id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run,
+    subscribe: async (id, _cursor, cb) => { callbacks.add(cb); cb({ type: "snapshot", ownerGeneration: 1, run: id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run, events: id === run.runId ? runEvents : [] }); return () => { callbacks.delete(cb); }; },
+    createRun: async () => { run = { ...run, state: "queued" }; return run; }, postMessage: async () => run,
+    stopRun: async () => { run = { ...run, state: "stopped", lastEventSequence: run.lastEventSequence + 1 }; return run; },
+    respondApproval: async (_id, request) => ({ ...approval, state: request.decision === "reject" ? "rejected" : "succeeded" }),
+  };
+  const now = new Date().toISOString();
+  const localViews: LocalViewData = {
+    day: { tracker: { enabled: true, permissionNeeded: false, intervalMinutes: 5, digestHour: 21 },
+      summaries: [{ id: "design", appName: "Figma", minutes: 45, seconds: 2700, lastActiveAt: now }, { id: "editor", appName: "Editor", minutes: 25, seconds: 1500, lastActiveAt: now }], snapshots: 3, wrapUps: [] },
+    memory: { nodes: [
+      { id: "self", label: "Me", kind: "user", createdAt: now, source: "Synthetic fixture" },
+      { id: "project", label: "Arca design", kind: "project", createdAt: now, source: "Synthetic fixture", text: "Bring the native desktop layouts into Arca." },
+      { id: "preference", label: "Readable notes", kind: "preference", createdAt: now, source: "Synthetic fixture", text: "Keep the notes readable in both themes." },
+    ], edges: [{ id: "self-project", a: "self", b: "project", strength: 1 }, { id: "project-preference", a: "project", b: "preference", strength: .7 }] },
+    condition: { enabled: true, lastRefreshAt: now, phoneLink: { phoneSeen: true, relayedAt: now },
+      today: { scores: { readiness: 72, stress: 36, sleep: 80 }, sleep: { asleepMinutes: 450, deepMinutes: 90, remMinutes: 100, coreMinutes: 260, awakenings: 1 }, meals: [], loggedCalories: 0, deepMeasures: [] } },
+  };
+  return { data, recording, harness, localViews };
+}
+
+export function UiFixture() {
+  const values = useMemo(fixture, []);
+  return <div data-fixture="arca-e2e-ui-fixture" className="ui-fixture-root"><App {...values} /></div>;
+}

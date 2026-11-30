@@ -1,4 +1,7 @@
+import { useEffect } from "react";
 import { useRecording } from "../data/recording";
+import { SwiftGlyph } from "./SwiftGlyph";
+import { Icon } from "./Icon";
 import type { RecordingPhase } from "../data/recording";
 import type { StringKey } from "../strings/catalog";
 import { transcriptTime } from "../strings/format";
@@ -15,11 +18,49 @@ const badges: Record<RecordingPhase, StringKey> = {
   recovering: "recordBadgeRecovering",
 };
 
-export function RecordControl() {
-  const { t, lang } = useLanguage();
+type RecordingController = ReturnType<typeof useRecording>;
+type RecordControlProps = { controller?: RecordingController; variant?: "panel" | "sidebar"; onRecord?: () => void; showIssue?: boolean; canManage?: boolean };
+
+export function RecordControl(props: RecordControlProps) {
+  return props.controller ? <RecordingButtons {...props} recording={props.controller} /> : <StandaloneRecording {...props} />;
+}
+
+function StandaloneRecording(props: RecordControlProps) {
   const recording = useRecording();
+  return <RecordingButtons {...props} recording={recording} />;
+}
+
+function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = true, canManage = true }: RecordControlProps & { recording: RecordingController }) {
+  const { t, lang } = useLanguage();
   const { phase, elapsedMs, recoverable } = recording.state;
   const busy = recording.busy;
+  const idle = phase === "idle" || phase === "finished" || phase === "failed";
+  const start = onRecord ?? recording.start;
+  useEffect(() => {
+    if (variant !== "sidebar") return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "n" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat) return;
+      event.preventDefault();
+      if (!busy) start();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [variant, busy, start]);
+  if (variant === "sidebar") {
+    return <div className="sidebar-recording" role="group" aria-label={t("recordingControls")}>
+      {showIssue && recording.issue !== null && <p className="recording-issue" role="alert">{t(recording.issue)}</p>}
+      {idle ? <button type="button" className="sidebar-record-button" onClick={start} disabled={busy} aria-label={t("record")} title={t("record")}>
+        <SwiftGlyph name="record" /><span>{t("record")}</span><kbd>{t("recordShortcut")}</kbd>
+      </button> : <div className="sidebar-record-live">
+        <span className="recording-dot" aria-hidden="true" />
+        <div><strong>{t(badges[phase])}</strong><span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(elapsedMs / 1000, lang)}</span></div>
+        {phase === "recording" ? <button type="button" aria-label={t("recordPause")} title={t("recordPause")} disabled={busy} onClick={recording.pause}><Icon name="pause" /></button>
+          : (phase === "paused" || phase === "recovering") && <button type="button" aria-label={t("recordResume")} title={t("recordResume")} disabled={busy || !canManage} onClick={recording.resume}><Icon name="play" /></button>}
+        <button type="button" aria-label={t("recordStop")} title={t("recordStop")} disabled={busy || phase === "stopping"} onClick={recording.stop}><Icon name="stop" /></button>
+      </div>}
+      {recoverable && <button type="button" className="button recover-recording" disabled={busy || !canManage} onClick={recording.recover}>{t("recordRecover")}</button>}
+    </div>;
+  }
   const stopButton = (
     <button type="button" className="button" disabled={busy} onClick={recording.stop}>
       {t("recordStop")}

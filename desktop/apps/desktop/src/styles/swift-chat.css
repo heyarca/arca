@@ -1,0 +1,61 @@
+.swift-chat { display: grid; grid-template-columns: var(--list-width) minmax(0, 1fr); flex: 1; min-height: 0; }
+.chat-history { display: flex; flex-direction: column; border-inline-end: 1px solid var(--line); overflow: auto; padding-top: 6px; }
+.chat-list-header { display: flex; align-items: center; gap: 10px; padding: 14px 14px 14px 20px; }
+.chat-list-header h1 { flex: 1; font: 700 22px/28px var(--font); letter-spacing: -.35px; }
+.chat-search { margin: 0 16px 10px; padding: 9px 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); min-width: 0; width: calc(100% - 32px); }
+.new-chat-row { display: flex; align-items: center; gap: 12px; min-height: 40px; margin: 0 12px 8px; padding: 8px 14px; background: var(--surface); border: 0; border-radius: 14px; font: 500 15px/22px var(--font); text-align: left; }
+.new-chat-row .swift-glyph { width: 22px; height: 22px; }
+.chat-history-section { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 20px; min-height: 28px; margin-top: 18px; margin-bottom: 4px; }
+.chat-history-section h2 { flex: 1; font: 500 13px/18px var(--font); color: var(--mute); }
+.chat-list-note { padding: 12px 20px; color: var(--mute); font: 400 14px/20px var(--font); display: grid; gap: 12px; }
+.chat-history-list { display: grid; gap: 2px; padding: 0 12px 24px; }
+.chat-history-list .list-button { justify-content: flex-start; min-height: 38px; padding: 8px; gap: 10px; font: 400 14px/20px var(--font); }
+.chat-history-list .list-button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.chat-canvas-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; min-height: 72px; padding: 14px 16px 8px; gap: 8px; }
+.chat-canvas-header:not(:has(.chat-header-identity)) { grid-template-columns: 1fr auto; }
+.chat-header-leading { min-width: 0; }
+.chat-header-tools { display: flex; align-items: center; justify-content: end; gap: 8px; justify-self: end; }
+.chat-header-tools > .icon-button { width: 43px; height: 43px; }
+.chat-header-identity { display: flex; align-items: center; flex-direction: column; }
+.name-capsule { padding: 6px 14px; min-width: 66px; height: 33px; border: 1px solid var(--line); box-shadow: var(--panel-shadow); border-radius: 999px; font: 500 16.5px/22px var(--font); text-align: center; margin-top: -6px; }
+.new-chat-header { justify-self: end; min-height: 43px; padding: 10px 18px; font-size: 15px; background: var(--bg); box-shadow: var(--panel-shadow); }
+.chat-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; flex: 1; min-height: 0; padding: 12px 24px 20px; text-align: center; overflow: auto; }
+.pet-record-button { display: grid; place-items: center; flex: 0 0 196px; width: 240px; height: 196px; position: relative; border: 0; background: none; padding: 0; border-radius: 26px; }
+.pet-record-button:disabled { opacity: 1; }
+.pet-record-button:hover:not(:disabled) .arca-pet { transform: translateY(-3px); }
+.companion-glow { position: absolute; width: 260px; height: 260px; background: radial-gradient(circle 130px at center, rgb(255 138 61 / 22%) 0%, rgb(255 138 61 / 21.5%) 38%, rgb(255 138 61 / 20.4%) 46%, rgb(255 138 61 / 18.1%) 54%, rgb(255 138 61 / 14.5%) 62%, rgb(255 138 61 / 10.1%) 69%, rgb(255 138 61 / 5.8%) 77%, rgb(255 138 61 / 2.8%) 85%, rgb(255 138 61 / 1%) 92%, rgb(255 138 61 / 0%) 100%); pointer-events: none; }
+.chat-greeting { display: grid; gap: 6px; max-width: 560px; }
+.chat-greeting h1 { font: 700 26px/32px var(--font); letter-spacing: -.624px; }
+.chat-greeting p { color: var(--mute); font: 400 15px/20px var(--font); letter-spacing: -.15px; }
+.starter-prompts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.starter-prompts button { background: var(--surface); border: 0; padding: 10px 16px; border-radius: 999px; font: 500 15px/20px var(--font); }
+.starter-prompts button:disabled { opacity: .7; }
+.chat-composer-area { width: min(100%, 728px); padding: 8px 24px 20px; margin-inline: auto; display: grid; gap: 7px; justify-items: stretch; }
+.chat-preview-composer, .composer { min-height: 52px; flex-wrap: nowrap; align-items: center; gap: 11px; padding: 8px 7px 8px 14px; border-radius: 26px; box-shadow: var(--panel-shadow); }
+.composer textarea { flex: 1; padding: 0 4px; border-radius: 0; font: 400 16px/20px var(--font); letter-spacing: -.16px; resize: none; max-height: 110px; }
+.composer textarea:disabled { color: var(--mute); -webkit-text-fill-color: var(--mute); opacity: 1; }
+.composer .send-button { display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px; flex: 0 0 36px; padding: 0; border: 0; border-radius: 50%; color: var(--primaryGlyph); background: var(--primaryButton); }
+.composer .send-button .icon { width: 19px; height: 19px; }
+.read-only-note { color: var(--mute); font: 400 12px/17px var(--font); text-align: center; }
+.swift-chat-thread { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: auto; padding: 4px 24px 16px; }
+.swift-chat-thread .thread-messages { width: min(100%, 680px); margin-inline: auto; gap: 12px; }
+.swift-chat-thread .thread-messages > li { border: 0; background: transparent; padding: 0; display: grid; gap: 12px; width: 100%; max-width: 100%; }
+.swift-chat-thread .thread-messages > li[data-role="user"] { width: 100%; background: transparent; color: var(--ink); }
+.chat-time { color: var(--mute); font: 400 12px/18px var(--font); text-align: center; margin-top: 10px; }
+.swift-chat-thread .thread-messages > li[data-role="user"] .chat-time { color: var(--mute); }
+.chat-bubble { padding: 12px 16px; border-radius: 22px; background: var(--surface); width: fit-content; max-width: 90%; }
+[data-role="user"] .chat-bubble { justify-self: end; color: var(--userInk); background: var(--userBubble); border-bottom-right-radius: 6px; }
+[data-role="assistant"] .chat-bubble { border-bottom-left-radius: 6px; }
+.swift-chat-thread > .read-only-note { margin-top: 16px; }
+@media (max-width: 899px) {
+  .swift-chat { grid-template-columns: minmax(190px, 30%) minmax(0, 1fr); }
+  .chat-canvas-header { padding: 12px; }
+  .chat-composer-area { padding-inline: 14px; }
+  .starter-prompts button { font-size: 13px; padding: 6px 12px; }
+  .chat-welcome { gap: 12px; padding-inline: 12px; }
+}
+@media (max-height: 720px) {
+  .pet-record-button { height: 145px; flex-basis: 145px; }
+  .pet-record-button .arca-pet--hero { width: 140px; height: 140px; }
+}

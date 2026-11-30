@@ -104,3 +104,13 @@ describe("Korean IME composer", () => {
     expect(sendFirst).toHaveBeenCalledExactlyOnceWith(committed);
   });
 });
+
+it("retains the draft when the caller refuses it during validation", () => {
+  const send = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<Composer onSend={send} initialDraft="Keep this draft" />);
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  expect(editor().value).toBe("Keep this draft");
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  expect(editor().value).toBe("");
+  expect(send).toHaveBeenNthCalledWith(2, "Keep this draft");
+});

@@ -14,6 +14,11 @@ function open(place: "library" | "profile") {
   fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
 }
 
+// GitHub attach lives in the Swift-shaped settings detail behind the profile.
+function openSettings() {
+  fireEvent.click(screen.getByRole("button", { name: labels["profileUi.allSettings"] }));
+}
+
 it("forwards the authoritative relay generation and repository to generated commands", async () => {
   const confirm = vi.spyOn(commands, "relayConfirmRepository").mockResolvedValue({ status: "ok", data: { generation: 8, value: relayConnection } });
   await expect(desktopData.confirmRepository(7, relayConnection.account.login, relayConnection.repository.fullName))
@@ -28,6 +33,8 @@ it("does not call the relay when this build is not configured for GitHub", async
   const restoreRelay = vi.fn(fixtureData().restoreRelay);
   render(<App data={fixtureData({ signInState: async () => linked(3, { relayConfigured: false }), restoreRelay })} />);
   open("profile");
+  await screen.findByText(identity.email);
+  openSettings();
   expect(await screen.findByText(labels.relayNotConfigured)).toBeTruthy();
   expect(restoreRelay).not.toHaveBeenCalled();
 });
@@ -65,6 +72,8 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
   expect(await screen.findByText(labels.relayRetryAfter.replace("{seconds}", "15"))).toBeTruthy();
   expect(listMeetings).toHaveBeenCalledTimes(1);
   open("profile");
+  await screen.findByText(identity.email);
+  openSettings();
   expect(await screen.findByText(labels.syncOn)).toBeTruthy();
 });
 
@@ -84,7 +93,10 @@ it("can retry local sign-out even when GitHub is offline", async () => {
     .mockResolvedValue({ status: "idle" });
   render(<App data={fixtureData({ signInState: async () => current, signOut, restoreRelay })} />);
   open("profile");
+  await screen.findByText(identity.email);
+  openSettings();
   await screen.findByText(labels.syncOn);
+  fireEvent.click(screen.getByRole("button", { name: labels.back }));
   fireEvent.click(screen.getByRole("button", { name: labels.signOut }));
   expect(await screen.findByText(labels.signOutRelayError)).toBeTruthy();
   expect(screen.getByText(identity.email)).toBeTruthy();
@@ -108,6 +120,7 @@ it("reports unreadable notes and shows the available transcript", async () => {
   expect(await screen.findByText(labels.omittedActionItems)).toBeTruthy();
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();
   expect(screen.queryByText(labels.noNotes)).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
   expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
 });
 
@@ -116,6 +129,8 @@ it("retries the repository list after authorization without polling the consumed
   const listRepositories = vi.fn(fixtureData().listRepositories).mockRejectedValueOnce({ kind: "offline" });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization, listRepositories })} />);
   open("profile");
+  await screen.findByText(identity.email);
+  openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
   expect(await screen.findByText(labels.offline)).toBeTruthy();
   expect(screen.getByText(relayConnection.account.login)).toBeTruthy();
@@ -133,6 +148,8 @@ it.each([
   const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization).mockRejectedValue({ kind });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization })} />);
   open("profile");
+  await screen.findByText(identity.email);
+  openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
   expect(await screen.findByText(message)).toBeTruthy();
   expect(screen.getByRole("button", { name: labels.reconnect })).toBeTruthy();

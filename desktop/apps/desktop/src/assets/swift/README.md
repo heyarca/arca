@@ -1,0 +1,24 @@
+# Shared Swift artwork
+
+Copied unchanged from `apps/arca/ArcaVoice/Assets.xcassets` at `b1e13eaa`.
+
+- `PetBody.png`: `PetBody.imageset/PetBody.png`
+- `TabLibrary.svg`: `TabLibrary.imageset/TabLibrary.svg`
+- `TabTasks.svg`: `TabTasks.imageset/TabTasks.svg`
+- `TabProfile.svg`: `TabProfile.imageset/TabProfile.svg`
+- `MacSidebarDay.svg`: `MacSidebarDay.imageset/MacSidebarDay.svg`
+- `MacSidebarMemory.svg`: `MacSidebarMemory.imageset/MacSidebarMemory.svg`
+- `MacSidebarCondition.svg`: `MacSidebarCondition.imageset/MacSidebarCondition.svg`
+- `MacRecordMic.svg`: `MacRecordMic.imageset/MacRecordMic.svg`
+- `MacCompose.svg`: `MacCompose.imageset/compose.svg`
+- `MacInspector.svg`: `MacInspector.imageset/MacInspector.svg`
+- `MacChatMail.svg`: `MacChatMail.imageset/mail.svg`
+- `MacActionsCalendar.svg`: `MacActionsCalendar.imageset/calendar.svg`
+
+`ArcaPet.tsx` uses the body artwork and the eye-box, spread and scale values from `DesignSystem/ArcaPet.swift`. No screenshots or substitute character artwork are used.
+
+- `alert.svg`: `MacActionsAlert.imageset/glyph.svg`
+- `checklist.svg`: `MacActionsChecklist.imageset/glyph.svg`
+- `calendar.svg`: `MacActionsCalendar.imageset/calendar.svg`
+- `mail.svg`: `MacChatMail.imageset/mail.svg`
+- `done.svg`: `MacActionsDone.imageset/glyph.svg`
