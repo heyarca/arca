@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ProviderSetup } from "./components/ProviderSetup";
+import { PhoneOffer } from "./components/PhoneOffer";
 import { AccountSheet } from "./components/AccountSheet";
 import { ArcaPet } from "./components/ArcaPet";
 import { Icon } from "./components/Icon";
@@ -39,57 +39,6 @@ const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) =>
 // panel; Profile and Settings live in the account sheet behind the bottom-left account row.
 const places = ["chat", "memory", "insights", "connect", "world"] as const;
 type Place = typeof places[number] | "library" | "actions";
-const SETUP_SEEN = "arcaAiSetupSeen";
-
-// Dismissal lasts for this signed-out period. A successful connection re-arms
-// the welcome so signing out of the last provider can bring it back.
-function useWelcome(data: DesktopData) {
-  const [open, setOpen] = useState(false);
-  const dismissed = useRef(false);
-  useEffect(() => {
-    if (!data.providerAction || !data.listChatProviders) return;
-    const list = data.listChatProviders;
-    try { dismissed.current = localStorage.getItem(SETUP_SEEN) === "dismissed"; } catch { /* storage unavailable */ }
-    let generation = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      clearTimeout(timer);
-      const request = ++generation;
-      let delay = 3000;
-      try {
-        const providers = await list();
-        if (request !== generation) return;
-        if (providers.some(p => p.authStatus === "authenticated" || (p.authStatus === "unknown" && p.available && p.state === "ready"))) {
-          dismissed.current = false;
-          try { localStorage.setItem(SETUP_SEEN, "1"); } catch { /* per-session fallback */ }
-          setOpen(false);
-          delay = 60_000;
-        } else if (providers.length && providers.every(p => p.state !== "checking" &&
-          (p.authStatus === "unauthenticated" || p.state === "install" || p.state === "disabled"))) {
-          setOpen(!dismissed.current);
-          delay = 60_000;
-        }
-      } catch { /* retry after the engine starts */ }
-      if (request === generation) timer = setTimeout(refresh, delay);
-    }
-    void refresh();
-    window.addEventListener("focus", refresh);
-    window.addEventListener("arca:providers-changed", refresh);
-    return () => {
-      generation++;
-      clearTimeout(timer);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("arca:providers-changed", refresh);
-    };
-  }, [data]);
-  const close = useCallback(() => {
-    dismissed.current = true;
-    try { localStorage.setItem(SETUP_SEEN, "dismissed"); } catch { /* per-session fallback */ }
-    setOpen(false);
-  }, []);
-  return [open, close] as const;
-}
-
 export type LocalViewData = { day?: DayViewData; memory?: MemoryViewData; condition?: ConditionViewData };
 
 export function App({ data = desktopData, harness, recording, localViews }: {
@@ -101,9 +50,6 @@ export function App({ data = desktopData, harness, recording, localViews }: {
 type Sheet = { section: "profile" | "settings"; entry: number } | null;
 
 function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
-  const [welcome, closeWelcome] = useWelcome(data);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (welcome) dialog.current?.showModal(); }, [welcome]);
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -158,7 +104,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const order = threadOrder(chat.threads);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (welcome || !(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
       if (event.shiftKey) return;
@@ -174,10 +120,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order, welcome]);
+  }, [openSettings, openProfile, openChat, sheet, order]);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
-      {welcome && <dialog ref={dialog} className="ai-welcome" onCancel={closeWelcome}><ProviderSetup data={data} onDone={closeWelcome}/></dialog>}
       <div className="shell swift-shell">
         <div className="window-drag-strip" data-tauri-drag-region="true" />
         <aside className="sidebar">
@@ -243,7 +188,8 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   return <>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
-        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} />
+        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed}
+          welcomeExtra={<PhoneOffer signIn={signIn} />} />
         <QuestPanel key={signIn.ownerGeneration} harness={harness} chat={chat} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}

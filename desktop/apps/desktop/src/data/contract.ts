@@ -153,6 +153,8 @@ export interface DesktopData {
   listChatThreads(): Promise<ChatThread[]>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
   loginInTerminal?(driver: string): Promise<void>;
+  /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
+  focusApp?(): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;

@@ -75,8 +75,13 @@ export function electronHarnessData(options: ElectronHarnessOptions): HarnessDat
   const reconnectDelaysMs = options.reconnectDelaysMs ?? RECONNECT_DELAYS_MS;
 
   const listRuns = async (): Promise<RunListItem[]> => {
-    const list = await client.json<RunListWire>("GET", "/v3/runs");
-    return list.runs;
+    try {
+      return (await client.json<RunListWire>("GET", "/v3/runs")).runs;
+    } catch (error) {
+      // The bundled chat daemon alone (a Mac without a harnessd config) has no run routes: no runs, not a failure.
+      if (typeof error === "object" && error && "code" in error && error.code === "notFound") return [];
+      throw error;
+    }
   };
 
   // The daemon answers 201 for a new run and 200 for the same idempotency key
@@ -233,7 +238,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -310,6 +315,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     listChatProviders,
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
+    focusApp: shell.focusApp,
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
     listProjects: (signal) => daemon().json("GET", "/v3/chat/projects", undefined, signal),

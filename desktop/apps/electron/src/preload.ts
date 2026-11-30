@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld(
     },
     deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     loginInTerminal: (driver) => ipcRenderer.invoke("arca:provider-login", driver),
+    focusApp: () => ipcRenderer.invoke("arca:focus-app"),
     appInfo: () => ipcRenderer.invoke("arca:app-info"),
     harnessEndpoint: () => ipcRenderer.invoke("arca:harness-endpoint"),
     openExternal: (url: string) => ipcRenderer.invoke("arca:open-external", url),
