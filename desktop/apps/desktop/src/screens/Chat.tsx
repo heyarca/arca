@@ -3,7 +3,6 @@ import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { HighlightBar } from "../components/HighlightBar";
 import { ModelPicker } from "../components/ModelPicker";
-import { SwiftGlyph } from "../components/SwiftGlyph";
 import { brainLabel, buildHighlightRequestFor } from "../data/brain";
 import type { GestureReceipt, GestureRequest, HighlightAction, HighlightSelection } from "../data/brain";
 import { ChatColorSection } from "../components/ChatColorSection";
@@ -11,7 +10,7 @@ import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
-import type { ChatMessage, DesktopData } from "../data/contract";
+import type { ChatMessage, ChatSelection, DesktopData } from "../data/contract";
 import { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -45,6 +44,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
   const { lang, t } = useLanguage();
   const threadRef = useRef<HTMLElement>(null);
   const [picker, setPicker] = useState(false);
+  const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(timer); }, [notice]);
   async function onGesture(action: HighlightAction, selection: HighlightSelection) {
@@ -95,16 +95,17 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
-          <div className="starter-prompts">{(["chatPromisePrompt", "chatCallsPrompt", "chatTomorrowPrompt"] as const).map((key) => <button type="button" key={key} onClick={() => { void chat.send(t(key)); }}>{t(key)}</button>)}</div>
+          <div className="starter-prompts">{(["chatPromisePrompt", "chatCallsPrompt", "chatTomorrowPrompt"] as const).map((key) => <button type="button" key={key} onClick={() => { void chat.send(t(key), selection); }}>{t(key)}</button>)}</div>
         </div>}
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-        <Composer onSend={(text) => { void chat.send(text); }} disabled={chat.busy}
+        <Composer onSend={(text) => { void chat.send(text, selection); }} disabled={chat.busy}
           leading={<AttachMenu />}
           trailing={<>
-            <ModelPicker data={data} threadId={chat.selectedId} open={picker} onOpenChange={setPicker} />
-            {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><SwiftGlyph name="record" /></button>}
-          </>} />
+            <ModelPicker data={data} threadId={chat.selectedId} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
+          </>}
+          stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
         {chat.pending?.failed && <p className="chat-send-error" role="alert">{t("chatSendError")}</p>}
       </div>
     </section>

@@ -10,7 +10,7 @@ import "../styles/thread-list.css";
 // thread (project, provider, model, status, lastActivity); every one is read defensively, so a
 // thread without them still renders as a plain Arca chat on this Mac.
 type ThreadExtras = {
-  project?: unknown; provider?: unknown; model?: unknown; status?: unknown; lastActivity?: unknown;
+  project?: unknown; projectId?: unknown; projectName?: unknown; provider?: unknown; model?: unknown; status?: unknown; lastActivity?: unknown;
   pinned?: unknown; isMain?: unknown; kind?: unknown; role?: unknown; device?: unknown;
 };
 
@@ -33,9 +33,15 @@ export function isMainThread(thread: ChatThread) {
   return MAIN_TITLES.some((name) => title === name || title.startsWith(`${name} `) || title.startsWith(`${name}(`));
 }
 
+// The engine reports a project id; ids that only name the scratch project are not a project to show.
+function projectLabel(id: string | null) {
+  if (!id || /scratch|default|^[0-9a-f-]{20,}$/i.test(id)) return null;
+  return id.split(/[/\\]/).filter(Boolean).at(-1) ?? null;
+}
+
 function isRunning(thread: ChatThread) {
   const status = text((thread as ChatThread & ThreadExtras).status)?.toLowerCase();
-  return status === "running" || status === "working" || status === "streaming" || status === "busy" || status === "starting";
+  return status === "running" || status === "working" || status === "streaming" || status === "busy" || status === "starting" || status === "pending";
 }
 
 /** List order: the main control thread pinned first, then the rest as the store returns them. */
@@ -79,7 +85,7 @@ export function ThreadList({ chat, active, onOpen }: {
   const rows = order.map((id) => byId.get(id)!).filter((thread) => {
     if (!needle) return true;
     const extra = thread as ChatThread & ThreadExtras;
-    return [thread.title || t("newChat"), text(extra.project) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
+    return [thread.title || t("newChat"), text(extra.project) ?? text(extra.projectName) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
   });
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
@@ -99,7 +105,7 @@ export function ThreadList({ chat, active, onOpen }: {
             : <ol className="thread-rows">{rows.map((thread) => {
               const extra = thread as ChatThread & ThreadExtras;
               const main = isMainThread(thread);
-              const project = text(extra.project);
+              const project = text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
               const running = isRunning(thread);
               const index = order.indexOf(thread.id);
               const title = main && !thread.title.trim() ? t("mainControl") : thread.title || t("newChat");

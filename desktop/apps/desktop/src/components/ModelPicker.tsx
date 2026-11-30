@@ -1,31 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER_MARKS } from "../assets/providerMarks";
 import type { ProviderMark } from "../assets/providerMarks";
-import type { DesktopData } from "../data/contract";
+import type { ChatSelection, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { Icon } from "./Icon";
 import "../styles/model-picker.css";
 
 // The composer's model picker, in the style of T3 Code's: provider rail, search, model list with
-// ⌘1…⌘9 while open, favourites, reasoning level, speed and access mode. The list comes from the
-// engine worker's chat contract member `listChatProviders()` (optional on DesktopData until it
-// lands); every field is read defensively and nothing is shown that the engine did not report.
-export type PickerModel = { id: string; name: string; reasoning: string[]; speeds: string[]; access: string[] };
-export type PickerProvider = { id: string; name: string; mark: ProviderMark | null; models: PickerModel[] };
+// ⌘1…⌘9 while open, favourites, reasoning level, speed and access mode. Everything comes from the
+// engine's `listChatProviders()` (GET /v3/chat/providers); labels are the engine's own option names,
+// defaults its `isDefault`, and nothing is shown that the engine did not report.
+type Option = { id: string; name: string; isDefault: boolean };
+export type PickerModel = { id: string; name: string; reasoning: Option[]; speeds: Option[] };
+export type PickerProvider = { id: string; name: string; mark: ProviderMark | null; models: PickerModel[]; access: string[] };
 export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string };
 
-const REASONING_KEYS: Record<string, StringKey> = {
-  low: "modelReasoningLow", medium: "modelReasoningMedium", high: "modelReasoningHigh",
-  xhigh: "modelReasoningXHigh", "extra-high": "modelReasoningXHigh", extrahigh: "modelReasoningXHigh", max: "modelReasoningMax",
-};
-const SPEED_KEYS: Record<string, StringKey> = { standard: "modelSpeedStandard", fast: "modelSpeedFast" };
-const ACCESS_KEYS: Record<string, StringKey> = { full: "modelAccessFull", "full-access": "modelAccessFull", ask: "modelAccessAsk", "read-only": "modelAccessReadOnly", readonly: "modelAccessReadOnly" };
+const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull" };
 const FAVOURITES_KEY = "arcaModelFavourites";
 const choiceKey = (threadId: string | null) => `arcaThreadModel:${threadId ?? "new"}`;
-
-const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : [];
 const str = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
+const options = (value: unknown): Option[] => Array.isArray(value) ? value.flatMap((item): Option[] => {
+  if (!item || typeof item !== "object") return [];
+  const row = item as Record<string, unknown>;
+  const id = str(row.id);
+  return id ? [{ id, name: str(row.name) ?? id, isDefault: row.isDefault === true }] : [];
+}) : [];
 
 function markFor(id: string, name: string): ProviderMark | null {
   const key = `${id} ${name}`.toLowerCase();
@@ -39,26 +39,37 @@ function markFor(id: string, name: string): ProviderMark | null {
   return null;
 }
 
-/** Normalises whatever the engine returns; malformed rows are dropped, never guessed. */
+/** Normalises the engine's provider rows; signed-out, unavailable or malformed rows are dropped. */
 export function readProviders(raw: unknown): PickerProvider[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((entry): PickerProvider[] => {
     if (!entry || typeof entry !== "object") return [];
     const row = entry as Record<string, unknown>;
     const id = str(row.id);
-    if (!id) return [];
-    const name = str(row.name) ?? str(row.label) ?? id;
+    if (!id || row.available === false || row.authStatus === "unauthenticated") return [];
+    const name = str(row.name) ?? id;
     const models = (Array.isArray(row.models) ? row.models : []).flatMap((model): PickerModel[] => {
       if (!model || typeof model !== "object") return [];
       const m = model as Record<string, unknown>;
       const modelId = str(m.id);
-      if (!modelId) return [];
-      return [{ id: modelId, name: str(m.name) ?? str(m.label) ?? modelId,
-        reasoning: strings(m.reasoningLevels ?? m.reasoning), speeds: strings(m.speeds), access: strings(m.accessModes ?? m.access) }];
+      return modelId ? [{ id: modelId, name: str(m.name) ?? modelId, reasoning: options(m.reasoningLevels), speeds: options(m.speedTiers) }] : [];
     });
-    if (models.length === 0 || row.signedIn === false) return [];
-    return [{ id, name, mark: markFor(id, name), models }];
+    if (models.length === 0) return [];
+    const access = Array.isArray(row.accessModes) ? row.accessModes.filter((mode): mode is string => typeof mode === "string") : [];
+    return [{ id, name, mark: markFor(id, name), models, access }];
   });
+}
+
+const pickDefault = (list: Option[], wanted: string | undefined) =>
+  list.find(({ id }) => id === wanted) ?? list.find(({ isDefault }) => isDefault) ?? list[0];
+
+/** The choice to send with a turn: only what the engine advertised for that model. */
+export function selectionFor(providers: PickerProvider[], choice: ModelChoice | null) {
+  const provider = providers.find(({ id }) => id === choice?.provider) ?? providers[0];
+  const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models[0];
+  if (!provider || !model) return null;
+  return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed),
+    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.access[0] };
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -75,8 +86,10 @@ export function ProviderLogo({ mark, size = 16 }: { mark: ProviderMark | null; s
     style={color ? { color } : undefined}><path d={path} fill="currentColor" /></svg>;
 }
 
-export function ModelPicker({ data, threadId, open, onOpenChange }: {
+export function ModelPicker({ data, threadId, open, onOpenChange, onSelection }: {
   data: DesktopData; threadId: string | null; open: boolean; onOpenChange: (open: boolean) => void;
+  /** What the next turn should run on, in the contract's ChatSelection shape. */
+  onSelection?: (selection: ChatSelection | undefined) => void;
 }) {
   const { t } = useLanguage();
   const [providers, setProviders] = useState<PickerProvider[] | null>(null);
@@ -87,28 +100,40 @@ export function ModelPicker({ data, threadId, open, onOpenChange }: {
   const wrapper = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => { setChoice(read(choiceKey(threadId), null)); }, [threadId]);
+  // The engine can start after the first paint, so an empty or failed read is retried when the
+  // picker opens and when the window regains focus.
+  const [reads, setReads] = useState(0);
+  const empty = providers === null || providers.length === 0;
+  useEffect(() => {
+    if (!empty) return;
+    const again = () => setReads((value) => value + 1);
+    window.addEventListener("focus", again);
+    const timer = setTimeout(again, 3000);
+    return () => { window.removeEventListener("focus", again); clearTimeout(timer); };
+  }, [empty, reads]);
+  useEffect(() => { if (open && empty) setReads((value) => value + 1); }, [open]); // reread on open
   useEffect(() => {
     let current = true;
-    const list = (data as DesktopData & { listChatProviders?: () => Promise<unknown> }).listChatProviders;
-    if (!list) { setProviders([]); return; }
-    void Promise.resolve().then(() => list.call(data)).then(
-      (raw) => { if (current) setProviders(readProviders(raw)); },
-      () => { if (current) setProviders([]); },
+    if (!data.listChatProviders) { setProviders([]); return; }
+    void Promise.resolve().then(() => data.listChatProviders!()).then(
+      (raw) => { if (current) setProviders((previous) => { const next = readProviders(raw); return next.length === 0 && previous?.length ? previous : next; }); },
+      () => { if (current) setProviders((previous) => previous?.length ? previous : []); },
     );
     return () => { current = false; };
-  }, [data]);
+  }, [data, reads]);
   const all = useMemo(() => (providers ?? []).flatMap((provider) => provider.models.map((model) => ({ provider, model }))), [providers]);
-  const selected = all.find(({ provider, model }) => provider.id === choice?.provider && model.id === choice.model) ?? all[0] ?? null;
+  const resolved = selectionFor(providers ?? [], choice);
+  const selected = resolved ? { provider: resolved.provider, model: resolved.model } : null;
   const favouriteRows = all.filter(({ provider, model }) => favourites.includes(`${provider.id}/${model.id}`));
   const activeRail = rail === "favourites" && favouriteRows.length === 0 ? (providers?.[0]?.id ?? "favourites") : rail;
   const needle = query.trim().toLowerCase();
   const rows = (needle ? all : activeRail === "favourites" ? favouriteRows : all.filter(({ provider }) => provider.id === activeRail))
     .filter(({ provider, model }) => !needle || `${provider.name} ${model.name}`.toLowerCase().includes(needle));
-  const effective = selected ? {
-    reasoning: choice?.reasoning && selected.model.reasoning.includes(choice.reasoning) ? choice.reasoning : selected.model.reasoning.includes("medium") ? "medium" : selected.model.reasoning[0],
-    speed: choice?.speed && selected.model.speeds.includes(choice.speed) ? choice.speed : selected.model.speeds[0],
-    access: choice?.access && selected.model.access.includes(choice.access) ? choice.access : selected.model.access[0],
-  } : null;
+  const effective = resolved ? { reasoning: resolved.reasoning?.id, speed: resolved.speed?.id, access: resolved.access } : null;
+  useEffect(() => {
+    onSelection?.(resolved ? { provider: resolved.provider.id, model: resolved.model.id, reasoningLevel: resolved.reasoning?.id,
+      speed: resolved.speed?.id, accessMode: resolved.access } : undefined);
+  }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access]);
   function pick(next: Partial<ModelChoice> & { provider: string; model: string }) {
     const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next };
     setChoice(merged);
@@ -137,8 +162,8 @@ export function ModelPicker({ data, threadId, open, onOpenChange }: {
     window.addEventListener("pointerdown", onPointer);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
-  const label = (keys: Record<string, StringKey>, value: string | undefined) => value ? (keys[value.toLowerCase()] ? t(keys[value.toLowerCase()]!) : value) : null;
-  const summary = selected ? [selected.model.name, label(REASONING_KEYS, effective?.reasoning)].filter(Boolean).join(" ") : t("modelPickerNone");
+  const accessLabel = (mode: string) => ACCESS_KEYS[mode] ? t(ACCESS_KEYS[mode]!) : mode;
+  const summary = resolved ? [resolved.model.name, resolved.reasoning?.name].filter(Boolean).join(" ") : t("modelPickerNone");
   return (
     <div className="model-picker" ref={wrapper}>
       <button type="button" className="model-picker-button" aria-haspopup="dialog" aria-expanded={open}
@@ -179,18 +204,18 @@ export function ModelPicker({ data, threadId, open, onOpenChange }: {
             </div>
             {selected && selected.model.reasoning.length > 0 && <div className="model-reasoning" role="radiogroup" aria-label={t("modelReasoning")}>
               <h3>{t("modelReasoning")}</h3>
-              {selected.model.reasoning.map((level) => <button key={level} type="button" role="radio" aria-checked={effective?.reasoning === level}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, reasoning: level })}>{label(REASONING_KEYS, level)}</button>)}
+              {selected.model.reasoning.map((level) => <button key={level.id} type="button" role="radio" aria-checked={effective?.reasoning === level.id}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, reasoning: level.id })}>{level.name}</button>)}
             </div>}
           </div>
-          {selected && (selected.model.speeds.length > 0 || selected.model.access.length > 0) && <div className="model-footer">
+          {selected && (selected.model.speeds.length > 0 || selected.provider.access.length > 0) && <div className="model-footer">
             {selected.model.speeds.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelSpeed")}>
-              {selected.model.speeds.map((speed) => <button key={speed} type="button" role="radio" aria-checked={effective?.speed === speed}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed })}>{label(SPEED_KEYS, speed)}</button>)}
+              {selected.model.speeds.map((speed) => <button key={speed.id} type="button" role="radio" aria-checked={effective?.speed === speed.id}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{speed.name}</button>)}
             </div>}
-            {selected.model.access.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
-              {selected.model.access.map((access) => <button key={access} type="button" role="radio" aria-checked={effective?.access === access}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, access })}>{label(ACCESS_KEYS, access)}</button>)}
+            {selected.provider.access.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
+              {selected.provider.access.map((access) => <button key={access} type="button" role="radio" aria-checked={effective?.access === access}
+                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, access })}>{accessLabel(access)}</button>)}
             </div>}
           </div>}
         </>}

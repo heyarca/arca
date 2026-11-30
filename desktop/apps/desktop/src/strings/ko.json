@@ -569,19 +569,12 @@
   "modelNoFavourites": "별표한 모델이 여기에 모여요.",
   "modelNoMatches": "맞는 모델이 없어요.",
   "modelReasoning": "추론",
-  "modelReasoningLow": "낮음",
-  "modelReasoningMedium": "보통",
-  "modelReasoningHigh": "높음",
-  "modelReasoningXHigh": "매우 높음",
-  "modelReasoningMax": "최대",
   "modelSpeed": "속도",
-  "modelSpeedStandard": "기본",
-  "modelSpeedFast": "빠르게",
   "modelAccess": "권한",
   "modelAccessFull": "전체 권한",
-  "modelAccessAsk": "먼저 묻기",
-  "modelAccessReadOnly": "읽기만",
   "highlightSaved": "{action} 완료했어요.",
   "highlightFailed": "{action}하지 못했어요. 아직 이 Mac에서는 하이라이트를 저장할 수 없어요.",
-  "highlightError": "{action}하지 못했어요. 다시 해 주세요."
+  "highlightError": "{action}하지 못했어요. 다시 해 주세요.",
+  "modelAccessApproval": "바꾸기 전에 묻기",
+  "chatStop": "멈추기"
 }

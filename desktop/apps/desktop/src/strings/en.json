@@ -569,19 +569,12 @@
   "modelNoFavourites": "Star a model to keep it here.",
   "modelNoMatches": "No models match.",
   "modelReasoning": "Reasoning",
-  "modelReasoningLow": "Low",
-  "modelReasoningMedium": "Medium",
-  "modelReasoningHigh": "High",
-  "modelReasoningXHigh": "Extra High",
-  "modelReasoningMax": "Max",
   "modelSpeed": "Speed",
-  "modelSpeedStandard": "Standard",
-  "modelSpeedFast": "Fast",
   "modelAccess": "Access",
   "modelAccessFull": "Full access",
-  "modelAccessAsk": "Ask first",
-  "modelAccessReadOnly": "Read only",
   "highlightSaved": "Done: {action}.",
   "highlightFailed": "{action} didn't go through: this Mac can't save highlights yet.",
-  "highlightError": "{action} didn't go through. Try again."
+  "highlightError": "{action} didn't go through. Try again.",
+  "modelAccessApproval": "Ask before changes",
+  "chatStop": "Stop"
 }

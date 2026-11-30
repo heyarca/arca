@@ -22,27 +22,28 @@ function fixture() {
       { id: "fixture-main", title: "메인 관제", createdAt: "2026-11-26T13:30:00Z", updatedAt: "2026-11-26T13:30:00Z", messages: [
         { id: "mm1", role: "assistant", markdown: "Two workers are running. One push is waiting for your approval.", createdAt: "2026-11-26T13:30:00Z" },
       ] },
-      { id: "fixture-chat", title: "Prepare the release", project: "arca-app", status: "running", model: "GPT-6.2 Sol", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:02Z", messages: [
+      { id: "fixture-chat", title: "Prepare the release", projectId: "arca-app", status: "running", model: "GPT-6.2 Sol", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:02Z", messages: [
         { id: "m1", role: "user", markdown: "Help me plan the next Arca release.", createdAt: "2026-11-26T13:00:00Z" },
         { id: "m2", role: "assistant", markdown: "## Release checklist\n1. Review the recording controls.\n2. Confirm account isolation.\n3. Share the signed build.\n\nThe design handoff is ready for review.", createdAt: "2026-11-26T13:00:02Z" },
       ] },
-      { id: "fixture-chat-2", title: "Notes from the design meeting", project: "arca-note", createdAt: "2026-11-25T09:00:00Z", updatedAt: "2026-11-25T09:00:00Z", messages: [] },
-      { id: "fixture-chat-3", title: "Tidy the onboarding copy", project: "heyarca-web", createdAt: "2026-11-24T09:00:00Z", updatedAt: "2026-11-24T09:00:00Z", messages: [] },
+      { id: "fixture-chat-2", title: "Notes from the design meeting", projectId: "arca-note", createdAt: "2026-11-25T09:00:00Z", updatedAt: "2026-11-25T09:00:00Z", messages: [] },
+      { id: "fixture-chat-3", title: "Tidy the onboarding copy", projectId: "heyarca-web", createdAt: "2026-11-24T09:00:00Z", updatedAt: "2026-11-24T09:00:00Z", messages: [] },
     ] as ChatThread[]),
     listMeetings: async () => ({ generation: 3, value: { kind: "ready", meetings: [meetingOne.summary, meetingTwo.summary] } }),
     readMeeting: async (id) => ({ generation: 3, value: { kind: "ready", meeting: id === meetingTwo.summary.uid ? meetingTwo : meetingOne } }),
   });
-  // Synthetic provider list in the shape the engine worker's listChatProviders() reports.
-  Object.assign(data, { listChatProviders: async () => [
-    { id: "claude", name: "Claude", models: [
-      { id: "fable-5.2", name: "Fable 5.2", reasoningLevels: ["low", "medium", "high", "xhigh", "max"], speeds: ["standard", "fast"], accessModes: ["full", "ask"] },
-      { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: ["low", "medium", "high", "max"], speeds: ["standard", "fast"], accessModes: ["full", "ask"] },
-      { id: "sonnet-5.5", name: "Sonnet 5.5", reasoningLevels: ["low", "medium", "high"], accessModes: ["full", "ask"] }] },
-    { id: "codex", name: "Codex (OpenAI)", models: [
-      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", reasoningLevels: ["low", "medium", "high"], accessModes: ["full", "read-only"] },
-      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", reasoningLevels: ["medium", "high", "xhigh"], accessModes: ["full", "read-only"] }] },
-    { id: "antigravity", name: "Antigravity (Gemini)", models: [{ id: "gemini", name: "Gemini 3 Pro", reasoningLevels: ["low", "high"] }] },
-  ] });
+  // Synthetic provider list in the shape GET /v3/chat/providers reports (listChatProviders).
+  data.listChatProviders = async () => [
+    { id: "claude", name: "Claude", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [
+      { id: "fable-5.2", name: "Fable 5.2", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }, { id: "xhigh", name: "Extra High" }, { id: "max", name: "Max" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
+      { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High", isDefault: true }, { id: "max", name: "Max" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
+      { id: "sonnet-5.5", name: "Sonnet 5.5", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }], speedTiers: [] }] },
+    { id: "codex", name: "Codex", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", reasoningLevels: [{ id: "medium", name: "Medium" }, { id: "high", name: "High", isDefault: true }, { id: "xhigh", name: "Extra High" }], speedTiers: [] }] },
+    { id: "antigravity", name: "Antigravity", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [
+      { id: "gemini-3-pro", name: "Gemini 3 Pro", reasoningLevels: [{ id: "low", name: "Low" }, { id: "high", name: "High", isDefault: true }], speedTiers: [] }] },
+  ];
   let status: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, generation: 1, recoverable: false };
   const recordingSubscribers = new Set<(s: RecordingStatus) => void>();
   function record(next: RecordingStatus) { status = next; for (const cb of recordingSubscribers) cb(status); return status; }

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "../App";
-import type { ChatThread, DesktopData } from "../data/contract";
+import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -12,11 +12,12 @@ const threads: ChatThread[] = [
   { id: "two", title: "Second", createdAt: at, updatedAt: at, messages: [{ id: "m2", role: "assistant", markdown: "Second body", createdAt: at }] },
 ];
 const providers = [
-  { id: "claude", name: "Claude", models: [{ id: "fable-5.2", name: "Fable 5.2", reasoningLevels: ["low", "medium", "high", "max"], speeds: ["standard", "fast"], accessModes: ["full"] },
-    { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: ["high"] }] },
-  { id: "codex", name: "Codex", models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }] },
-  { id: "signed-out", name: "Gemini", signedIn: false, models: [{ id: "g", name: "Gemini" }] },
-];
+  { id: "claude", name: "Claude", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [
+    { id: "fable-5.2", name: "Fable 5.2", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }, { id: "max", name: "Max" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
+    { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: [{ id: "high", name: "High", isDefault: true }], speedTiers: [] }] },
+  { id: "codex", name: "Codex", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", reasoningLevels: [], speedTiers: [] }] },
+  { id: "gemini", name: "Gemini", available: true, authStatus: "unauthenticated", accessModes: [], models: [{ id: "g", name: "Gemini", reasoningLevels: [], speedTiers: [] }] },
+] satisfies ChatProvider[];
 const withProviders = (extra: Partial<DesktopData> = {}) => ({ ...fixtureData({ listChatThreads: async () => threads, ...extra }), listChatProviders: async () => providers }) as DesktopData;
 
 function selectText(text: string) {
@@ -41,11 +42,12 @@ describe("composer controls", () => {
     expect(within(screen.getByRole("dialog", { name: labels.modelPicker })).getByText(labels.modelPickerEmpty)).toBeTruthy();
   });
 
-  it("lists signed-in providers, picks with ⌘N while open, and keeps the choice per thread", async () => {
-    render(<App data={withProviders()} />);
+  it("lists signed-in providers, picks with ⌘N while open, sends the pick, and keeps it per thread", async () => {
+    const sends: unknown[] = [];
+    render(<App data={withProviders({ sendChatMessage: async (_id, _text, onDelta, selection) => { sends.push(selection); onDelta("ok"); return { id: "r", role: "assistant", markdown: "ok", createdAt: at }; } })} />);
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
-    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${labels.modelReasoningMedium}` });
+    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
     expect(picker.queryByRole("button", { name: "Gemini" })).toBeNull();
@@ -56,13 +58,17 @@ describe("composer controls", () => {
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.modelPicker })).toBeNull());
     expect(screen.getByText("Keep the release notes short")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${labels.modelReasoningHigh}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
+    // The pick rides along with the next turn, as the contract's ChatSelection.
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    await waitFor(() => expect(sends.at(-1)).toEqual({ provider: "claude", model: "opus-5.5", reasoningLevel: "high", speed: undefined, accessMode: "approval-required" }));
     // Closed, ⌘2 switches threads again; the other thread keeps its own default.
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(await screen.findByText("Second body")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${labels.modelReasoningMedium}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` })).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
-    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${labels.modelReasoningHigh}` })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
   });
 
   it("opens the plus menu and says attachments are not connected yet", async () => {
@@ -95,5 +101,25 @@ describe("composer controls", () => {
     fireEvent.click(within(await screen.findByRole("toolbar")).getByRole("button", { name: /Execute/ }));
     expect((await screen.findByRole("status")).textContent).toBe(labels.highlightSaved.replace("{action}", "Execute"));
     expect(sent).toMatchObject([{ kind: "highlight", action: "execute", target: { threadId: "one", messageId: "m1", quote: "the rel" } }]);
+  });
+});
+
+describe("stop", () => {
+  it("turns Send into Stop while a reply streams and calls stopChatRun", async () => {
+    let finish!: () => void;
+    const stopped: string[] = [];
+    const data = fixtureData({
+      listChatThreads: async () => threads,
+      sendChatMessage: (_id, _text, onDelta) => new Promise((resolve) => { onDelta("Working"); finish = () => resolve({ id: "r", role: "assistant", markdown: "Working", createdAt: at }); }),
+      stopChatRun: async (id) => { stopped.push(id); finish(); },
+    });
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.chatStop }));
+    await waitFor(() => expect(stopped).toEqual(["one"]));
+    expect(await screen.findByRole("button", { name: labels.send })).toBeTruthy();
   });
 });
