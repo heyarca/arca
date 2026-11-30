@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "sign_out",
     "open_external_link",
     "copy_text",
+    "browser_open_url",
     "relay_start_device_flow",
     "relay_poll_device_flow",
     "relay_cancel_device_flow",

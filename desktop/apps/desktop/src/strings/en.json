@@ -473,5 +473,14 @@
   "closeSearch": "Close search",
   "recordShortcut": "⌘N",
   "browser": "Browser",
+  "browserUi.addressPlaceholder": "Address or search",
+  "browserUi.back": "Back",
+  "browserUi.forward": "Forward",
+  "browserUi.go": "Go",
+  "browserUi.opening": "Opening the page…",
+  "browserUi.recent": "Recent pages",
+  "browserUi.recentEmpty": "Pages you open show up here. Each one opens in its own window.",
+  "browserUi.invalidAddress": "Only https:// addresses can be opened.",
+  "browserUi.windowError": "Could not open the browser window. Try again.",
   "needsYou": "Needs you"
 }
