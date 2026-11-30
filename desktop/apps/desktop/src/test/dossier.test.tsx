@@ -1,10 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { ChatFactCard } from "../components/ChatFactCard";
 import { DossierDrawerHost, useDossierDrawer } from "../components/DossierDrawer";
 import { PersonToken } from "../components/PersonToken";
-import { BRAIN_LABELS, createSyntheticBrain } from "../data/brain";
-import type { BrainData, BrainLabelKey } from "../data/brain";
+import {
+  ALIAS_KIND_LABELS,
+  BRAIN_LABELS,
+  CHANNEL_LABELS,
+  ENTITY_KIND_LABELS,
+  PREDICATE_LABELS,
+  PROMISE_STATE_LABELS,
+  REACTION_LABELS,
+  STATUS_LABELS,
+  createSyntheticBrain,
+} from "../data/brain";
+import type { BrainData, BrainLabelKey, Fact, PersonChange } from "../data/brain";
 import { Dossier } from "../screens/Dossier";
 import { PeopleList } from "../screens/PeopleList";
 
@@ -214,4 +225,119 @@ describe("Dossier drawer", () => {
     const drawer = await screen.findByRole("dialog", { name: en("drawerLabel") });
     expect(within(drawer).getByRole("heading", { name: "Hana Kim" })).toBeTruthy();
   });
+});
+
+describe("Live AI-driven dossier updates", () => {
+  it("pushes AI-committed claims into the open drawer live and flags the row fresh", async () => {
+    const brain = createSyntheticBrain();
+    render(
+      <DossierDrawerHost brain={brain}>
+        <article>Meeting note mentions <PersonToken personId="person-minho" name="Minho Choi" />.</article>
+      </DossierDrawerHost>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Minho Choi" }));
+    await screen.findByRole("heading", { name: "Minho Choi" });
+
+    await brain.addClaim({
+      subjectId: "person-minho", predicate: "role", value: "CTO at Acme",
+      validFrom: "2026-11-30T00:00:00Z", source: "ai",
+    });
+
+    // Both projections of the new version (identity strip + changed info).
+    const values = await screen.findAllByText("CTO at Acme");
+    expect(values).toHaveLength(2);
+    for (const value of values) {
+      const row = value.closest("li") as HTMLElement;
+      expect(row.getAttribute("data-fresh")).toBe("true");
+      expect(within(row).getByText(en("aiBadge")).getAttribute("title")).toBe(en("aiDerived"));
+    }
+    expect(within(values[0]!.closest("li") as HTMLElement).getByTitle(en("aiDerived")).textContent).toBe(en("aiBadge"));
+
+    // The fresh marker fades out on its own (~2.8s), without any reload.
+    await waitFor(() => expect(screen.getAllByText("CTO at Acme")[0]!.closest("li")?.getAttribute("data-fresh")).toBeNull(), { timeout: 4500 });
+  });
+
+  it("announces AI-committed promises with direction and freshness", async () => {
+    const brain = createSyntheticBrain();
+    render(
+      <DossierDrawerHost brain={brain}>
+        <PersonToken personId="person-hana" name="Hana Kim" />
+      </DossierDrawerHost>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hana Kim" }));
+    await screen.findByRole("heading", { name: "Hana Kim" });
+
+    await brain.addPromise({ promisorId: "person-hana", beneficiaryId: "person-sora", action: "Share the print vendor contact" });
+
+    const row = (await screen.findByText("Share the print vendor contact")).closest("li") as HTMLElement;
+    expect(row.getAttribute("data-fresh")).toBe("true");
+    expect(within(row).getByText(en("owedByMe"))).toBeTruthy();
+  });
+
+  it("notifies subscribers for committed signals and stops after unsubscribe", async () => {
+    const brain = createSyntheticBrain();
+    const seen: PersonChange[] = [];
+    const unsubscribe = brain.subscribePerson("person-hana", (change) => seen.push(change));
+    await brain.addSignal({ personId: "person-hana", kind: "give", occurredAt: "2026-11-30T08:00:00Z", weight: 2 });
+    await brain.addClaim({ subjectId: "person-hana", predicate: "role", value: "Head of design", validFrom: "2026-11-30T00:00:00Z", source: "ai" });
+    expect(seen.map((change) => change.kind)).toEqual(["signal", "fact"]);
+    unsubscribe();
+    await brain.addSignal({ personId: "person-hana", kind: "take", occurredAt: "2026-11-30T08:30:00Z" });
+    expect(seen).toHaveLength(2);
+    expect(brain.unsubscribePerson).toBeTypeOf("function");
+  });
+});
+
+describe("Chat fact card", () => {
+  const aiFact: Fact = {
+    id: "claim-ai-1", slotKey: "person-minho+role", predicate: "role", value: "CTO at Acme", objectEntityId: null,
+    validFrom: "2026-11-30T00:00:00Z", validTo: null, learnedFrom: "2026-11-30T10:00:00Z", learnedTo: null,
+    confidence: 0.8, evidence: [], supersedesValue: "Engineering manager", source: "ai",
+  };
+
+  it("renders the committed fact with the AI badge and source, and undoes it", async () => {
+    const brain = createSyntheticBrain();
+    render(
+      <DossierDrawerHost brain={brain}>
+        <article>Chat transcript</article>
+        <ChatFactCard brain={brain} fact={aiFact} personId="person-minho" personName="Minho Choi" />
+      </DossierDrawerHost>,
+    );
+    expect(screen.getByText(/role updated to CTO at Acme/i)).toBeTruthy();
+    expect(within(screen.getByRole("status")).getByTitle(en("aiDerived"))).toBeTruthy();
+    expect(screen.getByText(`${en("factSource")} ${en("sourceThisConversation")}`)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: en("undo") }));
+    expect(await screen.findByText(en("undone"))).toBeTruthy();
+    const dossier = await brain.getPersonDossier("person-minho");
+    expect(dossier?.changes.find((row) => row.id === aiFact.id)?.validTo).not.toBeNull();
+  });
+
+  it("opens the dossier drawer from the card's person token", async () => {
+    const brain = createSyntheticBrain();
+    render(
+      <DossierDrawerHost brain={brain}>
+        <article>Chat transcript</article>
+        <ChatFactCard brain={brain} fact={aiFact} personId="person-minho" personName="Minho Choi" />
+      </DossierDrawerHost>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Minho Choi" }));
+    const drawer = await screen.findByRole("dialog", { name: en("drawerLabel") });
+    expect(within(drawer).getByRole("heading", { name: "Minho Choi" })).toBeTruthy();
+  });
+});
+
+it("never uses owner wording in any product copy", () => {
+  const labelMaps = [
+    BRAIN_LABELS, CHANNEL_LABELS, PREDICATE_LABELS, ENTITY_KIND_LABELS,
+    ALIAS_KIND_LABELS, STATUS_LABELS, PROMISE_STATE_LABELS, REACTION_LABELS,
+  ] as const;
+  for (const map of labelMaps) {
+    for (const bilingual of Object.values(map)) {
+      for (const text of Object.values(bilingual)) {
+        expect(text.toLowerCase()).not.toContain("owner");
+        expect(text).not.toContain("오너");
+      }
+    }
+  }
 });

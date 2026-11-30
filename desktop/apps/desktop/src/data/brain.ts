@@ -76,7 +76,13 @@ export type Fact = {
   // Value of the claim this version replaced (claims.superseded_by, read
   // backwards); drives the edited badge with the previous value.
   supersedesValue: string | null;
+  // Who recorded this version: the viewer, Arca deriving it from a
+  // conversation, or a verified external source. AI-derived facts show the
+  // AI badge next to their citation.
+  source: FactSource;
 };
+
+export type FactSource = "user" | "ai" | "verified";
 
 export type PersonSummary = {
   id: string;
@@ -187,6 +193,23 @@ export type HighlightSelection = {
   quote: string;
 };
 
+// One committed brain row for an entity, pushed to live subscribers.
+export type PersonChange =
+  | { kind: "fact"; fact: Fact }
+  | { kind: "promise"; promise: MutualPromise }
+  | { kind: "signal"; signal: RelationshipSignal };
+
+export type PersonSubscriber = (change: PersonChange) => void;
+export type UnsubscribePerson = () => void;
+
+// relationship_signals row: observed contact, reply, or a counted help.
+export type RelationshipSignal = {
+  personId: string;
+  kind: "direct_contact" | "reply" | "give" | "take";
+  occurredAt: string;
+  weight: number | null;
+};
+
 // GET /v3/threads/:id/annotations -> per-revision highlights, user reactions,
 // and the latest ARCA status marks.
 export type ThreadAnnotations = {
@@ -280,6 +303,13 @@ export const BRAIN_LABELS = {
   mergeWith: { ko: "다른 사람과 병합", en: "Merge with…" },
   mergeAction: { ko: "병합", en: "Merge" },
   mergedInto: { ko: "다른 사람으로 병합됨", en: "Merged into another person" },
+  aiBadge: { ko: "AI", en: "AI" },
+  aiDerived: { ko: "Arca가 이 대화에서 정리했어요", en: "Arca derived this from the conversation" },
+  updatedTo: { ko: "변경:", en: "updated to" },
+  factSource: { ko: "출처:", en: "source:" },
+  sourceThisConversation: { ko: "이 대화", en: "this conversation" },
+  undo: { ko: "되돌리기", en: "Undo" },
+  undone: { ko: "되돌림", en: "Undone" },
   lastContact: { ko: "최근", en: "Last contact" },
   conversationOpen: { ko: "원문 열기", en: "Open source" },
 } as const satisfies Record<string, Bilingual>;
@@ -483,11 +513,15 @@ export function buildReactionRequest(message: MessageRef, emoji: ReactionEmoji, 
 // edit opens a new version and closes the old one on the knowledge axis,
 // splitting the validity axis only when the effectivity moves forward.
 export type UpdatePersonCommand = { id: string; displayName: string };
-export type AddClaimCommand = { subjectId: string; predicate: ClaimPredicate; value: string; validFrom: string };
+export type AddClaimCommand = { subjectId: string; predicate: ClaimPredicate; value: string; validFrom: string; source: FactSource };
 export type CloseClaimCommand = { claimId: string; validTo: string };
 export type AddAliasCommand = { entityId: string; kind: AliasKind; value: string };
 export type RemoveAliasCommand = { aliasId: string };
 export type MergePeopleCommand = { fromId: string; toId: string };
+// add_promise: the ledger derives each side's direction from the parties.
+export type AddPromiseCommand = { promisorId: string; beneficiaryId: string; action: string };
+// add_signal: one observed help/contact for the reciprocity ledger.
+export type AddSignalCommand = { personId: string; kind: RelationshipSignal["kind"]; occurredAt: string; weight?: number };
 
 export interface BrainData {
   listPeople(query?: string): Promise<PersonSummary[]>;
@@ -500,6 +534,12 @@ export interface BrainData {
   addAlias(command: AddAliasCommand): Promise<void>;
   removeAlias(command: RemoveAliasCommand): Promise<void>;
   mergePeople(command: MergePeopleCommand): Promise<void>;
+  addPromise(command: AddPromiseCommand): Promise<void>;
+  addSignal(command: AddSignalCommand): Promise<void>;
+  // Live subscription: fires on every committed claim/promise/signal for the
+  // entity so an open dossier (or chat card host) updates without a reload.
+  subscribePerson(entityId: string, subscriber: PersonSubscriber): UnsubscribePerson;
+  unsubscribePerson(entityId: string, subscriber: PersonSubscriber): void;
 }
 
 // In-memory BrainData over synthetic fixtures. Receipt semantics follow the
@@ -510,6 +550,8 @@ export class MockBrainData implements BrainData {
   private readonly statuses: Map<string, ThreadAnnotations["statuses"]>;
   private readonly receipts = new Map<string, { request: GestureRequest; receipt: GestureReceipt }>();
   private readonly nowMs: number;
+  private readonly subscribers = new Map<string, Set<PersonSubscriber>>();
+  private readonly signals = new Map<string, RelationshipSignal[]>();
   private seq = 0;
 
   constructor(
@@ -560,7 +602,7 @@ export class MockBrainData implements BrainData {
     return Promise.resolve();
   }
 
-  addClaim({ subjectId, predicate, value, validFrom }: AddClaimCommand): Promise<void> {
+  addClaim({ subjectId, predicate, value, validFrom, source }: AddClaimCommand): Promise<void> {
     const dossier = this.dossiers.get(subjectId);
     const trimmed = value.trim();
     if (!dossier || trimmed.length === 0) return Promise.resolve();
@@ -592,10 +634,12 @@ export class MockBrainData implements BrainData {
       confidence: 1,
       evidence: [],
       supersedesValue: closedValue,
+      source,
     };
     // The new version is both the open identity claim and a history row.
     dossier.changes = [fresh, ...dossier.changes];
     dossier.facts = [...dossier.facts, fresh];
+    this.emit(subjectId, { kind: "fact", fact: fresh });
     return Promise.resolve();
   }
 
@@ -609,6 +653,7 @@ export class MockBrainData implements BrainData {
           dossier.facts = dossier.facts.filter((row) => row.id !== claimId);
           dossier.changes = [fact, ...dossier.changes];
         }
+        this.emit(dossier.person.id, { kind: "fact", fact });
         return Promise.resolve();
       }
     }
@@ -639,6 +684,56 @@ export class MockBrainData implements BrainData {
     to.aliases = [...to.aliases, ...from.aliases.map((alias) => ({ ...alias }))];
     from.aliases = [];
     return Promise.resolve();
+  }
+
+  addPromise({ promisorId, beneficiaryId, action }: AddPromiseCommand): Promise<void> {
+    const trimmed = action.trim();
+    if (trimmed.length === 0 || promisorId === beneficiaryId) return Promise.resolve();
+    // The same ledger row lands on both parties, direction seen per viewer.
+    for (const [viewId, direction, counterpartyId] of [
+      [promisorId, "owedByMe", beneficiaryId],
+      [beneficiaryId, "owedToMe", promisorId],
+    ] as const) {
+      const dossier = this.dossiers.get(viewId);
+      if (!dossier) continue;
+      const promise: MutualPromise = {
+        id: `promise-${this.seq += 1}`,
+        direction,
+        action: trimmed,
+        counterpartyId,
+        state: "open",
+        dueAt: null,
+        dueLocalDate: null,
+        dueTimezone: null,
+        evidence: null,
+      };
+      dossier.promises = [promise, ...dossier.promises];
+      this.emit(viewId, { kind: "promise", promise });
+    }
+    return Promise.resolve();
+  }
+
+  addSignal({ personId, kind, occurredAt, weight }: AddSignalCommand): Promise<void> {
+    if (!this.dossiers.has(personId)) return Promise.resolve();
+    const signal: RelationshipSignal = { personId, kind, occurredAt, weight: weight ?? null };
+    this.signals.set(personId, [...this.signals.get(personId) ?? [], signal]);
+    this.emit(personId, { kind: "signal", signal });
+    return Promise.resolve();
+  }
+
+  subscribePerson(entityId: string, subscriber: PersonSubscriber): UnsubscribePerson {
+    const set = this.subscribers.get(entityId) ?? new Set<PersonSubscriber>();
+    this.subscribers.set(entityId, set);
+    set.add(subscriber);
+    return () => { set.delete(subscriber); };
+  }
+
+  unsubscribePerson(entityId: string, subscriber: PersonSubscriber): void {
+    this.subscribers.get(entityId)?.delete(subscriber);
+  }
+
+  private emit(entityId: string, change: PersonChange): void {
+    for (const subscriber of this.subscribers.get(entityId) ?? []) subscriber(change);
   }
 
   threadAnnotations(threadId: string): Promise<ThreadAnnotations> {
@@ -705,6 +800,7 @@ export function createSyntheticBrain(): MockBrainData {
         validFrom: "2026-03-02T00:00:00Z", validTo: null, learnedFrom: "2026-03-04T02:10:00Z", learnedTo: null,
         confidence: 0.9,
         supersedesValue: null,
+        source: "verified",
         evidence: [meeting("event-hana-role", "2026-03-04T02:10:00Z", "Synthetic onboarding quote: joins as the design lead.")],
       },
       {
@@ -713,6 +809,7 @@ export function createSyntheticBrain(): MockBrainData {
         validFrom: "2026-04-10T00:00:00Z", validTo: null, learnedFrom: "2026-04-10T13:20:00Z", learnedTo: null,
         confidence: 0.7,
         supersedesValue: null,
+        source: "user",
         evidence: [{
           citation: { eventId: "event-hana-contact", span: { kind: "text", startByte: 0, endByte: 42 } },
           polarity: "supports", channel: "telegram", occurredAt: "2026-04-10T13:20:00Z",
@@ -753,6 +850,7 @@ export function createSyntheticBrain(): MockBrainData {
         validFrom: "2026-09-01T00:00:00Z", validTo: null, learnedFrom: "2026-11-10T01:00:00Z", learnedTo: null,
         confidence: 0.6,
         supersedesValue: null,
+        source: "user",
         evidence: [
           meeting("event-hana-affiliation-support", "2026-11-10T01:00:00Z", "Synthetic update: moved to Example Studio in September."),
           {
@@ -767,6 +865,7 @@ export function createSyntheticBrain(): MockBrainData {
         validFrom: "2026-11-01T00:00:00Z", validTo: null, learnedFrom: "2026-11-28T09:41:00Z", learnedTo: null,
         confidence: 0.8,
         supersedesValue: null,
+        source: "ai",
         evidence: [meeting("event-hana-promotion", "2026-11-28T09:41:00Z", "Synthetic update: now heads the design team.")],
       },
     ],
@@ -786,7 +885,8 @@ export function createSyntheticBrain(): MockBrainData {
       id: "claim-minho-role", slotKey: "person-minho+role", predicate: "role", value: "Engineering manager", objectEntityId: null,
       validFrom: "2026-01-05T00:00:00Z", validTo: null, learnedFrom: "2026-01-06T02:00:00Z", learnedTo: null,
       confidence: 0.9,
-        supersedesValue: null,
+      supersedesValue: null,
+      source: "verified",
       evidence: [meeting("event-minho-role", "2026-01-06T02:00:00Z", "Synthetic intro: leads engineering at Example Studio.")],
     }],
     tasks: [],

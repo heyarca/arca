@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
@@ -19,6 +19,8 @@ import {
   todayIso,
 } from "../data/brain";
 import type { AliasKind, BrainLabelKey } from "../data/brain";
+import type { PersonChange } from "../data/brain";
+import { usePersonChanges } from "../data/brainLive";
 import type {
   AddClaimCommand,
   BrainData,
@@ -56,7 +58,34 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
   const [snapshot, setSnapshot] = useState<DossierSnapshot>({ status: "loading" });
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [version, setVersion] = useState(0);
+  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(new Set());
   const reload = useCallback(() => setVersion((current) => current + 1), []);
+
+  // Live brain updates: rows committed for this person (by the viewer or by
+  // Arca) animate in; no full-page refresh.
+  const freshTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const markFresh = useCallback((id: string) => {
+    setFreshIds((current) => new Set(current).add(id));
+    const existing = freshTimers.current.get(id);
+    if (existing) clearTimeout(existing);
+    freshTimers.current.set(id, setTimeout(() => {
+      setFreshIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+      freshTimers.current.delete(id);
+    }, 2800));
+  }, []);
+  useEffect(() => () => {
+    for (const timer of freshTimers.current.values()) clearTimeout(timer);
+  }, []);
+  const handlePersonChange = useCallback((change: PersonChange) => {
+    if (change.kind === "fact") markFresh(change.fact.id);
+    else if (change.kind === "promise") markFresh(change.promise.id);
+    reload();
+  }, [markFresh, reload]);
+  usePersonChanges(brain, personId, handlePersonChange);
 
   useEffect(() => {
     if (personId === null) return;
@@ -129,7 +158,7 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
             {dossier.facts.length > 0 && (
               <ul className="dossier-identity-facts">
                 {dossier.facts.map((fact) => (
-                  <FactRow key={fact.id} fact={fact} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
+                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
                 ))}
               </ul>
             )}
@@ -164,13 +193,13 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
             )}
             {dossier.promises.length > 0 && (
               <DossierSection title={brainLabel("sectionPromises", lang)}>
-                {dossier.promises.map((promise) => <PromiseRow key={promise.id} promise={promise} />)}
+                {dossier.promises.map((promise) => <PromiseRow key={promise.id} promise={promise} fresh={freshIds.has(promise.id)} />)}
               </DossierSection>
             )}
             {dossier.changes.length > 0 && (
               <DossierSection title={brainLabel("sectionChanges", lang)}>
                 {dossier.changes.map((fact) => (
-                  <FactRow key={fact.id} fact={fact} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
+                  <FactRow key={fact.id} fact={fact} fresh={freshIds.has(fact.id)} brain={brain} subjectId={dossier.person.id} onChanged={reload} />
                 ))}
               </DossierSection>
             )}
@@ -246,8 +275,9 @@ function NameRow({ brain, person, onChanged }: {
   );
 }
 
-function FactRow({ fact, brain, subjectId, onChanged }: {
+function FactRow({ fact, fresh = false, brain, subjectId, onChanged }: {
   fact: Fact;
+  fresh?: boolean;
   brain: BrainData;
   subjectId: string;
   onChanged: () => void;
@@ -259,7 +289,7 @@ function FactRow({ fact, brain, subjectId, onChanged }: {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const command: AddClaimCommand = { subjectId, predicate: fact.predicate, value: draft, validFrom: `${validFrom}T00:00:00Z` };
+    const command: AddClaimCommand = { subjectId, predicate: fact.predicate, value: draft, validFrom: `${validFrom}T00:00:00Z`, source: "user" };
     await brain.addClaim(command);
     setEditing(false);
     onChanged();
@@ -300,7 +330,7 @@ function FactRow({ fact, brain, subjectId, onChanged }: {
   }
 
   return (
-    <li className="dossier-card" data-testid="dossier-fact">
+    <li className="dossier-card" data-testid="dossier-fact" data-fresh={fresh || undefined}>
       <div className="dossier-card-main">
         <span className="dossier-card-label">{PREDICATE_LABELS[fact.predicate][lang]}</span>
         <span className="dossier-card-value">{fact.value}</span>
@@ -312,6 +342,12 @@ function FactRow({ fact, brain, subjectId, onChanged }: {
             {brainLabel("edited", lang)}
           </span>
         )}
+        {fact.source === "ai" && (
+          <span className="dossier-badge" title={brainLabel("aiDerived", lang)}>
+            {brainLabel("aiBadge", lang)}
+          </span>
+        )}
+        {fresh && <span className="dossier-new-dot" aria-hidden="true" />}
         <SourceCite evidence={fact.evidence} />
         <button
           type="button"
@@ -364,11 +400,11 @@ function ConversationRow({ conversation }: { conversation: RecentConversation })
   );
 }
 
-function PromiseRow({ promise }: { promise: MutualPromise }) {
+function PromiseRow({ promise, fresh = false }: { promise: MutualPromise; fresh?: boolean }) {
   const { lang } = useLanguage();
   const directionKey: BrainLabelKey = promise.direction === "owedByMe" ? "owedByMe" : "owedToMe";
   return (
-    <li className="dossier-card" data-direction={promise.direction}>
+    <li className="dossier-card" data-direction={promise.direction} data-fresh={fresh || undefined}>
       <div className="dossier-card-main">
         <span className="dossier-badge" data-polarity={promise.state}>
           {PROMISE_STATE_LABELS[promise.state][lang]}
@@ -377,6 +413,7 @@ function PromiseRow({ promise }: { promise: MutualPromise }) {
         <span className="dossier-card-value">{promise.action}</span>
         <span className="dossier-card-note">{promiseDueLabel(promise, lang)}</span>
         {promiseIsOverdue(promise) && <span className="dossier-badge">{brainLabel("overdue", lang)}</span>}
+        {fresh && <span className="dossier-new-dot" aria-hidden="true" />}
       </div>
       <SourceCite evidence={promise.evidence ? [promise.evidence] : []} />
     </li>

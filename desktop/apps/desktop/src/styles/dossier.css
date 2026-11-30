@@ -198,3 +198,34 @@
 }
 button.person-token { cursor: pointer; border-bottom: 1px dashed var(--line2); }
 button.person-token:hover { border-bottom-color: var(--link); color: var(--link); }
+
+/* Live-update animation: a committed row flashes in with a new dot that
+   fades; reduced motion keeps the information without the animation. */
+@keyframes dossier-row-fresh {
+  0% { background: var(--surface3); }
+  100% { background: var(--surface); }
+}
+.dossier-card[data-fresh] { animation: dossier-row-fresh 2.4s ease; }
+.dossier-new-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ember);
+}
+@keyframes dossier-dot-fade {
+  0%, 55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.dossier-card[data-fresh] .dossier-new-dot { animation: dossier-dot-fade 2.6s ease forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .dossier-card[data-fresh] { animation: none; }
+  .dossier-card[data-fresh] .dossier-new-dot { animation: none; opacity: .6; }
+}
+
+/* Chat stream card for facts Arca committed mid-conversation. */
+.chat-fact-card {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  width: fit-content; max-width: 90%; padding: 8px 12px; margin-top: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface2); font: 400 13px/18px var(--font);
+}
+.chat-fact-card-change { color: var(--ink); font: 500 13px/18px var(--font); }
+.chat-fact-card-meta { color: var(--mute); font: 400 12px/16px var(--font); }
+.chat-fact-card .dossier-badge { font: 500 10px/14px var(--font); }
