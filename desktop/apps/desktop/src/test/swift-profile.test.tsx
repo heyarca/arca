@@ -2,7 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Profile } from "../screens/Profile";
 import { AppearanceProvider } from "../design/appearance";
-import type { DesktopData } from "../data/contract";
+import type { CloudProfile, DesktopData } from "../data/contract";
+import { useCloudProfile } from "../data/useCloudProfile";
 import { useRelay } from "../data/useRelay";
 import { useSignIn } from "../data/useSignIn";
 import type { AccountIdentity } from "../data/contract";
@@ -14,26 +15,28 @@ const labels = catalogs.en;
 const UNKNOWN = "—";
 type Section = "profile" | "settings";
 
-// The screen runs on the native sign-in and relay hooks; the harness mirrors
-// the App shell wiring so these tests stay on the real data flow.
-function RelayProfile({ data, signIn, identity, initialSection }: {
+// The screen runs on the native sign-in, relay and cloud-profile hooks; the
+// harness mirrors the App shell wiring so these tests stay on the real data flow.
+function RelayProfile({ data, signIn, identity, cloudProfile, initialSection }: {
   data: DesktopData;
   signIn: ReturnType<typeof useSignIn>;
   identity: AccountIdentity;
+  cloudProfile: CloudProfile | null;
   initialSection?: Section;
 }) {
   const relay = useRelay(data, signIn, identity);
-  return <Profile signIn={signIn} relay={relay} initialSection={initialSection} />;
+  return <Profile signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={initialSection} />;
 }
 
 function Harness({ data, initialSection }: { data: DesktopData; initialSection?: Section }) {
   const signIn = useSignIn(data);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
+  const cloudProfile = useCloudProfile(data, identity);
   return identity ? (
     <RelayProfile key={`${identity.userId}:${identity.organizationId}`}
-      data={data} signIn={signIn} identity={identity} initialSection={initialSection} />
+      data={data} signIn={signIn} identity={identity} cloudProfile={cloudProfile} initialSection={initialSection} />
   ) : (
-    <Profile signIn={signIn} relay={null} initialSection={initialSection} />
+    <Profile signIn={signIn} relay={null} cloudProfile={cloudProfile} initialSection={initialSection} />
   );
 }
 
@@ -203,5 +206,40 @@ describe("Settings detail", () => {
     expect(document.documentElement.dataset.appearance).toBe("dark");
     fireEvent.change(select, { target: { value: "system" } });
     expect(document.documentElement.dataset.appearance).toBeUndefined();
+  });
+});
+
+describe("Profile cards fed by the saved cloud profile", () => {
+  const saved: CloudProfile = {
+    displayName: "Jules Yeo", headline: "Founder", company: "Arca Labs",
+    avatarUrl: "", companyUrl: null, sources: [],
+  };
+
+  it("names the board and the My card from the saved profile", async () => {
+    renderProfile({ data: fixtureData({
+      signInState: async () => snapshot({ status: "linked", identity }),
+      cloudProfile: async () => saved,
+    }) });
+    // The saved name replaces the generic me-label once the profile arrives.
+    await screen.findByText("Founder");
+    // The centered identity header uses the saved display name and its initial.
+    const header = document.querySelector(".swift-profile-header");
+    expect(within(header as HTMLElement).getByText("Jules Yeo")).toBeTruthy();
+    expect(document.querySelector(".swift-profile-avatar")?.textContent).toBe("J");
+    // The My card inset carries the saved name and the headline/company fields.
+    const inset = document.querySelector(".swift-profile-inset");
+    expect(within(inset as HTMLElement).getByText("Jules Yeo")).toBeTruthy();
+    expect(within(inset as HTMLElement).getByText("Founder")).toBeTruthy();
+    expect(within(inset as HTMLElement).getByText("Arca Labs")).toBeTruthy();
+  });
+
+  it("keeps the generic me-label when the cloud has no profile yet", async () => {
+    renderProfile({ data: fixtureData({
+      signInState: async () => snapshot({ status: "linked", identity }),
+    }) });
+    await screen.findByText(labels["profileUi.myCard"]);
+    const header = document.querySelector(".swift-profile-header");
+    expect(within(header as HTMLElement).getByText(labels.me)).toBeTruthy();
+    expect(screen.queryByText("Founder")).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -12,6 +12,10 @@ export type Repository = RelayRepository;
 export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
 export type SignInState = SignInState_Serialize;
 export type SignInSnapshot = SignInStateChanged_Serialize;
+export type MemoryGraph = MemoryGraph_Serialize;
+export type CloudProfile = Profile_Serialize;
+export type ConnectOwnerCard = ConnectOwnerCard_Serialize;
+export type PeoplePage = PeoplePage_Serialize;
 
 export type AttachState =
   | { status: "needsAuthorization" }
@@ -43,6 +47,10 @@ export interface DesktopData {
   listChatThreads(): Promise<ChatThread[]>;
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
+  memoryGraph(): Promise<MemoryGraph>;
+  cloudProfile(): Promise<CloudProfile>;
+  connectCards(): Promise<ConnectOwnerCard[]>;
+  peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
 }
 
 async function unwrap<T, E>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: E }>): Promise<T> {
@@ -70,6 +78,10 @@ export const desktopData: DesktopData = {
   listChatThreads: () => Promise.resolve([]),
   copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
+  memoryGraph: () => unwrap(commands.memoryListNodes()),
+  cloudProfile: () => unwrap(commands.profileGet()),
+  connectCards: () => unwrap(commands.connectListCards()),
+  peoplePage: (query, offset) => unwrap(commands.peopleList(query, offset)),
 };
 
 export function errorKind(error: unknown) {
