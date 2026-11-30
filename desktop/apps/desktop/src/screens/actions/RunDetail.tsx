@@ -281,36 +281,42 @@ export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
   if (view.error && view.run === null && view.events.length === 0) {
     return (
       <article className="run-detail">
-        <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
-        <StatusPanel title={t(errorKey(view.error.code))} icon="check">
-          <button type="button" className="button" onClick={() => {
-            epoch.current += 1;
-            dispatch({ type: "retry" });
-            setAttempt((value) => value + 1);
-          }}>{t("tryAgain")}</button>
-        </StatusPanel>
+        <header className="run-header">
+          <button type="button" className="detail-back" aria-label={t("back")} onClick={onBack}><Icon name="back" /></button>
+        </header>
+        <div className="run-body">
+          <StatusPanel title={t(errorKey(view.error.code))} icon="check">
+            <button type="button" className="button" onClick={() => {
+              epoch.current += 1;
+              dispatch({ type: "retry" });
+              setAttempt((value) => value + 1);
+            }}>{t("tryAgain")}</button>
+          </StatusPanel>
+        </div>
       </article>
     );
   }
   const terminal = view.run !== null && isTerminal(view.run.state);
   return (
     <article className="run-detail">
-      <button type="button" className="button detail-back" onClick={onBack}><Icon name="back" />{t("back")}</button>
       <header className="run-header">
+        <button type="button" className="detail-back" aria-label={t("back")} onClick={onBack}><Icon name="back" /></button>
         <div className="run-title">
-          <h2>{derived.title ?? t("untitledRun")}</h2>
+          <h2 className="detail-title-pill">{derived.title ?? t("untitledRun")}</h2>
           {view.run && <span className="badge state-badge" data-state={view.run.state}>{t(runStateKey[view.run.state])}</span>}
         </div>
-        {view.run && !terminal && <button type="button" className="button" onClick={stop}>{t("stopRun")}</button>}
+        {view.run && !terminal && <button type="button" className="detail-stop" onClick={stop}>{t("stopRun")}</button>}
       </header>
       {view.notice && <p className="run-notice" role="alert">{t(view.notice)}</p>}
-      <WorkflowGraph steps={derived.steps} />
-      <RunTimeline events={view.events} desktop={desktop} />
-      {derived.files && <DiffViewer files={derived.files} />}
-      {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={view.pending?.decision ?? null} notice={view.approvalNotice} />}
-      <fieldset className="composer-locked" disabled={terminal}>
-        <Composer onSend={send} />
-      </fieldset>
+      <div className="run-body">
+        <WorkflowGraph steps={derived.steps} />
+        <RunTimeline events={view.events} desktop={desktop} />
+        {derived.files && <DiffViewer files={derived.files} />}
+        {approval && <ApprovalCard approval={approval} onDecide={respond} pendingDecision={view.pending?.decision ?? null} notice={view.approvalNotice} />}
+        <fieldset className="composer-locked" disabled={terminal}>
+          <Composer onSend={send} />
+        </fieldset>
+      </div>
     </article>
   );
 }

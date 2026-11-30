@@ -40,12 +40,14 @@
 }
 .swift-heading h2 { font: 700 1.375rem / 1.2727 var(--font); letter-spacing: -0.016em; }
 
+/* Native glass material: translucent surface over a blurred backdrop. */
 .swift-segments {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 4px;
   border-radius: 22px;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
 }
 .swift-segment {
   min-height: 36px;
@@ -78,6 +80,7 @@
 .swift-run-card[aria-current] {
   border-color: color-mix(in srgb, var(--ink) 85%, transparent);
   background: var(--surface2);
+  transform: translate(1.5px, 1.5px);
 }
 .swift-caption {
   display: flex;
@@ -140,7 +143,8 @@
   padding: 7px 7px 7px 20px;
   border: 1px solid var(--line);
   border-radius: 26px;
-  background: color-mix(in srgb, var(--surface2) 78%, transparent);
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
 }
 .swift-handoff-input {
   flex: 1;
@@ -181,4 +185,86 @@
   color: var(--mute);
   font: 400 0.9375rem / 1.3333 var(--font);
   text-align: center;
+}
+
+/* Run detail framing (MacActionsPane.detailHeader + task body): a 65px header
+   with a compact round Back, a centered glass title pill and the real Stop
+   action, over a centered 434px body column. Scoped overrides for the shared
+   actions.css rules; the reducer, fields and aria names are unchanged. */
+.swift-actions .run-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.swift-actions .run-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  min-height: 65px;
+  padding: 14px 16px 8px;
+}
+.swift-actions .run-title {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding-inline: 67px; /* 43px round button + 16px gutter + 8px gap */
+  pointer-events: none;
+}
+.swift-actions .detail-title-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+  font: 500 1.0625rem / 1.294 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swift-actions .detail-back,
+.swift-actions .detail-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-height: 43px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 21.5px;
+  background: color-mix(in srgb, var(--surface2) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+  color: var(--ink);
+  font: 500 0.9375rem / 1.3333 var(--font);
+}
+.swift-actions .detail-back {
+  width: 43px;
+  padding: 0;
+}
+.swift-actions .detail-back .icon { width: 20px; height: 20px; }
+.swift-actions .run-body {
+  display: grid;
+  align-content: start;
+  justify-items: stretch;
+  gap: var(--space-lg);
+  flex: 1;
+  width: 100%;
+  max-width: 434px;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: auto;
+  padding: 4px 20px 24px;
+  overflow-y: auto;
 }
