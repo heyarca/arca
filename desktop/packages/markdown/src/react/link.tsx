@@ -12,11 +12,24 @@ function modified(event: MouseEvent | KeyboardEvent) {
   return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
 }
 
-export function MarkdownLink({ target, open, children }: {
+/** A file link: a button-like span that hands the path to the host. */
+export function FileLink({ path, open, children }: { readonly path: string; readonly open: (path: string) => void; readonly children: ReactNode }) {
+  return (
+    <span className="arca-markdown-link arca-markdown-file" role="link" tabIndex={0} title={path}
+      onClick={(event) => { cancel(event); if (event.button === 0 && !modified(event)) open(path); }}
+      onKeyDown={(event) => { if (event.key === "Enter") { cancel(event); if (!event.repeat) open(path); } }}>
+      {children}
+    </span>
+  );
+}
+
+export function MarkdownLink({ target, open, openFile, children }: {
   readonly target: MarkdownLinkTarget;
   readonly open: RenderHooks["onOpenLink"];
+  readonly openFile?: RenderHooks["onOpenFile"];
   readonly children: ReactNode;
 }) {
+  if (target.kind === "file") return openFile ? <FileLink path={target.path} open={openFile}>{children}</FileLink> : children;
   if (!open || target.kind !== "external") return children;
   const allowed = validateMarkdownLink(target.url);
   if (allowed.kind !== "external") return children;

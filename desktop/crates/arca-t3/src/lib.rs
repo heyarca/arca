@@ -50,4 +50,5 @@ pub use ids::ProviderInstanceId;
 pub use ids::RunId;
 pub use ids::RuntimeRequestId;
 pub use ids::ThreadId;
+pub use stream::RpcStream;
 pub use stream::ThreadStream;

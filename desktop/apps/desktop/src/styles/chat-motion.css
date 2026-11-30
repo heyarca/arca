@@ -88,3 +88,15 @@
 .runs-in [role="radiogroup"] { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
 .runs-in [role="radio"] { padding: 3px 10px; border: 0; border-radius: 999px; background: none; color: var(--dim); font: inherit; }
 .runs-in [role="radio"][aria-checked="true"] { background: var(--control); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+
+/* Bottom terminal (T3): the engine's PTY in the thread's folder. */
+.terminal-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); height: clamp(180px, 34vh, 420px); border-top: 1px solid var(--line); background: var(--surface); }
+.terminal-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 14px; color: var(--dim); font: 500 12px/16px var(--font); }
+.terminal-head b { color: var(--ink); font-weight: 600; }
+.terminal-folder { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--mute); }
+.terminal-host { min-height: 0; padding: 4px 4px 6px 12px; }
+.terminal-host .xterm { height: 100%; }
+.terminal-note { margin: 12px 14px; color: var(--mute); font: 400 13px/18px var(--font); }
+@media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
+.changed-file-open { display: contents; cursor: pointer; }
+.changed-file-open code { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }

@@ -1,0 +1,44 @@
+/* Markdown side panel: a document to read (Notion/Obsidian), Pretendard/Satoshi, readable width. */
+.md-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(560px, 46vw); min-width: 320px; border-inline-start: 1px solid var(--line); background: var(--bg, var(--surface2)); }
+.md-panel-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); color: var(--dim); }
+.md-panel-head b { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); font: 600 14px/20px var(--font); }
+.md-panel-tools { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.md-updated { color: #e8572a; font: 500 12px/16px var(--font); }
+.md-toggle { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.md-toggle [role="radio"] { padding: 3px 10px; border: 0; border-radius: 999px; background: none; color: var(--dim); font: 500 12px/16px var(--font); }
+.md-toggle [role="radio"][aria-checked="true"] { background: var(--control); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+.md-panel-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.md-note { margin: 20px; color: var(--mute); font: 400 14px/20px var(--font); }
+.md-source { margin: 0; padding: 20px 24px; font: 400 12.5px/1.6 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.md-document { max-width: 68ch; margin: 0 auto; padding: 28px 28px 64px; }
+.md-document .arca-markdown { font-family: "Satoshi", "Pretendard", var(--font); font-size: 15.5px; line-height: 1.7; color: var(--ink); }
+.md-document .arca-markdown:lang(ko) { font-family: "Pretendard", "Satoshi", var(--font); word-break: keep-all; }
+.md-document .arca-markdown :is(h1, h2, h3, h4) { line-height: 1.3; letter-spacing: -0.01em; margin: 1.6em 0 .5em; }
+.md-document .arca-markdown h1 { font-size: 1.9em; font-weight: 700; margin-top: .2em; }
+.md-document .arca-markdown h2 { font-size: 1.4em; font-weight: 650; padding-bottom: .25em; border-bottom: 1px solid var(--line); }
+.md-document .arca-markdown h3 { font-size: 1.15em; font-weight: 650; }
+.md-document .arca-markdown :is(p, ul, ol, blockquote, table) { margin: .6em 0; }
+.md-document .arca-markdown blockquote { padding: 2px 0 2px 14px; border-inline-start: 3px solid #e8572a; color: var(--dim); }
+.md-document .arca-markdown code { padding: .1em .35em; border-radius: 5px; background: var(--surface); font-size: .88em; }
+.md-document .arca-markdown pre code { padding: 0; background: none; }
+.md-document .arca-markdown-code { border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.md-document .arca-markdown-file { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }
+
+/* highlight.js tokens on the app palette, light and dark. */
+.md-document .hljs-keyword, .md-document .hljs-selector-tag, .md-document .hljs-built_in { color: #c0392b; }
+.md-document .hljs-string, .md-document .hljs-attr { color: #2f7d4f; }
+.md-document .hljs-number, .md-document .hljs-literal { color: #b45309; }
+.md-document .hljs-comment { color: var(--mute); font-style: italic; }
+.md-document .hljs-title, .md-document .hljs-function { color: #2563eb; }
+.md-document .hljs-type, .md-document .hljs-class { color: #7c3aed; }
+@media (prefers-color-scheme: dark) {
+  .md-document .hljs-keyword, .md-document .hljs-selector-tag, .md-document .hljs-built_in { color: #ff8a73; }
+  .md-document .hljs-string, .md-document .hljs-attr { color: #7ad89b; }
+  .md-document .hljs-number, .md-document .hljs-literal { color: #f6b35e; }
+  .md-document .hljs-title, .md-document .hljs-function { color: #82aaff; }
+  .md-document .hljs-type, .md-document .hljs-class { color: #c4a7ff; }
+}
+@media (max-width: 860px) { .md-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 560px); z-index: 30; box-shadow: -8px 0 24px rgb(0 0 0 / 12%); } }
+@media (prefers-reduced-motion: no-preference) { .md-panel { animation: md-in .24s cubic-bezier(.2, .8, .2, 1) both; } }
+@keyframes md-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }

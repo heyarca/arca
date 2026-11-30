@@ -40,3 +40,10 @@ export function validateMarkdownLink(destination: string): MarkdownLinkTarget {
     return rejected;
   }
 }
+
+/** A destination that names a Markdown file: an absolute, ./ or bare relative path ending in .md. */
+export function markdownFilePath(destination: string): string | null {
+  const path = destination.replace(/#.*$/, "");
+  if (controls.test(path) || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.includes("\\")) return null;
+  return /\.(md|markdown)$/i.test(path) ? path : null;
+}

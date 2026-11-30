@@ -3,7 +3,15 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { grammar } from "./grammar.js";
-import { validateMarkdownLink } from "./links.js";
+import { markdownFilePath, validateMarkdownLink } from "./links.js";
+import type { MarkdownLinkTarget } from "./types.js";
+
+function linkTarget(destination: string): MarkdownLinkTarget {
+  const checked = validateMarkdownLink(destination);
+  if (checked.kind !== "rejected") return checked;
+  const path = markdownFilePath(destination);
+  return path ? { kind: "file", path } : checked;
+}
 import { provenance } from "./provenance.js";
 import { SourceIndex } from "./source.js";
 import type { BlockNode, InlineNode, MarkdownDocument, ParseOptions, TableCell, TextRun } from "./types.js";
@@ -34,7 +42,9 @@ export function parse(source: string, { profile }: ParseOptions): MarkdownDocume
     }
   }
   let id = 0;
-  return { source, profile, blocks: tree.children.flatMap((node) => block(node, 0)) };
+  const imageSources: Record<string, string> = {};
+  const blocks = tree.children.flatMap((node) => block(node, 0));
+  return { source, profile, blocks, ...(Object.keys(imageSources).length ? { imageSources } : {}) };
 
   function bounds(node: Nodes) {
     const start = node.position?.start.offset;
@@ -123,12 +133,15 @@ export function parse(source: string, { profile }: ParseOptions): MarkdownDocume
       case "delete": return { kind: "strike", ...position, children: node.children.map(inline) };
       case "image": case "imageReference": {
         const children = labels.get(node);
-        return { kind: "imageAlt", ...position, run: children ? altRun(children) : run(node, node.alt ?? "") };
+        const src = node.type === "image" ? node.url : definitions.get(node.identifier);
+        const alt = children ? altRun(children) : run(node, node.alt ?? "");
+        if (src) imageSources[alt.id] = src;
+        return { kind: "imageAlt", ...position, run: alt };
       }
       case "link": case "linkReference":
         return {
           kind: "link", ...position,
-          target: validateMarkdownLink(node.type === "link" ? node.url : (definitions.get(node.identifier) ?? "")),
+          target: linkTarget(node.type === "link" ? node.url : (definitions.get(node.identifier) ?? "")),
           children: node.children.map(inline),
         };
       default: return { kind: "text", ...position, run: literalRun(node) };

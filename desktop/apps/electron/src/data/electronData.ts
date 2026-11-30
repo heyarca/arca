@@ -230,6 +230,8 @@ function parseJson<T>(text: string): T | null {
 
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
+  /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
+  baseUrl?: string;
   signIn: ElectronSignIn;
   shell: { loginInTerminal?(driver: string): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(path: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
@@ -281,6 +283,40 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (path: string) => shell.revealPath!(path) } : {}),
+    openTerminal: (id, size, onOutput) => {
+      const path = "/v3/chat/terminal/" + encodeURIComponent(id);
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}`, null, controller.signal);
+          const reader = response.body?.getReader();
+          if (!reader) return;
+          const parser = createSseParser((event) => {
+            if (event.name !== "terminal") return;
+            const frame = parseJson<{ type: string; data?: string; snapshot?: { history?: string } }>(event.data);
+            if (frame?.type === "output" && frame.data) onOutput(frame.data);
+            else if (frame?.type === "snapshot" && frame.snapshot?.history) onOutput(frame.snapshot.history);
+          });
+          for (;;) { const part = await reader.read(); if (part.done) break; parser.push(part.value); }
+        } catch { /* closed or the engine stopped */ }
+      })();
+      // Keystrokes keep their order: each write waits for the one before it.
+      let queue = Promise.resolve();
+      return {
+        write: (data) => { queue = queue.then(() => daemon().json("POST", `${path}/write`, { data })).then(() => undefined, () => undefined); },
+        resize: (cols, rows) => { void daemon().json("POST", `${path}/resize`, { cols, rows }).catch(() => undefined); },
+        close: () => controller.abort(),
+      };
+    },
+    readMarkdownFile: (path, threadId) => daemon().json("GET", `/v3/chat/files/markdown?path=${encodeURIComponent(path)}${threadId ? `&threadId=${encodeURIComponent(threadId)}` : ""}`),
+    ...(options.baseUrl ? { markdownImageUrl: (src: string, filePath: string) => {
+      if (/^https:\/\//i.test(src)) return src;
+      if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return null;
+      const dir = filePath.slice(0, filePath.lastIndexOf("/") + 1);
+      const absolute = src.startsWith("/") ? src : dir + src.replace(/^\.\//, "");
+      return `${options.baseUrl}/v3/chat/files/image?path=${encodeURIComponent(absolute)}`;
+    } } : {}),
+    openFileInEditor: async (path) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path }); },
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     sendChatMessage: async (id, text, onDelta, selection, onActivity) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });

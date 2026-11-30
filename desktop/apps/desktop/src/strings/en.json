@@ -654,5 +654,16 @@
   "diffEmpty": "No changes in a Git folder yet",
   "diffLoading": "Loading the diff",
   "diffError": "Couldn't load the diff",
-  "editorError": "Couldn't open an editor on this Mac"
+  "editorError": "Couldn't open an editor on this Mac",
+  "terminal": "Terminal",
+  "terminalToggle": "Terminal (⌘J)",
+  "terminalIn": "Runs in {folder}",
+  "terminalUnavailable": "The terminal runs in the Arca Mac app",
+  "closeTerminal": "Close terminal",
+  "mdPanel": "Document",
+  "mdSource": "Source",
+  "mdRendered": "Rendered",
+  "mdClose": "Close document",
+  "mdLoadError": "Couldn't open this file. Arca opens Markdown files inside your project folders.",
+  "mdUpdated": "Updated just now"
 }

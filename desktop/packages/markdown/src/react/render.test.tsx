@@ -209,3 +209,25 @@ describe("Markdown tables and task lists", () => {
     expect(unchecked.checked).toBe(false);
   });
 });
+
+describe("host hooks for the Markdown file viewer", () => {
+  const labels = { copy: "Copy", table: "Table", code: "Code", checkedTask: "Done", uncheckedTask: "Open" };
+  it("keeps chat output unchanged without hooks and opens files, images and highlighted code with them", async () => {
+    const { parse } = await import("../core/index.js");
+    const { render: draw } = await import("./render.js");
+    const { render: mount, screen, fireEvent, cleanup } = await import("@testing-library/react");
+    const source = "See [the plan](docs/plan.md) and `notes/todo.md`.\n\n![Diagram](./diagram.png)\n\n```js\nconst a = 1;\n```";
+    const doc = parse(source, { profile: "arca" });
+    const plain = mount(draw(doc, "chat", { labels }));
+    expect(plain.container.querySelector("img, [role=link]")).toBeNull();
+    cleanup();
+    const opened: string[] = [];
+    const view = mount(draw(doc, "wiki", { labels, onOpenFile: (path) => opened.push(path),
+      resolveImage: (src) => `arca-file://${src}`, highlightCode: (code) => <span data-hl="">{code}</span> }));
+    fireEvent.click(screen.getByText("the plan"));
+    fireEvent.click(screen.getByText("notes/todo.md"));
+    expect(opened).toEqual(["docs/plan.md", "notes/todo.md"]);
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe("arca-file://./diagram.png");
+    expect(view.container.querySelector("[data-hl]")?.textContent).toBe("const a = 1;");
+  });
+});

@@ -5,6 +5,7 @@ mod meetings;
 mod picker;
 mod projects;
 mod setup;
+mod terminal;
 mod turns;
 use crate::{CallerAuthenticator, CallerSecret, Error};
 use arca_harness_api::{ServiceIdentity, UserId};
@@ -120,6 +121,12 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/gestures", post(gesture))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
         .route("/v3/chat/threads/{id}/diff", get(projects::diff))
+        .route("/v3/chat/files/markdown", get(projects::read_markdown))
+        .route("/v3/chat/files/image", get(projects::read_image))
+        .route("/v3/chat/files/open-editor", post(projects::open_file))
+        .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
+        .route("/v3/chat/terminal/{id}/write", post(terminal::write))
+        .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
         .route(
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),

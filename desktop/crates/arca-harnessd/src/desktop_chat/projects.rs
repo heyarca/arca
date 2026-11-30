@@ -220,3 +220,146 @@ mod tests {
         assert_eq!(r[0]["id"], "r");
     }
 }
+
+/// Every folder an agent works in: project folders, the scratch folder and thread worktrees.
+async fn roots(s: &App) -> Result<Vec<std::path::PathBuf>> {
+    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    let mut roots = vec![];
+    for v in shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| &p["workspaceRoot"])
+        .chain(
+            shell["threads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|t| &t["worktreePath"]),
+        )
+    {
+        if let Some(root) = v
+            .as_str()
+            .and_then(|r| std::path::Path::new(r).canonicalize().ok())
+        {
+            roots.push(root);
+        }
+    }
+    Ok(roots)
+}
+
+#[derive(Deserialize)]
+pub(super) struct FileQuery {
+    path: String,
+    #[serde(rename = "threadId")]
+    thread: Option<String>,
+}
+
+/// Resolves a path the agent wrote (absolute, or relative to the thread's folder) to a file
+/// inside one of the agents' folders, with one of the allowed extensions.
+async fn resolve(s: &App, q: &FileQuery, kinds: &[&str]) -> Result<std::path::PathBuf> {
+    let raw = std::path::Path::new(&q.path);
+    let joined = if raw.is_absolute() {
+        raw.to_owned()
+    } else {
+        let id = q.thread.as_deref().ok_or(Failure("unknown file"))?;
+        let p = s.detail(id).await?;
+        std::path::Path::new(&folder(s, &p).await?).join(raw)
+    };
+    let path = joined.canonicalize().map_err(|_| Failure("unknown file"))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !path.is_file() || !ext.is_some_and(|e| kinds.contains(&e.as_str())) {
+        return Err(Failure("unknown file"));
+    }
+    if !roots(s).await?.iter().any(|r| path.starts_with(r)) {
+        return Err(Failure("file is outside the agent folders"));
+    }
+    Ok(path)
+}
+
+/// A Markdown file, for the side-panel viewer. `mtimeMs` lets the viewer reload on change.
+pub(super) async fn read_markdown(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<FileQuery>,
+) -> Result<Json<Value>> {
+    let path = resolve(&s, &q, &["md", "markdown"]).await?;
+    let meta = std::fs::metadata(&path)?;
+    if meta.len() > 2 * 1024 * 1024 {
+        return Err(Failure("file is too large to show"));
+    }
+    let mtime = meta
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let markdown =
+        String::from_utf8(std::fs::read(&path)?).map_err(|_| Failure("file is not text"))?;
+    Ok(Json(
+        json!({"path":path,"markdown":markdown,"mtimeMs":mtime}),
+    ))
+}
+
+/// An image a Markdown file shows.
+pub(super) async fn read_image(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<FileQuery>,
+) -> Result<Response> {
+    let path = resolve(&s, &q, &["png", "jpg", "jpeg", "gif", "webp", "svg"]).await?;
+    if std::fs::metadata(&path)?.len() > 10 * 1024 * 1024 {
+        return Err(Failure("image is too large"));
+    }
+    let kind = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        // SVG is sandboxed by the CSP header below; it renders as an image, never as a document.
+        Some("svg") => "image/svg+xml",
+        _ => "image/jpeg",
+    };
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, kind),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        ],
+        std::fs::read(&path)?,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub(super) struct OpenFile {
+    path: String,
+}
+
+/// Opens one file from the agent folders in the first editor the engine finds.
+pub(super) async fn open_file(
+    State(s): State<App>,
+    Json(input): Json<OpenFile>,
+) -> Result<Json<Value>> {
+    let q = FileQuery {
+        path: input.path,
+        thread: None,
+    };
+    let path = resolve(&s, &q, &["md", "markdown"]).await?;
+    let rpc = s.rpc().await?;
+    let cfg = rpc.unary("server.getConfig", &json!({})).await?;
+    let editor = cfg["availableEditors"][0]
+        .as_str()
+        .ok_or(Failure("no editor found on this Mac"))?;
+    rpc.unary(
+        "shell.openInEditor",
+        &json!({"cwd":path,"editor":editor,"position":{}}),
+    )
+    .await?;
+    Ok(Json(json!({"editor":editor})))
+}

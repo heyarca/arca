@@ -42,6 +42,7 @@ export type ChatThread = NativeChatThread & {
   /** Set when the thread runs in its own worktree. */
   worktreePath?: string | null;
 };
+export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
 export type ChatProject = { id: string; title: string; workspaceRoot: string };
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
@@ -128,6 +129,14 @@ export interface DesktopData {
   threadDiff?(threadId: string): Promise<ChatDiff>;
   openInEditor?(threadId: string): Promise<void>;
   revealInFinder?(path: string): Promise<void>;
+  /** The thread's terminal (the engine's PTY) in its folder; "scratch" when no chat is open. */
+  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void): TerminalSession;
+  /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
+  readMarkdownFile?(path: string, threadId: string | null): Promise<{ path: string; markdown: string; mtimeMs: number }>;
+  /** A loadable URL for an image a Markdown file shows (served from the agent folders). */
+  markdownImageUrl?(src: string, filePath: string): string | null;
+  /** Opens one file in the first editor found on this Mac. */
+  openFileInEditor?(path: string): Promise<void>;
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;

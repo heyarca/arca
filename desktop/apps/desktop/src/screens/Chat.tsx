@@ -7,6 +7,8 @@ import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { WorkLog } from "../components/WorkLog";
 import { ChangedFiles } from "../components/ChangedFiles";
+import { TerminalPanel } from "../components/TerminalPanel";
+import { MarkdownPanel } from "../components/MarkdownPanel";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
 import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
 import { arcaReaction } from "../data/reaction";
@@ -51,6 +53,17 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
   const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [reactions, setReactions] = useState<Record<string, ReactionEmoji>>({});
+  const [terminal, setTerminal] = useState(false);
+  const [mdFile, setMdFile] = useState<string | null>(null);
+  useEffect(() => { setMdFile(null); }, [chat.selectedId]);
+  // ⌘J toggles the terminal (T3).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") { event.preventDefault(); setTerminal((open) => !open); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(timer); }, [notice]);
   async function onGesture(action: HighlightAction, highlight: HighlightSelection) {
     const name = brainLabel(ACTION_LABELS[action], lang);
@@ -99,7 +112,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
   }, [live.length, smooth, chat.pending?.activity.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
   const openThread = (id: string) => { void chat.openThread(id); };
-  return (
+  return (<>
     <section className="chat-canvas" aria-label={t("chat")} data-detail={Boolean(thread)}>
       <header className="chat-canvas-header">
         <div className="chat-header-leading">{thread && <button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button>}</div>
@@ -125,7 +138,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
               {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
                 : <>
                   <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
-                    <div data-message-id={message.id} data-thread-id={thread.id} data-source-revision={message.createdAt}><MarkdownContent source={message.markdown} variant="chat" data={data} /></div>
+                    <div data-message-id={message.id} data-thread-id={thread.id} data-source-revision={message.createdAt}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={data.readMarkdownFile ? setMdFile : undefined} /></div>
                   </div>
                   {message.role === "user" && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
                   {pendingReply && <WorkingRow since={message.createdAt} />}
@@ -133,7 +146,7 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
                 </>}
             </li>;
           })}</ol>
-          {chat.detail && chat.detail.id === thread.id && <ChangedFiles data={data} thread={chat.detail}
+          {chat.detail && chat.detail.id === thread.id && <ChangedFiles data={data} thread={chat.detail} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
         </article> : <div className="chat-welcome">
@@ -145,7 +158,8 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         <Composer onSend={(text) => { pinned.current = true; void chat.send(text, selection); }} disabled={chat.busy}
-          leading={<AttachMenu />}
+          leading={<><AttachMenu />
+            <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
@@ -153,8 +167,11 @@ export function ChatCanvas({ data, chat, onRecord }: { data: DesktopData; chat: 
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
         {chat.pending?.failed && <p className="chat-send-error" role="alert">{t("chatSendError")}</p>}
       </div>
+      {terminal && <TerminalPanel data={data} threadId={chat.selectedId} onClose={() => setTerminal(false)}
+        folder={chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === (chat.detail?.projectId ?? chat.target.projectId))?.workspaceRoot ?? null} />}
     </section>
-  );
+    {mdFile && <MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} />}
+  </>);
 }
 
 /// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.

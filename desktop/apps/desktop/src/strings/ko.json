@@ -654,5 +654,16 @@
   "diffEmpty": "아직 Git 폴더에 바뀐 내용이 없어요",
   "diffLoading": "변경 내용을 불러오는 중",
   "diffError": "변경 내용을 불러오지 못했어요",
-  "editorError": "이 Mac에서 에디터를 열지 못했어요"
+  "editorError": "이 Mac에서 에디터를 열지 못했어요",
+  "terminal": "터미널",
+  "terminalToggle": "터미널 (⌘J)",
+  "terminalIn": "{folder}에서 실행",
+  "terminalUnavailable": "터미널은 Arca Mac 앱에서 열려요",
+  "closeTerminal": "터미널 닫기",
+  "mdPanel": "문서",
+  "mdSource": "원문",
+  "mdRendered": "보기",
+  "mdClose": "문서 닫기",
+  "mdLoadError": "이 파일을 열지 못했어요. 프로젝트 폴더 안의 Markdown 파일만 열 수 있어요.",
+  "mdUpdated": "방금 바뀌었어요"
 }

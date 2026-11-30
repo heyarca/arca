@@ -5,7 +5,7 @@ import { Icon } from "./Icon";
 
 /// What the agent changed in this thread: files with +/- counts, the patch on demand, and the
 /// folder in an editor or Finder.
-export function ChangedFiles({ data, thread, folder }: { data: DesktopData; thread: ChatThread; folder: string | null }) {
+export function ChangedFiles({ data, thread, folder, onOpenFile }: { data: DesktopData; thread: ChatThread; folder: string | null; onOpenFile?: (path: string) => void }) {
   const { t } = useLanguage();
   const [diff, setDiff] = useState<ChatDiff | "loading" | "error" | null>(null);
   const [error, setError] = useState(false);
@@ -33,7 +33,9 @@ export function ChangedFiles({ data, thread, folder }: { data: DesktopData; thre
           {data.revealInFinder && folder && <button type="button" className="changed-action" onClick={() => { void data.revealInFinder!(folder); }}>{t("revealInFinder")}</button>}
         </span>
       </div>
-      <ul className="changed-list">{files.map((f) => <li key={f.path}><code>{f.path}</code><span className="add">{`+${f.additions}`}</span><span className="del">{`−${f.deletions}`}</span></li>)}</ul>
+      <ul className="changed-list">{files.map((f) => <li key={f.path}>{onOpenFile && /\.(md|markdown)$/i.test(f.path)
+        ? <button type="button" className="changed-file-open" onClick={() => onOpenFile(folder && !f.path.startsWith("/") ? `${folder}/${f.path}` : f.path)}><code>{f.path}</code></button>
+        : <code>{f.path}</code>}<span className="add">{`+${f.additions}`}</span><span className="del">{`−${f.deletions}`}</span></li>)}</ul>
       {error && <p className="changed-note" role="alert">{t("editorError")}</p>}
       {diff === "loading" && <p className="changed-note" role="status">{t("diffLoading")}</p>}
       {diff === "error" && <p className="changed-note" role="alert">{t("diffError")}</p>}

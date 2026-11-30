@@ -132,6 +132,11 @@ export function useChat(data: DesktopData) {
       if (currentView() && selectedRef.current === threadId) {
         const thread = await data.readChatThread(threadId);
         if (currentView() && selectedRef.current === threadId) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
+        // The engine captures the turn's checkpoint just after the run settles; read the changed files once more.
+        setTimeout(() => {
+          if (!currentView() || selectedRef.current !== threadId) return;
+          data.readChatThread(threadId).then((later) => { if (currentView() && selectedRef.current === threadId) setDetail(later); }, () => undefined);
+        }, 2500);
       }
       if (currentView()) setPending(null);
       void loadThreads();

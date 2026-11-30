@@ -209,3 +209,42 @@ describe("projects", () => {
     await waitFor(() => expect(opened).toEqual(["one"]));
   });
 });
+
+describe("terminal and documents", () => {
+  it("toggles the thread terminal with the button and ⌘J", async () => {
+    // jsdom has no matchMedia; xterm reads it for the device pixel ratio.
+    window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    const opened: string[] = [];
+    const data = { ...fixtureData({ listChatThreads: async () => threads }),
+      openTerminal: (id: string) => { opened.push(id); return { write() {}, resize() {}, close() {} }; } } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    await screen.findByText("Keep the release notes short");
+    fireEvent.click(screen.getByRole("button", { name: labels.terminalToggle }));
+    expect(await screen.findByRole("region", { name: labels.terminal })).toBeTruthy();
+    expect(opened).toEqual(["one"]);
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    await waitFor(() => expect(screen.queryByRole("region", { name: labels.terminal })).toBeNull());
+  });
+
+  it("opens a linked .md file in the side panel, rendered, with a Source toggle and live reload", async () => {
+    let body = "# Plan\n\n- [x] Ship it\n\n| A | B |\n|---|---|\n| 1 | 2 |";
+    let mtime = 1;
+    const linked: ChatThread[] = [{ ...threads[0]!, messages: [{ id: "m1", role: "assistant", markdown: "Wrote [the plan](docs/plan.md).", createdAt: at }] }];
+    const data = { ...fixtureData({ listChatThreads: async () => linked }),
+      readMarkdownFile: async (path: string) => ({ path: `/repo/${path}`, markdown: body, mtimeMs: mtime }) } as DesktopData;
+    render(<App data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "First" }));
+    fireEvent.click(await screen.findByText("the plan"));
+    const panel = within(await screen.findByRole("complementary", { name: `${labels.mdPanel}: plan.md` }));
+    expect(await panel.findByRole("heading", { name: "Plan" })).toBeTruthy();
+    expect(panel.getByRole("table")).toBeTruthy();
+    expect(panel.queryByRole("textbox")).toBeNull();
+    fireEvent.click(panel.getByRole("radio", { name: labels.mdSource }));
+    expect(panel.getByText(/# Plan/)).toBeTruthy();
+    fireEvent.click(panel.getByRole("radio", { name: labels.mdRendered }));
+    body = "# Plan v2"; mtime = 2;
+    expect(await panel.findByRole("heading", { name: "Plan v2" }, { timeout: 4000 })).toBeTruthy();
+  });
+});

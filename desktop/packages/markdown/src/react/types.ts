@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { CanonicalMapping, ExternalMarkdownLink, ProjectionKey } from "../core/index.js";
 
 declare const selectionOwner: unique symbol;
@@ -25,6 +25,12 @@ export interface RenderHooks {
   readonly lang?: string;
   readonly onCopyCode?: (payload: string) => void | Promise<void>;
   readonly onOpenLink?: (url: string, kind: ExternalMarkdownLink["kind"]) => void | Promise<void>;
+  /** Opens a Markdown file link (and a backticked `.md` path). Without it those stay plain text. */
+  readonly onOpenFile?: (path: string) => void;
+  /** Resolves an image destination to a loadable URL; null or absent keeps the alt text. */
+  readonly resolveImage?: (src: string) => string | null;
+  /** Syntax-highlighted code; null falls back to plain text. */
+  readonly highlightCode?: (code: string, language: string | null) => ReactNode | null;
   readonly rootRef?: RefObject<HTMLDivElement | null>;
   /** Supply a bound mapping only for the displayed committed revision. */
   readonly mapping?: CanonicalMapping;

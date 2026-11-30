@@ -106,3 +106,59 @@ impl Drop for ThreadStream {
         }
     }
 }
+
+/// Any streaming RPC (for example `terminal.attach`): raw chunk values until the server exits.
+/// Dropping it interrupts the request.
+#[derive(Debug)]
+pub struct RpcStream {
+    commands: mpsc::Sender<ConnectionCommand>,
+    request_id: String,
+    events: mpsc::Receiver<ServerEvent>,
+    finished: bool,
+}
+
+impl RpcStream {
+    pub(crate) fn new(
+        commands: mpsc::Sender<ConnectionCommand>,
+        request_id: String,
+        events: mpsc::Receiver<ServerEvent>,
+    ) -> Self {
+        Self {
+            commands,
+            request_id,
+            events,
+            finished: false,
+        }
+    }
+
+    pub async fn next(&mut self) -> Option<Result<serde_json::Value, T3Error>> {
+        if self.finished {
+            return None;
+        }
+        match self.events.recv().await? {
+            ServerEvent::Value(value) => Some(Ok(value)),
+            ServerEvent::Exit(exit) => {
+                self.finished = true;
+                exit.failure()
+                    .map(|failure| Err(T3Error::rejected(failure)))
+            }
+            ServerEvent::Failed(error) => {
+                self.finished = true;
+                Some(Err(error))
+            }
+        }
+    }
+}
+
+impl Drop for RpcStream {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.commands.try_send(ConnectionCommand::Send(
+                serde_json::to_string(&crate::frame::ClientFrame::Interrupt {
+                    request_id: self.request_id.clone(),
+                })
+                .unwrap_or_default(),
+            ));
+        }
+    }
+}
