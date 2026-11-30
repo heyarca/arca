@@ -29,7 +29,7 @@ export type AttachState =
   | { status: "confirm"; account: RelayConnection["account"]; repositories: Repository[]; repository: Repository }
   | { status: "attached"; connection: RelayConnection };
 
-export type ChatMessage = NativeChatMessage & { runId?: string | null };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null };
 export type ChatThread = NativeChatThread & {
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
@@ -127,12 +127,13 @@ export interface DesktopData {
   localMeetings?: import("./localMeetings").LocalMeetings;
   /** POST /v3/gestures on the local Brain; absent where the host has none. */
   dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
+  memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
-  memoryDays?(before: string | null, offsetMinutes: number): Promise<{ days: MemoryDay[] }>;
-  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean }>;
+  memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
+  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean; deferred?: boolean }>;
   signInState(): Promise<SignInSnapshot>;
   subscribeSignIn(onState: (snapshot: SignInSnapshot) => void): Promise<() => void>;
   startSignIn(): Promise<SignInState>;

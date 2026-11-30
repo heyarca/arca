@@ -32,6 +32,7 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
   const base = "/v3/meetings";
   return {
     list: () => client.json("GET", base),
+    recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
     import: (file) => client.upload(base + "/import?" + new URLSearchParams(Object.entries(choice())), file),

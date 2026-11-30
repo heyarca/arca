@@ -91,6 +91,8 @@ struct Meetings {
     chat: App,
     dir: PathBuf,
     model_dir: PathBuf,
+    recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), Value>>,
+    unreadable: std::sync::atomic::AtomicBool,
     worker: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
@@ -114,12 +116,21 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     fs::rename(temp, path)?;
     Ok(())
 }
+fn meeting_row(m: &Meeting) -> Value {
+    json!({"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
+}
 impl Meetings {
     fn folder(&self, id: Uuid) -> PathBuf {
         self.dir.join(id.to_string())
     }
     fn save(&self, m: &Meeting) -> Result<()> {
-        write(&self.folder(m.id).join("meeting.json"), m)
+        let mut rows = self
+            .recent
+            .write()
+            .map_err(|_| Failure("could not index local meetings"))?;
+        write(&self.folder(m.id).join("meeting.json"), m)?;
+        rows.insert((m.created_at, m.id), meeting_row(m));
+        Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
         read(&self.folder(id).join("meeting.json"))
@@ -192,13 +203,22 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         chat,
         dir,
         model_dir,
+        recent: Default::default(),
+        unreadable: Default::default(),
         worker: Mutex::new(()),
         talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
     });
     if let Ok(ids) = app.ids() {
         for id in ids {
+            if !app.folder(id).join("meeting.json").is_file() {
+                continue;
+            }
             if let Ok(mut m) = app.get(id) {
+                app.recent
+                    .write()
+                    .map_err(|_| Error::Config("could not index local meetings".into()))?
+                    .insert((m.created_at, m.id), meeting_row(&m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error=Some("Notes interrupted. Check the saved AI thread before requesting another run.".into());
@@ -212,8 +232,14 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                         app.queue(id);
                     }
                 }
+            } else {
+                app.unreadable
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
+    } else {
+        app.unreadable
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(Router::new()
         .route("/v3/talk/prepare", post(inference::prepare))
@@ -222,6 +248,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
         )
         .route("/v3/meetings", get(list))
+        .route("/v3/meetings/recent", get(recent))
         .route(
             "/v3/meetings/import",
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
@@ -242,6 +269,21 @@ async fn set_settings(
     write(&s.dir.join("preferences.json"), &p)?;
     Ok(Json(p))
 }
+async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
+    if s.unreadable.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(Failure("could not read local meetings"));
+    }
+    Ok(Json(
+        s.recent
+            .read()
+            .map_err(|_| Failure("could not read local meetings"))?
+            .values()
+            .rev()
+            .take(3)
+            .cloned()
+            .collect(),
+    ))
+}
 async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     let mut rows = vec![];
     let mut open = vec![];
@@ -260,7 +302,7 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
                 }
             }
         }
-        rows.push(json!({"id":id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model}));
+        rows.push(meeting_row(&m));
     }
     rows.sort_by_key(|v| std::cmp::Reverse(v["createdAt"].as_i64()));
     if !open.is_empty() {
@@ -372,6 +414,8 @@ mod tests {
             chat,
             dir: path.to_owned(),
             model_dir: path.join("models"),
+            recent: Default::default(),
+            unreadable: Default::default(),
             worker: Mutex::new(()),
             talk_worker: Mutex::new(None),
             capture: Mutex::new(None),

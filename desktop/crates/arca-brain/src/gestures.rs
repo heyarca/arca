@@ -136,6 +136,16 @@ impl BrainStore {
         })
     }
 
+    /// Only acknowledge an Execute reservation after the engine accepted its launch.
+    pub fn finish_execute(&self, id: &str) -> Result<(), BrainError> {
+        self.with_tx(|tx, _| {
+            if tx.execute("UPDATE gesture_receipts SET state='accepted' WHERE gesture_id=?1 AND action='execute' AND run_id IS NOT NULL", [id])? == 0 {
+                return Err(BrainError::NotFound(id.into()));
+            }
+            Ok(())
+        })
+    }
+
     /// Desktop reaction history in acceptance order. Older receipt producers also use this table.
     pub fn chat_reactions(
         &self,

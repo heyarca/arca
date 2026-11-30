@@ -80,24 +80,35 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(timer); }, [notice]);
+  const executeRequest = useRef<{ key: string; commandId: string; pending: boolean } | null>(null);
   async function onGesture(action: HighlightAction, highlight: HighlightSelection) {
     const name = brainLabel(ACTION_LABELS[action], lang);
-    if (action === "execute") {
-      // A highlight becomes a real task: a new thread whose prompt is the quote plus the message it came from.
-      const prompt = `${t("executePrompt")}\n\n> ${highlight.quote.replace(/\n/g, "\n> ")}\n\n${t("executeContext")}\n\n${highlight.text}`;
-      const source = chat.detail;
-      if (!source || source.id !== highlight.threadId) return;
-      setNotice(null);
-      pinned.current = true;
-      void chat.send(prompt, selection, undefined, { source, onAccepted: () => setNotice({ ok: true, text: t("executeStarted") }) });
-      return;
-    }
     if (!data.dispatchGesture) { setNotice({ ok: false, text: t("highlightFailed").replace("{action}", name) }); return; }
+    const request = buildHighlightRequestFor(action, highlight, { collectionId: "chat", commandId: crypto.randomUUID() });
+    const key = JSON.stringify(request.target);
+    const generation = chat.viewGeneration;
+    if (action === "execute") {
+      if (executeRequest.current?.key === key) {
+        if (executeRequest.current.pending) return;
+        request.commandId = executeRequest.current.commandId;
+      }
+      executeRequest.current = { key, commandId: request.commandId, pending: true };
+    }
     try {
-      const receipt = await data.dispatchGesture(buildHighlightRequestFor(action, highlight, { collectionId: "chat", commandId: crypto.randomUUID() }));
-      setNotice(receipt.status === "rejected" ? { ok: false, text: t("highlightError").replace("{action}", name) } : { ok: true, text: t("highlightSaved").replace("{action}", name) });
+      const receipt = await data.dispatchGesture(request);
+      if (!chat.isCurrentView(generation)) return;
+      if (receipt.status === "rejected") throw new Error("gesture rejected");
+      if (action === "execute") {
+        if (!receipt.runId) throw new Error("missing Execute thread");
+        executeRequest.current = null;
+        void chat.openThread(receipt.runId);
+        void chat.loadThreads();
+        setNotice({ ok: true, text: t("executeStarted") });
+      } else setNotice({ ok: true, text: t("highlightSaved").replace("{action}", name) });
     } catch {
-      setNotice({ ok: false, text: t("highlightError").replace("{action}", name) });
+      if (chat.isCurrentView(generation)) setNotice({ ok: false, text: t("highlightError").replace("{action}", name) });
+    } finally {
+      if (action === "execute" && executeRequest.current?.commandId === request.commandId) executeRequest.current.pending = false;
     }
   }
   async function onReact(emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) {
@@ -184,14 +195,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
             const runId = message.runId;
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? [] : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? [] : [];
-            const ref = { threadId: thread.id, messageId: message.id, sourceRevision: message.createdAt };
+            const ref = { threadId: thread.id, messageId: message.id, sourceRevision: message.revision ?? message.createdAt };
             return <li key={message.id} data-role={message.role} data-fresh={fresh || undefined}>
               {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
               {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
               {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
                 : <>
                   <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
-                    <div data-message-id={message.id} data-thread-id={thread.id} data-source-revision={message.createdAt}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={data.readMarkdownFile ? setMdFile : undefined} /></div>
+                    <div data-message-id={message.id} data-thread-id={thread.id} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={data.readMarkdownFile ? setMdFile : undefined} /></div>
                   </div>
                   {message.role === "user" && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
                   {pendingReply && <WorkingRow since={message.createdAt} />}
@@ -199,6 +210,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed }: {
                 </>}
             </li>;
           })}</ol>
+          {chat.running && !chat.pending && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />

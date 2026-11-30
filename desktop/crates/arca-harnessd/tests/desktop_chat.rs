@@ -168,6 +168,26 @@ async fn authenticated_history_does_not_launch_an_engine() {
         ('deleted','user','2026-11-05T12:00:00');",
     )
     .unwrap();
+    db.execute_batch(
+        "CREATE TABLE orchestration_v2_projection_runs(thread_id, status);
+        INSERT INTO orchestration_v2_projection_runs VALUES ('chat','waiting');",
+    )
+    .unwrap();
+    let deferred = http
+        .post(format!(
+            "http://127.0.0.1:{port}/v3/memory/days/2026-11-02/summary"
+        ))
+        .bearer_auth(&bearer)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(deferred["deferred"], true);
     let expected_days = ["2026-11-02T12:00:00", "2026-11-03T12:00:00"].map(|stamp| {
         db.query_row("SELECT date(?1, 'localtime')", [stamp], |row| {
             row.get::<_, String>(0)
@@ -211,10 +231,26 @@ async fn gestures_route_remembers_and_dedupes_without_an_engine() {
     let port: u16 = ready.strip_prefix("listening ").unwrap().parse().unwrap();
     let base = format!("http://127.0.0.1:{port}");
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let dir = profile.path().join("engine/userdata");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("statev2.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE orchestration_v2_projection_messages(thread_id, message_id, payload_json);
+        CREATE TABLE orchestration_v2_projection_threads(thread_id, deleted_at);
+        INSERT INTO orchestration_v2_projection_threads VALUES ('t1',NULL);",
+    )
+    .unwrap();
+    let message = serde_json::json!({"id":"m1","threadId":"t1","role":"assistant","createdBy":"agent","creationSource":"provider",
+        "updatedAt":"r1","text":"Ship the beta on Friday","streaming":false});
+    db.execute(
+        "INSERT INTO orchestration_v2_projection_messages VALUES ('t1','m1',?1)",
+        [message.to_string()],
+    )
+    .unwrap();
     let gesture = |command: &str, quote: &str| {
         serde_json::json!({
             "kind": "highlight", "commandId": command, "collectionId": "chat", "action": "remember",
-            "target": {"threadId": "t1", "messageId": "m1", "sourceRevision": "r1",
+            "target": {"author":"user","threadId": "t1", "messageId": "m1", "sourceRevision": "r1",
                        "startByte": 0, "endByte": quote.len(), "quote": quote}
         })
     };
@@ -240,6 +276,25 @@ async fn gestures_route_remembers_and_dedupes_without_an_engine() {
         .await
         .unwrap();
     assert_eq!(first["status"], "accepted");
+    let duplicate: serde_json::Value = post(gesture("different-id", "Ship the beta on Friday"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["memoryRef"], duplicate["memoryRef"]);
+    let writings: serde_json::Value = http
+        .get(format!("{base}/v3/memory/writings"))
+        .bearer_auth(&bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(writings["writings"], serde_json::json!([]));
+    let mut stale = gesture("stale", "Ship the beta on Friday");
+    stale["target"]["sourceRevision"] = "old".into();
+    assert_eq!(post(stale).await.status(), 400);
     let replay: serde_json::Value = post(gesture("c1", "Ship the beta on Friday"))
         .await
         .json()

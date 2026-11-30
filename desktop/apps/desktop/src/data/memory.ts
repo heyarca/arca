@@ -103,14 +103,15 @@ export type MemoryDay = {
 };
 
 export interface MemoryData {
+  memorySequence?(): Promise<number>;
   memoryIndex(): Promise<MemoryIndex>;
   memoryEntity(id: string): Promise<MemoryPage>;
   memorySearch(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
   /** Days strictly before `before` (YYYY-MM-DD), newest first, a page at a time. */
-  memoryDays?(before: string | null, offsetMinutes: number): Promise<{ days: MemoryDay[] }>;
+  memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
   /** Writes a missing day's entry on the subscription engine. */
-  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean }>;
+  summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean; deferred?: boolean }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +153,7 @@ export type SectionRow = MemoryEntryRow & { promiseCount: number; overdue: boole
 export type Section = { needsYou: SectionRow[]; rest: SectionRow[] };
 
 function openPromisesOf(entry: MemoryEntryRow, index: MemoryIndex): MemoryPromise[] {
-  return index.promises.filter((p) => p.status === "open" && (entry.kind === "project"
+  return index.promises.filter((p) => p.status === "open" && (p.promisorId === index.ownerId || p.beneficiaryId === index.ownerId) && (entry.kind === "project"
     ? p.projectIds.includes(entry.id)
     : p.promisorId === entry.id || p.beneficiaryId === entry.id));
 }
@@ -176,7 +177,7 @@ export function promiseGroups(index: MemoryIndex, now: Date = new Date()): { iOw
   const open = index.promises.filter((p) => p.status === "open").sort((a, b) => comparePromises(a, b, now));
   return {
     iOwe: open.filter((p) => p.promisorId === index.ownerId),
-    owedToMe: open.filter((p) => p.promisorId !== index.ownerId),
+    owedToMe: open.filter((p) => p.beneficiaryId === index.ownerId && p.promisorId !== index.ownerId),
   };
 }
 
@@ -266,7 +267,7 @@ function mutualOf(promise: MemoryPromise, personId: string): MutualPromise {
     id: promise.id,
     direction: theyOwe ? "owedToMe" : "owedByMe",
     action: promise.action,
-    counterpartyId: theyOwe ? promise.beneficiaryId : promise.promisorId,
+    counterpartyId: personId,
     state: promise.status,
     dueAt: promise.dueAt === null ? null : iso(promise.dueAt),
     dueLocalDate: promise.dueLocalDate,
@@ -275,9 +276,9 @@ function mutualOf(promise: MemoryPromise, personId: string): MutualPromise {
   };
 }
 
-export function dossierOf(page: MemoryPage, org: { name: string } | null = null): PersonDossier {
+export function dossierOf(page: MemoryPage, ownerId: string, org: { name: string } | null = null): PersonDossier {
   const lastAt = page.events[0]?.occurredAt ?? null;
-  const promises = [...page.owedBy, ...page.owedTo].map((p) => mutualOf(p, page.entity.id));
+  const promises = [...page.owedBy, ...page.owedTo].filter((p) => p.promisorId === ownerId || p.beneficiaryId === ownerId).map((p) => mutualOf(p, page.entity.id));
   const conversations: RecentConversation[] = page.events.map((event) => ({
     eventId: event.eventId,
     channel: event.channel,
@@ -305,7 +306,7 @@ function readOnly(): Promise<never> {
   return Promise.reject(new Error("the desktop memory is read-only here"));
 }
 
-export function liveBrain(memory: MemoryData): BrainData {
+export function liveBrain(memory: MemoryData, ownerId: string): BrainData {
   return {
     readOnly: true,
     listPeople: async (): Promise<PersonSummary[]> => {
@@ -316,7 +317,7 @@ export function liveBrain(memory: MemoryData): BrainData {
     getPersonDossier: async (personId) => {
       const page = await memory.memoryEntity(personId);
       const org = page.links.find((link) => link.kind === "org") ?? null;
-      return dossierOf(page, org);
+      return dossierOf(page, ownerId, org);
     },
     dispatchGesture: readOnly,
     threadAnnotations: (threadId) => Promise.resolve({ threadId, highlights: [], reactions: [], statuses: [] }),

@@ -55,6 +55,7 @@ pub(super) struct Memory {
     biography: PathBuf,
     /// One extraction at a time on the shared memory thread.
     extracting: Mutex<()>,
+    executing: Mutex<()>,
     thread_file: PathBuf,
 }
 
@@ -122,7 +123,7 @@ struct GestureTarget {
     end_byte: i64,
     #[serde(default)]
     quote: String,
-    /// Who wrote the highlighted message: "user" text is the user's own writing.
+    /// Wire hint only. The route overwrites this from the engine projection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     author: Option<String>,
 }
@@ -132,7 +133,7 @@ pub(super) enum GestureOutcome {
     Conflict,
     Invalid(&'static str),
     /// Execute needs a run started on the engine; the caller starts it and
-    /// then records the receipt with [`Memory::record_execute`].
+    /// reserves a durable launch id before asking the engine.
     NeedsRun,
 }
 
@@ -179,6 +180,7 @@ impl Memory {
             meetings: profile.join("meetings"),
             biography: profile.join("biography"),
             extracting: Mutex::new(()),
+            executing: Mutex::new(()),
             thread_file,
         })
     }
@@ -478,13 +480,15 @@ TURN>>>"#,
             origin: ORIGIN.into(),
             command_id: g.command_id.clone(),
             request_hash: hash.into(),
-            target_ref: format!(
-                "{}/{}@{}",
-                g.target.thread_id, g.target.message_id, g.target.source_revision
-            ),
+            target_ref: serde_json::to_string(&g.target)?,
             action,
             mapping_version: 1,
-            state: "accepted".into(),
+            state: if run_id.is_some() {
+                "launching"
+            } else {
+                "accepted"
+            }
+            .into(),
             memory_ref,
             run_id,
         }) {
@@ -519,6 +523,9 @@ TURN>>>"#,
     ) -> std::result::Result<Option<GestureOutcome>, BrainError> {
         let id = gesture_id(&self.owner, &g.command_id);
         match self.store.get_gesture_receipt(&id) {
+            Ok(r) if r.request_hash == hash && r.state == "launching" => {
+                Ok(Some(GestureOutcome::NeedsRun))
+            }
             Ok(r) if r.request_hash == hash => {
                 Ok(Some(GestureOutcome::Done(self.receipt_json(&r, true)?)))
             }
@@ -557,7 +564,17 @@ TURN>>>"#,
             Some("execute") => return Ok(GestureOutcome::NeedsRun),
             _ => return Ok(GestureOutcome::Invalid("unknown highlight action")),
         };
-        let key = format!("gesture\u{1f}{}\u{1f}{}", self.owner, g.command_id);
+        let key = json!([
+            self.owner,
+            g.collection_id,
+            g.target.thread_id,
+            g.target.message_id,
+            g.target.source_revision,
+            g.target.start_byte,
+            g.target.end_byte,
+            g.action
+        ])
+        .to_string();
         let event = self.store.record_event(
             &commit("event", &key),
             NewEvent {
@@ -570,7 +587,7 @@ TURN>>>"#,
                 occurred_at: now_ms(),
                 trust: EventTrust::Direct,
                 source_ref: json!({"threadId": g.target.thread_id, "messageId": g.target.message_id, "title": quote.chars().take(80).collect::<String>()}),
-                content_hash: hash.clone(),
+                content_hash: self::hash(quote),
             },
         )?;
         let event_id = event.value.id;
@@ -599,7 +616,7 @@ TURN>>>"#,
         let slot = format!(
             "{subject}\u{1f}{}\u{1f}{}",
             predicate.as_str(),
-            g.command_id
+            self::hash(&key)
         );
         let claim = self.store.add_claim(
             &commit("claim", &key),
@@ -610,7 +627,7 @@ TURN>>>"#,
                 object_entity_id: None,
                 value: Some(match g.target.author.as_deref() {
                     Some(author @ ("user" | "assistant")) => {
-                        json!({"text": quote, "author": author})
+                        json!({"text": quote, "verifiedAuthor": author})
                     }
                     _ => text_value(quote),
                 }),
@@ -645,8 +662,12 @@ TURN>>>"#,
                 collection_id: g.collection_id.clone(),
                 action_family: family.into(),
                 canonical_target: format!(
-                    "{}/{}:{}-{}",
-                    g.target.thread_id, g.target.message_id, g.target.start_byte, g.target.end_byte
+                    "{}/{}@{}:{}-{}",
+                    g.target.thread_id,
+                    g.target.message_id,
+                    g.target.source_revision,
+                    g.target.start_byte,
+                    g.target.end_byte
                 ),
                 event_id,
             },
@@ -654,7 +675,7 @@ TURN>>>"#,
         Ok(GestureOutcome::Done(receipt))
     }
 
-    pub fn record_execute(
+    fn reserve_execute(
         &self,
         g: &Gesture,
         run: &str,
@@ -848,14 +869,21 @@ TURN>>>"#,
             .store
             .claims_by_predicate(ClaimPredicate::Note)?
             .iter()
-            .filter(|c| c.value.as_ref().is_some_and(|v| v["author"] == "user"))
+            .filter(|c| {
+                c.value
+                    .as_ref()
+                    .is_some_and(|v| v["verifiedAuthor"] == "user")
+            })
             .map(|c| self.claim_json(c))
             .collect();
         Ok(json!({"writings": rows}))
     }
 
-    fn day_file(&self, day: &str) -> PathBuf {
-        self.biography.join(format!("{day}.json"))
+    fn day_file(&self, day: &str, lang: &str) -> PathBuf {
+        self.biography.join(format!(
+            "{day}.{}.json",
+            if lang == "ko" { "ko" } else { "en" }
+        ))
     }
 
     /// Daily entries, newest first, for days before `before`: what happened
@@ -864,13 +892,21 @@ TURN>>>"#,
     pub fn days_json(
         &self,
         offset: i64,
+        timezone: Option<&str>,
+        lang: &str,
         before: Option<&str>,
         limit: i64,
     ) -> std::result::Result<Value, BrainError> {
         let index = self.store.memory_index()?;
         let ledger = self.store.list_promises(None)?;
         let mut days = Vec::new();
-        for (day, events) in self.store.activity_days(offset, before, limit)? {
+        let page = self.store.activity_days(offset, timezone, before, limit)?;
+        let event_ids = page
+            .iter()
+            .flat_map(|(_, events)| events.iter().map(|e| e.id.as_str()))
+            .collect::<Vec<_>>();
+        let links = self.store.activity_links(&event_ids)?;
+        for (day, events) in page {
             let ids: std::collections::BTreeSet<&str> =
                 events.iter().map(|e| e.id.as_str()).collect();
             let mut people = std::collections::BTreeMap::new();
@@ -887,8 +923,8 @@ TURN>>>"#,
                 }
             };
             for e in &events {
-                for linked in self.store.event_entities(&e.id).unwrap_or_default() {
-                    person(&linked.id);
+                for linked in links.entities.get(&e.id).into_iter().flatten() {
+                    person(linked);
                 }
             }
             let promises: Vec<Value> = ledger
@@ -900,30 +936,30 @@ TURN>>>"#,
                 })
                 .map(|p| self.promise_json(p))
                 .collect();
+            let decision_ids: std::collections::HashSet<&String> = ids
+                .iter()
+                .filter_map(|id| links.claims.get(*id))
+                .flatten()
+                .collect();
             let decisions: Vec<Value> = index
                 .decisions
                 .iter()
-                .filter(|d| {
-                    self.store
-                        .claim_evidence(&d.claim.id)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|ev| ids.contains(ev.event_id.as_str()))
-                })
+                .filter(|d| decision_ids.contains(&d.claim.id))
                 .map(|d| {
                     let mut v = self.claim_json(&d.claim);
                     v["replacedBy"] = json!(d.replaced_by);
                     v
                 })
                 .collect();
-            let key = day_key(&events);
-            let summary = std::fs::read(self.day_file(&day))
+            let episodes: Vec<_> = events.iter().map(|e| self.episode_json(e)).collect();
+            let key = day_key(&events, &episodes);
+            let summary = std::fs::read(self.day_file(&day, lang))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .filter(|v| v["key"] == key)
                 .and_then(|v| v["text"].as_str().map(str::to_owned));
             days.push(json!({"day": day, "key": key, "summary": summary,
-                "episodes": events.iter().map(|e| self.episode_json(e)).collect::<Vec<_>>(),
+                "episodes": episodes,
                 "people": people.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
                 "promises": promises, "decisions": decisions}));
         }
@@ -936,27 +972,28 @@ TURN>>>"#,
         &self,
         day: &str,
         offset: i64,
+        timezone: Option<&str>,
         lang: &str,
     ) -> std::result::Result<Option<(String, String)>, BrainError> {
         let next = next_day(day);
         let Some((_, events)) = self
             .store
-            .activity_days(offset, next.as_deref(), 1)?
+            .activity_days(offset, timezone, next.as_deref(), 1)?
             .into_iter()
             .find(|(d, _)| d == day)
         else {
             return Ok(None);
         };
-        let key = day_key(&events);
-        let current = std::fs::read(self.day_file(day))
+        let episodes: Vec<_> = events.iter().map(|e| self.episode_json(e)).collect();
+        let key = day_key(&events, &episodes);
+        let current = std::fs::read(self.day_file(day, lang))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         if current.is_some_and(|v| v["key"] == key) {
             return Ok(None);
         }
         let mut material = String::new();
-        for e in events.iter().rev() {
-            let ep = self.episode_json(e);
+        for (e, ep) in events.iter().zip(&episodes).rev() {
             let body = self.store.event_text(&e.id)?.unwrap_or_default();
             let text = match ep["tldr"].as_str() {
                 Some(tldr) => format!("Meeting \"{}\": {tldr}", ep["title"].as_str().unwrap_or("")),
@@ -989,11 +1026,11 @@ TURN>>>"#,
         )))
     }
 
-    pub fn save_day(&self, day: &str, key: &str, text: &str) -> std::io::Result<()> {
+    pub fn save_day(&self, day: &str, lang: &str, key: &str, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.biography)?;
-        let tmp = self.day_file(day).with_extension("tmp");
+        let tmp = self.day_file(day, lang).with_extension("tmp");
         std::fs::write(&tmp, json!({"key": key, "text": text}).to_string())?;
-        std::fs::rename(tmp, self.day_file(day))
+        std::fs::rename(tmp, self.day_file(day, lang))
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
@@ -1025,11 +1062,14 @@ TURN>>>"#,
     }
 }
 
-/// Identity of one day's material: its sorted event ids.
-fn day_key(events: &[arca_brain::Event]) -> String {
-    let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
-    ids.sort_unstable();
-    hash(&ids.join(","))
+/// Include the meeting title and TLDR because notes may change after ingest.
+fn day_key(events: &[arca_brain::Event], episodes: &[Value]) -> String {
+    let materials: Vec<_> = events
+        .iter()
+        .zip(episodes)
+        .map(|(e, ep)| (&e.id, &e.content_hash, &ep["title"], &ep["tldr"]))
+        .collect();
+    hash(&json!(materials).to_string())
 }
 /// The calendar day after `YYYY-MM-DD`, for an exclusive upper bound.
 fn next_day(day: &str) -> Option<String> {
@@ -1049,7 +1089,9 @@ fn gesture_id(owner: &str, command: &str) -> String {
     arca_brain::gesture_id(owner, ORIGIN, command)
 }
 fn request_hash(g: &Gesture) -> String {
-    hash(&serde_json::to_string(g).unwrap_or_default())
+    let mut canonical = g.clone();
+    canonical.target.author = None;
+    hash(&serde_json::to_string(&canonical).unwrap_or_default())
 }
 
 /// The JSON object in a model reply, tolerating a code fence or prose around it.
@@ -1061,27 +1103,144 @@ pub(super) fn parse_extraction(reply: &str) -> Option<Extraction> {
 
 // ---- routes ----
 
-pub(super) async fn gestures(State(s): State<App>, Json(g): Json<Gesture>) -> Response {
+/// Attribute a selection only after locating that exact UTF-8 span in the current,
+/// non-streaming revision. The old renderer submitted generated Execute briefs as user turns.
+fn verified_author(g: &Gesture, m: &Value) -> Option<&'static str> {
+    if m["id"] != g.target.message_id || m["threadId"] != g.target.thread_id {
+        return None;
+    }
+    let body = m["text"].as_str()?;
+    let revision = m["updatedAt"]
+        .as_str()
+        .or_else(|| m["createdAt"].as_str())?;
+    let start = usize::try_from(g.target.start_byte).ok()?;
+    let end = usize::try_from(g.target.end_byte).ok()?;
+    if revision != g.target.source_revision
+        || m["streaming"] == true
+        || start >= end
+        || body.get(start..end)? != g.target.quote
+    {
+        return None;
+    }
+    let role = match m["role"].as_str()? {
+        "assistant" => "assistant",
+        "user" if m["createdBy"] == "user" && matches!(m["creationSource"].as_str(), Some("web" | "mobile"))
+            && m["context"]["guest"].is_null()
+            && !g.target.message_id.starts_with("arca-execute-")
+            && !["Do this:\n\n> ", "이 일을 해줘:\n\n> ", "Please do this. Ask before anything external or hard to undo.\n\n> ", "다음을 실행해 주세요. 외부로 보내거나 되돌리기 어려운 일은 하기 전에 먼저 물어봐 주세요.\n\n> "].iter().any(|prefix| body.starts_with(prefix)) => "user",
+        "user" => "assistant",
+        _ => return None,
+    };
+    Some(role)
+}
+
+const EXECUTE_PREFIX: &str =
+    "Act on this selection. Ask before anything external or hard to undo.\n\n> ";
+
+/// Only the copied quote inherits its verified author. Scaffolding and mixed spans do not.
+fn selection_author(memory: &Memory, g: &Gesture, m: &Value) -> Result<Option<&'static str>> {
+    let Some(role) = verified_author(g, m) else {
+        return Ok(None);
+    };
+    let Some(receipt_id) = g.target.message_id.strip_prefix("arca-execute-") else {
+        return Ok(Some(role));
+    };
+    if m["role"] != "user" || m["creationSource"] != "server" {
+        return Ok(Some("assistant"));
+    }
+    let receipt = match memory.store.get_gesture_receipt(receipt_id) {
+        Ok(r) => r,
+        Err(BrainError::NotFound(_)) => return Ok(Some("assistant")),
+        Err(e) => return Err(brain_err(e)),
+    };
+    let original = serde_json::from_str::<GestureTarget>(&receipt.target_ref).ok();
+    let copied_user_span = original.is_some_and(|t| {
+        let quote = t.quote.trim();
+        receipt.action == "execute"
+            && receipt.user_id == memory.owner
+            && receipt.run_id.as_deref() == Some(g.target.thread_id.as_str())
+            && t.author.as_deref() == Some("user")
+            && m["text"].as_str().is_some_and(|s| {
+                s.strip_prefix(EXECUTE_PREFIX)
+                    .is_some_and(|tail| tail.starts_with(quote))
+            })
+            && g.target.start_byte >= EXECUTE_PREFIX.len() as i64
+            && g.target.end_byte <= (EXECUTE_PREFIX.len() + quote.len()) as i64
+    });
+    Ok(Some(if copied_user_span {
+        "user"
+    } else {
+        "assistant"
+    }))
+}
+
+/// Read one authoritative message from this profile's pinned V2 projection.
+fn source_message(state: &std::path::Path, target: &GestureTarget) -> Result<Option<Value>> {
+    use rusqlite::{Connection, OpenFlags, OptionalExtension};
+    let path = state.join("engine/userdata/statev2.sqlite");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let failed = |_| Failure("could not verify the source message");
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(failed)?;
+    let row: Option<String> = db
+        .query_row(
+            "SELECT m.payload_json FROM orchestration_v2_projection_messages m
+         JOIN orchestration_v2_projection_threads t ON t.thread_id=m.thread_id
+         WHERE m.thread_id=?1 AND m.message_id=?2 AND t.deleted_at IS NULL",
+            (&target.thread_id, &target.message_id),
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(failed)?;
+    row.map(|raw| serde_json::from_str(&raw).map_err(|_| Failure("invalid source message")))
+        .transpose()
+}
+
+pub(super) async fn gestures(State(s): State<App>, Json(mut g): Json<Gesture>) -> Response {
+    let state = s.state.clone();
+    let target = g.target.clone();
+    let message = match tokio::task::spawn_blocking(move || source_message(&state, &target)).await {
+        Ok(Ok(row)) => row.unwrap_or(Value::Null),
+        Ok(Err(f)) => return f.into_response(),
+        Err(_) => return Failure("could not verify the source message").into_response(),
+    };
+    // Conflict detection hashes the wire fields independently of the client author hint.
+    let request = request_hash(&g);
+    if let Ok(prior) = s
+        .memory
+        .store
+        .get_gesture_receipt(&gesture_id(&s.memory.owner, &g.command_id))
+        && prior.request_hash != request
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"code":"idempotencyConflict"})),
+        )
+            .into_response();
+    }
+    let author = match selection_author(&s.memory, &g, &message) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    let Some(author) = author else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"code":"badRequest","message":"selection does not match the source message"}))).into_response();
+    };
+    g.target.author = Some(author.into());
     let memory = s.memory.clone();
     let probe = g.clone();
-    let outcome = tokio::task::spawn_blocking(move || memory.gesture(&probe)).await;
-    let outcome = match outcome {
+    let outcome = match tokio::task::spawn_blocking(move || memory.gesture(&probe)).await {
         Ok(Ok(o)) => o,
         Ok(Err(e)) => return brain_err(e).into_response(),
         Err(_) => return Failure("memory store failed").into_response(),
     };
     let outcome = match outcome {
-        GestureOutcome::NeedsRun => match execute(&s, &g).await {
-            Ok(run) => {
-                let memory = s.memory.clone();
-                match tokio::task::spawn_blocking(move || memory.record_execute(&g, &run)).await {
-                    Ok(Ok(o)) => o,
-                    Ok(Err(e)) => return brain_err(e).into_response(),
-                    Err(_) => return Failure("memory store failed").into_response(),
-                }
+        GestureOutcome::NeedsRun => {
+            match execute(&s, &g, message["text"].as_str().unwrap_or("")).await {
+                Ok(v) => v,
+                Err(f) => return f.into_response(),
             }
-            Err(f) => return f.into_response(),
-        },
+        }
         other => other,
     };
     match outcome {
@@ -1092,44 +1251,81 @@ pub(super) async fn gestures(State(s): State<App>, Json(g): Json<Gesture>) -> Re
     }
 }
 
-/// Start the execute run: a new approval-required chat thread on the
-/// subscription engine, briefed with the highlighted text.
-async fn execute(s: &App, g: &Gesture) -> Result<String> {
-    let quote = g.target.quote.trim();
-    let korean = quote
-        .chars()
-        .any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c));
-    let brief = if korean {
-        format!(
-            "다음을 실행해 주세요. 외부로 보내거나 되돌리기 어려운 일은 하기 전에 먼저 물어봐 주세요.\n\n> {quote}"
-        )
-    } else {
-        format!("Please do this. Ask before anything external or hard to undo.\n\n> {quote}")
-    };
-    let title: String = quote.chars().take(60).collect();
-    let thread = super::create(State(s.clone()), Json(approval(Some(title))))
-        .await?
-        .0;
-    let id = thread["id"]
+fn execute_workspace(thread: &Value) -> Result<(&str, Value)> {
+    let project = thread["projectId"]
         .as_str()
-        .ok_or(Failure("invalid run identity"))?
-        .to_owned();
-    let (rpc, mut stream, mid) = turns::start(s, &id, brief.clone(), approval(None)).await?;
+        .ok_or(Failure("missing source project"))?;
+    let strategy = match thread["worktreePath"].as_str() {
+        Some(path) => json!({"type":"existing_worktree", "worktreePath":path}),
+        None => json!({"type":"root"}),
+    };
+    Ok((project, strategy))
+}
+
+async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> {
+    let _one = s.memory.executing.lock().await;
+    if let Some(outcome) = s.memory.replay(g, &request_hash(g)).map_err(brain_err)?
+        && !matches!(outcome, GestureOutcome::NeedsRun)
+    {
+        return Ok(outcome);
+    }
+    let source = s.detail(&g.target.thread_id).await?;
+    let (project, strategy) = execute_workspace(&source["thread"])?;
+    let rpc = s.rpc().await?;
+    let (model, mode) = choose(&rpc, &approval(None)).await?;
+    let quote = g.target.quote.trim();
+    let id = hash(&gesture_id(&s.memory.owner, &g.command_id));
+    // Reserve the body in SQLite. The engine atomically launches the thread and
+    // first message under the same durable command id, including on crash/retry.
+    let reservation = s.memory.reserve_execute(g, &id).map_err(brain_err)?;
+    if matches!(reservation, GestureOutcome::Conflict) {
+        return Ok(reservation);
+    }
+    let brief = format!(
+        "{EXECUTE_PREFIX}{quote}\n\nSource message ({}):\n{context}",
+        g.target.author.as_deref().unwrap_or("unknown")
+    );
+    let mid = format!(
+        "arca-execute-{}",
+        gesture_id(&s.memory.owner, &g.command_id)
+    );
+    rpc.unary("orchestration.launchThread", &json!({
+        "commandId":format!("execute-{id}"), "threadId":id, "projectId":project,
+        "title":quote.chars().take(60).collect::<String>(), "runtimeMode":mode,
+        "modelSelection":model, "interactionMode":"default", "workspaceStrategy":strategy,
+        "creationSource":"server", "initialMessage":{"messageId":mid, "text":brief, "attachments":[]}
+    })).await?;
+    s.memory
+        .store
+        .finish_execute(&gesture_id(&s.memory.owner, &g.command_id))
+        .map_err(brain_err)?;
     let app = s.clone();
-    let run = id.clone();
     tokio::spawn(async move {
-        if let Ok(last) = turns::follow(&rpc, &mut stream, &run, &mid, None).await {
-            let answer = last["markdown"].as_str().unwrap_or("").to_owned();
-            after_turn(app, run, mid, brief, answer);
+        // Replay this new thread from its first event so a fast reply or approval
+        // that arrived before the launch acknowledgement is still handled.
+        if let Ok(mut stream) = rpc
+            .subscribe_thread(arca_t3::ThreadId::new(&id), Some(0), true)
+            .await
+            && let Ok(last) = turns::follow(&rpc, &mut stream, &id, &mid, None).await
+        {
+            after_turn(
+                app,
+                id,
+                mid,
+                brief,
+                last["markdown"].as_str().unwrap_or("").into(),
+            );
         }
     });
-    Ok(id)
+    let _rows = super::list(State(s.clone())).await;
+    Ok(reservation)
 }
 
 /// Gesture runs and memory extraction never act without asking.
 fn approval(title: Option<String>) -> Selection {
     Selection {
         title,
+        subscription_only: true,
         access: Some("approval-required".into()),
         ..Default::default()
     }
@@ -1157,15 +1353,32 @@ pub(super) fn after_turn(s: App, thread: String, message: String, user: String, 
 }
 
 /// The hidden thread every memory turn (extraction, day summaries) runs in.
+fn memory_selection(title: Option<String>) -> Selection {
+    Selection {
+        text_only: true,
+        ..approval(title)
+    }
+}
+
 async fn memory_thread(s: &App) -> Result<String> {
+    let selected = memory_selection(Some("Arca memory".into()));
+    selected.verify_tool_policy()?;
     if let Some(id) = s.memory.memory_thread()
-        && s.detail(&id).await.is_ok()
+        && let Ok(p) = s.detail(&id).await
+        && let Some(provider) = p["thread"]["modelSelection"]["instanceId"].as_str()
+        && choose(
+            &s.rpc().await?,
+            &Selection {
+                provider: Some(provider.into()),
+                ..memory_selection(None)
+            },
+        )
+        .await
+        .is_ok()
     {
         return Ok(id);
     }
-    let t = super::create(State(s.clone()), Json(approval(Some("Arca memory".into()))))
-        .await?
-        .0;
+    let t = super::create(State(s.clone()), Json(selected)).await?.0;
     let id = t["id"]
         .as_str()
         .ok_or(Failure("invalid memory thread"))?
@@ -1176,6 +1389,7 @@ async fn memory_thread(s: &App) -> Result<String> {
 }
 
 async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
+    memory_selection(None).verify_tool_policy()?;
     let _one = s.memory.extracting.lock().await;
     let memory = s.memory.clone();
     let text = body.to_owned();
@@ -1184,7 +1398,7 @@ async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;
     let thread = memory_thread(s).await?;
-    let last = turns::background(s, &thread, prompt, approval(None)).await?;
+    let last = turns::background(s, &thread, prompt, memory_selection(None)).await?;
     let Some(x) = parse_extraction(last["markdown"].as_str().unwrap_or("")) else {
         return Err(Failure("extraction reply was not JSON"));
     };
@@ -1203,13 +1417,25 @@ pub(super) struct DaysQuery {
     #[serde(default)]
     offset: i64,
     before: Option<String>,
+    timezone: Option<String>,
+    #[serde(default)]
+    lang: String,
 }
 pub(super) async fn days(
     State(s): State<App>,
     axum::extract::Query(q): axum::extract::Query<DaysQuery>,
 ) -> Response {
     let m = s.memory.clone();
-    read(move || m.days_json(q.offset, q.before.as_deref(), 7)).await
+    read(move || {
+        m.days_json(
+            q.offset,
+            q.timezone.as_deref(),
+            &q.lang,
+            q.before.as_deref(),
+            7,
+        )
+    })
+    .await
 }
 pub(super) async fn writings(State(s): State<App>) -> Response {
     let m = s.memory.clone();
@@ -1217,11 +1443,31 @@ pub(super) async fn writings(State(s): State<App>) -> Response {
 }
 #[derive(Deserialize)]
 pub(super) struct SummaryRequest {
+    timezone: Option<String>,
     #[serde(default)]
     offset: i64,
     #[serde(default)]
     lang: String,
 }
+fn active_chat(path: &std::path::Path, hidden: Option<&str>) -> Result<bool> {
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let failed = |_| Failure("could not check active chat runs");
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(failed)?;
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=r.thread_id
+        WHERE t.deleted_at IS NULL AND r.thread_id IS NOT ?1
+        AND r.status IN ('preparing','queued','starting','running','waiting'))",
+        [hidden],
+        |r| r.get(0),
+    )
+    .map_err(failed)
+}
+
 /// Write one missing day's entry on the subscription engine, like meeting notes.
 pub(super) async fn summarize_day(
     State(s): State<App>,
@@ -1236,25 +1482,39 @@ pub(super) async fn summarize_day(
             .into_response();
     }
     let _one = s.memory.extracting.lock().await;
+    let path = s.state.join("engine/userdata/statev2.sqlite");
+    let hidden = s.memory.memory_thread();
+    let busy = tokio::task::spawn_blocking(move || active_chat(&path, hidden.as_deref())).await;
+    match busy {
+        Ok(Ok(true)) => {
+            return Json(json!({"day": day,"generated": false,"deferred":true})).into_response();
+        }
+        Ok(Ok(false)) => {}
+        _ => return Failure("could not check active chat runs").into_response(),
+    }
+    let lang = r.lang.clone();
     let m = s.memory.clone();
     let d = day.clone();
-    let prompt =
-        match tokio::task::spawn_blocking(move || m.day_prompt(&d, r.offset, &r.lang)).await {
-            Ok(Ok(p)) => p,
-            Ok(Err(e)) => return brain_err(e).into_response(),
-            Err(_) => return Failure("memory store failed").into_response(),
-        };
+    let prompt = match tokio::task::spawn_blocking(move || {
+        m.day_prompt(&d, r.offset, r.timezone.as_deref(), &r.lang)
+    })
+    .await
+    {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => return brain_err(e).into_response(),
+        Err(_) => return Failure("memory store failed").into_response(),
+    };
     let Some((key, prompt)) = prompt else {
         return Json(json!({"day": day, "generated": false})).into_response();
     };
     let result = async {
         let thread = memory_thread(&s).await?;
-        let last = turns::background(&s, &thread, prompt, approval(None)).await?;
+        let last = turns::background(&s, &thread, prompt, memory_selection(None)).await?;
         let text = last["markdown"].as_str().unwrap_or("").trim().to_owned();
         if text.is_empty() {
             return Err(Failure("empty day summary"));
         }
-        s.memory.save_day(&day, &key, &text)?;
+        s.memory.save_day(&day, &lang, &key, &text)?;
         Ok(text)
     }
     .await;
@@ -1262,6 +1522,11 @@ pub(super) async fn summarize_day(
         Ok(text) => Json(json!({"day": day, "generated": true, "summary": text})).into_response(),
         Err(f) => f.into_response(),
     }
+}
+
+pub(super) async fn sequence(State(s): State<App>) -> Response {
+    let m = s.memory.clone();
+    read(move || Ok(json!(m.store.current_seq()?))).await
 }
 
 pub(super) async fn index(State(s): State<App>) -> Response {
@@ -1473,13 +1738,59 @@ mod tests {
             m.gesture(&exec).unwrap(),
             GestureOutcome::NeedsRun
         ));
-        let receipt = done(m.record_execute(&exec, "thread-9").unwrap());
+        let receipt = done(m.reserve_execute(&exec, "thread-9").unwrap());
         assert_eq!(receipt["runId"], "thread-9");
+        assert!(matches!(
+            m.gesture(&exec).unwrap(),
+            GestureOutcome::NeedsRun
+        ));
+        m.store
+            .finish_execute(&gesture_id(&m.owner, "cmd-x"))
+            .unwrap();
         assert_eq!(done(m.gesture(&exec).unwrap())["status"], "deduplicated");
         assert!(matches!(
             m.gesture(&highlight("shout", "cmd-y", "x")).unwrap(),
             GestureOutcome::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn hidden_jobs_require_subscription_and_disable_all_tools_even_on_reuse() {
+        for title in [Some("Arca memory".into()), None] {
+            let policy = memory_selection(title);
+            assert!(policy.subscription_only && policy.text_only);
+            assert!(policy.verify_tool_policy().is_err());
+        }
+        assert!(approval(None).verify_tool_policy().is_ok());
+    }
+
+    #[test]
+    fn execute_preserves_existing_workspace_and_verified_quote_authorship() {
+        let m = memory();
+        let (project, strategy) =
+            execute_workspace(&json!({"projectId":"p","worktreePath":"/work/feature"}))
+                .map(|(p, s)| (p.to_owned(), s))
+                .unwrap();
+        assert_eq!(project, "p");
+        assert_eq!(
+            strategy,
+            json!({"type":"existing_worktree","worktreePath":"/work/feature"})
+        );
+        let mut source = highlight("execute", "cmd", "한글");
+        source.target.author = Some("user".into());
+        let receipt = done(m.reserve_execute(&source, "run").unwrap());
+        let mut g = highlight("remember", "save", "한글");
+        g.target.thread_id = "run".into();
+        g.target.message_id = format!("arca-execute-{}", receipt["gestureId"].as_str().unwrap());
+        g.target.start_byte = EXECUTE_PREFIX.len() as i64;
+        g.target.end_byte += g.target.start_byte;
+        let msg = json!({"id":g.target.message_id,"threadId":"run","text":format!("{EXECUTE_PREFIX}한글"),"role":"user","createdBy":"user","creationSource":"server","updatedAt":"r1"});
+        assert_eq!(selection_author(&m, &g, &msg).unwrap(), Some("user"));
+        g.target.start_byte += 1;
+        assert_eq!(selection_author(&m, &g, &msg).unwrap(), None);
+        g.target.start_byte = 0;
+        g.target.quote = msg["text"].as_str().unwrap().into();
+        assert_eq!(selection_author(&m, &g, &msg).unwrap(), Some("assistant"));
     }
 
     #[test]
@@ -1495,6 +1806,35 @@ mod tests {
         let rows = writings["writings"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["value"], "My own plan for the launch");
+    }
+
+    #[test]
+    fn biography_uses_historical_day_bounds_including_dst() {
+        let m = memory();
+        for (mid, at) in [
+            ("winter", "2026-01-02T04:30:00Z"),
+            ("summer", "2026-07-02T04:30:00Z"),
+        ] {
+            let stamp =
+                time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339)
+                    .unwrap();
+            m.ingest_turn("t", mid, mid, "ok", stamp.unix_timestamp() * 1000)
+                .unwrap();
+        }
+        let page = m
+            .store
+            .activity_days(0, Some("America/New_York"), None, 7)
+            .unwrap();
+        assert_eq!(
+            page.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(),
+            ["2026-07-02", "2026-01-01"]
+        );
+        let older = m
+            .store
+            .activity_days(0, Some("America/New_York"), Some("2026-07-02"), 7)
+            .unwrap();
+        assert_eq!(older.len(), 1);
+        assert_eq!(older[0].0, "2026-01-01");
     }
 
     #[test]
@@ -1521,7 +1861,7 @@ mod tests {
             "decisions":[{"key":"ship","text":"We decided to ship Friday.","quote":"We decided to ship Friday."}]}"#).unwrap()).unwrap();
         m.ingest_turn("t2", "m2", "Quiet morning", "ok", day2)
             .unwrap();
-        let days = m.days_json(540, None, 7).unwrap();
+        let days = m.days_json(540, Some("Asia/Seoul"), "en", None, 7).unwrap();
         let days = days["days"].as_array().unwrap();
         assert_eq!(
             days.iter()
@@ -1535,19 +1875,36 @@ mod tests {
         assert_eq!(busy["decisions"][0]["value"], "We decided to ship Friday.");
         assert_eq!(busy["episodes"][0]["threadId"], "t1");
         assert!(busy["summary"].is_null());
-        let (key, prompt) = m.day_prompt("2026-11-30", 540, "en").unwrap().unwrap();
+        let (key, prompt) = m
+            .day_prompt("2026-11-30", 540, Some("Asia/Seoul"), "en")
+            .unwrap()
+            .unwrap();
         assert!(prompt.contains("Met Hana Kim"));
         assert!(
             !prompt.contains("Quiet morning"),
             "only that day's material"
         );
-        m.save_day("2026-11-30", &key, "I met Hana and promised the estimate.")
-            .unwrap();
+        m.save_day(
+            "2026-11-30",
+            "en",
+            &key,
+            "I met Hana and promised the estimate.",
+        )
+        .unwrap();
         assert!(
-            m.day_prompt("2026-11-30", 540, "en").unwrap().is_none(),
+            m.day_prompt("2026-11-30", 540, Some("Asia/Seoul"), "en")
+                .unwrap()
+                .is_none(),
             "a current entry is not regenerated"
         );
-        let again = m.days_json(540, Some("2026-12-01"), 7).unwrap();
+        assert!(
+            m.day_prompt("2026-11-30", 540, Some("Asia/Seoul"), "ko")
+                .unwrap()
+                .is_some()
+        );
+        let again = m
+            .days_json(540, Some("Asia/Seoul"), "en", Some("2026-12-01"), 7)
+            .unwrap();
         assert_eq!(
             again["days"][0]["summary"],
             "I met Hana and promised the estimate."

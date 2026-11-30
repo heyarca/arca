@@ -152,6 +152,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             post(projects::open_editor),
         )
         .route("/v3/memory", get(brain::index))
+        .route("/v3/memory/sequence", get(brain::sequence))
         .route("/v3/memory/search", get(brain::search))
         .route("/v3/memory/writings", get(brain::writings))
         .route("/v3/memory/days", get(brain::days))
@@ -271,7 +272,7 @@ fn thread(t: &Value, p: &Value) -> Value {
     json!({"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"runId":m["runId"]})
+    json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]})
 }
 /// One compact work-log row (T3's work log): commands, file edits, searches, tools and
 /// sub-agents. Conversation text and reasoning are not work rows.
@@ -343,6 +344,8 @@ async fn providers(State(s): State<App>) -> Result<Json<Value>> {
 pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
+    #[serde(skip)]
+    text_only: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -356,7 +359,20 @@ pub(super) struct Selection {
     /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
     workspace: Option<String>,
 }
+impl Selection {
+    fn verify_tool_policy(&self) -> Result<()> {
+        // T3 8bbdd336 exposes neither built-in nor MCP tool allowlists on
+        // ThreadLaunchInput or message.dispatch. Approval mode permits reads.
+        if self.text_only {
+            return Err(Failure(
+                "this engine cannot run memory jobs with all tools disabled",
+            ));
+        }
+        Ok(())
+    }
+}
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
+    sel.verify_tool_policy()?;
     let mut ps = catalog(rpc).await?;
     // The pin starts background provider probes. Wait only on explicit chat actions.
     for _ in 0..12 {

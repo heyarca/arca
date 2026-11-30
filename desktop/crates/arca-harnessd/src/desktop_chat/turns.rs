@@ -146,7 +146,44 @@ pub(super) async fn follow(
     let mut last = Value::Null;
     let mut first = true;
     while let Some(item) = stream.next().await {
-        let ThreadItem::Event { event, .. } = item? else {
+        let item = item?;
+        if let ThreadItem::Snapshot { projection, .. } = &item
+            && let Some(active) = projection["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["userMessageId"] == mid)
+        {
+            run = active["id"]
+                .as_str()
+                .ok_or(Failure("invalid run identity"))?
+                .to_string();
+            if let Some(reply) = projection["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .find(|m| m["runId"] == run && m["role"] == "assistant")
+            {
+                last = reply.clone();
+            }
+            match active["status"].as_str() {
+                Some("completed") if !last.is_null() => return Ok(message(&last)),
+                Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back") => {
+                    return Err(Failure("run ended without an assistant reply"));
+                }
+                _ => {}
+            }
+            for req in projection["runtimeRequests"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| r["runId"] == run)
+            {
+                handle_request(rpc, id, req).await?;
+            }
+        }
+        let ThreadItem::Event { event, .. } = item else {
             continue;
         };
         if event.thread_id.as_str() != id {
@@ -191,13 +228,8 @@ pub(super) async fn follow(
                     emit(tx, "activity", row).await;
                 }
             }
-            "runtime-request.created" | "runtime-request.updated"
-                if p["status"] == "pending" && p["responseCapability"]["type"] == "live" =>
-            {
-                let rid = p["id"]
-                    .as_str()
-                    .ok_or(Failure("missing approval identity"))?;
-                rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+            "runtime-request.created" | "runtime-request.updated" => {
+                handle_request(rpc, id, &p).await?
             }
             _ => {}
         }
@@ -205,6 +237,15 @@ pub(super) async fn follow(
     Err(Failure(
         "engine stream disconnected; check the thread before retrying",
     ))
+}
+async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
+    if p["status"] == "pending" && p["responseCapability"]["type"] == "live" {
+        let rid = p["id"]
+            .as_str()
+            .ok_or(Failure("missing approval identity"))?;
+        rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+    }
+    Ok(())
 }
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let p = s.detail(&id).await?;

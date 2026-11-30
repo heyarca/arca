@@ -60,7 +60,9 @@ describe("Memory data mapping", () => {
   });
 
   it("groups promises into I owe and Owed to me, overdue first then by due date", () => {
-    const { iOwe, owedToMe } = promiseGroups(index(), NOW);
+    const ledger = index();
+    ledger.promises.push(promise("third-party", "late", "soon", at(3)));
+    const { iOwe, owedToMe } = promiseGroups(ledger, NOW);
     expect(iOwe.map((p) => p.id)).toEqual(["p-soon", "p-later"]);
     expect(owedToMe.map((p) => p.id)).toEqual(["p-late"]);
   });
@@ -82,12 +84,12 @@ describe("Memory data mapping", () => {
       entity: { id: "late", kind: "person", name: "Late Lee" },
       facts: [{ ...decision("c1", "Designer", at(-20)), predicate: "role", subjectId: "late" }],
       history: [],
-      owedBy: [promise("p-late", "late", "me", at(-1))],
+      owedBy: [promise("p-late", "late", "me", at(-1)), promise("third", "late", "other", at(2))],
       owedTo: [promise("p-later", "me", "late", at(9))],
       events: [{ eventId: "e1", channel: "t3", occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" }],
       links: [{ id: "acme", kind: "org", name: "Acme" }],
     };
-    const dossier = dossierOf(page, { name: "Acme" });
+    const dossier = dossierOf(page, "me", { name: "Acme" });
     expect(dossier.person).toMatchObject({ displayName: "Late Lee", affiliation: "Acme", openPromises: 2 });
     expect(dossier.promises.map((p) => [p.id, p.direction])).toEqual([["p-late", "owedToMe"], ["p-later", "owedByMe"]]);
     expect(dossier.conversations[0]).toMatchObject({ threadId: "thread-1", title: "Pilot planning" });
@@ -236,7 +238,8 @@ describe("Memory spec 2026-12-01", () => {
     expect(screen.getByText("Quiet day.")).toBeTruthy();
     expect(summarized).toEqual(["2026-11-30"]);
     expect(screen.getByText("We decided to launch on Friday.").className).toContain("memory-declaration");
-    expect(screen.getByRole("button", { name: "Late Lee" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Late Lee" }));
+    expect(await screen.findByRole("article")).toBeTruthy();
   });
 
   it("lists a person's episodes newest first and opens the meeting in Library", async () => {
