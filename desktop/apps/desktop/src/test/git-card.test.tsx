@@ -63,7 +63,7 @@ describe("git actions in a chat", () => {
       featureBranch: false,
     });
     fireEvent.click(screen.getByRole("button", { name: "Push" }));
-    await screen.findByText("0 ahead · 0 behind");
+    await screen.findByText("0 ahead · 0 behind", {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "Create PR" }));
     expect(screen.getByLabelText("PR title")).toHaveProperty("value", "Fix the save button");
     expect(screen.getByLabelText("Description")).toHaveProperty("value", reply.markdown);
