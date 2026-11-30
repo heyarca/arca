@@ -1,36 +1,47 @@
-import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
-import { ProviderSetup } from "../components/ProviderSetup";
-import type { DesktopData } from "../data/contract";
 import { useState } from "react";
-import type { ReactNode } from "react";
-import "../styles/swift-profile.css";
+import { ChatColorSection } from "../components/ChatColorSection";
+import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
+import { Icon } from "../components/Icon";
+import type { IconName } from "../components/Icon";
+import { ProviderSetup } from "../components/ProviderSetup";
 import plusLicense from "../assets/fonts/PlusJakartaSans-OFL.txt?raw";
 import pretendardLicense from "../assets/fonts/Pretendard-OFL.txt?raw";
-import { ArcaPet } from "../components/ArcaPet";
-import { Icon } from "../components/Icon";
+import type { CloudProfile, DesktopData } from "../data/contract";
 import { useAppearance } from "../design/appearance";
 import type { Appearance } from "../design/appearance";
-import type { CloudProfile } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
-import type { LanguageChoice, StringKey } from "../strings/catalog";
+import type { StringKey } from "../strings/catalog";
 import { Account } from "./Account";
+import { MeetingPreferences } from "./LocalMeetings";
 import { RelayAttach } from "./RelayAttach";
-import { ChatColorSection } from "../components/ChatColorSection";
+import "../styles/swift-profile.css";
+import "../styles/settings-sheet.css";
 
-// MacProfileView.swift: centered identity with the Edit capsule over the
-// board (My card + Settings | Arca | People you met + Devices), adaptive below
-// the wide breakpoint. It renders inside the account sheet. Minsung Park's
-// call: no connect step, no memory graph, no Condition card.
-// Values the desktop build has no source for render as em dashes and their
-// controls stay disabled with an unavailable tooltip; nothing is simulated.
-const UNKNOWN = "—";
+export type SettingsSection = "account" | "providers" | "notifications" | "recording" | "devices" | "appearance" | "about";
 
-function fill(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
+  account: { label: "settingsUi.account", icon: "profile" },
+  providers: { label: "settingsUi.providers", icon: "sparkles" },
+  notifications: { label: "chatNotifications", icon: "bell" },
+  recording: { label: "settingsUi.recording", icon: "mic" },
+  devices: { label: "settingsUi.devices", icon: "display" },
+  appearance: { label: "settingsUi.appearance", icon: "brush" },
+  about: { label: "settingsUi.about", icon: "info" },
+};
+
+/** Sections in list order; one without a real backing source is left out rather than shown empty. */
+export function settingsSections(data?: DesktopData): SettingsSection[] {
+  return (Object.keys(sectionMeta) as SettingsSection[]).filter((section) =>
+    section === "providers" ? Boolean(data?.providerAction)
+      : section === "notifications" ? Boolean(data?.chatAlerts)
+        : section === "recording" ? Boolean(data?.localMeetings)
+          : true);
 }
 
+// The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
+// The account row opens Account; ⌘, opens the AI providers (or the first setting when there are none).
 export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onOpenPeople }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
@@ -41,195 +52,76 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
   /** Opens Memory on its People section. */
   onOpenPeople?: () => void;
 }) {
-  const [section, setSection] = useState(initialSection);
-  if (section === "settings") return <SettingsDetail data={data} relay={relay} onBack={() => setSection("profile")} />;
-  return <ProfileBoard relay={relay} signIn={signIn} cloudProfile={cloudProfile} onOpenSettings={() => setSection("settings")} onOpenPeople={onOpenPeople} />;
-}
-
-function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onOpenPeople }: {
-  signIn: ReturnType<typeof useSignIn>;
-  relay: ReturnType<typeof useRelay> | null;
-  cloudProfile?: CloudProfile | null;
-  onOpenSettings: () => void;
-  onOpenPeople?: () => void;
-}) {
   const { t } = useLanguage();
-  // The saved display name stands in for the account label once it exists.
-  const savedName = cloudProfile?.displayName.trim() ?? "";
-  const name = savedName !== "" ? savedName : (signIn.state.status === "linked" && signIn.state.identity.name) || t("me");
+  const sections = settingsSections(data);
+  const [section, setSection] = useState<SettingsSection>(() =>
+    initialSection === "profile" ? "account" : sections.find((s) => s !== "account") ?? "account");
   return (
-    <div className="swift-profile">
-      <h1 className="swift-profile-visually-hidden">{t("profile")}</h1>
-      <header className="swift-profile-header">
-        <div className="swift-profile-header-wing" aria-hidden="true" />
-        <div className="swift-profile-identity">
-          <span className="swift-profile-avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
-          <span className="swift-profile-identity-pill">{name}</span>
-        </div>
-        <div className="swift-profile-header-wing swift-profile-header-wing--end">
-          <button type="button" className="swift-profile-edit" disabled title={t("profileUi.unavailable")}>
-            {t("profileUi.edit")}
+    <div className="swift-profile settings-sheet">
+      <div className="settings-nav">
+        <h1 className="settings-nav-title">{t("settings")}</h1>
+        <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={t("settingsUi.sections")}>
+        {sections.map((id) => (
+          <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-controls="settings-pane" aria-selected={id === section}
+            className="settings-nav-item" onClick={() => setSection(id)}>
+            <Icon name={sectionMeta[id].icon} /><span>{t(sectionMeta[id].label)}</span>
           </button>
+        ))}
         </div>
-      </header>
-      <div className="swift-profile-board">
-        <div className="swift-profile-column">
+      </div>
+      <div className="settings-pane" key={section} id="settings-pane" role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
+        <h2 className="settings-pane-title">{t(sectionMeta[section].label)}</h2>
+        {section === "account" ? <>
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
-          <SettingsCard onOpen={onOpenSettings} />
-        </div>
-        <div className="swift-profile-column">
-          <GrowthCard />
-        </div>
-        <div className="swift-profile-column">
-          <PeopleCard onOpen={onOpenPeople} />
-          <DevicesCard />
-        </div>
+          {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
+        </>
+          : section === "providers" && data ? <ProviderSetup data={data} />
+            : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
+              : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} /></section>
+                : section === "devices" ? <Devices relay={relay} signIn={signIn} />
+                  : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><LanguageSection /></>
+                    : <About />}
       </div>
     </div>
   );
 }
 
-// Swift settingsCard rows: Language is wired to the settings detail; the rest
-// keep their source anatomy but stay disabled with an unknown value.
-const unavailableSettings: readonly StringKey[] = [
-  "profileUi.notchArca",
-  "profileUi.floatingArca",
-  "profileUi.autonomy",
-  "profileUi.storage",
-];
-
-function SettingsCard({ onOpen }: { onOpen: () => void }) {
-  const { t, choice } = useLanguage();
+function SettingsRow({ label, action, onClick }: { label: string; action: string; onClick: () => void }) {
   return (
-    <section className="swift-profile-card swift-profile-card--list">
-      <div className="swift-profile-card-header">
-        <h2 className="swift-profile-card-title"><Icon name="settings" /><span>{t("settings")}</span></h2>
-        <button type="button" className="swift-profile-kbd" onClick={onOpen} aria-label={t("profileUi.allSettings")}>
-          {t("profileUi.settingsShortcut")}
-        </button>
-      </div>
-      <button type="button" className="swift-profile-row" onClick={onOpen}>
-        <span className="swift-profile-row-title">{t("language")}</span>
-        <span className="swift-profile-row-value">{languageLabel(choice, t)}</span>
-        <Icon name="chevron" />
-      </button>
-      {unavailableSettings.map((key) => (
-        <button key={key} type="button" className="swift-profile-row" disabled title={t("profileUi.unavailable")}>
-          <span className="swift-profile-row-title">{t(key)}</span>
-          <span className="swift-profile-row-value">{UNKNOWN}</span>
-          <Icon name="chevron" />
-        </button>
-      ))}
+    <button type="button" className="settings-row" onClick={onClick}>
+      <span>{label}</span><span className="settings-row-action">{action}</span><Icon name="chevron" />
+    </button>
+  );
+}
+
+// This Mac is always here; GitHub sync needs a signed-in account, so before that the
+// one real step is linking with Google (the same offer the chat shows).
+function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null; signIn: ReturnType<typeof useSignIn> }) {
+  const { t } = useLanguage();
+  const status = signIn.state.status;
+  return <>
+    <section className="swift-profile-section">
+      <div className="settings-device"><Icon name="display" /><span>{t("profileUi.thisMac")}</span></div>
     </section>
-  );
+    {relay ? <RelayAttach relay={relay} />
+      : status !== "linked" && status !== "loading" && <section className="swift-profile-section">
+        <p className="settings-note">{t(status === "waiting" || status === "starting" || status === "saving" ? "phoneOfferWaiting" : "phoneOfferTitle")}</p>
+        {status !== "waiting" && status !== "starting" && status !== "saving" &&
+          <div><button type="button" className="button" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button></div>}
+      </section>}
+  </>;
 }
 
-// Swift growthCard anatomy: pet, level line, XP track, then Skills/Coats rows.
-function GrowthCard() {
+function About() {
   const { t } = useLanguage();
   return (
-    <section className="swift-profile-card swift-profile-card--growth">
-      <h2 className="swift-profile-card-title"><Icon name="sparkles" /><span>{t("product")}</span></h2>
-      <div className="swift-profile-growth">
-        <ArcaPet size="card" />
-        <div className="swift-profile-growth-level">
-          <span className="swift-profile-growth-label">{fill(t("profileUi.level"), { level: UNKNOWN })}</span>
-          <span className="swift-profile-progress" aria-hidden="true" />
-          <span className="swift-profile-progress-note">
-            {fill(t("profileUi.xpToNextLevel"), { into: UNKNOWN, per: UNKNOWN, next: UNKNOWN })}
-          </span>
-        </div>
-      </div>
-      <div className="swift-profile-growth-rows">
-        <button type="button" className="swift-profile-row" disabled title={t("profileUi.unavailable")}>
-          <span className="swift-profile-row-title">{t("profileUi.skills")}</span>
-          <span className="swift-profile-row-value">{UNKNOWN}</span>
-          <Icon name="chevron" />
-        </button>
-        <button type="button" className="swift-profile-row" disabled title={t("profileUi.unavailable")}>
-          <span className="swift-profile-row-title">{t("profileUi.coats")}</span>
-          <span className="swift-profile-row-value">{UNKNOWN}</span>
-          <Icon name="chevron" />
-        </button>
-      </div>
+    <section className="swift-profile-section">
+      <p className="settings-about-name">{t("product")}</p>
+      <details className="licenses">
+        <summary>{t("fontLicenses")}</summary>
+        <pre>{plusLicense}</pre><pre>{pretendardLicense}</pre>
+      </details>
     </section>
-  );
-}
-
-// Swift ArcaActionCard: mute caption row over one inset action pill.
-function ActionCard({ caption, symbol, children, onOpen }: { caption: string; symbol: ReactNode; children: ReactNode; onOpen?: () => void }) {
-  const { t } = useLanguage();
-  return (
-    <section className="swift-profile-card swift-profile-action">
-      <h2 className="swift-profile-action-caption">
-        <span className="swift-profile-action-symbol">{symbol}</span>
-        <span>{caption}</span>
-      </h2>
-      <button type="button" className="swift-profile-pill" disabled={!onOpen} onClick={onOpen} title={onOpen ? undefined : t("profileUi.unavailable")}>
-        {children}
-      </button>
-    </section>
-  );
-}
-
-function PeopleCard({ onOpen }: { onOpen?: () => void }) {
-  const { t } = useLanguage();
-  // Swift's person.2: two people side by side in the 18pt symbol slot.
-  return (
-    <ActionCard caption={t("profileUi.peopleYouMet")} onOpen={onOpen}
-      symbol={<span className="swift-profile-people"><Icon name="profile" /><Icon name="profile" /></span>}>
-      <span className="swift-profile-pill-action">{t("profileUi.seeEveryone")}</span>
-    </ActionCard>
-  );
-}
-
-// Swift devicesCard with the self row only; presence has no desktop source.
-function DevicesCard() {
-  const { t } = useLanguage();
-  return (
-    <section className="swift-profile-card swift-profile-devices">
-      <h2 className="swift-profile-card-title swift-profile-card-title--mute">
-        <Icon name="display" /><span>{t("profileUi.devices")}</span>
-      </h2>
-      <div className="swift-profile-inset swift-profile-devices-list">
-        <div className="swift-profile-device" title={t("profileUi.unavailable")}>
-          <span className="swift-profile-device-dot" aria-hidden="true" />
-          <span className="swift-profile-row-title">{t("profileUi.thisMac")}</span>
-          <span className="swift-profile-inset-value">{UNKNOWN}</span>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// MacSettingsPage: Sync (shared attach flow), then Appearance and Language.
-function SettingsDetail({ data, relay, onBack }: {
-  data?: DesktopData;
-  relay: ReturnType<typeof useRelay> | null;
-  onBack: () => void;
-}) {
-  const { t } = useLanguage();
-  return (
-    <div className="swift-profile">
-      <header className="swift-profile-detail-header">
-        <button type="button" className="swift-profile-back" onClick={onBack} aria-label={t("back")}>
-          <Icon name="back" />
-        </button>
-        <h1 className="swift-profile-detail-title">{t("settings")}</h1>
-      </header>
-      <div className="swift-profile-detail">
-        {relay && <RelayAttach relay={relay} />}
-        {data?.providerAction && <ProviderSetup data={data} />}
-        {data?.chatAlerts && <ChatNotificationSetting api={data.chatAlerts} />}
-        <AppearanceSection />
-        <ChatColorSection />
-        <LanguageSection />
-        <details className="licenses">
-          <summary>{t("fontLicenses")}</summary>
-          <pre>{plusLicense}</pre><pre>{pretendardLicense}</pre>
-        </details>
-      </div>
-    </div>
   );
 }
 
@@ -237,7 +129,6 @@ function LanguageSection() {
   const { t, choice, setChoice } = useLanguage();
   return (
     <section className="swift-profile-section">
-      <h2 className="swift-profile-section-header">{t("language")}</h2>
       <label className="swift-profile-picker">
         <span>{t("language")}</span>
         <span className="swift-profile-picker-control">
@@ -267,7 +158,6 @@ function AppearanceSection() {
   const { choice, setChoice } = useAppearance();
   return (
     <section className="swift-profile-section">
-      <h2 className="swift-profile-section-header">{t("profileUi.appearance")}</h2>
       <label className="swift-profile-picker">
         <span>{t("profileUi.appearance")}</span>
         <span className="swift-profile-picker-control">
@@ -275,19 +165,11 @@ function AppearanceSection() {
             const value = event.currentTarget.value;
             if (value === "system" || value === "light" || value === "dark") setChoice(value);
           }}>
-            <option value="system">{t(appearanceLabels.system)}</option>
-            <option value="light">{t(appearanceLabels.light)}</option>
-            <option value="dark">{t(appearanceLabels.dark)}</option>
+            {(Object.keys(appearanceLabels) as Appearance[]).map((id) => <option key={id} value={id}>{t(appearanceLabels[id])}</option>)}
           </select>
           <span className="swift-profile-picker-arrow" aria-hidden="true"><Icon name="chevron" /></span>
         </span>
       </label>
     </section>
   );
-}
-
-function languageLabel(choice: LanguageChoice, t: (key: StringKey) => string) {
-  if (choice === "ko") return t("languageKorean");
-  if (choice === "en") return t("languageEnglish");
-  return t("languageSystem");
 }

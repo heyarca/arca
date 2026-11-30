@@ -34,9 +34,9 @@ async function openLibrary() {
   }, { timeout: 3000 });
 }
 
-// GitHub attach lives in the Swift-shaped settings detail behind the profile.
+// GitHub attach lives in the Devices & phone section of the settings sheet.
 function openSettings() {
-  fireEvent.click(screen.getByRole("button", { name: labels["profileUi.allSettings"] }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: labels["settingsUi.sections"] })).getByRole("tab", { name: labels["settingsUi.devices"] }));
 }
 
 async function button(name: string) {

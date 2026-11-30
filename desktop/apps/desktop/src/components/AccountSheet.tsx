@@ -1,4 +1,3 @@
-import { MeetingPreferences } from "../screens/LocalMeetings";
 import { useEffect, useRef } from "react";
 import type { CloudProfile, DesktopData } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
@@ -37,7 +36,6 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClo
         <div className="account-sheet-body">
           <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
             onOpenPeople={onOpenPeople} />
-          {data.localMeetings && <MeetingPreferences api={data.localMeetings} />}
         </div>
       </div>
     </div>
