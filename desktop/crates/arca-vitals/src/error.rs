@@ -16,10 +16,8 @@ pub enum VitalsError {
     HealthUnavailable,
     #[error("Sign in to Arca to read your vitals.")]
     Unauthorized,
-    #[error("Arca rate limited this request. Try again in {retry_after_seconds} seconds.")]
-    RateLimited {
-        retry_after_seconds: Option<u32>,
-    },
+    #[error("Arca rate limited this request. Try again later.")]
+    RateLimited { retry_after_seconds: Option<u32> },
     #[error("The vitals request timed out.")]
     Timeout,
     #[error("The Arca cloud is offline or unreachable.")]

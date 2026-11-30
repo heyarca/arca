@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use url::Url;
 
 use arca_core::{
-    ARCA_ORIGIN_ENV, DEFAULT_ARCA_ORIGIN,
+    arca::{ARCA_ORIGIN_ENV, DEFAULT_ARCA_ORIGIN},
     transport::{
         HeaderValue, HttpClient, HttpError, HttpRequest, HttpTransport, Method, MethodPolicy,
         ReqwestTransport, StatusCode,
@@ -123,8 +123,7 @@ impl VitalsClient {
         let response = self.http.send(request).await.map_err(transport_failure)?;
         match response.status {
             StatusCode::OK => {
-                serde_json::from_slice(&response.body)
-                    .map_err(|_| VitalsError::InvalidResponse)
+                serde_json::from_slice(&response.body).map_err(|_| VitalsError::InvalidResponse)
             }
             StatusCode::NOT_FOUND => Err(VitalsError::HealthUnavailable),
             StatusCode::UNAUTHORIZED => Err(VitalsError::Unauthorized),
@@ -145,7 +144,7 @@ fn transport_failure(error: HttpError) -> VitalsError {
         HttpError::ResponseTooLarge => VitalsError::ResponseTooLarge,
         // Both are unreachable after construction: the client builds once and
         // only ever issues policy-permitted GETs.
-        HttpError::ClientInitialization | HttpError::MethodNotAllowed => {
+        HttpError::ClientInitialization | HttpError::MethodNotAllowed { .. } => {
             VitalsError::Initialization
         }
     }
@@ -227,7 +226,11 @@ mod tests {
             "https://arca.test/#fragment",
             "not a url",
         ] {
-            assert_eq!(parse_origin(origin), Err(VitalsError::InvalidOrigin), "{origin}");
+            assert_eq!(
+                parse_origin(origin),
+                Err(VitalsError::InvalidOrigin),
+                "{origin}"
+            );
         }
     }
 

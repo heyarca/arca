@@ -187,10 +187,7 @@ pub struct ConditionLedger {
 impl ConditionLedger {
     /// Mirrors the UI's `hasLedgerContent`.
     pub fn has_content(&self) -> bool {
-        self.zone_minutes > 0
-            || self.absorbed > 0
-            || self.escalated > 0
-            || self.loops_closed > 0
+        self.zone_minutes > 0 || self.absorbed > 0 || self.escalated > 0 || self.loops_closed > 0
     }
 }
 
@@ -269,7 +266,9 @@ impl VitalsWeek {
     /// True when the week carries no ledger content, no coach output, and no
     /// scored day.
     pub fn is_empty(&self) -> bool {
-        self.ledger.as_ref().map_or(true, |ledger| !ledger.has_content())
+        self.ledger
+            .as_ref()
+            .is_none_or(|ledger| !ledger.has_content())
             && self.coach.is_none()
             && self.days.iter().all(|day| !day.has_scores())
     }
@@ -296,21 +295,32 @@ mod tests {
                 drivers: vec!["Slept 7h 10m".into()],
             }
         );
-        let sleep = today.sleep.expect("fixture sleep summary");
-        assert_eq!(sleep, ConditionSleep {
-            asleep_minutes: 430,
-            bedtime: Some("2026-11-29T23:05:00Z".into()),
-            wake_time: Some("2026-11-30T07:15:00Z".into()),
-            deep_minutes: 90,
-            rem_minutes: 60,
-            core_minutes: 280,
-            awakenings: 2,
-        });
+        let sleep = today.sleep.as_ref().expect("fixture sleep summary");
+        assert_eq!(
+            *sleep,
+            ConditionSleep {
+                asleep_minutes: 430,
+                bedtime: Some("2026-11-29T23:05:00Z".into()),
+                wake_time: Some("2026-11-30T07:15:00Z".into()),
+                deep_minutes: 90,
+                rem_minutes: 60,
+                core_minutes: 280,
+                awakenings: 2,
+            }
+        );
         assert_eq!(
             today.focus_windows,
             [
-                FocusWindowData { hour: 9, score: 0.9, minutes_observed: 140 },
-                FocusWindowData { hour: 14, score: 0.45, minutes_observed: 30 },
+                FocusWindowData {
+                    hour: 9,
+                    score: 0.9,
+                    minutes_observed: 140
+                },
+                FocusWindowData {
+                    hour: 14,
+                    score: 0.45,
+                    minutes_observed: 30
+                },
             ]
         );
         assert_eq!(
@@ -338,7 +348,7 @@ mod tests {
         assert_eq!(measure.mean_hr, 62.0);
         assert_eq!(measure.hrv_sdnn, None);
         assert_eq!(measure.has_beat_interval_sd, Some(true));
-        let phone = today.phone.expect("fixture phone link");
+        let phone = today.phone.as_ref().expect("fixture phone link");
         assert_eq!(phone.relayed_at.as_deref(), Some("2026-11-30T07:20:00Z"));
         assert_eq!(phone.phone_seen, Some(true));
         assert!(!today.is_empty());
@@ -348,7 +358,7 @@ mod tests {
     fn decodes_the_full_week_fixture() {
         let week: VitalsWeek = serde_json::from_str(WEEK_FIXTURE).unwrap();
         assert_eq!(week.week_of.as_deref(), Some("2026-11-23"));
-        let ledger = week.ledger.expect("fixture ledger");
+        let ledger = week.ledger.as_ref().expect("fixture ledger");
         assert!(ledger.has_content());
         assert_eq!(ledger.zone_minutes, 200);
         assert_eq!(ledger.absorbed, 4);
@@ -356,13 +366,20 @@ mod tests {
         assert_eq!(ledger.absorb_rate, Some(0.8));
         assert_eq!(
             ledger.best_day,
-            Some(ConditionBestDay { day: "Tue".into(), minutes: 95 })
+            Some(ConditionBestDay {
+                day: "Tue".into(),
+                minutes: 95
+            })
         );
         assert_eq!(
             ledger.delta,
-            Some(ConditionLedgerDelta { improving: true, percent: Some(12.0), minutes: None })
+            Some(ConditionLedgerDelta {
+                improving: true,
+                percent: Some(12.0),
+                minutes: Some(35)
+            })
         );
-        let coach = week.coach.expect("fixture coach");
+        let coach = week.coach.as_ref().expect("fixture coach");
         assert_eq!(coach.one_thing, "Protect 9-11am");
         assert!(coach.sleep_advice.len() == 1 && coach.focus_advice.is_empty());
         assert_eq!(week.days.len(), 2);
@@ -405,15 +422,18 @@ mod tests {
 
     #[test]
     fn an_all_zero_ledger_has_no_content() {
-        let week: VitalsWeek = serde_json::from_str(r#"{"ledger":{"zoneMinutes":0,"absorbed":0,"escalated":0,"loopsClosed":0}}"#)
-            .unwrap();
+        let week: VitalsWeek = serde_json::from_str(
+            r#"{"ledger":{"zoneMinutes":0,"absorbed":0,"escalated":0,"loopsClosed":0}}"#,
+        )
+        .unwrap();
         assert!(week.is_empty());
     }
 
     #[test]
     fn day_keys_alone_do_not_make_a_week_available() {
         let week: VitalsWeek =
-            serde_json::from_str(r#"{"weekOf":"2026-11-23","days":[{"day":"2026-11-23"}]}"#).unwrap();
+            serde_json::from_str(r#"{"weekOf":"2026-11-23","days":[{"day":"2026-11-23"}]}"#)
+                .unwrap();
         assert!(week.is_empty());
     }
 }

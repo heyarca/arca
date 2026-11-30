@@ -17,8 +17,9 @@ fn loopback_client(server: &MockServer) -> VitalsClient {
 }
 
 fn short_timeout_client(server: &MockServer) -> VitalsClient {
-    let transport = arca_core::transport::ReqwestTransport::with_timeout(Duration::from_millis(150))
-        .expect("transport");
+    let transport =
+        arca_core::transport::ReqwestTransport::with_timeout(Duration::from_millis(150))
+            .expect("transport");
     VitalsClient::with_transport(&server.uri(), TOKEN, transport).expect("client")
 }
 
@@ -40,12 +41,18 @@ async fn today_returns_the_typed_payload_from_a_loopback_server() {
     assert_eq!(today.day.as_deref(), Some("2026-11-30"));
     assert_eq!(today.scores.readiness, Some(72));
     assert_eq!(today.scores.stress, Some(30));
-    assert_eq!(today.sleep.as_ref().map(|sleep| sleep.asleep_minutes), Some(430));
+    assert_eq!(
+        today.sleep.as_ref().map(|sleep| sleep.asleep_minutes),
+        Some(430)
+    );
     assert_eq!(today.focus_windows.len(), 2);
     assert_eq!(today.meals[0].label, "Bibimbap");
     assert_eq!(today.calories.burned_calories, Some(310.0));
     assert_eq!(today.deep_measures[0].focus_depth, 71);
-    assert_eq!(today.phone.as_ref().and_then(|phone| phone.phone_seen), Some(true));
+    assert_eq!(
+        today.phone.as_ref().and_then(|phone| phone.phone_seen),
+        Some(true)
+    );
 
     let requests = server.received_requests().await.expect("captured requests");
     assert_eq!(requests.len(), 1);
@@ -121,7 +128,10 @@ async fn a_phone_link_alone_is_not_health_data() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(TODAY_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"day":"2026-11-30","phone":{"phoneSeen":true}}"#))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"day":"2026-11-30","phone":{"phoneSeen":true}}"#),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -136,10 +146,9 @@ async fn an_empty_week_response_means_health_unavailable() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(WEEK_PATH))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_string(r#"{"ledger":{"zoneMinutes":0,"absorbed":0,"escalated":0,"loopsClosed":0}}"#),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"ledger":{"zoneMinutes":0,"absorbed":0,"escalated":0,"loopsClosed":0}}"#,
+        ))
         .expect(1)
         .mount(&server)
         .await;
@@ -279,10 +288,18 @@ async fn server_errors_keep_the_status_code() {
 #[tokio::test]
 async fn a_malformed_token_is_rejected_before_connecting() {
     let server = MockServer::start().await;
-    let client = VitalsClient::new(&server.uri(), "   ").expect("client builds");
 
-    assert_eq!(client.today().await, Err(VitalsError::InvalidCredential));
-    assert!(server.received_requests().await.expect("captured").is_empty());
+    assert!(matches!(
+        VitalsClient::new(&server.uri(), "   "),
+        Err(VitalsError::InvalidCredential)
+    ));
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("captured")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -313,5 +330,8 @@ fn error_shapes_serialize_for_ipc() {
         serde_json::json!({"kind": "rateLimited", "retryAfterSeconds": 30})
     );
     let unavailable = serde_json::to_value(VitalsError::HealthUnavailable).unwrap();
-    assert_eq!(unavailable, serde_json::json!({"kind": "healthUnavailable"}));
+    assert_eq!(
+        unavailable,
+        serde_json::json!({"kind": "healthUnavailable"})
+    );
 }
