@@ -16,6 +16,8 @@
         "label": "main",
         "create": false,
         "title": "Arca",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 1440,
         "height": 900,
         "minWidth": 900,

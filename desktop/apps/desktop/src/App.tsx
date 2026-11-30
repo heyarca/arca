@@ -57,6 +57,7 @@ function Shell({ data, harness, recording }: { data: DesktopData; harness?: Harn
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <div className="shell swift-shell">
+        <div className="window-drag-strip" data-tauri-drag-region="true" />
         <aside className="sidebar">
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {places.map((location) => (

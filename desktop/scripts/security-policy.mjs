@@ -22,6 +22,7 @@ const appCommands = [
   "recording_pause", "recording_resume", "recording_stop", "recording_recover",
 ];
 const eventPermissions = ["core:event:allow-listen", "core:event:allow-unlisten"];
+const windowPermissions = ["core:window:allow-start-dragging"];
 const testCommands = [
   "security_evidence", "plugin:window|title", "plugin:wdio|execute", "plugin:wdio|debug_plugin",
   "plugin:wdio|log_frontend", "plugin:wdio|get_active_window_label", "plugin:wdio|get_window_states",
@@ -56,14 +57,14 @@ export function assertReleasePolicy(app, capabilities) {
   assert.equal(main.identifier, "main");
   assert.deepEqual(main.windows, ["main"]);
   assert.ok(!main.remote && !main.webviews && !main.platforms && main.local !== false, "Unexpected main capability scope");
-  const expected = [...appCommands.map((command) => `allow-${command.replaceAll("_", "-")}`), ...eventPermissions];
+  const expected = [...appCommands.map((command) => `allow-${command.replaceAll("_", "-")}`), ...eventPermissions, ...windowPermissions];
   assert.deepEqual([...main.permissions].sort(), expected.sort(), "Unexpected release permissions");
 }
 
 export function assertPackagedPolicy({ cspHeaders, allowedCommands }) {
   assert.equal(cspHeaders.length, 1, "Expected exactly one CSP response header");
   assertCsp(cspHeaders[0], true);
-  const expected = [...appCommands, "plugin:event|listen", "plugin:event|unlisten", ...testCommands];
+  const expected = [...appCommands, "plugin:event|listen", "plugin:event|unlisten", "plugin:window|start_dragging", ...testCommands];
   assert.deepEqual([...allowedCommands].sort(), expected.sort(), "Unexpected runtime command grants for main");
 }
 

@@ -41,7 +41,7 @@ export function Chat({ data, onRecord }: { data: DesktopData; onRecord?: () => v
         {searching && <input ref={searchInput} type="search" className="chat-search" aria-label={t("searchChatsPlaceholder")} placeholder={t("searchChatsPlaceholder")} value={query} onChange={(e) => setQuery(e.target.value)} />}
         <button type="button" className="new-chat-row" onClick={newChat}><SwiftGlyph name="compose" />{t("newChat")}</button>
         <div className="chat-history-section"><h2>{t("projects")}</h2><button type="button" className="icon-button subtle" disabled aria-label={t("newProject")} title={t("desktopLocalUnavailable")}><Icon name="plus" /></button></div>
-        <div className="chat-history-section"><h2>{t("recentChats")}</h2></div>
+        {visible.length > 0 && <div className="chat-history-section"><h2>{t("recentChats")}</h2></div>}
         {threads === null ? <p className="chat-list-note" role="status">{t("loading")}</p>
           : threads === "error" ? <div className="chat-list-note" role="alert"><p>{t("loadError")}</p><button className="button" type="button" onClick={() => { setThreads(null); setRetry((value) => value + 1); }}>{t("tryAgain")}</button></div>
             : visible.length === 0 ? <p className="chat-list-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
