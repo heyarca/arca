@@ -39,8 +39,11 @@ describe("electronHarnessData", () => {
     const server = createServer((_request, response) => { response.writeHead(404).end(); });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address() as { port: number };
-    const chatOnly = electronHarnessData({ client: new DaemonClient({ baseUrl: `http://127.0.0.1:${address.port}` }), ownerGeneration: () => 1 });
+    const client = new DaemonClient({ baseUrl: `http://127.0.0.1:${address.port}` });
+    const chatOnly = electronHarnessData({ client, ownerGeneration: () => 1, chatOnly: true });
     await expect(chatOnly.listRuns()).resolves.toEqual([]);
+    // A configured daemon that answers 404 is broken, not empty: the panel shows its retry.
+    await expect(electronHarnessData({ client, ownerGeneration: () => 1 }).listRuns()).rejects.toMatchObject({ code: "notFound" });
     await new Promise((resolve) => server.close(resolve));
   });
 

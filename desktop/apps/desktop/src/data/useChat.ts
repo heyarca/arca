@@ -140,19 +140,33 @@ export function useChat(data: DesktopData) {
   }, []);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
-    options?: { onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void }) => {
+    options?: {
+      onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void;
+      /** The id the server stores the message under; the same id on a retry never posts it twice. */
+      messageId?: string;
+      /** Where it was typed, fixed at submit: this thread, else a new chat in this project and workspace. */
+      where?: { projectId: string | null; workspace: "folder" | "worktree"; threadId: string | null };
+      /** The new chat exists (called even after the view moved on). */
+      onCreated?: (threadId: string) => void;
+      /** The server took the message (called even after the view moved on). */
+      onSaved?: () => void;
+    }) => {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return false;
     const generation = viewGeneration.current;
     const currentView = () => mounted.current && viewGeneration.current === generation;
     sendingRef.current = true;
     setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
-    let creating = !selectedRef.current;
+    const fixed = options?.where;
+    let creating = !(fixed ? fixed.threadId : selectedRef.current);
+    let saved = false;
+    const save = () => { if (!saved) { saved = true; options?.onSaved?.(); } };
     try {
-      let open = selectedRef.current;
+      let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
-        const where = targetRef.current;
+        const where = fixed ?? targetRef.current;
         const created = await data.createChatThread({ title: trimmed, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
+        options?.onCreated?.(created.id);
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;
@@ -166,7 +180,7 @@ export function useChat(data: DesktopData) {
       const threadId = open;
       if (currentView()) {
         setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
-          id: `sending-${crypto.randomUUID()}`,
+          id: `sending-${options?.messageId ?? crypto.randomUUID()}`,
           role: "user",
           markdown: trimmed,
           createdAt: new Date().toISOString(),
@@ -181,7 +195,8 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { if (currentView()) options?.onDispatched?.(); });
+      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, options?.messageId);
+      save();
       if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {

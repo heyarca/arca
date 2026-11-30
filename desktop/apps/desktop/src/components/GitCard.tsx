@@ -112,7 +112,8 @@ export function GitCard({
   };
   const branch = status?.branch;
   const changes = new Set(thread.changes?.map((f) => f.path));
-  const files = status?.files.filter((p) => changes.has(p)) ?? [];
+  // With an unreadable checkpoint the thread's own list is incomplete; offer every changed file.
+  const files = status?.files.filter((p) => thread.missingChanges || changes.has(p)) ?? [];
   const pr = status?.pr || (created && created.branch === branch ? created.url : null);
   if (!status && !readError) return null;
   const disabled = turnBusy || !!busy || reading || readError;

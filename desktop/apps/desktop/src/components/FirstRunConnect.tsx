@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatProvider, DesktopData } from "../data/contract";
+import type { ChatProvider, ChatSelection, DesktopData } from "../data/contract";
+import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { ProviderLogo } from "./ModelPicker";
@@ -15,18 +16,52 @@ const PRIMARY: { driver: string; mark: "openai" | "claude"; connect: StringKey; 
 const installGuides: Record<string, string> = {
   codex: "https://developers.openai.com/codex/cli/", claudeAgent: "https://code.claude.com/docs/en/setup",
 };
+/** A sign-in started from here waits this long for the account to show up, then stops asking. */
+export const SIGN_IN_WAIT_MS = 10 * 60 * 1000;
+const RECHECK_MS = 4000;
+const LIST_MS = 2500;
+/** How long the first engine probe may say "checking" before the buttons show anyway. */
+const PATIENCE_MS = 8000;
+
+const driverOf = (p: ChatProvider) => p.driver ?? p.id;
+/** A provider a turn can run on: signed in, with at least one model. */
+export const canChat = (p: ChatProvider) => p.available && p.models.length > 0;
+/** Signed in to a subscription, not an API key. A host that does not say counts as one. */
+export const canChatOnSubscription = (p: ChatProvider) => canChat(p) && p.subscription !== false;
+
+/** What a first-run turn runs on: the picked model when it is a subscription, else the first
+ * subscription's default. `only` binds it to one provider instance (or driver, before the engine
+ * listed it). Always subscription-only, so the server refuses an API-key route too. */
+export function subscriptionSelection(providers: ChatProvider[], picked?: ChatSelection, only?: { provider?: string; driver?: string }): ChatSelection | undefined {
+  const pool = providers.filter(p => canChatOnSubscription(p) && (!only || (only.provider ? p.id === only.provider : driverOf(p) === only.driver)));
+  const provider = pool.find(p => p.id === picked?.provider) ?? pool[0];
+  if (!provider) return undefined;
+  const model = picked?.provider === provider.id ? provider.models.find(m => m.id === picked.model) : undefined;
+  if (model) return { ...picked, subscriptionOnly: true };
+  const fallback = provider.models.find(m => m.isDefault) ?? provider.models[0]!;
+  return { provider: provider.id, model: fallback.id, accessMode: provider.defaultMode, subscriptionOnly: true };
+}
+
+export type SignInAttempt = { driver: string; provider?: string; name: StringKey; until: number };
+const matches = (p: ChatProvider, a: { driver: string; provider?: string }) => a.provider ? p.id === a.provider : driverOf(p) === a.driver;
 
 export type AiStatus = {
-  /** null until the engine has answered and finished checking; true once any provider can chat. */
+  /** null until the engine first answers; true once a subscription model can chat. */
   ready: boolean | null;
   providers: ChatProvider[];
-  /** Asks the engine to probe again (after a sign-in elsewhere), then re-reads. */
+  /** The last provider read failed. */
+  failed: boolean;
+  /** Asks the engine to probe one provider again (after a sign-in elsewhere), then re-reads. One at a time. */
   recheck: (id?: string) => Promise<void>;
-  /** A sign-in started outside Arca: once any provider is ready, Arca comes back to the front. */
-  expectSignIn: () => void;
+  /** The one sign-in in flight outside Arca, if any. */
+  attempt: SignInAttempt | null;
+  /** The provider whose sign-in ran out of time, until another starts. */
+  expired: StringKey | null;
+  startSignIn: (attempt: Omit<SignInAttempt, "until">) => void;
+  cancelSignIn: () => void;
 };
 
-/** Whether this Mac has an AI that can chat. Polls only while it has none. */
+/** Whether this Mac has an AI that can chat. Polls only while it has none, and only while visible. */
 export function useAiStatus(data: DesktopData): AiStatus {
   const [providers, setProviders] = useState<ChatProvider[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -35,78 +70,173 @@ export function useAiStatus(data: DesktopData): AiStatus {
     if (!list) return;
     try { setProviders(await list()); setFailed(false); } catch { setFailed(true); }
   }, [list]);
-  const anyReady = providers?.some(p => p.available) ?? false;
+  const anyReady = providers?.some(canChatOnSubscription) ?? false;
   useEffect(() => {
     void read();
     const again = () => void read();
     window.addEventListener("focus", again);
     window.addEventListener("arca:providers-changed", again);
-    const poll = anyReady ? undefined : setInterval(again, 2500);
-    return () => { clearInterval(poll); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
+    const stop = anyReady ? undefined : pollWhileVisible(again, LIST_MS, false);
+    return () => { stop?.(); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
   }, [read, anyReady]);
-  const expecting = useRef(false);
+  const probing = useRef(false);
+  const recheck = useCallback(async (id?: string) => {
+    if (probing.current) return;
+    probing.current = true;
+    try {
+      if (id) await data.providerAction?.(id, "refresh").catch(() => null);
+      await read();
+    } finally { probing.current = false; }
+  }, [data, read]);
+  const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
+  const [expired, setExpired] = useState<StringKey | null>(null);
+  const startSignIn = useCallback((next: Omit<SignInAttempt, "until">) => { setExpired(null); setAttempt({ ...next, until: Date.now() + SIGN_IN_WAIT_MS }); }, []);
+  const cancelSignIn = useCallback(() => setAttempt(null), []);
+  const probeId = attempt ? attempt.provider ?? providers?.find(p => matches(p, attempt))?.id : undefined;
+  // While a sign-in runs in Terminal and the browser, ask the engine to look again every few
+  // seconds, while the window is visible, until it lands or the wait runs out.
   useEffect(() => {
-    if (!anyReady || !expecting.current) return;
-    expecting.current = false;
+    if (!attempt) return;
+    const timer = setTimeout(() => { setAttempt(null); setExpired(attempt.name); }, Math.max(0, attempt.until - Date.now()));
+    const stop = pollWhileVisible(() => void recheck(probeId), RECHECK_MS, false);
+    return () => { clearTimeout(timer); stop(); };
+  }, [attempt, probeId, recheck]);
+  // Only the provider this sign-in was for brings Arca back to the front.
+  const landed = attempt ? providers?.some(p => matches(p, attempt) && canChatOnSubscription(p)) ?? false : false;
+  useEffect(() => {
+    if (!landed) return;
+    setAttempt(null);
     window.dispatchEvent(new Event("arca:providers-changed"));
     void data.focusApp?.().catch(() => undefined);
-  }, [anyReady, data]);
-  const expectSignIn = useCallback(() => { expecting.current = true; }, []);
-  const recheck = useCallback(async (id?: string) => {
-    if (id) await data.providerAction?.(id, "refresh").catch(() => null);
-    await read();
-  }, [data, read]);
+  }, [landed, data]);
   // Without a provider list (a host that cannot tell), the chat behaves as before.
-  const ready = !list ? true : anyReady ? true
-    : providers === null || failed || !providers.length || providers.some(p => p.state === "checking") ? null : false;
-  return { ready, providers: providers ?? [], recheck, expectSignIn };
+  const ready = !list ? true : anyReady ? true : providers === null && !failed ? null : false;
+  return { ready, providers: providers ?? [], failed, recheck, attempt, expired, startSignIn, cancelSignIn };
 }
 
-type Step = { kind: "waiting"; id: string; name: StringKey } | { kind: "install"; name: StringKey } | { kind: "failed" } | null;
+type Step = { kind: "install"; name: StringKey } | { kind: "failed" } | null;
 
-export function FirstRunConnect({ data, ai, queued }: { data: DesktopData; ai: AiStatus; queued: string | null }) {
+export function FirstRunConnect({ data, ai, onConnect }: {
+  data: DesktopData; ai: AiStatus;
+  /** A sign-in started for this provider (a waiting first message goes out on it); null when cancelled. */
+  onConnect?: (target: { driver: string; provider?: string } | null) => void;
+}) {
   const { t } = useLanguage();
   const [step, setStep] = useState<Step>(null);
-  const waitingFor = step?.kind === "waiting" ? step.id : null;
-  const { recheck } = ai;
-  // While a sign-in runs in Terminal and the browser, ask the engine to look again every few seconds.
-  useEffect(() => {
-    if (!waitingFor) return;
-    const timer = setInterval(() => void recheck(waitingFor), 4000);
-    return () => clearInterval(timer);
-  }, [waitingFor, recheck]);
+  const [patient, setPatient] = useState(true);
+  useEffect(() => { const timer = setTimeout(() => setPatient(false), PATIENCE_MS); return () => clearTimeout(timer); }, []);
   if (ai.ready === true) return null;
-  const rows = PRIMARY.flatMap(entry => {
-    const provider = ai.providers.find(p => (p.driver ?? p.id) === entry.driver);
-    return provider ? [{ ...entry, provider }] : [];
-  });
-  async function connect(provider: ChatProvider, driver: string, name: StringKey) {
-    if (provider.state === "install") {
+  const rows = PRIMARY.map(entry => ({ ...entry, provider: ai.providers.find(p => driverOf(p) === entry.driver) }));
+  // Buttons work without the engine's word (Terminal sign-in needs only the driver); a short
+  // first probe shows one calm line instead, and a probe that hangs never hides them.
+  const allChecking = ai.ready === null || (ai.providers.length > 0 && ai.providers.every(p => p.state === "checking"));
+  const checking = patient && allChecking && !ai.failed;
+  async function connect(row: typeof rows[number]) {
+    const { provider, driver, name } = row;
+    if (provider?.state === "install") {
       setStep({ kind: "install", name });
       await data.openMarkdownLink(provider.setup?.documentationUrl ?? installGuides[driver]!).catch(() => undefined);
       return;
     }
     try {
-      if (provider.state === "disabled") await data.providerAction?.(provider.id, "enable");
-      if (data.loginInTerminal) await data.loginInTerminal(driver);
-      else { window.dispatchEvent(new Event("arca:provider-settings")); return; }
-      ai.expectSignIn();
-      setStep({ kind: "waiting", id: provider.id, name });
+      if (provider?.state === "disabled") await data.providerAction?.(provider.id, "enable");
+      if (!data.loginInTerminal) { window.dispatchEvent(new Event("arca:provider-settings")); return; }
+      await data.loginInTerminal(driver);
+      setStep(null);
+      ai.startSignIn({ driver, provider: provider?.id, name });
+      onConnect?.({ driver, provider: provider?.id });
     } catch { setStep({ kind: "failed" }); }
   }
-  const checking = ai.ready === null;
-  const status = step?.kind === "waiting" ? t("firstRunWaiting").replace("{name}", t(step.name))
+  const hint = (provider?: ChatProvider): string | null => !provider ? null
+    : provider.state === "checking" ? t("firstRunRowChecking")
+      : canChat(provider) && !canChatOnSubscription(provider) ? t("firstRunApiKey")
+        : provider.state === "attention" ? provider.message || t("firstRunRowAttention") : null;
+  const attempt = ai.attempt;
+  const status = attempt ? t("firstRunWaiting").replace("{name}", t(attempt.name))
     : step?.kind === "install" ? t("firstRunInstall").replace("{name}", t(step.name))
-      : checking ? t("firstRunChecking") : null;
+      : ai.expired ? t("firstRunExpired").replace("{name}", t(ai.expired))
+        : checking ? t("firstRunChecking") : null;
   return <section className="first-run" aria-label={t("firstRunTitle")}>
     {!checking && <><h2>{t("firstRunTitle")}</h2><p>{t("firstRunDetail")}</p></>}
-    {!checking && rows.length > 0 && <div className="first-run-buttons">{rows.map(({ provider, driver, mark, connect: label, name }) =>
-      <button key={provider.id} type="button" className="first-run-connect" aria-busy={waitingFor === provider.id || undefined}
-        onClick={() => void connect(provider, driver, name)}><ProviderLogo mark={mark} size={18} /><span>{t(label)}</span></button>)}</div>}
+    {!checking && <div className="first-run-buttons">{rows.map(row => {
+      const note = hint(row.provider);
+      return <div key={row.driver} className="first-run-option">
+        <button type="button" className="first-run-connect" aria-busy={attempt?.driver === row.driver || undefined}
+          aria-describedby={note ? `first-run-${row.driver}` : undefined}
+          onClick={() => void connect(row)}><ProviderLogo mark={row.mark} size={18} /><span>{t(row.connect)}</span></button>
+        {note && <span id={`first-run-${row.driver}`} className="first-run-hint">{note}</span>}
+      </div>;
+    })}</div>}
     {status && <p className="first-run-status" role="status">{status}</p>}
     {step?.kind === "failed" && <p className="first-run-status" role="alert">{t("firstRunFailed")}</p>}
-    {step?.kind === "waiting" && <button type="button" className="text-button" onClick={() => void ai.recheck(step.id)}>{t("aiRefresh")}</button>}
-    {queued && <p className="first-run-queued"><span>{t("firstRunQueued")}</span> <q>{queued}</q></p>}
+    {ai.failed && <p className="first-run-status" role="alert">{t("firstRunListError")}{" "}
+      <button type="button" className="text-button" onClick={() => void ai.recheck()}>{t("tryAgain")}</button></p>}
+    {attempt && <div className="first-run-actions">
+      <button type="button" className="text-button" onClick={() => void ai.recheck(attempt.provider ?? ai.providers.find(p => matches(p, attempt))?.id)}>{t("aiRefresh")}</button>
+      <button type="button" className="text-button" onClick={() => { ai.cancelSignIn(); onConnect?.(null); }}>{t("firstRunCancel")}</button>
+    </div>}
     {!checking && <button type="button" className="text-button first-run-other" onClick={() => window.dispatchEvent(new Event("arca:provider-settings"))}>{t("firstRunOther")}</button>}
   </section>;
+}
+
+/** A first message typed before any AI can take it, kept for this owner until the server accepts it. */
+export type QueuedMessage = {
+  /** Also the message id sent to the server, so a retry cannot post it twice. */
+  id: string;
+  text: string;
+  /** Where it was typed: a new chat in this project folder or worktree, or this thread once created. */
+  projectId: string | null;
+  workspace: "folder" | "worktree";
+  threadId: string | null;
+  /** The provider the user clicked Connect for; it goes out only on that one. */
+  driver?: string;
+  provider?: string;
+};
+
+const queueKey = (owner: string) => `arcaQueuedMessage:${owner}`;
+function readQueued(owner: string): QueuedMessage | null {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(queueKey(owner)) ?? "null");
+    if (!value || typeof value !== "object") return null;
+    const q = value as Partial<QueuedMessage>;
+    if (typeof q.id !== "string" || typeof q.text !== "string" || !q.text.trim()) return null;
+    return {
+      id: q.id, text: q.text, projectId: typeof q.projectId === "string" ? q.projectId : null,
+      workspace: q.workspace === "worktree" ? "worktree" : "folder", threadId: typeof q.threadId === "string" ? q.threadId : null,
+      ...(typeof q.driver === "string" ? { driver: q.driver } : {}), ...(typeof q.provider === "string" ? { provider: q.provider } : {}),
+    };
+  } catch { return null; }
+}
+
+/** The one waiting first message of this owner, persisted across navigation and reloads. */
+export function useQueuedMessage(owner: string) {
+  const [queued, setQueued] = useState(() => readQueued(owner));
+  useEffect(() => { setQueued(readQueued(owner)); }, [owner]);
+  const update = useCallback((next: QueuedMessage | null | ((current: QueuedMessage | null) => QueuedMessage | null)) => {
+    setQueued(current => {
+      const value = typeof next === "function" ? next(current) : next;
+      try { if (value) localStorage.setItem(queueKey(owner), JSON.stringify(value)); else localStorage.removeItem(queueKey(owner)); } catch { /* kept for this session only */ }
+      return value;
+    });
+  }, [owner]);
+  return [queued, update] as const;
+}
+
+/** The waiting message above the composer: send, edit, cancel, or confirm a replacement. */
+export function QueuedCard({ queued, failed, canSend, replacement, onSend, onEdit, onCancel, onReplace, onKeep }: {
+  queued: QueuedMessage; failed: boolean; canSend: boolean; replacement: string | null;
+  onSend: () => void; onEdit: () => void; onCancel: () => void; onReplace: () => void; onKeep: () => void;
+}) {
+  const { t } = useLanguage();
+  return <div className="first-run-queued" role="group" aria-label={t("queuedTitle")}>
+    <p><span>{t(replacement ? "queuedReplaceAsk" : failed ? "queuedFailed" : canSend ? "queuedReady" : "firstRunQueued")}</span> <q>{queued.text}</q></p>
+    <div className="first-run-actions">{replacement ? <>
+      <button type="button" className="text-button" onClick={onReplace}>{t("queuedReplace")}</button>
+      <button type="button" className="text-button" onClick={onKeep}>{t("queuedKeep")}</button>
+    </> : <>
+      {canSend && <button type="button" className="text-button" onClick={onSend}>{t(failed ? "tryAgain" : "queuedSendNow")}</button>}
+      <button type="button" className="text-button" onClick={onEdit}>{t("queuedEdit")}</button>
+      <button type="button" className="text-button" onClick={onCancel}>{t("queuedCancel")}</button>
+    </>}</div>
+  </div>;
 }

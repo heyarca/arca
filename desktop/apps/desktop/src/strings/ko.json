@@ -813,5 +813,22 @@
   "phoneOfferTitle": "아이폰에서 이어서 쓰기",
   "phoneOfferLater": "나중에",
   "phoneOfferLink": "Google로 연결",
-  "phoneOfferWaiting": "브라우저에서 마무리하면 아이폰이 연결돼요."
+  "phoneOfferWaiting": "브라우저에서 마무리하면 아이폰이 연결돼요.",
+  "firstRunRowChecking": "확인하는 중…",
+  "firstRunRowAttention": "설정에서 확인이 필요해요",
+  "firstRunApiKey": "API 키로 로그인되어 있어요. Arca는 구독 계정으로 대화해요.",
+  "firstRunListError": "이 Mac의 AI 계정을 확인하지 못했어요.",
+  "firstRunExpired": "{name} 로그인을 더 기다리지 않아요. 준비되면 다시 연결해 주세요.",
+  "firstRunCancel": "취소",
+  "queuedTitle": "대기 중인 메시지",
+  "queuedReady": "보낼 준비가 됐어요:",
+  "queuedFailed": "아직 보내지 못했어요:",
+  "queuedReplaceAsk": "대기 중인 메시지를 바꿀까요?",
+  "queuedReplace": "바꾸기",
+  "queuedKeep": "처음 것 유지",
+  "queuedSendNow": "지금 보내기",
+  "queuedEdit": "수정",
+  "queuedCancel": "취소",
+  "fixFolderError": "그 폴더를 열지 못했어요.",
+  "changesUnreadable": "파일이 바뀌었을 수 있지만 Arca가 변경 내용을 읽지 못했어요."
 }

@@ -100,6 +100,8 @@ export type ChatProvider = {
   message?: string;
   defaultMode?: string;
   setup?: { canAuthenticate: boolean; canInstall: boolean; documentationUrl?: string };
+  /** The engine confirmed a subscription sign-in (not an API key); absent when the host cannot tell. */
+  subscription?: boolean;
   reportedRuntimeModes?: string[];
   accessModes: string[];
 };
@@ -158,7 +160,7 @@ export interface DesktopData {
   listChatProviders?(): Promise<ChatProvider[]>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void): Promise<ChatMessage>;
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string): Promise<ChatMessage>;
   listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;

@@ -91,6 +91,18 @@ pub(super) fn subscription(p: &Value) -> bool {
     }
 }
 
+/// The catalog rows with `subscription` set, so the first-run UI never queues a turn for an API-key route.
+pub(super) fn mark_subscriptions(rows: &Value) -> Value {
+    let mut rows = rows.clone();
+    for p in rows.as_array_mut().into_iter().flatten() {
+        let yes = subscription(p);
+        if let Some(fields) = p.as_object_mut() {
+            fields.insert("subscription".into(), json!(yes));
+        }
+    }
+    rows
+}
+
 pub(super) fn runtime_mode(
     p: &Value,
     requested: Option<&str>,
@@ -193,5 +205,14 @@ mod tests {
         assert!(runtime_mode(&p, Some("full-access"), None).is_err());
         p["auth"]["status"] = json!("unauthenticated");
         assert!(!can_run(&p));
+    }
+    #[test]
+    fn catalog_marks_subscriptions_and_api_keys() {
+        let rows = json!([
+            {"driver":"claudeAgent","enabled":true,"installed":true,"auth":{"status":"authenticated","type":"max"}},
+            {"driver":"claudeAgent","enabled":true,"installed":true,"auth":{"status":"authenticated","type":"apiKey"}}]);
+        let marked = mark_subscriptions(&rows);
+        assert_eq!(marked[0]["subscription"], true);
+        assert_eq!(marked[1]["subscription"], false);
     }
 }

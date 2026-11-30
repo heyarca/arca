@@ -153,7 +153,7 @@ describe("desktop shell navigation", () => {
     const composer = screen.getByRole("textbox", { name: labels.talkToArca });
     fireEvent.change(composer, { target: { value: "hello" } });
     fireEvent.keyDown(composer, { key: "Enter" });
-    expect(await (await panel()).findByText("hello")).toBeTruthy();
+    expect(await within(screen.getByRole("group", { name: labels.queuedTitle })).findByText("hello")).toBeTruthy();
     fireEvent.click((await panel()).getByRole("button", { name: labels.firstRunConnectChatGPT }));
     await waitFor(() => expect(loginInTerminal).toHaveBeenCalledWith("codex"));
     expect(await (await panel()).findByText(labels.firstRunWaiting.replace("{name}", labels.firstRunChatGPT))).toBeTruthy();
@@ -163,7 +163,7 @@ describe("desktop shell navigation", () => {
     expect(focusApp).toHaveBeenCalled();
     // The waiting message went out on the new provider.
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith("fixture-thread", "hello", expect.any(Function),
-      expect.objectContaining({ provider: "codex" }), expect.any(Function), expect.any(Function)));
+      expect.objectContaining({ provider: "codex", subscriptionOnly: true }), expect.any(Function), expect.any(Function), expect.any(String)));
   });
 
   it("says it is checking while the engine probes, and offers nothing to click yet", async () => {

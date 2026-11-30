@@ -68,6 +68,10 @@ export interface ElectronHarnessOptions {
   /// Backoff between reconnects of a dropped stream; the last entry is
   /// followed by one final error page. Production uses the default.
   reconnectDelaysMs?: number[];
+  /// Startup found no harnessd config, so only the bundled chat daemon runs
+  /// and it has no run routes: a 404 there means no runs. Anywhere else a
+  /// 404 is a real failure the panel shows with its retry.
+  chatOnly?: boolean;
 }
 
 export function electronHarnessData(options: ElectronHarnessOptions): HarnessData {
@@ -79,7 +83,7 @@ export function electronHarnessData(options: ElectronHarnessOptions): HarnessDat
       return (await client.json<RunListWire>("GET", "/v3/runs")).runs;
     } catch (error) {
       // The bundled chat daemon alone (a Mac without a harnessd config) has no run routes: no runs, not a failure.
-      if (typeof error === "object" && error && "code" in error && error.code === "notFound") return [];
+      if (options.chatOnly && typeof error === "object" && error && "code" in error && error.code === "notFound") return [];
       throw error;
     }
   };
@@ -391,8 +395,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
-    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched) => {
-      const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: crypto.randomUUID(), selection });
+    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId) => {
+      const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection });
       onDispatched?.();
       const reader = response.body?.getReader();
       if (!reader) throw new Error("missing chat stream");

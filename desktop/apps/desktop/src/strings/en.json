@@ -813,5 +813,22 @@
   "phoneOfferTitle": "Continue on your iPhone",
   "phoneOfferLater": "Not now",
   "phoneOfferLink": "Link with Google",
-  "phoneOfferWaiting": "Finish in your browser. Your iPhone links once you’re signed in."
+  "phoneOfferWaiting": "Finish in your browser. Your iPhone links once you’re signed in.",
+  "firstRunRowChecking": "Checking…",
+  "firstRunRowAttention": "Needs attention in Settings",
+  "firstRunApiKey": "Signed in with an API key. Arca chats on a subscription.",
+  "firstRunListError": "Couldn’t check the AI accounts on this Mac.",
+  "firstRunExpired": "Stopped waiting for {name}. Connect again when you’re ready.",
+  "firstRunCancel": "Cancel",
+  "queuedTitle": "Waiting message",
+  "queuedReady": "Ready to send:",
+  "queuedFailed": "Couldn’t send it yet:",
+  "queuedReplaceAsk": "Replace the waiting message?",
+  "queuedReplace": "Replace",
+  "queuedKeep": "Keep the first one",
+  "queuedSendNow": "Send now",
+  "queuedEdit": "Edit",
+  "queuedCancel": "Cancel",
+  "fixFolderError": "Couldn’t open that folder.",
+  "changesUnreadable": "Files may have changed, but Arca couldn’t read the changes."
 }

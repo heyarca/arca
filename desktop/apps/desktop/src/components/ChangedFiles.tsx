@@ -12,10 +12,11 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, streaming = fal
   const [error, setError] = useState(false);
   const files = thread.changes ?? [];
   const git = folder && data.threadGit && data.runGit && (files.length > 0 || thread.messages.some((m) => m.role === "assistant"))
-    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length} /> : null;
-  // A turn that changed nothing (a plain chat in Scratch) shows no files card, even when the engine
-  // has no checkpoint for it; in a repository the Git card still reports what changed.
-  const showFiles = files.length > 0;
+    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} /> : null;
+  // Only a confirmed empty change list hides the card. A checkpoint the engine could not read means
+  // files may have changed, so the card says so instead of going quiet.
+  const unreadable = Boolean(thread.missingChanges) && !streaming;
+  const showFiles = files.length > 0 || unreadable;
   const add = files.reduce((n, f) => n + f.additions, 0);
   const del = files.reduce((n, f) => n + f.deletions, 0);
   const toggle = async () => {
@@ -32,8 +33,8 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, streaming = fal
       <div className="changed-head">
         <Icon name="edit" />
         <b>{t("changedFiles")}</b>
-        <span className="changed-count">{t("changedFilesCount").replace("{count}", String(files.length))}</span>
-        <span className="add">{`+${add}`}</span><span className="del">{`−${del}`}</span>
+        {files.length > 0 && <><span className="changed-count">{t("changedFilesCount").replace("{count}", String(files.length))}</span>
+        <span className="add">{`+${add}`}</span><span className="del">{`−${del}`}</span></>}
         <span className="changed-actions">
           {data.threadDiff && <button type="button" className="changed-action" aria-expanded={Boolean(diff)} onClick={() => { void toggle(); }}>{t(diff ? "hideDiff" : "viewDiff")}</button>}
           {data.openInEditor && <button type="button" className="changed-action" onClick={() => { setError(false); data.openInEditor!(thread.id).catch(() => setError(true)); }}>{t("openInEditor")}</button>}
@@ -43,7 +44,7 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, streaming = fal
       <ul className="changed-list">{files.map((f) => <li key={f.path}>{onOpenFile && /\.(md|markdown)$/i.test(f.path)
         ? <button type="button" className="changed-file-open" onClick={() => onOpenFile(folder && !f.path.startsWith("/") ? `${folder}/${f.path}` : f.path)}><code>{f.path}</code></button>
         : <code>{f.path}</code>}<span className="add">{`+${f.additions}`}</span><span className="del">{`−${f.deletions}`}</span></li>)}</ul>
-      {thread.missingChanges && <p className="changed-note">{t("diffIncomplete")}</p>}
+      {unreadable && <p className="changed-note" role="status">{t(files.length ? "diffIncomplete" : "changesUnreadable")}</p>}
       {error && <p className="changed-note" role="alert">{t("editorError")}</p>}
       {diff === "loading" && <p className="changed-note" role="status">{t("diffLoading")}</p>}
       {diff === "error" && <p className="changed-note" role="alert">{t("diffError")}</p>}

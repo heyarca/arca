@@ -8,7 +8,12 @@
 .first-run-connect:active { transform: scale(.97); }
 .first-run-connect[aria-busy="true"] { border-color: var(--agent); }
 .first-run-status { color: var(--dim) !important; font: 500 13px/18px var(--font) !important; }
-.first-run-queued { margin: 0; color: var(--mute); font: 500 13px/18px var(--font); }
+.first-run-option { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.first-run-hint { max-width: 240px; word-break: keep-all; overflow-wrap: anywhere; color: var(--mute); font: 500 12px/16px var(--font); }
+.first-run-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
+.first-run-queued { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; border-radius: 12px;
+  background: var(--surface); color: var(--mute); font: 500 13px/18px var(--font); }
+.first-run-queued p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .first-run-queued q { color: var(--ink); }
 .first-run-other { color: var(--mute) !important; }
 .phone-offer { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--surface); color: var(--dim); font: 500 13px/18px var(--font); }

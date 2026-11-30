@@ -394,7 +394,7 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
         return Err(Failure("invalid provider catalog"));
     }
     Ok(
-        json!({"providers":cfg["providers"],"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
+        json!({"providers":picker::mark_subscriptions(&cfg["providers"]),"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
     )
 }
 async fn providers(State(s): State<App>) -> Result<Json<Value>> {

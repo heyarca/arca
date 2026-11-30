@@ -14,7 +14,8 @@ import { ChatColorSection } from "../components/ChatColorSection";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
-import { FirstRunConnect, useAiStatus } from "../components/FirstRunConnect";
+import { FirstRunConnect, QueuedCard, subscriptionSelection, useAiStatus, useQueuedMessage } from "../components/FirstRunConnect";
+import type { QueuedMessage } from "../components/FirstRunConnect";
 import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
@@ -51,17 +52,28 @@ export function Chat({ data }: { data: DesktopData }) {
 
 const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", execute: "highlightExecute" } as const;
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeExtra }: {
+const REPLIED = "arcaFirstReplyDone";
+function readReplied() { try { return localStorage.getItem(REPLIED) === "1"; } catch { return false; } }
+
+export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeExtra, owner = "local" }: {
   data: DesktopData; chat: ChatState; onRecord?: () => void;
   draft?: string;
   onDraftUsed?: () => void;
-  /** Shown under the welcome once an AI is connected (the phone-link offer). */
+  /** Shown once Arca has replied for the first time, on the welcome and under a thread (the phone-link offer). */
   welcomeExtra?: ReactNode;
+  /** Whose waiting first message this is (it is kept per owner across reloads). */
+  owner?: string;
 }) {
   const { lang, t } = useLanguage();
   const ai = useAiStatus(data);
-  // A first message typed before any AI is connected waits here and goes out once one is.
-  const [queued, setQueued] = useState<string | null>(null);
+  // A first message typed before any AI is connected waits here, for this owner and where it was
+  // typed, and goes out once an AI that can take it is ready. It is cleared only once the server has it.
+  const [queued, setQueued] = useQueuedMessage(owner);
+  const [queueFailed, setQueueFailed] = useState(false);
+  const [replacement, setReplacement] = useState<{ text: string; resolve: (accepted: boolean) => void } | null>(null);
+  const [seed, setSeed] = useState<{ key: number; text: string } | null>(null);
+  const [folderFailed, setFolderFailed] = useState(false);
+  const [replied, setReplied] = useState(readReplied);
   const [initialDraft] = useState(draft);
   useEffect(() => { if (initialDraft) onDraftUsed?.(); }, [initialDraft, onDraftUsed]);
   const threadRef = useRef<HTMLElement>(null);
@@ -180,18 +192,74 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [live.length, smooth, chat.pending?.activity.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
+  // The first successful reply unlocks the phone offer, here and in every later chat.
+  const hasReply = Array.isArray(chat.messages) && chat.messages.some(m => m.role === "assistant");
   useEffect(() => {
-    if (!queued || ai.ready !== true || !selection || chat.selectedId) return;
-    setQueued(null);
-    void chat.send(queued, selection);
-  }, [queued, ai.ready, selection, chat]);
+    if (!hasReply || replied) return;
+    setReplied(true);
+    try { localStorage.setItem(REPLIED, "1"); } catch { /* this session only */ }
+  }, [hasReply, replied]);
+  // Suggestions and the waiting message always run on a subscription.
+  const chipSelection = subscriptionSelection(ai.providers, selection);
+  const queueSending = useRef<string | null>(null);
+  const sendQueued = useCallback(async (item: QueuedMessage, explicit: boolean) => {
+    if (queueSending.current) return;
+    const bound = item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
+    // On an explicit Send, any subscription will do (the user may have connected another one in Settings); never an API key.
+    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
+    if (!chosen) return;
+    queueSending.current = item.id;
+    setQueueFailed(false);
+    try {
+      if (item.threadId && chat.selectedId !== item.threadId) await chat.openThread(item.threadId);
+      const ok = await chat.send(item.text, chosen, undefined, {
+        messageId: item.id,
+        where: { projectId: item.projectId, workspace: item.workspace, threadId: item.threadId },
+        onCreated: (threadId) => setQueued(current => current?.id === item.id ? { ...current, threadId } : current),
+        onSaved: () => setQueued(current => current?.id === item.id ? null : current),
+      });
+      if (!ok) setQueueFailed(true);
+    } finally { queueSending.current = null; }
+  }, [ai.providers, selection, chat, setQueued]);
+  // Resume on its own only where it was typed: the same new-chat folder or worktree, or its thread.
+  const here = queued ? queued.threadId ? chat.selectedId === queued.threadId
+    : !chat.selectedId && chat.target.projectId === queued.projectId && chat.target.workspace === queued.workspace : false;
+  useEffect(() => {
+    if (!queued || !here || queueFailed || ai.ready !== true || chat.busy) return;
+    void sendQueued(queued, false);
+  }, [queued, here, queueFailed, ai.ready, chat.busy, sendQueued]);
   async function fixInFolder() {
-    const project = await chat.addProject?.().catch(() => null);
-    if (project) void chat.send(t("firstChipFixPrompt"), selection);
+    setFolderFailed(false);
+    let project;
+    try { project = await chat.addProject?.(); } catch { setFolderFailed(true); return; }
+    // A cancelled folder picker says nothing.
+    if (project) void chat.send(t("firstChipFixPrompt"), chipSelection);
+  }
+  function editQueued() {
+    if (!queued) return;
+    setSeed(current => ({ key: (current?.key ?? 0) + 1, text: queued.text }));
+    setQueued(null);
+    setQueueFailed(false);
   }
   function submitDraft(text: string) {
     pinned.current = true;
-    if (ai.ready !== true && !chat.selectedId) { setQueued(text.trim()); return Promise.resolve(true); }
+    if (ai.ready !== true && !chat.selectedId) {
+      const item: QueuedMessage = {
+        id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
+        ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
+      };
+      // A second message never silently replaces the first: ask, and keep it in the composer until answered.
+      if (queued && queued.text !== item.text) {
+        replacement?.resolve(false);
+        return new Promise<boolean>((resolve) => setReplacement({ text: item.text, resolve: (accepted) => {
+          setReplacement(null);
+          if (accepted) { setQueued(item); setQueueFailed(false); }
+          resolve(accepted);
+        } }));
+      }
+      if (!queued) { setQueued(item); setQueueFailed(false); }
+      return Promise.resolve(true);
+    }
     return new Promise<boolean>((resolve) => {
       void chat.send(text, selection, undefined, { onAccepted: () => resolve(true) })
         .then(() => resolve(false));
@@ -222,6 +290,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
               onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread} />;
           })}</ol>
           {chat.running && !chat.pending && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
+          {replied && !streaming && welcomeExtra}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
@@ -231,17 +300,24 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           {ai.ready === true ? <>
             <RunsIn chat={chat} />
             <div className="starter-prompts">
-              {chat.addProject && <button type="button" disabled={!selection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
-              <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), selection); }}>{t("firstChipPlan")}</button>
-              <button type="button" disabled={!selection} onClick={() => { void chat.send(t("firstChipTalkPrompt"), selection); }}>{t("firstChipTalk")}</button>
+              {chat.addProject && <button type="button" disabled={!chipSelection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
+              <button type="button" disabled={!chipSelection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), chipSelection); }}>{t("firstChipPlan")}</button>
+              <button type="button" disabled={!chipSelection} onClick={() => { void chat.send(t("firstChipTalkPrompt"), chipSelection); }}>{t("firstChipTalk")}</button>
             </div>
-            {welcomeExtra}
-          </> : <FirstRunConnect data={data} ai={ai} queued={queued} />}
+            {folderFailed && <p className="chat-send-error" role="alert">{t("fixFolderError")}{" "}
+              <button type="button" className="text-button" onClick={() => void fixInFolder()}>{t("tryAgain")}</button></p>}
+            {replied && welcomeExtra}
+          </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
+            ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div>}
       <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
+        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null}
+          canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
+          onCancel={() => { setQueued(null); setQueueFailed(false); }}
+          onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer initialDraft={initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} disabled={chat.busy}
           leading={<><AttachMenu />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
@@ -250,7 +326,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
-        {!talk.error && chat.pending?.failed && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
+        {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}

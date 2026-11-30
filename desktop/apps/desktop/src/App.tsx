@@ -66,15 +66,16 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const memory = useMemory(data);
   const cloudProfile = useCloudProfile(data, identity);
   const chat = useChat(data);
+  const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   // Explicit view data wins (previews); otherwise the store-backed views load.
   const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
   const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
   // A new owner reads its own threads; the first render already loads them.
-  const owner = useRef(signIn.ownerGeneration);
+  const ownerGeneration = useRef(signIn.ownerGeneration);
   const { newChat, reloadThreads } = chat;
   useEffect(() => {
-    if (owner.current === signIn.ownerGeneration) return;
-    owner.current = signIn.ownerGeneration;
+    if (ownerGeneration.current === signIn.ownerGeneration) return;
+    ownerGeneration.current = signIn.ownerGeneration;
     newChat();
     reloadThreads();
   }, [signIn.ownerGeneration, newChat, reloadThreads]);
@@ -155,12 +156,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} owner={owner} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} owner={owner} />}
         </main>
       </div>
     </OwnerGenerationContext.Provider>
@@ -176,6 +177,8 @@ type WorkspaceProps = {
   onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
   onTry: (prompt: string) => void; draft: string; onDraftUsed: () => void;
+  /** Whose chat this is: keys the waiting first message. */
+  owner: string;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -189,7 +192,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
         <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed}
-          welcomeExtra={<PhoneOffer signIn={signIn} />} />
+          welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} />
         <QuestPanel key={signIn.ownerGeneration} harness={harness} chat={chat} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}

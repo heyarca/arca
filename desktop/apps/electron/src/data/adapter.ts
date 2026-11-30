@@ -38,7 +38,7 @@ export interface ArcaElectronBridge {
   focusApp?: ArcaBridge["focusApp"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
-  harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string } | null>;
+  harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string; chatOnly?: boolean } | null>;
   openExternal(url: string): Promise<void>;
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
@@ -168,7 +168,7 @@ export async function createElectronRuntime(
       } } : {}),
       ...(local ? { localMeetings: localMeetings(local) } : {}),
     },
-    harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration() }),
+    harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
     recording: local ? localCapture(local, () => signIn.ownerGeneration()) : electronRecordingData,
     dispose: () => signIn.dispose(),
   };

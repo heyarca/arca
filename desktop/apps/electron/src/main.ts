@@ -59,6 +59,10 @@ if (!app.requestSingleInstanceLock()) {
 const LINK_SCHEME = "arca-mac";
 app.setAsDefaultProtocolClient(LINK_SCHEME);
 
+/** When the main window last lost focus; a finished sign-in may take focus back for this long. */
+let leftAt = 0;
+const FOCUS_STEAL_WINDOW_MS = 3 * 60 * 1000;
+
 function focusMainWindow(): void {
   const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
   if (!window || window.isDestroyed()) return;
@@ -88,8 +92,12 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!command) throw new Error("unknown login command");
     await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
   });
+  // A sign-in finished in Terminal and the browser: come back, but only take focus while the user
+  // is plausibly still in that sign-in. Long after they left Arca, bounce the Dock icon instead.
   ipcMain.handle("arca:focus-app", (event) => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    if (mainWindow.isFocused()) return;
+    if (Date.now() - leftAt > FOCUS_STEAL_WINDOW_MS) { app.dock?.bounce("informational"); return; }
     app.focus({ steal: true });
     focusMainWindow();
   });
@@ -112,7 +120,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => changeOwner(() => signInStore.save(record)));
   ipcMain.handle("arca:sign-in-record:delete", () => changeOwner(() => signInStore.delete()));
   ipcMain.handle("arca:pick-folder", async (event) => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("unknown caller");
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
     const picked = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
     return picked.canceled ? null : picked.filePaths[0] ?? null;
   });
@@ -161,6 +169,7 @@ function createWindow(): BrowserWindow {
   });
   window.webContents.on("render-process-gone", () => stopVoice());
   window.on("closed", () => stopVoice());
+  window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
   guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
@@ -258,7 +267,7 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
     const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
     attachPhoneLink(store, backend);
     chatProxy = await startHarnessProxy(backend);
-    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url };
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
   }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;
