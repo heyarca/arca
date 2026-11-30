@@ -394,7 +394,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       if (!result) throw new Error("chat stream ended before completion");
       return result;
     },
-    dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     memoryIndex: () => daemon().json("GET", "/v3/memory"),
     memoryEntity: (id) => daemon().json("GET", "/v3/memory/entities/" + encodeURIComponent(id)),
     memorySearch: (query) => daemon().json("GET", "/v3/memory/search?q=" + encodeURIComponent(query)),
