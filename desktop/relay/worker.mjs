@@ -1,6 +1,8 @@
 import { notification, deliver } from "./push.mjs";
 
 const id = value => typeof value === "string" && /^[\w.-]{1,128}$/.test(value);
+// T3 run and approval identifiers contain colon-separated components.
+const eventId = value => typeof value === "string" && /^[\w.:-]{1,512}$/.test(value);
 const result = (status, value = {}) => Response.json(value, { status, headers: { "cache-control": "no-store" } });
 const object = (namespace, key) => namespace.get(namespace.idFromName(key));
 const ttl = 300_000;
@@ -97,7 +99,7 @@ export class Account {
     try { msg = JSON.parse(raw); } catch { return ws.close(1003, "Invalid JSON"); }
     if (!msg || typeof msg !== "object") return ws.close(1003, "Invalid message");
     if (peer.isHost && msg.type === "event") {
-      if (!["finished", "approval"].includes(msg.kind) || !id(msg.thread) || !id(msg.event)) return ws.close(1003, "Invalid event");
+      if (!["finished", "approval"].includes(msg.kind) || !id(msg.thread) || !eventId(msg.event)) return ws.close(1003, "Invalid event");
       const key = "job:" + peer.device + ":" + msg.event;
       const now = Date.now();
       if (!await this.ctx.storage.get(key)) {

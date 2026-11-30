@@ -69,13 +69,13 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
     send(mac,{type:"event",kind,event,thread:"thread1",text:"must stay private"});
     assert.equal((await ack).type,"queued");
   };
-  await trigger("event1","finished");
+  await trigger("run:thread:" + "a".repeat(64) + ":ordinal:1","finished");
   for(let i=0;i<80 && !pushes.length;i++) await new Promise(r=>setTimeout(r,100));
   assert.equal(pushes.length,1);
   assert.equal(pushes[0].url,"https://api.push.apple.com/3/device/"+"cd".repeat(32));
   assert.deepEqual(pushes[0].payload,{aps:{alert:{title:"Arca · Run finished"},sound:"default"},host:"mac",thread:"thread1",account:"A"});
   gone = true;
-  await trigger("event2","approval");
+  await trigger("request:provider:codex:1","approval");
   for(let i=0;i<40 && pushes.length<2;i++) await new Promise(r=>setTimeout(r,50));
   assert.equal(pushes[1]?.payload.aps.alert.title,"Arca · Approval needed");
   await trigger("event3","finished");

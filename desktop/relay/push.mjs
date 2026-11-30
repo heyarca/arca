@@ -32,7 +32,12 @@ export async function deliver(env, device, payload, eventId) {
       "apns-expiration": String(Math.floor(Date.now() / 1000) + 900)
     }, body: JSON.stringify(payload)
   });
-  if (response.status === 200) return { accepted: response.headers.get("apns-id") };
+  if (response.status === 200) {
+    const accepted = response.headers.get("apns-id");
+    // A live Wrangler tail can verify delivery to Apple without recording device or chat data.
+    console.info("APNs HTTP 200", accepted);
+    return { accepted };
+  }
   const error = await response.json().catch(() => ({}));
   if (response.status === 410 || error.reason === "BadDeviceToken" || error.reason === "DeviceTokenNotForTopic") {
     return { invalid: true, timestamp: error.timestamp };

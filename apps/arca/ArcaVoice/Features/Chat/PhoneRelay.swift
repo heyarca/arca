@@ -141,7 +141,7 @@ final class PhoneRelay {
 }
 
 struct PhoneRelayHosts: View {
-    @State private var hosts: [String] = []
+    let hosts: [String]
     var body: some View {
         ForEach(hosts, id: \.self) { host in
             Button {
@@ -150,12 +150,6 @@ struct PhoneRelayHosts: View {
                 Label(hosts.count == 1 ? L("내 Mac 대화", "Chats on my Mac") : "Mac · " + host.suffix(6), systemImage: "desktopcomputer")
                     .font(.headline).padding(.horizontal, 20).padding(.vertical, 8)
             }.buttonStyle(.plain)
-        }
-        .task {
-            while !Task.isCancelled {
-                hosts = (try? await PhoneRelay.shared.hosts()) ?? []
-                try? await Task.sleep(for: .seconds(30))
-            }
         }
     }
 }
