@@ -1,7 +1,7 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell } from "electron";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -20,9 +20,18 @@ function log(line: string): void {
   console.log(`[arca] ${line}`);
 }
 
+function markStartup(phase: string): void {
+  if (process.argv.includes("--arca-startup-bench")) {
+    console.log(`[arca-startup] ${phase} ${Date.now()}`);
+  }
+}
+
+markStartup("main");
+if (process.argv.includes("--arca-startup-bench")) process.on("SIGTERM", () => app.quit());
+
 let sidecar: ChildProcess | null = null;
 let proxy: HarnessProxy | null = null;
-let endpointInfo: HarnessEndpointInfo | null = null;
+let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 
@@ -36,7 +45,7 @@ if (!app.requestSingleInstanceLock()) {
 
 function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): void {
   ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
-  ipcMain.handle("arca:harness-endpoint", (): HarnessEndpointInfo | null => endpointInfo);
+  ipcMain.handle("arca:harness-endpoint", () => endpoint);
   ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
   ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
   ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
@@ -52,6 +61,7 @@ function createWindow(): BrowserWindow {
     minHeight: 648,
     title: "Arca",
     show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#101113" : "#ffffff",
     webPreferences: {
       preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
@@ -59,6 +69,7 @@ function createWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  markStartup("window");
   guardShellWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -103,7 +114,33 @@ app.on("before-quit", (event) => {
   });
 });
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
+  markStartup("ready");
+  // The store falls back to plaintext 0600 per save when the keyring cannot
+  // encrypt; safeStorage itself stays wired so encrypted records still decode.
+  const signInStore = createSignInStore({
+    directory: app.getPath("userData"),
+    safeStorage,
+  });
+  // The browser launcher owns one BrowserWindow per accepted https address;
+  // its events stream to the main window's renderer over the bridge.
+  const browserManager = createBrowserManager({
+    onEvent: (event) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("arca:browser-event", event);
+      }
+    },
+  });
+
+  registerIpc(signInStore, browserManager);
+  endpoint = startBackend().catch((error: unknown) => {
+    log(`harness proxy failed: ${describe(error)}`);
+    return null;
+  });
+  createWindow();
+});
+
+async function startBackend(): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;
@@ -135,32 +172,21 @@ app.whenReady().then(async () => {
     log(binaryPath ? "no harnessd config; the sidecar will not start" : "no sidecar binary; run a daemon separately or set ARCA_HARNESSD_BIN");
   }
 
-  const ready = await waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS });
-  log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms; the UI will show unavailable until it does`);
+  markStartup("sidecar");
+  void waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS, pollMs: 25 }).then((ready) => {
+    if (ready) markStartup("daemon");
+    log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms`);
+  });
 
   proxy = await startHarnessProxy({ target, bearer });
-  endpointInfo = { baseUrl: proxy.url };
+  if (quitting) {
+    await proxy.close();
+    return null;
+  }
   log(`harness proxy listening at ${proxy.url} (target ${target.host}:${target.port})`);
+  return { baseUrl: proxy.url };
+}
 
-  // The store falls back to plaintext 0600 per save when the keyring cannot
-  // encrypt; safeStorage itself stays wired so encrypted records still decode.
-  const signInStore = createSignInStore({
-    directory: app.getPath("userData"),
-    safeStorage,
-  });
-  // The browser launcher owns one BrowserWindow per accepted https address;
-  // its events stream to the main window's renderer over the bridge.
-  const browserManager = createBrowserManager({
-    onEvent: (event) => {
-      if (mainWindow !== null && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("arca:browser-event", event);
-      }
-    },
-  });
-
-  registerIpc(signInStore, browserManager);
-  createWindow();
-});
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
