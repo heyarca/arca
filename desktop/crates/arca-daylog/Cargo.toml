@@ -18,6 +18,7 @@ thiserror = "2.0"
 time = { version = "0.3.47", default-features = false, features = ["std", "local-offset"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSWorkspace",

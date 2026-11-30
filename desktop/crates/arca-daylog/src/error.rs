@@ -1,7 +1,11 @@
 use thiserror::Error;
 
 /// Everything that can fail while tracking app usage or generating a day digest.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+///
+/// Not `Clone`/`PartialEq`: the `#[from]` IO and JSON variants carry the
+/// underlying errors, which have no stable identity. Callers match on variants
+/// instead of comparing whole values.
+#[derive(Debug, Error)]
 pub enum DayLogError {
     #[error("The Day Log file operation failed: {error}")]
     Io {

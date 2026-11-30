@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -8,13 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use time::UtcOffset;
 
-use crate::entry::{
-    DayLogTimelineEntry, day_for_apple_seconds, system_time_to_apple_seconds,
-};
+use crate::entry::{DayLogTimelineEntry, day_for_apple_seconds, system_time_to_apple_seconds};
 use crate::error::DayLogError;
 use crate::store::DayLogStore;
 use crate::sync::lock;
-use crate::timeline::should_append;
 
 /// The Swift engine polls on a 30 s timer plus activation notifications; the
 /// desktop port polls a single clock this often instead.
@@ -122,8 +118,7 @@ impl ActivityTracker {
     fn seed_last_bundle(&self) -> Result<(), DayLogError> {
         let now_apple = self.time.now_apple_seconds();
         let offset = self.time.local_offset()?;
-        let day =
-            day_for_apple_seconds(now_apple, offset).ok_or(DayLogError::LocalTime)?;
+        let day = day_for_apple_seconds(now_apple, offset).ok_or(DayLogError::LocalTime)?;
         let entries = self.store.read_date(day)?;
         lock(&self.state).last_bundle = entries.last().map(|entry| entry.bundle_id.clone());
         Ok(())
@@ -136,14 +131,11 @@ impl ActivityTracker {
         };
         let timestamp = self.time.now_apple_seconds();
         let offset = self.time.local_offset()?;
-        let entry = DayLogTimelineEntry::new(
-            timestamp,
-            app.bundle_id.clone(),
-            app.app_name.clone(),
-        );
+        let entry =
+            DayLogTimelineEntry::new(timestamp, app.bundle_id.clone(), app.app_name.clone());
         {
             let mut state = lock(&self.state);
-            if !should_append(state.last_bundle.as_ref(), &entry) {
+            if state.last_bundle.as_deref() == Some(app.bundle_id.as_str()) {
                 state.last_error = None;
                 return Ok(PollOutcome::Skipped);
             }
@@ -159,9 +151,11 @@ impl ActivityTracker {
         self.seed_last_bundle()?;
         let stop = Arc::clone(&self.stop);
         let state = Arc::clone(&self.state);
+        let thread_stop = Arc::clone(&stop);
         Builder::new()
             .name("arca-daylog-activity".to_owned())
             .spawn(move || {
+                let stop = thread_stop;
                 let tick = self.interval.min(STOP_TICK);
                 loop {
                     if stop.load(Ordering::Acquire) {
@@ -198,9 +192,7 @@ impl TrackingHandle {
     pub fn stop(mut self) -> Result<(), DayLogError> {
         self.stop.store(true, Ordering::Release);
         match self.thread.take() {
-            Some(thread) => thread
-                .join()
-                .map_err(|_| DayLogError::TrackingThreadFailed),
+            Some(thread) => thread.join().map_err(|_| DayLogError::TrackingThreadFailed),
             None => Ok(()),
         }
     }

@@ -49,7 +49,11 @@ pub fn apple_to_unix_seconds(apple_seconds: f64) -> f64 {
 }
 
 pub fn system_time_to_apple_seconds(time: SystemTime) -> f64 {
-    unix_to_apple_seconds(time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64())
+    unix_to_apple_seconds(
+        time.duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64(),
+    )
 }
 
 pub fn apple_seconds_to_offset_datetime(apple_seconds: f64) -> Option<OffsetDateTime> {
@@ -93,8 +97,7 @@ mod tests {
     #[test]
     fn converts_apple_seconds_with_subsecond_precision() {
         let instant = apple_seconds_to_offset_datetime(817_554_630.5).unwrap();
-        let expected = utc(2026, 11, 28, 10, 30, 30)
-            + std::time::Duration::from_millis(500);
+        let expected = utc(2026, 11, 28, 10, 30, 30) + std::time::Duration::from_millis(500);
         assert_eq!(instant, expected);
     }
 

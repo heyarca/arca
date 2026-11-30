@@ -36,10 +36,7 @@ impl DayLogAppSummary {
 
 /// The Swift debounce rule: an entry is appended only while the frontmost
 /// bundle identifier differs from the previously recorded one.
-pub fn should_append(
-    last: Option<&DayLogTimelineEntry>,
-    candidate: &DayLogTimelineEntry,
-) -> bool {
+pub fn should_append(last: Option<&DayLogTimelineEntry>, candidate: &DayLogTimelineEntry) -> bool {
     match last {
         Some(last) => last.bundle_id != candidate.bundle_id,
         None => true,
@@ -64,7 +61,11 @@ pub fn summaries(
     until_apple_seconds: f64,
 ) -> Vec<DayLogAppSummary> {
     let mut ordered: Vec<&DayLogTimelineEntry> = entries.iter().collect();
-    ordered.sort_by_key(|entry| entry.timestamp);
+    ordered.sort_by(|a, b| {
+        a.timestamp
+            .partial_cmp(&b.timestamp)
+            .unwrap_or(Ordering::Equal)
+    });
 
     let mut buckets: HashMap<String, Bucket> = HashMap::new();
     for (index, entry) in ordered.iter().enumerate() {
@@ -73,13 +74,11 @@ pub fn summaries(
             None => until_apple_seconds,
         };
         let duration = (next - entry.timestamp).max(0.0).min(MAX_SEGMENT_SECONDS);
-        let bucket = buckets
-            .entry(entry.bundle_id.clone())
-            .or_insert(Bucket {
-                name: entry.app_name.clone(),
-                seconds: 0.0,
-                last: entry.timestamp,
-            });
+        let bucket = buckets.entry(entry.bundle_id.clone()).or_insert(Bucket {
+            name: entry.app_name.clone(),
+            seconds: 0.0,
+            last: entry.timestamp,
+        });
         bucket.name = entry.app_name.clone();
         bucket.seconds += duration;
         bucket.last = bucket.last.max(entry.timestamp);
@@ -112,16 +111,24 @@ pub fn compressed_story(
     offset: UtcOffset,
 ) -> String {
     let mut ordered: Vec<&DayLogTimelineEntry> = entries.iter().collect();
-    ordered.sort_by_key(|entry| entry.timestamp);
+    ordered.sort_by(|a, b| {
+        a.timestamp
+            .partial_cmp(&b.timestamp)
+            .unwrap_or(Ordering::Equal)
+    });
     if ordered.is_empty() {
         return "타임라인 없음".to_owned();
     }
     ordered
         .iter()
         .filter_map(|entry| {
-            let time = apple_seconds_to_offset_datetime(entry.timestamp)?
-                .to_offset(offset);
-            Some(format!("{:02}:{:02} {}", time.hour(), time.minute(), entry.app_name))
+            let time = apple_seconds_to_offset_datetime(entry.timestamp)?.to_offset(offset);
+            Some(format!(
+                "{:02}:{:02} {}",
+                time.hour(),
+                time.minute(),
+                entry.app_name
+            ))
         })
         .take(max_items)
         .collect::<Vec<String>>()

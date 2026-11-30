@@ -65,7 +65,9 @@ impl DayDigest {
     }
 }
 
-const DIGEST_PROMPT: &str = "너는 ARCA. 아래 타임라인과 화면 스냅샷으로 사용자의 오늘 하루를 정리해라. 섹션: ## 오늘 한 일 (간결한 불릿, 구체적으로), ## 어디까지 했는지 (진행 중이던 작업의 마지막 상태), ## 놓쳤을 수 있는 것 (화면에서 보인 미완료/미답변/에러 등). 사실만, 추측은 '~로 보임'으로 표시.";
+/// The Korean digest instruction embedded in every request, byte-identical to
+/// the Swift prompt.
+pub const DIGEST_PROMPT: &str = "너는 ARCA. 아래 타임라인과 화면 스냅샷으로 사용자의 오늘 하루를 정리해라. 섹션: ## 오늘 한 일 (간결한 불릿, 구체적으로), ## 어디까지 했는지 (진행 중이던 작업의 마지막 상태), ## 놓쳤을 수 있는 것 (화면에서 보인 미완료/미답변/에러 등). 사실만, 추측은 '~로 보임'으로 표시.";
 
 fn truncate_chars(text: &str, max_chars: usize) -> &str {
     match text.char_indices().nth(max_chars) {
@@ -75,8 +77,10 @@ fn truncate_chars(text: &str, max_chars: usize) -> &str {
 }
 
 fn request_body(model: &str, timeline_markdown: &str) -> serde_json::Value {
-    let prompt =
-        format!("{DIGEST_PROMPT}\n\n{}", truncate_chars(timeline_markdown, TIMELINE_PROMPT_CHARS));
+    let prompt = format!(
+        "{DIGEST_PROMPT}\n\n{}",
+        truncate_chars(timeline_markdown, TIMELINE_PROMPT_CHARS)
+    );
     json!({
         "model": model,
         "max_tokens": 2400,
@@ -177,8 +181,7 @@ impl DayDigestGenerator {
         endpoint.set_path(ANTHROPIC_MESSAGES_PATH);
         let http = HttpClient::new(
             transport,
-            arca_core::transport::MethodPolicy::read_only()
-                .allow(Method::POST, endpoint.clone()),
+            arca_core::transport::MethodPolicy::read_only().allow(Method::POST, endpoint.clone()),
         );
         Ok(Self { http, endpoint })
     }
@@ -195,9 +198,10 @@ impl DayDigestGenerator {
         request
             .headers
             .insert("content-type", HeaderValue::from_static("application/json"));
-        request
-            .headers
-            .insert("anthropic-version", HeaderValue::from_static(ANTHROPIC_VERSION));
+        request.headers.insert(
+            "anthropic-version",
+            HeaderValue::from_static(ANTHROPIC_VERSION),
+        );
         let mut key = HeaderValue::from_str(api_key).map_err(|_| DayLogError::InvalidApiKey)?;
         key.set_sensitive(true);
         request.headers.insert("x-api-key", key);

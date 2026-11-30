@@ -5,10 +5,10 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use crate::digest::{DayDigest, DayDigestGenerator, DEFAULT_ANTHROPIC_ORIGIN, DEFAULT_DIGEST_MODEL};
-use crate::entry::{
-    DayLogTimelineEntry, day_for_apple_seconds, system_time_to_apple_seconds,
+use crate::digest::{
+    DEFAULT_ANTHROPIC_ORIGIN, DEFAULT_DIGEST_MODEL, DayDigest, DayDigestGenerator,
 };
+use crate::entry::{DayLogTimelineEntry, day_for_apple_seconds, system_time_to_apple_seconds};
 use crate::error::DayLogError;
 use crate::store::{DayLogStore, folder_date};
 use crate::sync::lock;
@@ -26,11 +26,12 @@ pub struct DayLogStatus {
 }
 
 /// The IPC-facing state the parent shell keeps in `tauri::State`. The digest
-/// generator is built once; the key still rides on every request.
+/// generator is built once on first use; the key still rides on every request.
 pub struct DayLogState {
     store: Arc<DayLogStore>,
     tracker: Mutex<Option<TrackingHandle>>,
-    generator: OnceLock<Result<DayDigestGenerator, DayLogError>>,
+    generator: OnceLock<DayDigestGenerator>,
+    generator_origin: String,
 }
 
 impl DayLogState {
@@ -39,14 +40,13 @@ impl DayLogState {
     }
 
     /// An explicit digest endpoint origin; tests point this at a mock server.
-    pub fn with_generator_origin(
-        app_data_dir: impl Into<PathBuf>,
-        origin: &str,
-    ) -> Self {
+    /// An invalid origin surfaces on the first digest call, not here.
+    pub fn with_generator_origin(app_data_dir: impl Into<PathBuf>, origin: &str) -> Self {
         Self {
             store: Arc::new(DayLogStore::new(app_data_dir)),
             tracker: Mutex::new(None),
-            generator: OnceLock::from(DayDigestGenerator::new(origin)),
+            generator: OnceLock::new(),
+            generator_origin: origin.to_owned(),
         }
     }
 
@@ -55,9 +55,12 @@ impl DayLogState {
     }
 
     fn generator(&self) -> Result<DayDigestGenerator, DayLogError> {
-        self.generator
-            .get_or_init(|| DayDigestGenerator::new(DEFAULT_ANTHROPIC_ORIGIN))
-            .clone()
+        if let Some(generator) = self.generator.get() {
+            return Ok(generator.clone());
+        }
+        let generator = DayDigestGenerator::new(&self.generator_origin)?;
+        let _ = self.generator.set(generator.clone());
+        Ok(generator)
     }
 }
 

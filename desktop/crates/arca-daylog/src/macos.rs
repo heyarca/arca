@@ -1,6 +1,6 @@
 //! The AppKit frontmost-app source. macOS only, like the API itself.
 
-use objc2::Retained;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
 use crate::tracker::{FrontmostApp, FrontmostSource};
@@ -24,6 +24,9 @@ impl FrontmostSource for WorkspaceFrontmostSource {
             .localizedName()
             .map(|name| name.to_string())
             .unwrap_or_else(|| "Unknown App".to_owned());
-        Some(FrontmostApp { bundle_id, app_name })
+        Some(FrontmostApp {
+            bundle_id,
+            app_name,
+        })
     }
 }

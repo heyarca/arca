@@ -10,7 +10,7 @@ use crate::error::DayLogError;
 
 /// Day folders older than this many days are removed on tracker start, matching
 /// the Swift engine's `cleanupOldDayLogFolders`.
-pub const DEFAULT_RETENTION_DAYS: i64 = 14;
+pub const DEFAULT_RETENTION_DAYS: i32 = 14;
 
 /// The day folder label, Swift's `DayDigestGuard.dayString`: `YYYY-MM-DD`.
 pub fn day_string(date: Date) -> String {
@@ -81,7 +81,10 @@ impl DayLogStore {
         }
         let mut line = to_vec(entry)?;
         line.push(b'\n');
-        let mut file = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
         file.write_all(&line)?;
         Ok(())
     }
@@ -114,7 +117,7 @@ impl DayLogStore {
     pub fn cleanup_old_days(
         &self,
         today: Date,
-        keep_days: i64,
+        keep_days: i32,
     ) -> Result<Vec<String>, DayLogError> {
         let mut removed = Vec::new();
         let Ok(read_dir) = fs::read_dir(&self.daylog_root) else {

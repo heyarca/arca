@@ -29,8 +29,8 @@ pub use commands::{
     daylog_start_tracking_with, daylog_status, daylog_stop_tracking, daylog_timeline_markdown,
 };
 pub use digest::{
-    DayDigest, DayDigestGenerator, ANTHROPIC_MESSAGES_PATH, ANTHROPIC_VERSION,
-    DEFAULT_ANTHROPIC_ORIGIN, DEFAULT_DIGEST_MODEL,
+    ANTHROPIC_MESSAGES_PATH, ANTHROPIC_VERSION, DEFAULT_ANTHROPIC_ORIGIN, DEFAULT_DIGEST_MODEL,
+    DIGEST_PROMPT, DayDigest, DayDigestGenerator,
 };
 pub use entry::{
     APPLE_REFERENCE_EPOCH_UNIX_SECONDS, DayLogTimelineEntry, apple_seconds_to_offset_datetime,
@@ -38,10 +38,12 @@ pub use entry::{
     unix_to_apple_seconds,
 };
 pub use error::DayLogError;
-pub use store::{DayLogStore, DEFAULT_RETENTION_DAYS, day_string, folder_date};
-pub use timeline::{DayLogAppSummary, MAX_SEGMENT_SECONDS, compressed_story, should_append,
-    summaries, timeline_markdown};
+pub use store::{DEFAULT_RETENTION_DAYS, DayLogStore, day_string, folder_date};
+pub use timeline::{
+    DayLogAppSummary, MAX_SEGMENT_SECONDS, compressed_story, should_append, summaries,
+    timeline_markdown,
+};
 pub use tracker::{
-    ActivityTracker, FrontmostApp, FrontmostSource, PollOutcome, SystemTimeContext, TimeContext,
-    TrackingHandle, POLL_INTERVAL,
+    ActivityTracker, FrontmostApp, FrontmostSource, POLL_INTERVAL, PollOutcome, SystemTimeContext,
+    TimeContext, TrackingHandle,
 };
