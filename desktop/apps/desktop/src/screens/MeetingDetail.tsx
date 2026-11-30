@@ -288,7 +288,7 @@ export function MeetingDetail({ meeting, data }: { meeting: Meeting; data: Deskt
               {segments.map((segment, index) => {
                 const name = speakerLabel(segment, t);
                 return (
-                  <li key={index} className="swiftLib-segment">
+                  <li key={index} className="swiftLib-turn">
                     <div className="swiftLib-segmentHead">
                       <span className="swiftLib-avatar" data-speaker={speakerIndex(name)} aria-hidden="true">
                         {[...name][0]?.toUpperCase()}
