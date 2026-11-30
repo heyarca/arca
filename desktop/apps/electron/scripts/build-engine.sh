@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run on an arm64 Mac with the pinned Node/pnpm toolchain and Cargo.
+set -euo pipefail
+pin=8bbdd3366783449884645243a5b77666cb00844b
+[[ "$(uname -sm)" == "Darwin arm64" ]]
+[[ "$(node --version)" == "v26.13.1" && "$(pnpm --version)" == "12.14.0" ]]
+resources="$(cd "$(dirname "$0")/../resources" && pwd)"
+scratch="$(mktemp -d)"
+staged="$(mktemp -d "$resources/.engine-XXXXXX")"
+trap 'rm -rf "$scratch" "$staged"' EXIT
+git -C "$scratch" init -q
+git -C "$scratch" fetch -q --depth=1 https://github.com/pingdotgg/t3code.git "$pin"
+git -C "$scratch" checkout -q --detach FETCH_HEAD
+[[ "$(git -C "$scratch" rev-parse HEAD)" == "$pin" ]]
+cd "$scratch"
+pnpm --config.engine-strict=false install --frozen-lockfile
+pnpm exec vp run --filter t3 build
+node apps/server/scripts/cli.ts build-exe
+cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+mkdir -p apps/server/dist/resource-monitor
+cp native/resource-monitor/target/release/t3-resource-monitor apps/server/dist/resource-monitor/
+node scripts/build-cli-archive.ts --platform mac --arch arm64 --version 0.1.12 --output-dir "$scratch/archive"
+tar xzf "$scratch/archive/t3-0.1.12-darwin-arm64.tar.gz" --strip-components=1 -C "$staged"
+cp LICENSE "$staged/"
+echo "$pin" > "$staged/REVISION"
+test -x "$staged/t3"
+test -f "$staged/node_modules/node-pty/package.json"
+rm -rf "$resources/engine"
+mv "$staged" "$resources/engine"

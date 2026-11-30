@@ -1,0 +1,18 @@
+// Electron Builder's default file matcher removes node_modules even from
+// extraResources. The upstream executable resolves its native modules here.
+import fs from "node:fs/promises";
+import path from "node:path";
+
+export default async ({ appOutDir, packager, arch }) => {
+  const source = path.join(packager.projectDir, "resources", "engine");
+  const expectedPin = "8bbdd3366783449884645243a5b77666cb00844b";
+  if ((await fs.readFile(path.join(source, "REVISION"), "utf8")).trim() !== expectedPin) {
+    throw new Error("Stage the pinned engine with scripts/build-engine.sh before packaging.");
+  }
+  if (packager.platform.name !== "mac" || arch !== 3) {
+    throw new Error("The bundled engine currently requires a macOS arm64 package.");
+  }
+  const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
+  await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
+  await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });
+};

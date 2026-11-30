@@ -124,13 +124,26 @@ pub(crate) fn tcp_router_with_routes(
     secret: CallerSecret,
     extra: Router,
 ) -> Router {
+    authenticated_router(
+        router(service, Arc::clone(&authenticator)).merge(extra),
+        authenticator,
+        identity,
+        secret,
+    )
+}
+
+pub(crate) fn authenticated_router(
+    routes: Router,
+    authenticator: Arc<dyn Authenticator>,
+    identity: ServiceIdentity,
+    secret: CallerSecret,
+) -> Router {
     let identity_state = Arc::new(IdentityState {
         identity,
         secret,
         authenticator: Arc::clone(&authenticator),
     });
-    router(service, Arc::clone(&authenticator))
-        .merge(extra)
+    routes
         .route(
             "/v3/identity",
             get(

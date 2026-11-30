@@ -7,6 +7,7 @@
 pub mod auth;
 pub mod config;
 mod connectors;
+pub mod desktop_chat;
 pub mod executor;
 pub mod lock;
 pub mod policy;
