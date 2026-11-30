@@ -52,6 +52,10 @@
 .thread-confirm .button.danger { border-color: transparent; background: var(--rec); color: #fff; }
 .thread-meta[data-snippet] { color: var(--dim); }
 .thread-row[data-archived] .thread-title { color: var(--dim); }
+/* One scroll area for pinned, project groups and Archived, so nothing slides under the sidebar's bottom bar. */
+.thread-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.thread-scroll .thread-rows { overflow: visible; }
+.thread-pinned { margin-bottom: 6px; }
 .thread-archived { margin-top: 6px; }
 .thread-archived-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; padding-inline: 10px 6px; border: 0; background: transparent; color: var(--mute); font: 600 11px/16px var(--font); letter-spacing: .04em; text-transform: uppercase; text-align: start; }
 .thread-archived-toggle .icon { width: 11px; height: 11px; transition: transform .18s ease; }
