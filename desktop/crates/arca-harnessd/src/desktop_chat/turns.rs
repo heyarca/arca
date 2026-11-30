@@ -24,6 +24,19 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        match follow(&rpc, &mut stream, &id, &mid, Some(&tx)).await {
+            Ok(reply) => emit(&tx, "done", reply).await,
+            Err(e) => emit(&tx, "failure", json!(e.0)).await,
+        }
+    });
+    Ok(Sse::new(ReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
+        .into_response())
+}
+async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
     if input.text.trim().is_empty()
         || input.text.len() > 128 * 1024
         || input.message_id.len() != 36
@@ -34,7 +47,7 @@ pub(super) async fn send(
     {
         return Err(Failure("invalid chat message"));
     }
-    let p = s.detail(&id).await?;
+    let p = s.detail(id).await?;
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
@@ -67,7 +80,7 @@ pub(super) async fn send(
     if p["thread"]["runtimeMode"] != mode {
         rpc.unary("orchestration.dispatchCommand", &json!({"type":"thread.runtime-mode.set","commandId":random_id(),"threadId":id,"runtimeMode":mode})).await?;
     }
-    let mut stream = rpc.subscribe_thread(ThreadId::new(&id), None, true).await?;
+    let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(item) = stream.next().await {
             if matches!(item?, ThreadItem::Synchronized) {
@@ -84,23 +97,36 @@ pub(super) async fn send(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
     );
-    let (tx, rx) = mpsc::channel(64);
-    tokio::spawn(async move {
-        if let Err(e) = follow(&rpc, &mut stream, &id, &mid, &tx).await {
-            emit(&tx, "failure", json!(e.0)).await;
-        }
-    });
-    Ok(Sse::new(ReceiverStream::new(rx))
-        .keep_alive(KeepAlive::default())
-        .into_response())
+    Ok((rpc, stream, mid))
 }
+
+#[cfg(target_os = "macos")]
+pub(super) async fn background(
+    s: &App,
+    id: &str,
+    text: String,
+    selection: Selection,
+) -> Result<Value> {
+    let (rpc, mut stream, mid) = dispatch(
+        s,
+        id,
+        Send {
+            text,
+            selection: Some(selection),
+            message_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await?;
+    follow(&rpc, &mut stream, id, &mid, None).await
+}
+
 async fn follow(
     rpc: &T3Client,
     stream: &mut ThreadStream,
     id: &str,
     mid: &str,
-    tx: &Frames,
-) -> Result<()> {
+    tx: Option<&Frames>,
+) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
@@ -124,8 +150,7 @@ async fn follow(
                             return Err(Failure("run completed without an assistant message"));
                         }
                         eprintln!("Arca chat completed");
-                        emit(tx, "done", message(&last)).await;
-                        return Ok(());
+                        return Ok(message(&last));
                     }
                     Some("failed" | "cancelled" | "interrupted" | "rolled_back") => {
                         return Err(Failure("provider run ended without completion"));
@@ -140,7 +165,9 @@ async fn follow(
                     eprintln!("Arca chat first assistant text");
                     first = false
                 }
-                emit(tx, "reply", message(&p)).await;
+                if let Some(tx) = tx {
+                    emit(tx, "reply", message(&p)).await;
+                }
                 last = p;
             }
             "runtime-request.created" | "runtime-request.updated"

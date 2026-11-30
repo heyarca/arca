@@ -1,5 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod engine;
+#[cfg(target_os = "macos")]
+mod meetings;
 mod picker;
 mod setup;
 mod turns;
@@ -112,8 +114,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/threads/{id}/messages", post(turns::send))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/delete", post(delete))
-        .with_state(app)
+        .with_state(app.clone())
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
+    #[cfg(target_os = "macos")]
+    let routes = routes.merge(meetings::router(app)?);
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),

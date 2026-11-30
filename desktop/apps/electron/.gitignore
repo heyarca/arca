@@ -3,3 +3,5 @@ release/
 resources/harnessd/*
 !resources/harnessd/.gitkeep
 resources/engine/
+
+/resources/whisper/

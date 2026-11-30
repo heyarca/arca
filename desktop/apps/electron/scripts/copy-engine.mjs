@@ -12,6 +12,7 @@ export default async ({ appOutDir, packager, arch }) => {
   if (packager.platform.name !== "mac" || arch !== 3) {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }
+  await fs.access(path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "whisper", "whisper-cli"), fs.constants.X_OK);
   const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
   await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });

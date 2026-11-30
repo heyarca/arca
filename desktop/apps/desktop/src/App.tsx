@@ -87,7 +87,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     if (id) void chat.openThread(id); else chat.newChat();
   }, [chat]);
   const startRecording = () => {
-    if (!identity) { openProfile(); return; }
+    if (!identity && !data.localMeetings) { openProfile(); return; }
     setPlace("library");
     setSheet(null);
     setRecordRequested(true);
@@ -132,7 +132,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           </nav>
           <ThreadList chat={chat} active={place === "chat"} onOpen={openChat} />
           <div className="sidebar-bottom">
-            <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
+            <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
               aria-expanded={sheet !== null} title={identity?.email || t("account")}>
               <span className="initial-avatar" aria-hidden="true">{(cloudProfile?.displayName.trim() || identity?.email || t("me")).slice(0, 1).toUpperCase()}</span>

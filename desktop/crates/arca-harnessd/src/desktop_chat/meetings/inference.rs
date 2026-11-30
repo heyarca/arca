@@ -1,0 +1,219 @@
+use super::*;
+use arca_audio::{
+    Channel, OwnerSessions, RecordingArtifacts,
+    transcribe::{RecordingPcm, encode_wav},
+};
+use sha2::{Digest, Sha256};
+use tokio::process::Command;
+pub(super) const MODEL_BYTES: u64 = 574041195;
+const URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin?download=true";
+const HASH: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+
+async fn model(dir: &FsPath) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join("large-v3-turbo-q5_0.bin");
+    let lock = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("model.lock"))?;
+    let _lock = tokio::task::spawn_blocking(move || {
+        lock.lock()?;
+        Ok::<_, std::io::Error>(lock)
+    })
+    .await
+    .map_err(|_| Failure("model lock failed"))??;
+    if fs::metadata(&path).is_ok_and(|m| m.len() == MODEL_BYTES) {
+        return Ok(path);
+    }
+    let tmp = dir.join("download.part");
+    let output = Command::new("/usr/bin/curl")
+        .kill_on_drop(true)
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--retry",
+            "2",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "1800",
+            "--max-filesize",
+            "574041195",
+            "--output",
+        ])
+        .arg(&tmp)
+        .arg(URL)
+        .status()
+        .await?;
+    if !output.success() {
+        return Err(Failure("speech model download failed"));
+    }
+    let check = tmp.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut file = fs::File::open(check)?;
+        let mut hash = Sha256::new();
+        std::io::copy(&mut file, &mut hash)?;
+        if format!("{:x}", hash.finalize()) != HASH {
+            return Err(Failure("speech model checksum mismatch"));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| Failure("speech model verification failed"))??;
+    fs::rename(tmp, &path)?;
+    Ok(path)
+}
+pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
+    let bad = || Failure("Import a mono, 16 kHz PCM16 WAV file");
+    if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+        return Err(bad());
+    }
+    let mut pos = 12;
+    let mut fmt = false;
+    while pos + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let start = pos + 8;
+        let chunk = bytes.get(start..start + size).ok_or_else(bad)?;
+        match &bytes[pos..pos + 4] {
+            b"fmt " => {
+                fmt = chunk.len() >= 16
+                    && chunk[..4] == [1, 0, 1, 0]
+                    && chunk[4..8] == 16000u32.to_le_bytes()
+                    && chunk[14..16] == [16, 0];
+            }
+            b"data" if fmt && size % 2 == 0 => return Ok(size as u64 / 32),
+            _ => {}
+        }
+        pos = start + size + (size % 2);
+    }
+    Err(bad())
+}
+#[derive(Deserialize)]
+struct Whisper {
+    transcription: Vec<Utterance>,
+}
+#[derive(Deserialize)]
+struct Utterance {
+    offsets: Offsets,
+    text: String,
+}
+#[derive(Deserialize)]
+struct Offsets {
+    from: i64,
+    to: i64,
+}
+
+async fn run(
+    s: &MeetingsApp,
+    m: &Meeting,
+    model: &FsPath,
+    audio: &FsPath,
+    channel: Option<&str>,
+    offset: i64,
+) -> Result<Vec<Segment>> {
+    let cli = s
+        .chat
+        .binary
+        .parent()
+        .and_then(FsPath::parent)
+        .ok_or(Failure("missing speech engine"))?
+        .join("whisper/whisper-cli");
+    let prefix = s.folder(m.id).join("whisper");
+    let status = Command::new(cli)
+        .kill_on_drop(true)
+        .args(["-m"])
+        .arg(model)
+        .arg("-f")
+        .arg(audio)
+        .args(["-l", "auto", "-oj", "-of"])
+        .arg(&prefix)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await?;
+    if !status.success() {
+        return Err(Failure("local speech engine failed"));
+    }
+    let output = prefix.with_extension("json");
+    let result = read::<Whisper>(&output);
+    fs::remove_file(output)?;
+    Ok(result?
+        .transcription
+        .into_iter()
+        .filter(|u| !u.text.trim().is_empty() && u.offsets.to > u.offsets.from)
+        .map(|u| Segment {
+            start_ms: offset + u.offsets.from,
+            end_ms: offset + u.offsets.to,
+            text: u.text.trim().into(),
+            channel: channel.map(str::to_owned),
+        })
+        .collect())
+}
+pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+    m.phase = Phase::Downloading;
+    s.save(m)?;
+    let model = model(&s.model_dir).await?;
+    m.phase = Phase::Transcribing;
+    s.save(m)?;
+    let start = std::time::Instant::now();
+    let folder = s.folder(m.id);
+    let import = folder.join("import.wav");
+    let mut segments = vec![];
+    if import.exists() {
+        m.duration_ms = wav_duration(&fs::read(&import)?)?;
+        segments = run(s, m, &model, &import, None, 0).await?;
+    } else {
+        let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
+        let dir = sessions.open_prepared(&m.id.to_string())?;
+        let artifacts = RecordingArtifacts::open_finished(dir.path())?;
+        m.duration_ms = artifacts.elapsed().as_millis() as u64;
+        let wav = folder.join("part.wav");
+        let mut offset = 0;
+        for part in artifacts.files.chunk_by(|a, b| a.part == b.part) {
+            for file in part.iter().filter(|f| f.frames > 0) {
+                let pcm = RecordingPcm::open(std::slice::from_ref(&file.path))
+                    .map_err(|_| Failure("could not read capture"))?;
+                // Bound memory for long meetings and retain sample-exact timestamps.
+                for frame in (0..pcm.total_samples()).step_by(16000 * 300) {
+                    let samples = pcm
+                        .read(frame, (pcm.total_samples() - frame).min(16000 * 300))
+                        .map_err(|_| Failure("invalid audio part"))?;
+                    fs::write(
+                        &wav,
+                        encode_wav(&samples).map_err(|_| Failure("could not convert PCM"))?,
+                    )?;
+                    let channel = match file.channel {
+                        Channel::Microphone => "mic",
+                        Channel::SystemAudio => "system",
+                    };
+                    let result = run(
+                        s,
+                        m,
+                        &model,
+                        &wav,
+                        Some(channel),
+                        offset + (frame / 16) as i64,
+                    )
+                    .await;
+                    fs::remove_file(&wav)?;
+                    segments.extend(result?);
+                }
+            }
+            offset += part.iter().map(|f| f.frames).max().unwrap_or(0) as i64 / 16;
+        }
+        segments.sort_by_key(|s| s.start_ms);
+    }
+    if segments.is_empty() {
+        return Err(Failure("no speech recognized"));
+    }
+    m.segments = segments;
+    m.transcription_ms = start.elapsed().as_millis() as u64;
+    s.save(m)
+}

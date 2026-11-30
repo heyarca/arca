@@ -173,7 +173,7 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
     const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log);
     chatProxy = await startHarnessProxy(backend);
-    if (!existsSync(configPath)) return { baseUrl: chatProxy.url };
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url };
   }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;

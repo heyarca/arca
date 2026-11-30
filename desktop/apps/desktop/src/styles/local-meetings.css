@@ -1,0 +1,82 @@
+.meeting-list {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  overflow-y: auto;
+}
+.meeting-list button {
+  display: grid;
+  gap: 5px;
+  text-align: start;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+}
+.meeting-list button[aria-current="true"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.meeting-import {
+  position: relative;
+  cursor: pointer;
+}
+.meeting-import input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.meeting-import:focus-within {
+  outline: 2px solid currentColor;
+}
+.meeting-empty {
+  margin: auto;
+  color: var(--mute);
+}
+.meeting-document {
+  max-width: 850px;
+  width: 100%;
+  margin-inline: auto;
+  overflow-y: auto;
+  padding: 28px;
+}
+.meeting-document h3,
+.insights-card h3 {
+  margin: 0;
+}
+.meeting-document p {
+  line-height: 1.65;
+  margin: 0.55em 0;
+}
+.meeting-document small,
+.meeting-list small,
+.meeting-setting small,
+.insights-card small {
+  color: var(--mute);
+}
+.meeting-citation {
+  border: none;
+  color: inherit;
+  text-decoration: underline;
+  background: none;
+  cursor: pointer;
+}
+.meeting-setting {
+  display: grid;
+  gap: 0.4rem;
+  margin: 16px 24px 24px;
+}
+.meeting-setting label {
+  cursor: pointer;
+}
+.insights-list section {
+  display: grid;
+  gap: 8px;
+}
+.insights-card small {
+  display: block;
+  margin-top: 4px;
+}

@@ -14,6 +14,7 @@ import type { DesktopData } from "../../../desktop/src/data/contract";
 import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
+import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
@@ -116,16 +117,20 @@ export async function createElectronRuntime(
     },
   });
   const client = createClient(daemonBaseUrl);
+  const local = endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : null;
   const built: ElectronRuntime = {
     signIn,
-    data: electronDesktopData({
-      client: endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : client,
-      signIn,
-      shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
-      clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
-    }),
+    data: {
+      ...electronDesktopData({
+        client: local ?? client,
+        signIn,
+        shell: { loginInTerminal: resolved.loginInTerminal, openExternal: (url) => resolved.openExternal(url) },
+        clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
+      }),
+      ...(local ? { localMeetings: localMeetings(local) } : {}),
+    },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration() }),
-    recording: electronRecordingData,
+    recording: local ? localCapture(local, () => signIn.ownerGeneration()) : electronRecordingData,
     dispose: () => signIn.dispose(),
   };
   runtime = built;
