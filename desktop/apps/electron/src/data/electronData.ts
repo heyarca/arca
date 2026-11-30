@@ -261,6 +261,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     createChatThread: notConfigured,
     sendChatMessage: notConfigured,
     deleteChatThread: notConfigured,
+    // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
+    memoryGraph: notConfigured,
+    cloudProfile: notConfigured,
+    connectCards: notConfigured,
+    peoplePage: notConfigured,
     copyMarkdownCode: async (code) => {
       try {
         await clipboard.writeText(code);
