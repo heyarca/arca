@@ -94,6 +94,7 @@ export type ChatProvider = {
   name: string;
   available: boolean;
   authStatus: "authenticated" | "unauthenticated" | "unknown";
+  customClaudeServer?: boolean;
   models: ChatModel[];
   driver?: string;
   state?: "ready" | "disabled" | "install" | "signIn" | "checking" | "attention";

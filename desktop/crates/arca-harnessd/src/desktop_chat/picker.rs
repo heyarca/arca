@@ -48,7 +48,7 @@ pub(super) fn subscription(p: &Value) -> bool {
     if p["enabled"] != true
         || p["installed"] != true
         || p["auth"]["status"] != "authenticated"
-        || !p["auth"]["endpoint"].is_null()
+        || (p["driver"] != "claudeAgent" && !p["auth"]["endpoint"].is_null())
     {
         return false;
     }
@@ -65,21 +65,31 @@ pub(super) fn subscription(p: &Value) -> bool {
                     || (p["usageLimits"].is_object()
                         && p["usageLimits"]["unavailable"]["reason"] != "unsupported"))
         }
-        Some("claudeAgent") => matches!(
-            auth.as_str(),
-            "pro"
-                | "max"
-                | "max5"
-                | "max20"
-                | "team"
-                | "enterprise"
-                | "claude_max_subscription"
-                | "claude_pro_subscription"
-                | "claude_team_subscription"
-                | "claude_enterprise_subscription"
-                | "claude_max_5x_subscription"
-                | "claude_max_20x_subscription"
-        ),
+        Some("claudeAgent") if !p["auth"]["claudeSubscriptionRoute"].is_null() => {
+            p["auth"]["claudeSubscriptionRoute"] == "subscription"
+                && (p["auth"]["endpoint"].is_null()
+                    || p["auth"]["endpoint"] == "https://api.anthropic.com")
+        }
+        // Older engine catalogs only report a plan name. Keep their display behavior;
+        // the toolless RPC requires a current engine and verifies its own snapshot.
+        Some("claudeAgent") => {
+            p["auth"]["endpoint"].is_null()
+                && matches!(
+                    auth.as_str(),
+                    "pro"
+                        | "max"
+                        | "max5"
+                        | "max20"
+                        | "team"
+                        | "enterprise"
+                        | "claude_max_subscription"
+                        | "claude_pro_subscription"
+                        | "claude_team_subscription"
+                        | "claude_enterprise_subscription"
+                        | "claude_max_5x_subscription"
+                        | "claude_max_20x_subscription"
+                )
+        }
         Some("grok") => auth == "cached_token",
         Some("antigravity") => matches!(auth.as_str(), "oauth-personal" | "oauth-business"),
         Some("kiro") => {
@@ -168,6 +178,25 @@ pub(super) fn inherit_options(selection: &mut Value, saved: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_verified_claude_subscriptions_run_private_turns() {
+        let mut p = json!({"driver":"claudeAgent","enabled":true,"installed":true,
+            "auth":{"status":"authenticated","type":"max"}});
+        assert!(subscription(&p)); // An older catalog may still display the plan.
+        for (route, endpoint, allowed) in [
+            ("subscription", None, true),
+            ("subscription", Some("https://api.anthropic.com"), true),
+            ("customServer", Some("https://proxy.example"), false),
+            ("subscription", Some("https://proxy.example"), false),
+            ("other", None, false),
+        ] {
+            p["auth"]["claudeSubscriptionRoute"] = json!(route);
+            p["auth"]["endpoint"] = json!(endpoint);
+            assert_eq!(subscription(&p), allowed);
+            assert!(can_run(&p));
+        }
+    }
+
     #[test]
     fn advertised_choices_round_trip() {
         let p = json!({"instanceId":"codex"});

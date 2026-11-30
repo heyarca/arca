@@ -604,6 +604,7 @@
   "modelSpeed": "Speed",
   "aiConnect": "Connect your AI",
   "aiIntro": "Choose the AI accounts you want to use in Arca.",
+  "aiClaudeCustomServer": "Claude is set to a custom server, so Arca uses it only for normal chats.",
   "aiReady": "Connected",
   "aiChecking": "Checking…",
   "aiSignInNeeded": "Sign in needed",

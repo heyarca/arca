@@ -29,7 +29,7 @@ tar xzf "$scratch/archive/t3-0.1.12-darwin-arm64.tar.gz" --strip-components=1 -C
 cp LICENSE "$staged/"
 echo "$pin" > "$staged/REVISION"
 printf '1\n' > "$staged/ARCA_GIT_CARD"
-printf '1\n' > "$staged/ARCA_TOOLLESS"
+printf '2\n' > "$staged/ARCA_TOOLLESS"
 test -x "$staged/t3"
 test -f "$staged/node_modules/node-pty/package.json"
 rm -rf "$resources/engine"

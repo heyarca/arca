@@ -14,7 +14,7 @@ export default async ({ appOutDir, packager, arch }) => {
   if ((await fs.readFile(path.join(source, "ARCA_GIT_CARD"), "utf8")).trim() !== "1") {
     throw new Error("Rebuild the bundled engine for the chat Git card.");
   }
-  if ((await fs.readFile(path.join(source, "ARCA_TOOLLESS"), "utf8")).trim() !== "1") {
+  if ((await fs.readFile(path.join(source, "ARCA_TOOLLESS"), "utf8")).trim() !== "2") {
     throw new Error("Rebuild the bundled engine for subscription-only text turns.");
   }
   if (packager.platform.name !== "mac" || arch !== 3) {

@@ -8,6 +8,8 @@
 .ai-setup ul { list-style:none; padding:0; margin:0; }
 .ai-setup li { display:flex; align-items:center; gap:12px; min-height:44px; border-bottom:1px solid var(--line); }
 .ai-setup li div { flex:1; display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.ai-setup li div:has(small) { flex-wrap:wrap; row-gap:2px; padding-block:6px; }
+.ai-setup li small { flex-basis:100%; color:var(--mute); font-size:13px; }
 .ai-setup li strong { font-size:14px; }
 .ai-setup li span[data-ready=true] { color:var(--ink); }
 .ai-setup button,.model-note button { border:1px solid var(--line); border-radius:8px; padding:4px 9px; background:var(--surface); color:var(--ink); font:inherit; font-size:13px; }

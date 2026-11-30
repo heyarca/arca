@@ -88,7 +88,8 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
       const hasAction = action === "guide" ? !!(p.setup?.documentationUrl || installGuides[driver])
         : action === "terminal" ? !!data.loginInTerminal && (Object.hasOwn(installGuides, driver) || driver === "muse") : !!data.providerAction;
       return <li key={p.id}><ProviderLogo mark={markFor(driver)} size={22} />
-        <div><strong>{p.name}</strong><span title={p.message} data-ready={state === "ready"}>{t(stateLabels[state])}</span></div>
+        <div><strong>{p.name}</strong><span title={p.message} data-ready={state === "ready"}>{t(stateLabels[state])}</span>
+          {state === "ready" && p.customClaudeServer && <small>{t("aiClaudeCustomServer")}</small>}</div>
         {state !== "ready" && state !== "checking" && hasAction && <button type="button" disabled={locked}
           onClick={() => void run(p, action)}>{t(action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : "aiLogin")}</button>}
         {p.state !== "disabled" && data.providerAction && <button type="button" disabled={locked} className="ai-refresh"

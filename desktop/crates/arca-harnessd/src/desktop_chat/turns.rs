@@ -114,7 +114,7 @@ const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
 
 fn require_toolless(binary: &std::path::Path) -> Result<()> {
     let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
-    if version.is_ok_and(|v| v.trim() == "1") {
+    if version.is_ok_and(|v| v.trim() == "2") {
         Ok(())
     } else {
         Err(Failure(
@@ -159,9 +159,11 @@ mod toolless_tests {
         let binary = dir.path().join("t3");
         let marker = dir.path().join("ARCA_TOOLLESS");
         assert!(require_toolless(&binary).is_err());
-        std::fs::write(&marker, "2").unwrap();
+        std::fs::write(&marker, "3").unwrap();
         assert!(require_toolless(&binary).is_err());
-        std::fs::write(&marker, "1\n").unwrap();
+        std::fs::write(&marker, "1").unwrap();
+        assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "2\n").unwrap();
         assert!(require_toolless(&binary).is_ok());
     }
 
