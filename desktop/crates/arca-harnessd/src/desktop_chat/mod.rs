@@ -118,6 +118,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .merge(crate::connectors::router(&state.join("harness.sqlite")));
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app)?);
+    let routes = routes.clone().merge(arca_relay_link::routes(routes, uid.0.clone()));
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),

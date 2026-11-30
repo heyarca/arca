@@ -13,6 +13,7 @@ vi.mock("electron", () => ({
     getPath: () => "/unused",
     getAppPath: () => "/unused",
     requestSingleInstanceLock: () => true,
+    setAsDefaultProtocolClient: vi.fn(),
   },
   BrowserWindow: class {
     once = vi.fn();
@@ -24,6 +25,9 @@ vi.mock("electron", () => ({
   safeStorage: {},
   shell: {},
 }));
+
+// The phone link lives outside this package and would load an unmocked electron.
+vi.mock("../../../relay/desktop-session", () => ({ attachPhoneLink: vi.fn() }));
 
 vi.mock("../src/sidecar", () => ({
   resolveSidecarBinary: () => null,

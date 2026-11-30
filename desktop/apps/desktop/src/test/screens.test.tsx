@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { DesktopData, MeetingList, Scoped, SignInState } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fixtures";
+import { fixtureData, identity, meeting, relayConnection, snapshot, inAccountCard } from "./fixtures";
 
 const labels = catalogs.en;
 const linked = async () => ({ status: "linked", identity }) satisfies SignInState;
@@ -36,9 +36,9 @@ describe("Arca account", () => {
     open("profile");
     fireEvent.click(await button(labels.signIn));
     expect(await screen.findByText(labels.signInWaiting)).toBeTruthy();
-    expect(screen.queryByText(identity.email)).toBeNull();
+    expect(screen.queryByText(identity.email, inAccountCard)).toBeNull();
     fireEvent.click(await button(labels.checkAgain));
-    expect(await screen.findByText(identity.email)).toBeTruthy();
+    expect(await screen.findByText(identity.email, inAccountCard)).toBeTruthy();
   });
 
   it("cancels without showing the identity from a late check", async () => {
@@ -50,7 +50,7 @@ describe("Arca account", () => {
     fireEvent.click(await button(labels.cancel));
     expect(await screen.findByText(labels.signInCancelled)).toBeTruthy();
     await act(async () => { finish(await linked()); });
-    expect(screen.queryByText(identity.email)).toBeNull();
+    expect(screen.queryByText(identity.email, inAccountCard)).toBeNull();
   });
 
   it.each([
@@ -91,7 +91,7 @@ describe("GitHub attach and library", () => {
   async function confirmRepo(overrides: Partial<DesktopData> = {}) {
     render(<App data={fixtureData({ signInState: linkedSnapshot, ...overrides })} />);
     open("profile");
-    await screen.findByText(identity.email);
+    await screen.findByText(identity.email, inAccountCard);
     openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(relayConnection.repository.fullName) }));
@@ -107,7 +107,7 @@ describe("GitHub attach and library", () => {
       generation: 2, value: { userCode: "TEST-ONLY", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 30, expiresInSeconds: 600 },
     }) })} />);
     open("profile");
-    await screen.findByText(identity.email);
+    await screen.findByText(identity.email, inAccountCard);
     openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
     expect(await screen.findByText("TEST-ONLY")).toBeTruthy();
@@ -158,7 +158,7 @@ describe("GitHub attach and library", () => {
     fireEvent.click(await button(labels.signOut));
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
-    await screen.findByText(identity.email);
+    await screen.findByText(identity.email, inAccountCard);
     openSettings();
     await screen.findByText(labels.syncOn);
     open("library");

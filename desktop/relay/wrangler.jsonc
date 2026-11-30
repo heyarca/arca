@@ -1,0 +1,17 @@
+{
+  "name": "arca-phone-link-test",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-02-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "IDENTITY_ORIGIN": "https://arca-the-zone-bio.vercel.app",
+    "APNS_TOPIC": "com.thezone.arca.voice"
+  },
+  "durable_objects": { "bindings": [
+    { "name": "ACCOUNTS", "class_name": "Account" },
+    { "name": "INSTALLS", "class_name": "Install" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account", "Install"] }]
+}

@@ -26,7 +26,7 @@ export function Account({ signIn, relay, cloudProfile }: {
   // The saved profile names the card once the cloud has one; until then the
   // account stays the generic me-label.
   const savedName = cloudProfile?.displayName.trim() ?? "";
-  const name = savedName !== "" ? savedName : t("me");
+  const name = savedName !== "" ? savedName : (state.status === "linked" && state.identity.name) || t("me");
   const headline = cloudProfile?.headline.trim() ?? "";
   const company = cloudProfile?.company.trim() ?? "";
   return (

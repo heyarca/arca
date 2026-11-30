@@ -19,6 +19,10 @@ extraResources:
     to: harnessd
     filter:
       - arca-harnessd
+protocols:
+  - name: Arca
+    schemes:
+      - arca-mac
 mac:
   extendInfo:
     NSMicrophoneUsageDescription: Arca records meeting audio on this Mac.

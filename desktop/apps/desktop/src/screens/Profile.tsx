@@ -55,7 +55,7 @@ function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate 
   const { t } = useLanguage();
   // The saved display name stands in for the account label once it exists.
   const savedName = cloudProfile?.displayName.trim() ?? "";
-  const name = savedName !== "" ? savedName : t("me");
+  const name = savedName !== "" ? savedName : (signIn.state.status === "linked" && signIn.state.identity.name) || t("me");
   return (
     <div className="swift-profile">
       <h1 className="swift-profile-visually-hidden">{t("profile")}</h1>

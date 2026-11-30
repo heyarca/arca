@@ -38,6 +38,7 @@ const members = [
   "deleteSignInRecord",
   "browserOpenUrl",
   "onBrowserEvent",
+  "onLinked",
 ];
 
 beforeEach(() => {

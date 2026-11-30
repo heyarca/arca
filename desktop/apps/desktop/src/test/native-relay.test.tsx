@@ -5,7 +5,7 @@ import { commands } from "../bindings";
 import { desktopData } from "../data/contract";
 import type { DesktopData, SignInSnapshot } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fixtures";
+import { fixtureData, identity, meeting, relayConnection, snapshot, inAccountCard } from "./fixtures";
 
 const labels = catalogs.en;
 const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
@@ -35,7 +35,7 @@ it("does not call the relay when this build is not configured for GitHub", async
   const restoreRelay = vi.fn(fixtureData().restoreRelay);
   render(<App data={fixtureData({ signInState: async () => linked(3, { relayConfigured: false }), restoreRelay })} />);
   open("profile");
-  await screen.findByText(identity.email);
+  await screen.findByText(identity.email, inAccountCard);
   openSettings();
   expect(await screen.findByText(labels.relayNotConfigured)).toBeTruthy();
   expect(restoreRelay).not.toHaveBeenCalled();
@@ -74,7 +74,7 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
   expect(await screen.findByText(labels.relayRetryAfter.replace("{seconds}", "15"))).toBeTruthy();
   expect(listMeetings).toHaveBeenCalledTimes(1);
   open("profile");
-  await screen.findByText(identity.email);
+  await screen.findByText(identity.email, inAccountCard);
   openSettings();
   expect(await screen.findByText(labels.syncOn)).toBeTruthy();
 });
@@ -95,17 +95,17 @@ it("can retry local sign-out even when GitHub is offline", async () => {
     .mockResolvedValue({ status: "idle" });
   render(<App data={fixtureData({ signInState: async () => current, signOut, restoreRelay })} />);
   open("profile");
-  await screen.findByText(identity.email);
+  await screen.findByText(identity.email, inAccountCard);
   openSettings();
   await screen.findByText(labels.syncOn);
   fireEvent.click(screen.getByRole("button", { name: labels.back }));
   fireEvent.click(screen.getByRole("button", { name: labels.signOut }));
   expect(await screen.findByText(labels.signOutRelayError)).toBeTruthy();
-  expect(screen.getByText(identity.email)).toBeTruthy();
+  expect(screen.getByText(identity.email, inAccountCard)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: labels.retrySignOut }));
   await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
   expect(restoreRelay).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText(identity.email)).toBeNull();
+  expect(screen.queryByText(identity.email, inAccountCard)).toBeNull();
 });
 
 it("reports unreadable notes and shows the available transcript", async () => {
@@ -131,7 +131,7 @@ it("retries the repository list after authorization without polling the consumed
   const listRepositories = vi.fn(fixtureData().listRepositories).mockRejectedValueOnce({ kind: "offline" });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization, listRepositories })} />);
   open("profile");
-  await screen.findByText(identity.email);
+  await screen.findByText(identity.email, inAccountCard);
   openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
   expect(await screen.findByText(labels.offline)).toBeTruthy();
@@ -150,7 +150,7 @@ it.each([
   const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization).mockRejectedValue({ kind });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization })} />);
   open("profile");
-  await screen.findByText(identity.email);
+  await screen.findByText(identity.email, inAccountCard);
   openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
   expect(await screen.findByText(message)).toBeTruthy();

@@ -4,6 +4,8 @@
 <dict>
 	<key>ArcaGitHubAppClientID</key>
 	<string>$(ARCA_GITHUB_APP_CLIENT_ID)</string>
+	<key>ArcaPhoneRelayURL</key>
+	<string>$(ARCA_PHONE_RELAY_URL)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.thezone.arca.voice.relaysync</string>

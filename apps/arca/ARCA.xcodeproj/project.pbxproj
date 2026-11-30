@@ -122,6 +122,7 @@
 		2A81322A19E2615CB0446F3C /* WatchDeepMeasure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD164BB91D6FD54D99D543D /* WatchDeepMeasure.swift */; };
 		2AA2F9BE285903C9DA63E024 /* MacActionsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BDA004002B7D785DD4468A /* MacActionsPreviews.swift */; };
 		2AD9043B5E625172D3567A2B /* ArcaCloudSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1D09BE388A76F083A1E795 /* ArcaCloudSection.swift */; };
+		2AF1FD3AD9BC4EA3A71DAA7F /* PhoneRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7642F35FD2D523FC3BAEEF71 /* PhoneRelay.swift */; };
 		2B08901B1DE80BE8563B618B /* SummaryNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836DD8E5C0A97B2815EC4745 /* SummaryNotifier.swift */; };
 		2B5A1A1CEECAF38614C97F59 /* CalendarEventCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA024F3A5A5113B70C6C446 /* CalendarEventCreator.swift */; };
 		2B5FA68C24D05E88F25ADDA5 /* OwnerVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364E1652B9D4568A09D312F9 /* OwnerVoice.swift */; };
@@ -701,6 +702,7 @@
 		E8484060B9DE7C4A38CFEB0E /* SessionSpeakerStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7346102A1E0E21334211C769 /* SessionSpeakerStyle.swift */; };
 		E9443B99F4866E3EC3AA281E /* ChatSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A507775C5099D33DEF92A0E /* ChatSession.swift */; };
 		EA53283BE0501CB2B4952970 /* CompanionGenesis.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC41829B6BEE8B993A3C5FC0 /* CompanionGenesis.swift */; };
+		EA751ED2AA0063F85CD533AB /* PhoneRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7642F35FD2D523FC3BAEEF71 /* PhoneRelay.swift */; };
 		EAA6097C8877F9D8EB881CDC /* MacParticipantsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD4CD945EB2B89147FC6EE72 /* MacParticipantsPreviews.swift */; };
 		EAA84E44F0EE06E51C6805D8 /* CompanionTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC68367DF6F2A00E8819A7B /* CompanionTour.swift */; };
 		EAFECA69E2BE445BB10702E4 /* ActionsBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA85D7C8BE669CF5A17BB00E /* ActionsBoard.swift */; };
@@ -728,6 +730,7 @@
 		F30FFE46F681DF6CCEFC3EE6 /* ArcaPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BFBAD4502483795391F2E5 /* ArcaPlaceholder.swift */; };
 		F336100BAB08C31DD593C25F /* AmbientOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6374B4731CD9794ADC3D1902 /* AmbientOps.swift */; };
 		F345F3C28C12ABC4645035E8 /* ConnectProfileCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C22639444525C3035F66D9 /* ConnectProfileCard.swift */; };
+		F36D651A73E78414CEE76616 /* PhoneRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7642F35FD2D523FC3BAEEF71 /* PhoneRelay.swift */; };
 		F3E745C6272817671239CF28 /* SkinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785C78DA8EA61A38047E7465 /* SkinsView.swift */; };
 		F4DE08FA7A3AA67AA81E677D /* SharedInboxProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE87B57917E47D51D3017668 /* SharedInboxProcessor.swift */; };
 		F51B46572C742DCE0BFCD72A /* MacDayLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E37FFAF21C6347CB6D4E9 /* MacDayLogView.swift */; };
@@ -962,6 +965,7 @@
 		7594E5D2A833D1409FC00CBE /* MacMarkdownTaskReaderPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMarkdownTaskReaderPreviews.swift; sourceTree = "<group>"; };
 		75AC922DC1E22782DF5CE7FD /* BrowserAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAgent.swift; sourceTree = "<group>"; };
 		75E2488EA3D183EC090D1932 /* Pretendard-Medium.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Pretendard-Medium.otf"; sourceTree = "<group>"; };
+		7642F35FD2D523FC3BAEEF71 /* PhoneRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRelay.swift; sourceTree = "<group>"; };
 		76B6300CC9A10FFFC12B3F25 /* MacProfileNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacProfileNavigation.swift; sourceTree = "<group>"; };
 		7789DEEB3D5D740130D28C07 /* VitalsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VitalsWidget.swift; sourceTree = "<group>"; };
 		77FEEDCAD2492CA691357BAE /* CompanionHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionHomeView.swift; sourceTree = "<group>"; };
@@ -1851,6 +1855,7 @@
 				D895BE50E2AF040D1F6F3637 /* MacChatPreviews.swift */,
 				4CB2CE13E0C1F8ECE84FC59D /* MacChatSidebarPreviews.swift */,
 				4674891122B9AB130C573B09 /* MacShellRestPreviews.swift */,
+				7642F35FD2D523FC3BAEEF71 /* PhoneRelay.swift */,
 				944F799FBFBD4F5DCE3019C7 /* ScreenGrab.swift */,
 				9B747507721FFF3DF877DF6C /* VoiceTalk.swift */,
 			);
@@ -2512,6 +2517,7 @@
 				015EF5966CA5EF443795CFCF /* ParticipantPrep.swift in Sources */,
 				6A97F0CBFC548ACF1169D33D /* ParticipantsCard.swift in Sources */,
 				749CA50C862CDD124258506C /* PassRetryScheduler.swift in Sources */,
+				F36D651A73E78414CEE76616 /* PhoneRelay.swift in Sources */,
 				AE7C5FE0B3D368F697B59A47 /* PhoneWatchSync.swift in Sources */,
 				4BD52201F16F6D14A33A18EC /* PlanViews.swift in Sources */,
 				8BC7AAFF14FC2D44DB8F4AE6 /* ProfileTabView.swift in Sources */,
@@ -2768,6 +2774,7 @@
 				B7DC04E01BB94B2D88D042C8 /* ParticipantPrep.swift in Sources */,
 				5FED7B5775E546286EEB794A /* ParticipantsCard.swift in Sources */,
 				9A3735F4D5405FD96636A84F /* PassRetryScheduler.swift in Sources */,
+				2AF1FD3AD9BC4EA3A71DAA7F /* PhoneRelay.swift in Sources */,
 				C9BD0AA34B19377BDD2E1EA2 /* PhoneWatchSync.swift in Sources */,
 				C978029537587F5DC26DF04B /* PlanViews.swift in Sources */,
 				40109CBFE9CA3EE10FFEABB3 /* ProfileTabView.swift in Sources */,
@@ -2998,6 +3005,7 @@
 				B925A83DC69DD89F4AC35B07 /* ParticipantPrep.swift in Sources */,
 				A4B0ACB2CDFA39E6E4F96151 /* ParticipantsCard.swift in Sources */,
 				4116A32396F23A0D8E4D49F0 /* PassRetryScheduler.swift in Sources */,
+				EA751ED2AA0063F85CD533AB /* PhoneRelay.swift in Sources */,
 				41CB42C5D90DBA0BCE45B9F6 /* PhoneWatchSync.swift in Sources */,
 				DE306FEE8AC95766D6E22E8A /* PlanViews.swift in Sources */,
 				B58099B6CCFE7826E37D9F77 /* ProfileTabView.swift in Sources */,
@@ -3533,8 +3541,11 @@
 		A343078BA6D733CA6783501B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ARCA_APS_ENVIRONMENT = production;
+				ARCA_PHONE_RELAY_URL = "https://arca-phone-link-test.arca-labs.workers.dev";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS.entitlements";
@@ -3658,8 +3669,11 @@
 		DAE0535A96AABB570A74D28A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ARCA_APS_ENVIRONMENT = development;
+				ARCA_PHONE_RELAY_URL = "https://arca-phone-link-test.arca-labs.workers.dev";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS.entitlements";

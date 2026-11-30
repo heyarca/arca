@@ -67,7 +67,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const cloudProfile = useCloudProfile(data, identity);
   const chat = useChat(data);
   // Explicit view data wins (previews); otherwise the store-backed views load.
-  const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined };
+  const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
+  const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
   // A new owner reads its own threads; the first render already loads them.
   const owner = useRef(signIn.ownerGeneration);
   const { newChat, reloadThreads } = chat;
@@ -135,10 +136,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
               aria-expanded={sheet !== null} title={identity?.email || t("account")}>
-              <span className="initial-avatar" aria-hidden="true">{(cloudProfile?.displayName.trim() || identity?.email || t("me")).slice(0, 1).toUpperCase()}</span>
+              <span className="initial-avatar" aria-hidden="true">{(accountName ?? identity?.email ?? t("me")).slice(0, 1).toUpperCase()}</span>
               <span className="account-chip-stack">
-                <span className="account-chip-name">{cloudProfile?.displayName.trim() || t("me")}</span>
-                <span className="account-chip-detail">{t("settings")}</span>
+                <span className="account-chip-name">{accountName ?? t("me")}</span>
+                <span className="account-chip-detail">{identity?.email || t("settings")}</span>
               </span>
               <Icon name="settings" />
             </button>

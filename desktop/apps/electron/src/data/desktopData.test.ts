@@ -9,7 +9,7 @@ import type { SignInSnapshot } from "../../../desktop/src/data/contract";
 const snapshot = (state: SignInSnapshot["state"]["status"]): SignInSnapshot => ({
   revision: 1,
   state: state === "linked"
-    ? { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", plan: null, stats: null } }
+    ? { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", name: null, plan: null, stats: null } }
     : { status: state } as SignInSnapshot["state"],
   error: null,
   relayGeneration: 5,

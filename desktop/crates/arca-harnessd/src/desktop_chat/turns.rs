@@ -138,6 +138,7 @@ async fn follow(
             continue;
         }
         let p = event.payload;
+        arca_relay_link::observe(&event.event_type, id, &p);
         match event.event_type.as_str() {
             "run.created" | "run.updated" if p["userMessageId"] == mid => {
                 run = p["id"]

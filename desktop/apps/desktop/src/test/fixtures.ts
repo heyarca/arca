@@ -2,8 +2,10 @@ import type { AccountIdentity, DesktopData, Meeting, RelayConnection, SignInSnap
 
 export const identity: AccountIdentity = {
   userId: "synthetic-user", organizationId: "synthetic-organization",
-  email: "arca-test@example.invalid", plan: null, stats: null,
+  email: "arca-test@example.invalid", name: null, plan: null, stats: null,
 };
+/** The My card's email line; the sidebar account chip repeats the email. */
+export const inAccountCard = { selector: ".swift-profile-inset-detail" };
 export const relayConnection: RelayConnection = {
   account: { login: "example-user" }, repository: { fullName: "example-user/meeting-fixture" },
 };
