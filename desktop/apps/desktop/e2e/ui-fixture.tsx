@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { App } from "../src/App";
 import type { LocalViewData } from "../src/App";
-import type { Meeting } from "../src/data/contract";
+import type { ChatThread, Meeting } from "../src/data/contract";
 import type { ApprovalSummary, EventsPage, HarnessData, RunEvent, RunSummary } from "../src/data/harness";
 import type { RecordingData, RecordingStatus } from "../src/data/recording";
 import { fixtureData, identity, meeting, relayConnection, snapshot } from "../src/test/fixtures";
@@ -17,16 +17,32 @@ function fixture() {
   const data = fixtureData({
     signInState: async () => snapshot({ status: "linked", identity }, { relayGeneration: 3, ownerGeneration: 1 }),
     restoreRelay: async () => ({ generation: 3, value: relayConnection }),
-    listChatThreads: async () => [
-      { id: "fixture-chat", title: "Prepare the release", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:02Z", messages: [
+    // Synthetic optional engine fields (project, status, model) ride along the way the T3 engine adds them.
+    listChatThreads: async () => ([
+      { id: "fixture-main", title: "메인 관제", createdAt: "2026-11-26T13:30:00Z", updatedAt: "2026-11-26T13:30:00Z", messages: [
+        { id: "mm1", role: "assistant", markdown: "Two workers are running. One push is waiting for your approval.", createdAt: "2026-11-26T13:30:00Z" },
+      ] },
+      { id: "fixture-chat", title: "Prepare the release", project: "arca-app", status: "running", model: "GPT-6.2 Sol", createdAt: "2026-11-26T13:00:00Z", updatedAt: "2026-11-26T13:00:02Z", messages: [
         { id: "m1", role: "user", markdown: "Help me plan the next Arca release.", createdAt: "2026-11-26T13:00:00Z" },
         { id: "m2", role: "assistant", markdown: "## Release checklist\n1. Review the recording controls.\n2. Confirm account isolation.\n3. Share the signed build.\n\nThe design handoff is ready for review.", createdAt: "2026-11-26T13:00:02Z" },
       ] },
-      { id: "fixture-chat-2", title: "Notes from the design meeting", createdAt: "2026-11-25T09:00:00Z", updatedAt: "2026-11-25T09:00:00Z", messages: [] },
-    ],
+      { id: "fixture-chat-2", title: "Notes from the design meeting", project: "arca-note", createdAt: "2026-11-25T09:00:00Z", updatedAt: "2026-11-25T09:00:00Z", messages: [] },
+      { id: "fixture-chat-3", title: "Tidy the onboarding copy", project: "heyarca-web", createdAt: "2026-11-24T09:00:00Z", updatedAt: "2026-11-24T09:00:00Z", messages: [] },
+    ] as ChatThread[]),
     listMeetings: async () => ({ generation: 3, value: { kind: "ready", meetings: [meetingOne.summary, meetingTwo.summary] } }),
     readMeeting: async (id) => ({ generation: 3, value: { kind: "ready", meeting: id === meetingTwo.summary.uid ? meetingTwo : meetingOne } }),
   });
+  // Synthetic provider list in the shape the engine worker's listChatProviders() reports.
+  Object.assign(data, { listChatProviders: async () => [
+    { id: "claude", name: "Claude", models: [
+      { id: "fable-5.2", name: "Fable 5.2", reasoningLevels: ["low", "medium", "high", "xhigh", "max"], speeds: ["standard", "fast"], accessModes: ["full", "ask"] },
+      { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: ["low", "medium", "high", "max"], speeds: ["standard", "fast"], accessModes: ["full", "ask"] },
+      { id: "sonnet-5.5", name: "Sonnet 5.5", reasoningLevels: ["low", "medium", "high"], accessModes: ["full", "ask"] }] },
+    { id: "codex", name: "Codex (OpenAI)", models: [
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", reasoningLevels: ["low", "medium", "high"], accessModes: ["full", "read-only"] },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", reasoningLevels: ["medium", "high", "xhigh"], accessModes: ["full", "read-only"] }] },
+    { id: "antigravity", name: "Antigravity (Gemini)", models: [{ id: "gemini", name: "Gemini 3 Pro", reasoningLevels: ["low", "high"] }] },
+  ] });
   let status: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, generation: 1, recoverable: false };
   const recordingSubscribers = new Set<(s: RecordingStatus) => void>();
   function record(next: RecordingStatus) { status = next; for (const cb of recordingSubscribers) cb(status); return status; }
@@ -49,7 +65,8 @@ function fixture() {
   ];
   const callbacks = new Set<(p: EventsPage) => void>();
   const harness: HarnessData = {
-    listRuns: async () => [{ run, title: "Update the recording controls" }, { run: { ...run, runId: "finished-run", state: "succeeded" }, title: "Review the meeting notes" }],
+    listRuns: async () => [{ run, title: "Update the recording controls" }, { run: { ...run, runId: "finished-run", state: "succeeded" }, title: "Review the meeting notes" },
+      { run: { ...run, runId: "working-run", state: "running" }, title: "Port the color system" }],
     getRun: async (id) => id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run,
     subscribe: async (id, _cursor, cb) => { callbacks.add(cb); cb({ type: "snapshot", ownerGeneration: 1, run: id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run, events: id === run.runId ? runEvents : [] }); return () => { callbacks.delete(cb); }; },
     createRun: async () => { run = { ...run, state: "queued" }; return run; }, postMessage: async () => run,

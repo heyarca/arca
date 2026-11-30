@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false }: {
+export function Composer({ onSend, initialDraft = "", disabled = false, leading, trailing }: {
   onSend: (text: string) => void | boolean | Promise<void>;
   initialDraft?: string;
   disabled?: boolean;
+  /** Controls before the field (the chat's attach menu) and before Send (model picker, mic). */
+  leading?: ReactNode;
+  trailing?: ReactNode;
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -45,6 +48,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false }: {
 
   return (
     <div className="composer">
+      {leading}
       <textarea
         ref={editor}
         aria-label={t("talkToArca")}
@@ -65,6 +69,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false }: {
         disabled={disabled}
         rows={1}
       />
+      {trailing}
       <button type="button" className="button primary send-button" disabled={disabled || !hasDraft} onClick={send}>
         <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
       </button>

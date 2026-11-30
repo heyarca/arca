@@ -29,11 +29,11 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       await $('[data-fixture="arca-e2e-ui-fixture"]').waitForExist({ reverse: true });
       log(`UI-PROOF route ${language} ${appearance}`);
       await browser.execute(() => { window.location.hash = "#ui-fixture"; });
-      await $('[data-fixture="arca-e2e-ui-fixture"] .swift-chat').waitForDisplayed();
-      await $(".chat-history-list .list-button").waitForDisplayed();
+      await $('[data-fixture="arca-e2e-ui-fixture"] .chat-canvas').waitForDisplayed();
+      await $(".thread-rows .thread-row").waitForDisplayed();
       await browser.setWindowSize(1440, 900);
       await snapshot(`${language}-${appearance}-chat-empty-wide`);
-      await $(".chat-history-list .list-button").click();
+      await $(".thread-rows .thread-row").click();
       await $("article.swift-chat-thread").waitForDisplayed();
       await snapshot(`${language}-${appearance}-chat-thread-wide`);
       const nav = await $$(".primary-nav .nav-button");
@@ -53,11 +53,14 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       assert.ok(Math.abs(tabGeometry[0].y - tabGeometry[1].y) < 2, "Meeting tabs must share one horizontal row");
       assert.ok(tabGeometry[1].x >= tabGeometry[0].x + tabGeometry[0].width - 1, "Meeting tabs must not overlap");
       await snapshot(`${language}-${appearance}-meeting-wide`);
-      await nav[2].click();
+      // Actions moved into the quest panel beside the chat ("All tasks").
+      await nav[0].click();
+      await $(".quest-panel .text-button").click();
       await $(".actions-split").waitForDisplayed();
       await snapshot(`${language}-${appearance}-actions-wide`);
-      await nav[3].click();
-      await $(".swift-profile").waitForDisplayed();
+      // Profile and Settings open in the account sheet from the bottom-left account row.
+      await $(".account-chip").click();
+      await $(".account-sheet .swift-profile").waitForDisplayed();
       const maskSources = await browser.execute(() => [...document.querySelectorAll('.swift-profile-brand, .swift-profile-symbol-asset')].map((icon) => {
         const style = window.getComputedStyle(icon);
         return style.maskImage || style.webkitMaskImage;
@@ -74,29 +77,19 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       }, maskSources);
       assert.ok(loadedMasks.every(Boolean), "The packaged CSP must permit the actual mask assets");
       await snapshot(`${language}-${appearance}-profile-wide`);
-      for (const [index, name] of [[4, "day"], [5, "memory"], [6, "condition"]]) {
+      await $(".account-sheet-close").click();
+      for (const [index, name, selector] of [[2, "memory", ".memory-wiki"], [3, "insights", ".insights"], [4, "marketplace", ".insights"]]) {
         await nav[index].click();
-        await $(".local-ui-screen").waitForDisplayed();
-        if (name === "memory") {
-          await browser.waitUntil(async () => browser.execute(() => {
-            const canvas = document.querySelector(".local-ui-memory-canvas");
-            if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
-            const context = canvas.getContext("2d");
-            if (!context) return false;
-            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-            let painted = 0;
-            for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0 && ++painted >= 100) return true;
-            return false;
-          }), { timeout: 10_000, timeoutMsg: "The populated Memory graph did not paint any nodes or edges" });
-        }
+        await $(selector).waitForDisplayed();
         await snapshot(`${language}-${appearance}-${name}-wide`);
       }
-      await nav[3].click();
-      await $(".swift-profile").waitForDisplayed();
+      await $(".account-chip").click();
+      await $(".account-sheet .swift-profile").waitForDisplayed();
       await browser.setWindowSize(900, 700);
       await snapshot(`${language}-${appearance}-profile-compact`);
+      await $(".account-sheet-close").click();
       await nav[0].click();
-      await $(".swift-chat").waitForDisplayed();
+      await $(".chat-canvas").waitForDisplayed();
       await snapshot(`${language}-${appearance}-chat-compact`);
     }
   }

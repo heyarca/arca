@@ -18,7 +18,8 @@ import { ChatColorSection } from "../components/ChatColorSection";
 
 // MacProfileView.swift: centered identity with the Edit capsule over the exact
 // three-column board (My card + Settings | Arca + Connected apps | People you
-// met + Memory + Condition + Devices), adaptive below the wide breakpoint.
+// met + Memory + Condition + Devices), adaptive below the wide breakpoint. It renders inside the
+// account sheet; Condition is no longer routed, so its pill stays disabled.
 // Values the desktop build has no source for render as em dashes and their
 // controls stay disabled with an unavailable tooltip; nothing is simulated.
 const UNKNOWN = "—";
@@ -34,7 +35,7 @@ export function Profile({ signIn, relay, cloudProfile, initialSection = "profile
   /** The linked account's saved profile card; absent while loading or offline. */
   cloudProfile?: CloudProfile | null;
   initialSection?: "profile" | "settings";
-  onNavigate?: (place: "memory" | "condition") => void;
+  onNavigate?: (place: "memory") => void;
 }) {
   const [section, setSection] = useState(initialSection);
   if (section === "settings") return <SettingsDetail relay={relay} onBack={() => setSection("profile")} />;
@@ -46,7 +47,7 @@ function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate 
   relay: ReturnType<typeof useRelay> | null;
   cloudProfile?: CloudProfile | null;
   onOpenSettings: () => void;
-  onNavigate?: (place: "memory" | "condition") => void;
+  onNavigate?: (place: "memory") => void;
 }) {
   const { t } = useLanguage();
   // The saved display name stands in for the account label once it exists.
@@ -79,7 +80,7 @@ function ProfileBoard({ signIn, relay, cloudProfile, onOpenSettings, onNavigate 
         <div className="swift-profile-column">
           <PeopleCard />
           <MemoryCard onOpen={onNavigate ? () => onNavigate("memory") : undefined} />
-          <ConditionCard onOpen={onNavigate ? () => onNavigate("condition") : undefined} />
+          <ConditionCard />
           <DevicesCard />
         </div>
       </div>

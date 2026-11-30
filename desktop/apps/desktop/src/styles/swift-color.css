@@ -28,3 +28,16 @@
   .color-swatch-dot, .color-preview-bubble { transition: none; }
   .color-swatch:active .color-swatch-dot { transform: none; }
 }
+/* Preview: the character in its saved color beside the two bubbles; then one row per pick. */
+.color-section { display: grid; gap: 14px; }
+.color-preview { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+.color-preview-bubbles { display: grid; gap: 6px; min-width: 0; }
+.color-preview .arca-pet::before { display: none; }
+.color-row { display: grid; gap: 8px; }
+.color-row-label { font: 500 13px/18px var(--font); color: var(--mute); }
+.color-swatch-dot[data-character] { background: var(--surface); }
+.color-swatch-dot[data-character] .arca-pet--nav { width: 30px; height: 30px; }
+.color-section[data-compact] .color-swatches { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; }
+.color-section[data-compact] .color-swatch-dot { max-width: 30px; }
+.color-section[data-compact] .color-swatch-dot[data-character] .arca-pet--nav { width: 24px; height: 24px; }
+.color-section[data-compact] .color-swatch .arca-pet--nav { width: 20px; height: 20px; }

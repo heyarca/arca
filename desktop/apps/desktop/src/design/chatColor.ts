@@ -1,12 +1,13 @@
 // Chat color: one agent color per id; the user's bubble takes a softened version of it and every
 // other surface stays neutral. The 18 swatches and their order follow the reference Appearance
-// screen. The default id writes nothing: it keeps the tokens.css values (--userBubble #FDB487,
-// DESIGN.md), so the shipped look is exactly the Swift one until a color is picked.
+// screen. The default id writes nothing: it keeps the tokens.css values. Minsung Park's rule: the
+// default is the Arca deep orange of the character (#e8572a), so tokens.css carries --agent #e8572a
+// and --userBubble bubbleFor(#e8572a) = #ec9478 instead of DESIGN.md's #FDB487.
 
 export interface ChatSwatch { readonly id: string; readonly hex: string }
 
-/** The halo color around the welcome mascot (ArcaCraftComponents.swift, #FF8A3D). */
-export const ARCA_HEX = "#ff8a3d";
+/** The Arca deep orange: the character's own color, the welcome halo and the default accent. */
+export const ARCA_HEX = "#e8572a";
 export const DEFAULT_COLOR_ID = "arca";
 export const COLOR_STORAGE_KEY = "arcaChatColor";
 

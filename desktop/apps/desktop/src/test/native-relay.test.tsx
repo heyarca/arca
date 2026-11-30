@@ -10,8 +10,10 @@ import { fixtureData, identity, meeting, relayConnection, snapshot } from "./fix
 const labels = catalogs.en;
 const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
 
+// Profile and Settings live in the account sheet behind the bottom-left account row.
 function open(place: "library" | "profile") {
-  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+  if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
+  else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
 }
 
 // GitHub attach lives in the Swift-shaped settings detail behind the profile.

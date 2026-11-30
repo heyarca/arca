@@ -24,6 +24,11 @@ const icons = {
   play: <path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none" />,
   stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none" />,
   check: <path d="m5 12 4 4 10-10" />,
+  insights: <g><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2V16h5v-.1c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" /></g>,
+  store: <g><path d="M4.5 8h15l-1.2 11.2a2 2 0 0 1-2 1.8H7.7a2 2 0 0 1-2-1.8Z" /><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3" /></g>,
+  star: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z" fill="currentColor" />,
+  pin: <path d="M9 4h6l-1 6 3 3v1H7v-1l3-3ZM12 14v6" />,
+  sidebarRight: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></g>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

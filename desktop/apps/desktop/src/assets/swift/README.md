@@ -15,7 +15,7 @@ Copied unchanged from `apps/arca/ArcaVoice/Assets.xcassets` at `b1e13eaa`.
 - `MacChatMail.svg`: `MacChatMail.imageset/mail.svg`
 - `MacActionsCalendar.svg`: `MacActionsCalendar.imageset/calendar.svg`
 
-`ArcaPet.tsx` uses the body artwork and the eye-box, spread and scale values from `DesignSystem/ArcaPet.swift`. No screenshots or substitute character artwork are used.
+`PetBody.png` is kept for Swift parity only; the desktop UI no longer renders it. `ArcaPet.tsx` draws the current orange character from `../character/` (see `../character/README.md`).
 
 - `alert.svg`: `MacActionsAlert.imageset/glyph.svg`
 - `checklist.svg`: `MacActionsChecklist.imageset/glyph.svg`

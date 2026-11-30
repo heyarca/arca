@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --font: "Plus Jakarta Sans", "Pretendard", system-ui, sans-serif;
+  --font: "Satoshi", "Pretendard", system-ui, sans-serif;
   --bg: #ffffff;
   --surface: #f1f2f5;
   --surface2: #ffffff;
@@ -12,9 +12,9 @@
   --mute: #5f636c;
   --faint: #5f636c;
   --link: #2a5fc4;
-  --userBubble: #fdb487;
+  --userBubble: #ec9478;
   --userInk: #101113;
-  --agent: #ff8a3d;
+  --agent: #e8572a;
   --control: #ffffff;
   --tabBar: #ffffff;
   --selectedTab: var(--surface3);

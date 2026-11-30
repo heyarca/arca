@@ -25,6 +25,9 @@ it("sends signed-out Record and its keyboard shortcut to sign-in without touchin
   fireEvent.click(rail.getByRole("button", { name: labels.record }));
   expect(await screen.findByRole("button", { name: labels.signIn })).toBeTruthy();
   expect(capture.data.start).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "n", metaKey: true, shiftKey: true });
+  expect(capture.data.start).not.toHaveBeenCalled();
+  // Plain ⌘N is a new chat now; it never records.
   fireEvent.keyDown(window, { key: "n", metaKey: true });
   expect(capture.data.start).not.toHaveBeenCalled();
 });
@@ -38,7 +41,7 @@ it("keeps one recording subscription and safety Stop available across navigation
   await screen.findByRole("button", { name: labels.recordStop });
   const subscriptionsBeforeNavigation = vi.mocked(capture.data.subscribe).mock.calls.length;
   const nav = within(screen.getByRole("navigation"));
-  fireEvent.click(nav.getByRole("button", { name: labels.profile }));
+  fireEvent.click(screen.getByRole("button", { name: labels.account }));
   fireEvent.click(nav.getByRole("button", { name: labels.library }));
   fireEvent.click(nav.getByRole("button", { name: labels.chat }));
   expect(capture.data.subscribe).toHaveBeenCalledTimes(subscriptionsBeforeNavigation);

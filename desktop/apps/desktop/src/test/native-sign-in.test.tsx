@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { SignInSnapshot } from "../data/contract";
@@ -9,7 +9,7 @@ const labels = catalogs.en;
 const linked = snapshot({ status: "linked", identity });
 
 function openAccount() {
-  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.profile }));
+  fireEvent.click(screen.getByRole("button", { name: labels.account }));
 }
 
 it("subscribes before reading the snapshot and reacts to native polling without invoking check again", async () => {

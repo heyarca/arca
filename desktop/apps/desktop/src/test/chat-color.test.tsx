@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
@@ -39,7 +39,7 @@ describe("chat color", () => {
     expect(swatchById("nope").id).toBe("arca");
   });
 
-  it("writes tokens for a picked color and leaves the Swift defaults for Arca", () => {
+  it("writes tokens for a picked color and leaves the deep-orange defaults for Arca", () => {
     applyChatColor("pink");
     expect(root.style.getPropertyValue("--agent")).toBe("#ed77ac");
     expect(root.style.getPropertyValue("--userBubble")).toBe(bubbleFor("#ed77ac").bg);
@@ -55,13 +55,13 @@ describe("chat color", () => {
 
   it("picks a swatch in Settings, repaints the root, and remembers it across a remount", () => {
     const first = renderPicker();
-    fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Chat color" })).getByRole("radio", { name: "Blue" }));
     expect(root.dataset.chatColor).toBe("blue");
     expect(root.style.getPropertyValue("--userBubble")).toBe(bubbleFor("#4a8af7").bg);
     first.unmount();
     expect(root.style.getPropertyValue("--userBubble")).toBe("");
     renderPicker();
-    expect((screen.getByRole("radio", { name: "Blue" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(screen.getByRole("radiogroup", { name: "Chat color" })).getByRole("radio", { name: "Blue" }) as HTMLInputElement).checked).toBe(true);
     expect(root.dataset.chatColor).toBe("blue");
   });
 });

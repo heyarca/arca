@@ -1,30 +1,43 @@
-import petBody from "../assets/swift/PetBody.png";
+import { useId, useMemo } from "react";
+import character from "../assets/character/arca-character.png";
+import characterBody from "../assets/character/arca-character-body.png";
+import characterFace from "../assets/character/arca-character-face.png";
+import { useCharacterId } from "../design/appearance";
+import { swatchById } from "../design/chatColor";
+import { characterTables, DEFAULT_CHARACTER_ID } from "../design/characterColor";
 import "../styles/pet.css";
 
-// ArcaPet.swift: PetSprite.body eye boxes, eyeSpread -0.14, eyeScale 1.3.
-const eyeBoxes = [{ x: .133, y: .566, width: .169, height: .106 }, { x: .482, y: .574, width: .212, height: .120 }] as const;
-const eyeWidth = (eyeBoxes[0].width + eyeBoxes[1].width) / 2;
-const eyeHeight = (eyeBoxes[0].height + eyeBoxes[1].height) / 2;
-const pillWidth = eyeWidth * .58 * 1.3;
+// The current Arca character (matte orange, two ears, white >| face). The art carries its own
+// face, so mood is motion on the whole figure (styles/pet.css), never an overlay.
+const LUMINANCE = ".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0";
 
-export function ArcaPet({ size = "hero", mood = "idle" }: {
+export function ArcaPet({ size = "hero", mood = "idle", colorId }: {
   size?: "hero" | "avatar" | "nav" | "card" | "empty";
   mood?: "idle" | "listening" | "thinking";
+  /** A fixed color (swatch previews); otherwise the saved character color. */
+  colorId?: string;
 }) {
-  const height = pillWidth * (mood === "listening" ? 1.75 : mood === "thinking" ? 1.5 * .86 : 1.5);
+  const saved = useCharacterId();
+  const swatch = swatchById(colorId ?? saved);
+  const filterId = `arca-tint-${useId().replace(/[^\w-]/g, "")}`;
+  const tables = useMemo(() => swatch.id === DEFAULT_CHARACTER_ID ? null : characterTables(swatch.hex), [swatch]);
   return (
-    <span className={`arca-pet arca-pet--${size}`} data-mood={mood} aria-hidden="true">
+    <span className={`arca-pet arca-pet--${size}`} data-mood={mood} data-character={swatch.id} aria-hidden="true">
       <span className="arca-pet-art">
-        <img src={petBody} alt="" draggable={false} />
-        <svg viewBox="0 0 1000 1000" focusable="false">
-          {eyeBoxes.map((box, index) => {
-            const centerX = box.x + box.width / 2 + (index === 0 ? -1 : 1) * eyeWidth * -.14;
-            const centerY = box.y + box.height / 2 + eyeHeight * .18;
-            return <rect key={index} className="arca-pet-eye" x={(centerX - pillWidth / 2) * 1000}
-              y={(centerY - height / 2) * 1000} width={pillWidth * 1000} height={height * 1000}
-              rx={pillWidth * 500} />;
-          })}
-        </svg>
+        {tables ? <>
+          <svg className="arca-pet-defs" width="0" height="0" focusable="false">
+            <filter id={filterId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="matrix" values={LUMINANCE} />
+              <feComponentTransfer>
+                <feFuncR type="table" tableValues={tables.r} />
+                <feFuncG type="table" tableValues={tables.g} />
+                <feFuncB type="table" tableValues={tables.b} />
+              </feComponentTransfer>
+            </filter>
+          </svg>
+          <img src={characterBody} alt="" draggable={false} style={{ filter: `url(#${filterId})` }} />
+          <img src={characterFace} alt="" draggable={false} />
+        </> : <img src={character} alt="" draggable={false} />}
       </span>
     </span>
   );

@@ -1,16 +1,24 @@
 .arca-pet { display: inline-block; position: relative; flex: 0 0 auto; }
-.arca-pet::before { content: ""; position: absolute; top: 87%; left: 11%; width: 78%; height: 12%; border-radius: 50%; background: radial-gradient(ellipse, rgb(0 0 0 / 55%), transparent 70%); }
+.arca-pet::before { content: ""; position: absolute; top: 91%; left: 24%; width: 52%; height: 8%; border-radius: 50%; background: radial-gradient(ellipse, rgb(0 0 0 / 30%), transparent 70%); }
+.arca-pet--nav::before, .arca-pet--avatar::before { display: none; }
 .arca-pet--hero { width: 176px; height: 176px; }
 .arca-pet--avatar { width: 58px; height: 58px; }
 .arca-pet--nav { width: 26px; height: 26px; }
 .arca-pet--card { width: 64px; height: 64px; }
 .arca-pet--empty { width: 104px; height: 104px; }
-.arca-pet-art, .arca-pet img, .arca-pet svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.arca-pet-art, .arca-pet img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .arca-pet img { object-fit: contain; }
-.arca-pet-eye { fill: #fff7e6; filter: drop-shadow(0 0 10px rgb(255 217 153 / 65%)); }
+.arca-pet-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.arca-pet-art { transform-origin: 50% 92%; transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+/* Mood is motion on the whole figure: idle breathes, listening bobs and leans in, thinking tilts. */
+.arca-pet[data-mood="listening"] .arca-pet-art { transform: translateY(-2%) scale(1.02); }
+.arca-pet[data-mood="thinking"] .arca-pet-art { transform: rotate(-5deg); }
 @media (prefers-reduced-motion: no-preference) {
-  .arca-pet--hero .arca-pet-art { animation: pet-breathe 4s ease-in-out infinite; transform-origin: 50% 93%; }
-  .arca-pet:not(.arca-pet--nav) .arca-pet-eye { animation: pet-blink 6s infinite; transform-origin: center; transform-box: fill-box; }
+  .arca-pet:is(.arca-pet--hero, .arca-pet--empty, .arca-pet--card)[data-mood="idle"] .arca-pet-art { animation: pet-breathe 4s ease-in-out infinite; }
+  .arca-pet[data-mood="listening"] .arca-pet-art { animation: pet-bob 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+  .arca-pet[data-mood="thinking"] .arca-pet-art { animation: pet-tilt 2.4s ease-in-out infinite; }
 }
-@keyframes pet-breathe { 0%, 100% { transform: scale(.993, 1.011); } 50% { transform: scale(1.007, .989); } }
-@keyframes pet-blink { 0%, 42%, 46%, 100% { transform: scaleY(1); } 44% { transform: scaleY(.08); } }
+@media (prefers-reduced-motion: reduce) { .arca-pet-art { transition: none; } }
+@keyframes pet-breathe { 0%, 100% { transform: scale(.993, 1.011); } 50% { transform: scale(1.008, .988); } }
+@keyframes pet-bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-4%) scale(.985, 1.02); } 70% { transform: translateY(0) scale(1.02, .98); } }
+@keyframes pet-tilt { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(4deg) translateY(-1%); } }

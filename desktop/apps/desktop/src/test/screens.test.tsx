@@ -13,8 +13,10 @@ const attached: Partial<DesktopData> = {
   restoreRelay: async () => ({ generation: 3, value: relayConnection }),
 };
 
+// Profile and Settings live in the account sheet behind the bottom-left account row.
 function open(place: "chat" | "library" | "profile") {
-  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+  if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
+  else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
 }
 
 // GitHub attach lives in the Swift-shaped settings detail behind the profile.

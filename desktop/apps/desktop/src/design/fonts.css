@@ -53,3 +53,9 @@
   font-weight: 600;
   font-display: swap;
 }
+
+/* Satoshi (Indian Type Foundry, ITF Free Font License, assets/fonts/Satoshi-ITF-FFL.txt): the Arca
+   English face. Unmodified files from Fontshare; Satoshi has no semibold, so 600 maps to Bold. */
+@font-face { font-family: "Satoshi"; src: url("../assets/fonts/Satoshi-Regular.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: "Satoshi"; src: url("../assets/fonts/Satoshi-Medium.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; }
+@font-face { font-family: "Satoshi"; src: url("../assets/fonts/Satoshi-Bold.woff2") format("woff2"); font-style: normal; font-weight: 600 700; font-display: swap; }

@@ -184,6 +184,8 @@ describe("Memory wired to the device store through the app shell", () => {
       }),
     })} />);
     fireEvent.click(await screen.findByRole("button", { name: catalogs.en.memory }));
+    // Memory opens as wiki pages; the graph is one switch away.
+    fireEvent.click(await screen.findByRole("radio", { name: catalogs.en.memoryWikiGraph }));
     // Real stored nodes replace the unavailable-store notice.
     expect(await screen.findByText(`${ui("memoryFilterAll")} 2`)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Mina reviews the draft by Friday" }).length).toBeGreaterThan(0);
@@ -198,6 +200,8 @@ describe("Memory wired to the device store through the app shell", () => {
   it("keeps the unavailable notice when the store cannot be read", async () => {
     render(<App data={fixtureData({ memoryGraph: async () => Promise.reject({ kind: "store" }) })} />);
     fireEvent.click(await screen.findByRole("button", { name: catalogs.en.memory }));
+    expect(await screen.findByText(catalogs.en.memoryWikiUnavailable)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: catalogs.en.memoryWikiGraph }));
     expect(await screen.findByText(ui("memoryUnavailableTitle"))).toBeTruthy();
   });
 });
