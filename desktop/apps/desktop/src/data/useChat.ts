@@ -51,9 +51,15 @@ export function useChat(data: DesktopData) {
   useEffect(() => { void loadThreads(); }, [loadThreads]);
   const loadProjects = useCallback(async () => {
     if (!data.listProjects) return;
-    try { const value = await data.listProjects(); if (mounted.current) setProjects(value); } catch { /* the list stays as it was */ }
+    // The engine starts on first use; a cold start can refuse the first read, so try a few times.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try { const value = await data.listProjects(); if (mounted.current) setProjects(value); return; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 2000)); }
+    }
   }, [data]);
   useEffect(() => { void loadProjects(); }, [loadProjects]);
+  // Threads reload after every turn and owner change; the project list follows.
+  useEffect(() => { if (Array.isArray(threads)) void loadProjects(); }, [threads, loadProjects]);
   const addProject = useCallback(async () => {
     const added = await data.addProject?.();
     if (!added) return null;
