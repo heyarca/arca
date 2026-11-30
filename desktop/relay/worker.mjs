@@ -13,7 +13,10 @@ const routes = new Map([
 ]);
 
 export async function authenticate(request, env, lookup = (...args) => fetch(...args)) {
-  const credential = request.headers.get("x-arca-device");
+  return authenticateCredential(request.headers.get("x-arca-device"), env, lookup);
+}
+
+async function authenticateCredential(credential, env, lookup) {
   if (!credential || !/^d1\.[\w-]{1,128}\.[\w-]{1,128}$/.test(credential)) return null;
   const response = await lookup(env.IDENTITY_ORIGIN + "/api/arca/me", {
     headers: { "x-arca-device": credential, "cache-control": "no-store" }, redirect: "manual"
@@ -98,7 +101,21 @@ export class Account {
     let msg;
     try { msg = JSON.parse(raw); } catch { return ws.close(1003, "Invalid JSON"); }
     if (!msg || typeof msg !== "object") return ws.close(1003, "Invalid message");
-    if (peer.isHost && msg.type === "event") {
+    if (peer.isHost && msg.type === "renew") {
+      const identity = typeof msg.credential === "string"
+        ? await authenticateCredential(msg.credential, this.env, (url, options) => fetch(url, {
+          ...options, signal: AbortSignal.timeout(10_000)
+        })).catch(() => null)
+        : null;
+      if (ws.readyState !== 1) return;
+      if (identity?.account !== peer.account || identity?.device !== peer.device ||
+          Date.now() >= peer.until || await this.ctx.storage.get("revoked:" + peer.device)) {
+        return ws.close(1008, "Renew sign-in");
+      }
+      if (ws.readyState !== 1) return;
+      ws.serializeAttachment({ ...peer, until: Date.now() + ttl });
+      ws.send(JSON.stringify({ type: "renewed" }));
+    } else if (peer.isHost && msg.type === "event") {
       if (!["finished", "approval"].includes(msg.kind) || !id(msg.thread) || !eventId(msg.event)) return ws.close(1003, "Invalid event");
       const key = "job:" + peer.device + ":" + msg.event;
       const now = Date.now();

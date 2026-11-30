@@ -19,6 +19,8 @@ test("only a linked device confirmed by the configured Arca server is admitted",
 test("workerd isolates accounts, streams frames, queues a private alert, replaces tokens and removes 410s", { timeout: 25000 }, async t => {
   const pushes = [];
   let gone = false;
+  let macLinked = true;
+  let macChecks = 0;
   const pem = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
   const em = new Miniflare({ modules: true, scriptPath: fileURLToPath(new URL("./worker.mjs", import.meta.url)),
     modulesRules: [{ type: "ESModule", include: ["**/*.mjs"] }], compatibilityDate: "2026-02-01",
@@ -28,7 +30,11 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
       if (new URL(request.url).host === "identity.invalid") {
         const token = request.headers.get("x-arca-device");
         const device = token?.split(".")[1];
-        if (!["mac","phone","stranger"].includes(device)) return new Response(null, { status: 401 });
+        if (device === "mac") macChecks++;
+        if (device === "mac" || device === "mac2") {
+          if (!macLinked) return Response.json({ linked: false, deviceId: device });
+        }
+        if (!["mac","mac2","phone","stranger"].includes(device)) return new Response(null, { status: 401 });
         return Response.json({ linked: true, userId: device === "stranger" ? "B" : "A", deviceId: device });
       }
       pushes.push({ url: request.url, payload: await request.json(), priority: request.headers.get("apns-priority") });
@@ -53,6 +59,10 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
   assert.equal((await req("/phone?host=mac","stranger",{headers:{Upgrade:"websocket"}})).status,404);
   assert.deepEqual(await (await req("/hosts","phone")).json(), ["mac"]);
   const phone = await ws("/phone?host=mac","phone");
+  const renewed = read(mac);
+  send(mac, { type: "renew", credential: "d1.mac.sig" });
+  assert.deepEqual(await renewed, { type: "renewed" });
+  assert.equal(macChecks, 2, "renewal revalidates identity on the existing socket");
   for (const [type, reply] of [["list","threads"],["open","snapshot"],["send","delta"]]) {
     const received = read(mac);
     send(phone,{ request: "req1", type, thread: "thread1", text: "synthetic", channel: "forged" });
@@ -81,8 +91,22 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
   await trigger("event3","finished");
   await new Promise(r=>setTimeout(r,400));
   assert.equal(pushes.length,2, "410 registrations receive no subsequent alerts");
+  const macClosed = once(mac, "close");
+  const phoneClosed = once(phone, "close");
   assert.equal((await req("/revoke?device=mac","phone",{method:"DELETE"})).status,200);
+  assert.equal((await macClosed)[0].code, 1008);
+  assert.equal((await phoneClosed)[0].code, 1001);
   assert.equal((await req("/host","mac",{headers:{Upgrade:"websocket"}})).status,403);
   assert.deepEqual(await (await req("/hosts","phone")).json(),[]);
-  phone.close(); mac.close();
+  const mac2 = await ws("/host", "mac2");
+  const wrongDeviceClosed = once(mac2, "close");
+  send(mac2, { type: "renew", credential: "d1.phone.sig" });
+  assert.equal((await wrongDeviceClosed)[0].code, 1008);
+
+  const unlinked = await ws("/host", "mac2");
+  const unlinkedClosed = once(unlinked, "close");
+  macLinked = false;
+  // The identity endpoint stops recognizing this installation while its socket is open.
+  send(unlinked, { type: "renew", credential: "d1.mac2.sig" });
+  assert.equal((await unlinkedClosed)[0].code, 1008);
 });

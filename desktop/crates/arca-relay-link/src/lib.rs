@@ -8,22 +8,26 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    sync::LazyLock,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::LazyLock, time::Duration};
 use tokio::{
     sync::{broadcast, mpsc, watch},
     task::JoinSet,
+    time::{Instant, sleep_until},
 };
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
+    tungstenite::{Error, Message, client::IntoClientRequest},
 };
 use tower::ServiceExt;
 
 const DEFAULT_RELAY: &str = "wss://arca-phone-link-test.arca-labs.workers.dev/host";
+const LEASE_TTL: Duration = Duration::from_secs(45);
+const RENEW_INTERVAL: Duration = Duration::from_secs(270);
+const RENEW_TIMEOUT: Duration = Duration::from_secs(15);
+const STABLE_CONNECTION: Duration = Duration::from_secs(30);
+const MIN_BACKOFF: Duration = Duration::from_secs(3);
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
+const REVISION_INTERVAL: Duration = Duration::from_secs(2);
 static EVENTS: LazyLock<broadcast::Sender<Value>> = LazyLock::new(|| broadcast::channel(128).0);
 
 /// Called only by the desktop-chat process for this account. Never copy engine payload text.
@@ -70,25 +74,52 @@ pub fn routes(chat: Router, owner: String) -> Router {
     }))
 }
 
-fn credential(rx: &watch::Receiver<Option<Lease>>) -> Option<String> {
-    rx.borrow()
-        .as_ref()
-        .filter(|l| {
-            l.refreshed
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(45))
-        })
-        .map(|l| l.token.clone())
+fn credential(rx: &watch::Receiver<Option<Lease>>) -> Option<(String, Instant)> {
+    let current = rx.borrow();
+    let lease = current.as_ref()?;
+    let deadline = lease.refreshed? + LEASE_TTL;
+    (deadline > Instant::now()).then(|| (lease.token.clone(), deadline))
 }
 
-async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Lease>>) {
+struct Backoff {
+    delay: Duration,
+}
+
+impl Backoff {
+    fn new() -> Self {
+        Self { delay: MIN_BACKOFF }
+    }
+
+    fn next(&mut self, jitter: u64) -> Duration {
+        let base = self.delay.as_millis() as u64;
+        let span = base / 4;
+        let delay = Duration::from_millis(base - span + jitter % (2 * span + 1));
+        self.delay = (self.delay * 2).min(MAX_BACKOFF);
+        delay.clamp(MIN_BACKOFF, MAX_BACKOFF)
+    }
+}
+
+async fn run(chat: Router, owner: String, lease: watch::Receiver<Option<Lease>>) {
     let url = std::env::var("ARCA_PHONE_RELAY_WSS").unwrap_or_else(|_| DEFAULT_RELAY.into());
     if !url.starts_with("wss://") {
         return;
     }
+    run_socket(chat, owner, lease, &url).await;
+}
+
+async fn run_socket(
+    chat: Router,
+    owner: String,
+    mut lease: watch::Receiver<Option<Lease>>,
+    url: &str,
+) {
     let mut events = EVENTS.subscribe();
     let mut pending = HashMap::<String, (Value, Instant)>::new();
+    let mut backoff = Backoff::new();
+    let mut last_token = None;
+    let mut retry_at = Instant::now();
     loop {
-        let Some(token) = credential(&lease) else {
+        let Some((token, expires)) = credential(&lease) else {
             pending.clear();
             events = EVENTS.subscribe();
             if lease.changed().await.is_err() {
@@ -96,7 +127,23 @@ async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Leas
             }
             continue;
         };
-        let Ok(mut req) = url.as_str().into_client_request() else {
+        if last_token.as_ref() != Some(&token) {
+            if last_token.is_some() {
+                pending.clear();
+                events = EVENTS.subscribe();
+            }
+            last_token = Some(token.clone());
+            backoff = Backoff::new();
+            retry_at = Instant::now();
+        }
+        if retry_at > Instant::now() {
+            tokio::select! {
+                _ = sleep_until(retry_at.min(expires)) => {},
+                change = lease.changed() => if change.is_err() { return },
+            }
+            continue;
+        }
+        let Ok(mut req) = url.into_client_request() else {
             return;
         };
         let (Ok(header), Ok(account)) = (token.parse(), owner.parse()) else {
@@ -104,11 +151,29 @@ async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Leas
         };
         req.headers_mut().insert("x-arca-device", header);
         req.headers_mut().insert("x-expected-account", account);
-        if let Ok(Ok((mut ws, _))) =
-            tokio::time::timeout(Duration::from_secs(10), connect_async(req)).await
+        let connection = tokio::time::timeout(Duration::from_secs(10), connect_async(req)).await;
+        if matches!(&connection, Ok(Err(Error::Http(response))) if response.status() == StatusCode::FORBIDDEN)
         {
+            // The relay denies a revoked device or an account mismatch with 403.
+            // Local heartbeats alone cannot change either result.
+            while lease
+                .borrow()
+                .as_ref()
+                .is_some_and(|current| current.token == token)
+            {
+                if lease.changed().await.is_err() {
+                    return;
+                }
+            }
+            pending.clear();
+            events = EVENTS.subscribe();
+            continue;
+        }
+        if let Ok(Ok((mut ws, _))) = connection {
             let mut tick = tokio::time::interval(Duration::from_secs(5));
             let start = Instant::now();
+            let mut renewal = start + RENEW_INTERVAL;
+            let mut awaiting_renewal = false;
             let (tx, mut rx) = mpsc::channel::<Value>(64);
             let mut tasks = JoinSet::new();
             let mut replay = pending
@@ -116,16 +181,21 @@ async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Leas
                 .filter(|(_, at)| at.elapsed() < Duration::from_secs(900))
                 .map(|(v, _)| v.clone())
                 .collect::<Vec<_>>();
-            loop {
-                if credential(&lease).as_deref() != Some(&token)
-                    || start.elapsed() >= Duration::from_secs(285)
-                {
+            while let Some((current, expires)) = credential(&lease) {
+                if current != token {
                     break;
                 }
                 let frame = if let Some(v) = replay.pop() {
                     v
                 } else {
                     tokio::select! {
+                        _=sleep_until(expires)=>continue,
+                        _=sleep_until(renewal)=>{
+                            if awaiting_renewal {break}
+                            awaiting_renewal = true;
+                            renewal = Instant::now() + RENEW_TIMEOUT;
+                            json!({"type":"renew","credential":token})
+                        },
                         _=tick.tick()=>{pending.retain(|_,(_,at)|at.elapsed()<Duration::from_secs(900));continue},
                         change=lease.changed()=>{if change.is_err(){return}continue},
                         Some(_)=tasks.join_next()=>continue,
@@ -137,6 +207,11 @@ async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Leas
                         received=ws.next()=>match received{
                             Some(Ok(Message::Text(raw)))=>{
                                 let Ok(msg)=serde_json::from_str::<Value>(&raw)else{break};
+                                if msg["type"]=="renewed" && awaiting_renewal {
+                                    awaiting_renewal = false;
+                                    renewal = Instant::now() + RENEW_INTERVAL;
+                                    continue;
+                                }
                                 if msg["type"]=="queued"{pending.remove(&msg["event"].to_string());continue}
                                 if msg["type"]=="leave"{continue}
                                 if tasks.len()>=32{json!({"type":"error","channel":msg["channel"],"request":msg["request"]})}
@@ -152,15 +227,26 @@ async fn run(chat: Router, owner: String, mut lease: watch::Receiver<Option<Leas
                         }
                     }
                 };
-                if credential(&lease).as_deref() != Some(&token)
-                    || ws.send(Message::text(frame.to_string())).await.is_err()
+                if !credential(&lease).is_some_and(|(current, _)| current == token)
+                    || !matches!(
+                        tokio::time::timeout(
+                            RENEW_TIMEOUT,
+                            ws.send(Message::text(frame.to_string()))
+                        )
+                        .await,
+                        Ok(Ok(()))
+                    )
                 {
                     break;
                 }
             }
-            let _ = ws.close(None).await;
+            let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+            if start.elapsed() >= STABLE_CONNECTION {
+                backoff = Backoff::new();
+            }
         }
-        tokio::select! {_=tokio::time::sleep(Duration::from_secs(3))=>{},change=lease.changed()=>if change.is_err(){return}}
+        let jitter = uuid::Uuid::new_v4().as_u128() as u64;
+        retry_at = Instant::now() + backoff.next(jitter);
     }
 }
 
@@ -229,6 +315,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
             }
             let mut stream = res.into_body().into_data_stream();
             let mut bytes = Vec::new();
+            let mut last_reply: Option<(Value, Instant)> = None;
             while let Some(chunk) = stream.next().await {
                 bytes.extend_from_slice(&chunk.map_err(|_| ())?);
                 if bytes.len() > 1024 * 1024 {
@@ -247,10 +334,19 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                     match kind {
                         Some("done" | "reply") => {
                             let value: Value = serde_json::from_str(data).map_err(|_| ())?;
-                            tx.send(frame("reply", json!({"text":value["markdown"]})))
-                                .await
-                                .map_err(|_| ())?;
-                            if kind == Some("done") {
+                            let markdown = &value["markdown"];
+                            let done = kind == Some("done");
+                            if last_reply.as_ref().is_none_or(|(last, sent)| {
+                                markdown != last && (done || sent.elapsed() >= REVISION_INTERVAL)
+                            }) && (done
+                                || markdown.as_str().is_some_and(|text| !text.is_empty()))
+                            {
+                                tx.send(frame("reply", json!({"text":markdown})))
+                                    .await
+                                    .map_err(|_| ())?;
+                                last_reply = Some((markdown.clone(), Instant::now()));
+                            }
+                            if done {
                                 tx.send(frame("done", json!({}))).await.map_err(|_| ())?;
                                 return Ok(());
                             }
@@ -272,6 +368,71 @@ mod tests {
     use super::*;
     use axum::routing::get;
 
+    #[test]
+    fn reconnect_backoff_doubles_with_jitter_and_caps_at_five_minutes() {
+        let mut backoff = Backoff::new();
+        for seconds in [3, 6, 12, 24, 48, 96, 192, 300, 300] {
+            assert_eq!(backoff.next(seconds * 250), Duration::from_secs(seconds));
+        }
+        assert_eq!(backoff.next(0), Duration::from_secs(225));
+        assert_eq!(backoff.next(150_000), MAX_BACKOFF);
+        assert_eq!(Backoff::new().next(0), Duration::from_secs(3));
+        assert_eq!(Backoff::new().next(1_500), Duration::from_millis(3_750));
+    }
+
+    #[tokio::test]
+    async fn renews_on_one_socket_until_the_local_lease_expires() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let current = || Lease {
+            token: "d1.synthetic.signature".into(),
+            account: "synthetic".into(),
+            refreshed: Some(Instant::now()),
+        };
+        let (tx, rx) = watch::channel(Some(current()));
+        let host = tokio::spawn(async move {
+            run_socket(Router::new(), "synthetic".into(), rx, &url).await;
+        });
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut server = tokio_tungstenite::accept_async(stream).await.unwrap();
+        // Wait until the host finished its handshake and reads frames, otherwise the
+        // 10 s connect timeout fires once simulated time jumps ahead.
+        server.send(Message::Ping("ready".into())).await.unwrap();
+        assert_eq!(
+            server.next().await.unwrap().unwrap(),
+            Message::Pong("ready".into())
+        );
+        tokio::time::pause();
+        tokio::task::yield_now().await;
+
+        for _ in 0..2 {
+            for _ in 0..18 {
+                tx.send_replace(Some(current()));
+                tokio::time::advance(Duration::from_secs(15)).await;
+            }
+            let frame = server.next().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(frame.to_text().unwrap()).unwrap(),
+                json!({"type":"renew","credential":"d1.synthetic.signature"})
+            );
+            server
+                .send(Message::text(r#"{"type":"renewed"}"#))
+                .await
+                .unwrap();
+            // FIFO on the socket. A Pong proves the host processed the preceding
+            // renewal acknowledgement before simulated time starts advancing again.
+            server.send(Message::Ping("barrier".into())).await.unwrap();
+            assert_eq!(
+                server.next().await.unwrap().unwrap(),
+                Message::Pong("barrier".into())
+            );
+        }
+        tokio::time::advance(LEASE_TTL).await;
+        assert!(matches!(server.next().await, Some(Ok(Message::Close(_)))));
+        drop(tx);
+        host.await.unwrap();
+    }
+
     #[tokio::test]
     async fn translates_engine_routes_and_streams_complete_revisions() {
         let id = "a".repeat(64);
@@ -286,7 +447,7 @@ mod tests {
             .route("/v3/chat/threads/{id}/messages",post(|Json(body):Json<Value>|async move {
                 assert_eq!(body["messageId"],"r");
                 assert_eq!(body["text"],"Hi");
-                "event: reply\ndata: {\"markdown\":\"O\"}\n\nevent: done\ndata: {\"markdown\":\"OK\"}\n\n"
+                "event: reply\ndata: {\"markdown\":\"O\"}\n\nevent: reply\ndata: {\"markdown\":\"Ol\"}\n\nevent: reply\ndata: {\"markdown\":\"Ola\"}\n\nevent: done\ndata: {\"markdown\":\"OK\"}\n\n"
             }));
         let (tx, mut rx) = mpsc::channel(8);
         for kind in ["list", "open", "send"] {
