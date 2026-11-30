@@ -1,0 +1,152 @@
+// Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
+// exposes the daemon through a loopback proxy, and hosts the shared React UI.
+
+import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
+import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
+import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
+import { assertWebUrl } from "./externalLinks";
+import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
+import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
+import { startHarnessProxy, type HarnessProxy } from "./proxy";
+import { createSignInStore, type SignInStore } from "./signInStore";
+
+const READY_TIMEOUT_MS = 10_000;
+// The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
+const SHUTDOWN_GRACE_MS = 5_000;
+
+function log(line: string): void {
+  console.log(`[arca] ${line}`);
+}
+
+let sidecar: ChildProcess | null = null;
+let proxy: HarnessProxy | null = null;
+let endpointInfo: HarnessEndpointInfo | null = null;
+let quitting = false;
+
+const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
+
+// One app instance per daemon port: a second shell would spawn a second
+// daemon that cannot bind the same endpoint.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+function registerIpc(signInStore: SignInStore): void {
+  ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
+  ipcMain.handle("arca:harness-endpoint", (): HarnessEndpointInfo | null => endpointInfo);
+  ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
+  ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
+  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => signInStore.save(record));
+  ipcMain.handle("arca:sign-in-record:delete", () => signInStore.delete());
+}
+
+function createWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 648,
+    title: "Arca",
+    show: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  window.once("ready-to-show", () => void window.show());
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devServerUrl) {
+    void window.loadURL(devServerUrl);
+    window.webContents.openDevTools({ mode: "detach" });
+  } else {
+    void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+  }
+  return window;
+}
+
+app.on("second-instance", () => {
+  const [window] = BrowserWindow.getAllWindows();
+  if (window) {
+    if (window.isMinimized()) window.restore();
+    void window.focus();
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});
+
+// The quit path owns the sidecar: SIGTERM first, SIGKILL only after the grace
+// period, and the proxy closes so no renderer request survives the shell.
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  quitting = true;
+  event.preventDefault();
+  const stopped = (async () => {
+    await proxy?.close();
+    if (sidecar) await shutdownSidecar(sidecar, SHUTDOWN_GRACE_MS);
+  })();
+  void stopped.then(() => {
+    app.exit(0);
+  });
+});
+
+app.whenReady().then(async () => {
+  const configPath = resolveConfigPath(process.env);
+  let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
+  let bearer: string | null = null;
+
+  let config: ReturnType<typeof readDaemonEndpoint> | null = null;
+  try {
+    config = readDaemonEndpoint(configPath);
+    target = config.target;
+    bearer = config.callerSecret;
+  } catch (error) {
+    log(`no readable harnessd config at ${configPath}; starting without a daemon (${describe(error)})`);
+  }
+
+  const binaryPath = resolveSidecarBinary({
+    isPackaged: app.isPackaged,
+    resourcesPath: app.isPackaged ? process.resourcesPath : null,
+    env: process.env,
+    workspaceTargetDir: app.isPackaged ? null : join(app.getAppPath(), "../../target"),
+  });
+
+  if (binaryPath && config) {
+    log(`spawning sidecar ${binaryPath} --config ${configPath}`);
+    sidecar = spawnSidecar({ binaryPath, configPath, onLog: (line) => log(`harnessd: ${line}`) });
+    sidecar.on("error", (error) => log(`sidecar failed to start: ${String(error)}`));
+    sidecar.on("exit", (code, signal) => {
+      if (!quitting) log(`sidecar exited (code=${String(code)} signal=${String(signal)})`);
+    });
+  } else {
+    log(binaryPath ? "no harnessd config; the sidecar will not start" : "no sidecar binary; run a daemon separately or set ARCA_HARNESSD_BIN");
+  }
+
+  const ready = await waitForEndpoint(target, { timeoutMs: READY_TIMEOUT_MS });
+  log(ready ? `harness endpoint at ${target.host}:${target.port} is ready` : `harness endpoint at ${target.host}:${target.port} did not become ready within ${READY_TIMEOUT_MS}ms; the UI will show unavailable until it does`);
+
+  proxy = await startHarnessProxy({ target, bearer });
+  endpointInfo = { baseUrl: proxy.url };
+  log(`harness proxy listening at ${proxy.url} (target ${target.host}:${target.port})`);
+
+  // The store falls back to plaintext 0600 per save when the keyring cannot
+  // encrypt; safeStorage itself stays wired so encrypted records still decode.
+  const signInStore = createSignInStore({
+    directory: app.getPath("userData"),
+    safeStorage,
+  });
+  registerIpc(signInStore);
+  createWindow();
+});
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
