@@ -55,9 +55,9 @@ describe("composer controls", () => {
     const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude · ${labels.modelBillingUnknown}` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
-    fireEvent.click(picker.getByRole("button", { name: "Gemini" }));
-    expect(picker.getByText(labels.aiSignInNeeded)).toBeTruthy();
-    expect(picker.queryByRole("option")).toBeNull();
+    // Signed-out providers stay off the rail; one "Other AIs…" item leads to Settings.
+    expect(picker.queryByRole("button", { name: "Gemini" })).toBeNull();
+    expect(picker.getByRole("button", { name: labels.modelOtherAis })).toBeTruthy();
     fireEvent.click(picker.getByRole("button", { name: "Codex" }));
     expect(picker.getByText("GPT-6.2 Sol")).toBeTruthy();
     fireEvent.click(picker.getByRole("button", { name: "Claude" }));
@@ -401,6 +401,68 @@ describe("terminal and documents", () => {
     fireEvent.click(panel.getByRole("radio", { name: labels.mdRendered }));
     body = "# Plan v2"; mtime = 2;
     expect(await panel.findByRole("heading", { name: "Plan v2" }, { timeout: 4000 })).toBeTruthy();
+  });
+});
+
+const mixed = [
+  { id: "codex", name: "Codex", available: true, authStatus: "authenticated", accessModes: ["approval-required", "full-access"], defaultMode: "full-access", models: [
+    "GPT-6.2-Sol · Subscription", "GPT-6.2-Sol · API", "GPT-6.2-Astra · API", "GPT-6.1-Sol · Subscription"].map((name) => ({ id: name, name,
+    reasoningLevels: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, name: id, isDefault: id === "medium" })), speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] })) },
+  { id: "gemini", name: "Gemini", available: false, authStatus: "unauthenticated", accessModes: [], models: [{ id: "g", name: "Gemini 3", reasoningLevels: [], speedTiers: [] }] },
+] satisfies ChatProvider[];
+const mixedData = () => ({ ...fixtureData({ listChatThreads: async () => threads }), listChatProviders: async () => mixed }) as DesktopData;
+async function openMixed() {
+  render(<App data={mixedData()} />);
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: GPT-6.2-Sol`) }));
+  return within(screen.getByRole("dialog", { name: labels.modelPicker }));
+}
+
+describe("calm model picker", () => {
+  it("shows current models once, tags API-only rows, and leaves signed-out providers and access modes out", async () => {
+    const picker = await openMixed();
+    expect(picker.getAllByRole("option").map((o) => o.textContent?.replace(/⌘\d|★|☆/g, "").trim())).toEqual(["GPT-6.2-Sol", "GPT-6.2-Astra" + labels.modelBillingMeteredShort]);
+    expect(picker.queryByRole("button", { name: "Gemini" })).toBeNull();
+    expect(picker.queryByText(labels.modelAccessApproval)).toBeNull();
+    expect(picker.queryByRole("radiogroup", { name: labels.modelAccess })).toBeNull();
+    expect(picker.getByRole("radiogroup", { name: labels.modelSpeed })).toBeTruthy();
+  });
+
+  it("shows Low / Medium / High with More for the rest of the reasoning levels", async () => {
+    const picker = await openMixed();
+    const group = within(picker.getByRole("radiogroup", { name: labels.modelReasoning }));
+    expect(group.getAllByRole("radio").map((r) => r.textContent)).toEqual([labels.modelLevelLow, labels.modelLevelMedium, labels.modelLevelHigh]);
+    expect(group.getByRole("radio", { name: labels.modelLevelMedium }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(picker.getByRole("button", { name: labels.modelReasoningMore }));
+    expect(within(picker.getByRole("radiogroup", { name: labels.modelReasoning })).getAllByRole("radio")).toHaveLength(5);
+  });
+
+  it("reveals older generations with Show all models, and search finds them without it", async () => {
+    const picker = await openMixed();
+    fireEvent.click(picker.getByRole("button", { name: labels.modelShowAll }));
+    expect(picker.getAllByRole("option")).toHaveLength(4);
+    fireEvent.click(picker.getByRole("button", { name: labels.modelShowLess }));
+    expect(picker.getAllByRole("option")).toHaveLength(2);
+    fireEvent.change(picker.getByRole("searchbox"), { target: { value: "6.1" } });
+    expect(picker.getAllByRole("option")).toHaveLength(1);
+  });
+
+  it("numbers only the visible rows for ⌘N", async () => {
+    const picker = await openMixed();
+    expect(picker.getAllByRole("option").map((o) => o.querySelector("kbd")?.textContent)).toEqual(["⌘1", "⌘2"]);
+    fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("button", { name: new RegExp(`^${labels.modelPicker}: GPT-6.2-Astra`) })).toBeTruthy());
+  });
+
+  it("sends full access by default and the advanced mode from Settings", async () => {
+    const sends: unknown[] = [];
+    const data = { ...mixedData(), sendChatMessage: async (_i: string, _t: string, onDelta: (d: string) => void, selection: unknown) => { sends.push(selection); onDelta("ok"); return { id: "r", role: "assistant" as const, markdown: "ok", createdAt: at }; } } as DesktopData;
+    localStorage.setItem("arcaAccessMode", "approval-required");
+    try {
+      render(<App data={data} />);
+      fireEvent.input(await screen.findByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
+      fireEvent.click(screen.getByRole("button", { name: labels.send }));
+      await waitFor(() => expect(sends.at(-1)).toMatchObject({ accessMode: "approval-required" }));
+    } finally { localStorage.removeItem("arcaAccessMode"); }
   });
 });
 
