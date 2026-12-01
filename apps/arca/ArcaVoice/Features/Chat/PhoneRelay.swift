@@ -380,6 +380,7 @@ struct PhoneRelayChat: View {
                                 } else { Label(file.name, systemImage: "paperclip") }
                             }
                             if let changed = message.changedFiles, changed.count > 0 { PhoneChangedFilesRow(changed: changed) }
+                            if message.role == "user" { PhoneReactionChip(reaction: .of(message.text)) }
                         }.padding(12).background(message.role == "user" ? ArcaTheme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 14))
                     }
                     ForEach(questions) { item in
