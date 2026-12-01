@@ -19,7 +19,7 @@
 .thread-stack { flex: 1; min-width: 0; display: grid; }
 .thread-stack > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-project { display: flex; align-items: center; gap: 3px; font: 500 12px/16px var(--font); color: var(--mute); }
-.thread-project .icon { width: 11px; height: 11px; color: var(--agent); }
+.thread-project .icon { width: 11px; height: 11px; color: currentColor; }
 .thread-title { font: 600 14px/19px var(--font); color: var(--ink); letter-spacing: -.14px; }
 .thread-meta { font: 400 12px/16px var(--font); color: var(--mute); }
 .thread-row[data-running] .thread-meta { color: var(--live); }
