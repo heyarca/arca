@@ -1,6 +1,7 @@
 #if os(iOS)
 import ArcaVoiceKit
 import Foundation
+import Network
 import SwiftUI
 import UserNotifications
 
@@ -310,7 +311,11 @@ struct PhoneRelayChat: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if stopped {
-                    ContentUnavailableView(L("Mac에 연결할 수 없어요", "Mac unavailable"), systemImage: "desktopcomputer")
+                    ContentUnavailableView {
+                        Label(L("Mac에 연결할 수 없어요", "Mac unavailable"), systemImage: "desktopcomputer")
+                    } actions: {
+                        Button(L("다시 시도", "Try again")) { navigate(to: selected) }
+                    }
                 } else {
                     if !ready {
                         HStack {
@@ -452,8 +457,30 @@ struct PhoneRelayChat: View {
             }
             retrying = true
             if started.duration(to: .now) >= .seconds(30) { backoff = 2 }
-            do { try await Task.sleep(for: .seconds(backoff * Double.random(in: 0.8...1.0))) } catch { return }
-            backoff = min(backoff * 2, 60)
+            if await pause(backoff) { backoff = 2 } else { backoff = min(backoff * 2, 60) }
+        }
+    }
+
+    /// Sleeps the jittered backoff, but wakes early when the network comes back.
+    /// Returns true if it woke early so the caller can reset its backoff.
+    private func pause(_ backoff: Double) async -> Bool {
+        let delay = backoff * Double.random(in: 0.8...1.0)
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { try? await Task.sleep(for: .seconds(delay)); return false }
+            group.addTask {
+                let paths = AsyncStream<Bool> { continuation in
+                    let monitor = NWPathMonitor()
+                    monitor.pathUpdateHandler = { continuation.yield($0.status == .satisfied) }
+                    continuation.onTermination = { _ in monitor.cancel() }
+                    monitor.start(queue: DispatchQueue(label: "com.thezone.arca.relay.path"))
+                }
+                var path = NetworkReturn()
+                for await satisfied in paths where path.update(satisfied: satisfied) { return true }
+                return false
+            }
+            let woke = await group.next() ?? false
+            group.cancelAll()
+            return woke
         }
     }
 
