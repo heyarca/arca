@@ -7,6 +7,7 @@ import path from "node:path";
 export default async ({ appOutDir, packager, arch }) => {
   const source = process.env.ARCA_ENGINE_DIR || path.join(packager.projectDir, "resources", "engine");
   await fs.access(path.join(source, "t3"), fs.constants.X_OK);
+  await fs.access(path.join(source, "binMain.mjs"));
   const expectedPin = "8bbdd3366783449884645243a5b77666cb00844b";
   if ((await fs.readFile(path.join(source, "REVISION"), "utf8")).trim() !== expectedPin) {
     throw new Error("Stage the pinned engine with scripts/build-engine.sh before packaging.");

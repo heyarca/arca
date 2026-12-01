@@ -1,9 +1,9 @@
 // macOS arm64, Node 26+. Run in a GUI login session with a packaged Arca.app.
 // node scripts/desktop-perf.mjs /path/to/Arca.app > measurements.jsonl
-// Three pairs of process launches: fresh profile followed by the same profile.
-// No system-wide page-cache purge. All idle samples precede fixture injection.
+// By default, run three cold/warm pairs without a system-wide page-cache purge.
+// Add the pinned codexMultiAgentWire.json path to measure a real engine turn on each cold launch.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,6 +12,8 @@ import { performance } from "node:perf_hooks";
 
 if (!process.argv[2]) throw new Error("Pass a packaged Arca.app");
 const binary = resolve(process.argv[2], "Contents/MacOS/Arca");
+// A pinned upstream protocol fixture enables three cold runs through the real chat stack.
+const turnFixture = process.argv[3];
 const epoch = () => performance.timeOrigin + performance.now();
 
 function debuggerPipe(child) {
@@ -120,8 +122,43 @@ function fixture() {
   localStorage.setItem("arcaAiSetupSeen", "dismissed");
 }
 
+async function installFixture(home) {
+  const bin = join(home, ".npm-global/bin");
+  await mkdir(bin, { recursive: true });
+  const peer = await readFile(new URL("./fixtures/perf-codex.mjs", import.meta.url), "utf8");
+  await copyFile(turnFixture, join(bin, "wire.json"));
+  // Node detects ESM syntax in the extensionless executable.
+  await writeFile(join(bin, "codex"), "#!" + process.execPath + "\n" + peer, { mode: 0o755 });
+}
+
+async function measureTurn(send, evaluate, pid) {
+  await evaluate('localStorage.setItem("arcaAiSetupSeen", "dismissed")');
+  const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
+    }
+  };
+  const reply = text => evaluate(`Array.from(document.querySelectorAll(".thread-messages li")).some(n => n.textContent.includes(${JSON.stringify(text)}))`);
+  const start = performance.now();
+  await evaluate('document.querySelector(".composer textarea:not([hidden])").focus()');
+  await send("Input.insertText", { text: "local memory benchmark" });
+  await press("Enter", "Enter", 13);
+  await until(() => reply("fixture reply"), "first assistant delta");
+  const firstReplyMs = Math.round(performance.now() - start);
+  await until(() => reply("fixture reply done"), "completed response");
+  await press("j", "KeyJ", 74, 4);
+  await until(() => evaluate('!!document.querySelector(".terminal-panel .preview-text")'), "terminal open");
+  await evaluate('document.querySelector(".terminal-panel .preview-text").click()');
+  await until(() => evaluate('!!document.querySelector(".preview-location")'), "preview open");
+  await evaluate('document.querySelector(".preview-toolbar > button:last-child").click()');
+  await evaluate('[...document.querySelectorAll(".terminal-head > button")].find(b => ["Close tab", "탭 닫기"].includes(b.getAttribute("aria-label"))).click()');
+  await until(() => evaluate('!document.querySelector(".terminal-panel,.dev-preview,webview")'), "panels closed");
+  return { firstReplyMs, post: await idle(pid) };
+}
+
 async function measure(home, mode, pair) {
   const profile = join(home, "profile");
+  if (turnFixture) await installFixture(home);
   const start = epoch();
   const child = spawn(binary, ["--remote-debugging-pipe", "--arca-startup-bench", "--user-data-dir=" + profile], {
     env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home + "/", PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" },
@@ -164,15 +201,18 @@ async function measure(home, mode, pair) {
       return performance.timeOrigin + performance.now();
     })()`);
     // Dismiss setup for an unlinked user through its normal Escape handler.
-    await sleep(4000);
+    await sleep(turnFixture ? 500 : 4000);
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await evaluate('document.activeElement?.blur()');
-    await sleep(6000);
+    if (!turnFixture) await sleep(6000);
     const visible = await evaluate('document.visibilityState === "visible" && !document.querySelector("dialog[open]")');
     if (!visible) throw new Error("Unattended Home was not visible");
     const row = { pair, mode, startupMs, interactiveMs: Math.round(interactive - start), engineMs: Math.round(engineReady - start) };
-    if (mode === "warm") {
+    if (turnFixture) {
+      row.idle = await idle(child.pid);
+      Object.assign(row, await measureTurn(send, evaluate, child.pid));
+    } else if (mode === "warm") {
       row.idle = await idle(child.pid);
       await send("Page.enable");
       await send("Page.addScriptToEvaluateOnNewDocument", { source: "(" + fixture.toString() + ")()" });
@@ -217,6 +257,6 @@ for (let i = 1; i <= 3; i++) {
   try {
     await mkdir(join(home, "Library"), { recursive: true });
     await measure(home, "cold", i);
-    await measure(home, "warm", i);
+    if (!turnFixture) await measure(home, "warm", i);
   } finally { await rm(home, { recursive: true, force: true }); }
 }
