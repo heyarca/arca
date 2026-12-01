@@ -983,7 +983,7 @@
   "modelBillingMetered": "API key/gateway (billed per use)",
   "modelBillingUnknown": "Billing not reported",
   "modelBillingUnknownShort": "Unknown",
-  "modelBillingMeteredShort": "Per use",
+  "modelBillingMeteredShort": "Metered",
   "queuedVia": "Sends with {name} · {billing}",
   "steerEnded": "That turn already ended, so nothing was steered. Your draft is still here.",
   "threadArchiveConfirm": "Archiving “{title}” cancels {count} running or queued messages.",
@@ -1104,5 +1104,12 @@
   "memoryShowMore": "Show more",
   "memoryDailyNote": "Daily note",
   "memoryArcaMemories": "Arca memories",
-  "memoryNoteLoadError": "This note couldn't be opened. It may have moved or been removed."
+  "memoryNoteLoadError": "This note couldn't be opened. It may have moved or been removed.",
+  "modelOtherAis": "Other AIs…",
+  "modelShowAll": "Show all models",
+  "modelShowLess": "Show fewer models",
+  "modelReasoningMore": "More",
+  "modelReasoningLess": "Less",
+  "aiAdvanced": "Advanced",
+  "aiAccessIntro": "How much Arca may do on its own. Full access is the default and never asks for approval; the other modes make it ask first."
 }

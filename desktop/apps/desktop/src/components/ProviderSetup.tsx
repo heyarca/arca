@@ -4,7 +4,7 @@ import type { ChatProvider, DesktopData, ProviderAction, SetupState } from "../d
 import { useLanguage } from "../strings/language";
 import { ArcaPet } from "./ArcaPet";
 import { Icon } from "./Icon";
-import { markFor, ProviderLogo } from "./ModelPicker";
+import { ACCESS_CHANGED, ACCESS_MODE_KEYS, ACCESS_PREFERENCE_KEY, markFor, ProviderLogo, readAccessPreference } from "./ModelPicker";
 import "../styles/provider-setup.css";
 
 const stateLabels = { ready: "aiReady", checking: "aiChecking", signIn: "aiSignInNeeded", disabled: "aiDisabled",
@@ -14,6 +14,23 @@ const installGuides: Record<string, string> = {
   cursor: "https://cursor.com/docs/cli/installation", grok: "https://grok.com/build", kiro: "https://kiro.dev/docs/cli/",
   pi: "https://pi.dev/", opencode: "https://opencode.ai/docs/", fx: "https://fx.sh/",
 };
+
+const ACCESS_MODES = ["full-access", "auto", "auto-accept-edits", "approval-required"] as const;
+// Advanced: Full access is the default and the model picker no longer shows the modes.
+function AccessModeSetting() {
+  const { t } = useLanguage();
+  const [mode, setMode] = useState(() => readAccessPreference() ?? "full-access");
+  return <details className="ai-advanced"><summary>{t("aiAdvanced")}</summary>
+    <p>{t("aiAccessIntro")}</p>
+    <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
+      {ACCESS_MODES.map(id => <button key={id} type="button" role="radio" aria-checked={mode === id} onClick={() => {
+        setMode(id);
+        try { if (id === "full-access") localStorage.removeItem(ACCESS_PREFERENCE_KEY); else localStorage.setItem(ACCESS_PREFERENCE_KEY, id); } catch { /* per-viewer preference only */ }
+        window.dispatchEvent(new Event(ACCESS_CHANGED));
+      }}>{t(ACCESS_MODE_KEYS[id]!)}</button>)}
+    </div>
+  </details>;
+}
 
 export function ProviderSetup({ data }: { data: DesktopData }) {
   const { t } = useLanguage();
@@ -121,6 +138,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
       {active?.kind === "auth-status" && flow?.flowId && <button type="button" onClick={() => void run(target, "cancel", { flowId: flow.flowId })}>{t("cancel")}</button>}
     </div>}
     {!active && flow?.message && <p role="status">{flow.message}</p>}
+    <AccessModeSetting />
     {error && <p role="alert">{t("aiFailed")} <button onClick={() => { setError(false); setRevision(v => v + 1); }}>{t("aiRefresh")}</button></p>}
   </section>;
 }

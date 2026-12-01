@@ -1,5 +1,6 @@
 import { pollWhileVisible } from "../data/visiblePolling";
 import { checkProviderModels } from "../data/checkProviderModels";
+import { baseName, currentModels, routeOf } from "../data/modelFilter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER_MARKS } from "../assets/providerMarks";
 import type { ProviderMark } from "../assets/providerMarks";
@@ -33,8 +34,15 @@ export function modelLabel(name: string, t: (key: StringKey) => string) {
 /** How a turn on this provider is paid for: the user's subscription, or an API key or gateway billed
  * per use. Null when the host cannot tell. Arca connects to either on its own (Min 12/01), so it says which. */
 export function billingOf(provider: Pick<ChatProvider, "subscription">, modelName?: string): "subscription" | "metered" | null {
-  if (provider.subscription === true || (modelName && SUBSCRIPTION_SUFFIX.test(modelName))) return "subscription";
-  return provider.subscription === false ? "metered" : null;
+  return routeOf(modelName ?? "", provider.subscription);
+}
+// Full access is the default and the picker no longer offers the modes; Settings → AI providers keeps them
+// as an advanced preference, read here so a chosen mode still rides along with each turn.
+export const ACCESS_PREFERENCE_KEY = "arcaAccessMode";
+export const ACCESS_CHANGED = "arca:access-changed";
+export const ACCESS_MODE_KEYS = ACCESS_KEYS;
+export function readAccessPreference(): string | undefined {
+  try { return localStorage.getItem(ACCESS_PREFERENCE_KEY) ?? undefined; } catch { return undefined; }
 }
 export const BILLING_KEYS = { subscription: "modelBillingSubscription", metered: "modelBillingMetered" } as const satisfies Record<string, StringKey>;
 function optionLabel(option: Option, t: (key: StringKey) => string) {
@@ -68,13 +76,15 @@ const pickDefault = (list: Option[], wanted: string | undefined) =>
   list.find(({ id }) => id === wanted) ?? list.find(({ isDefault }) => isDefault) ?? list[0];
 
 /** The choice to send with a turn: only what the engine advertised for that model. */
-export function selectionFor(providers: ProviderModels[], choice: ModelChoice | null) {
+export function selectionFor(providers: ProviderModels[], choice: ModelChoice | null, accessPreference?: string) {
   const ready = providers.filter(p => p.available && p.models.length);
   const provider = ready.find(({ id }) => id === choice?.provider) ?? ready[0];
   const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models.find(m => m.isDefault) ?? provider?.models[0];
   if (!provider || !model) return null;
-  return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed),
-    access: provider.access.includes(choice?.access ?? "") ? choice!.access : provider.defaultMode ?? provider.access.at(-1) };
+  // Full access unless Settings says otherwise; otherwise the engine's default, else the most permissive mode.
+  const access = provider.access.includes(accessPreference ?? "") ? accessPreference
+    : provider.defaultMode ?? (provider.access.includes("full-access") ? "full-access" : provider.access.at(-1));
+  return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed), access };
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -90,6 +100,22 @@ export function ProviderLogo({ mark, size = 16 }: { mark: ProviderMark | null; s
   const { path, color } = artwork;
   return <svg className="provider-logo" width={size} height={size} viewBox={"viewBox" in artwork ? artwork.viewBox : "0 0 24 24"} aria-hidden="true" focusable="false"
     style={color ? { color } : undefined}><path d={path} fillRule={mark === "kiro" || mark === "pi" ? "evenodd" : undefined} fill="currentColor" /></svg>;
+}
+
+/** Reasoning as a small segmented control: Low / Medium / High, the current level if it lies beyond them, and "More" for the rest. */
+function ReasoningControl({ levels, current, onPick, t }: { levels: Option[]; current: string | undefined; onPick: (id: string) => void; t: (key: StringKey) => string }) {
+  const [more, setMore] = useState(false);
+  const named = levels.filter(({ id }) => ["low", "medium", "high"].includes(id.toLowerCase()));
+  const core = named.length ? named : levels.slice(0, 3);
+  const extra = levels.filter(level => !core.includes(level));
+  const shown = more ? levels : levels.filter(level => core.includes(level) || level.id === current);
+  return <div className="model-reasoning">
+    <span className="model-reasoning-label" aria-hidden="true">{t("modelReasoning")}</span>
+    <div className="model-segment" role="radiogroup" aria-label={t("modelReasoning")}>
+      {shown.map((level) => <button key={level.id} type="button" role="radio" aria-checked={current === level.id} onClick={() => onPick(level.id)}>{optionLabel(level, t)}</button>)}
+    </div>
+    {extra.length > 0 && <button type="button" className="model-reasoning-more" aria-expanded={more} onClick={() => setMore(!more)}>{t(more ? "modelReasoningLess" : "modelReasoningMore")}</button>}
+  </div>;
 }
 
 export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection }: {
@@ -130,21 +156,35 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   useEffect(() => {
     if (open && providers) checkProviderModels(data, providers);
   }, [open, data, providers]);
-  const all = useMemo(() => (providers ?? []).filter(p => p.available).flatMap((provider) => provider.models.map((model) => ({ provider, model }))), [providers]);
-  const saved = thread?.provider && thread.model ? { provider: thread.provider, model: thread.model, access: thread.accessMode } : null;
-  const resolved = selectionFor(providers ?? [], choice ?? saved);
+  const usable = useMemo(() => (providers ?? []).filter(p => p.available), [providers]);
+  const all = useMemo(() => usable.flatMap((provider) => provider.models.map((model) => ({ provider, model }))), [usable]);
+  const [showAll, setShowAll] = useState(false);
+  const [accessPreference, setAccessPreference] = useState(readAccessPreference);
+  useEffect(() => {
+    const again = () => setAccessPreference(readAccessPreference());
+    window.addEventListener(ACCESS_CHANGED, again);
+    return () => window.removeEventListener(ACCESS_CHANGED, again);
+  }, []);
+  const saved = thread?.provider && thread.model ? { provider: thread.provider, model: thread.model } : null;
+  const resolved = selectionFor(providers ?? [], choice ?? saved, accessPreference);
   const selected = resolved ? { provider: resolved.provider, model: resolved.model } : null;
   const favouriteRows = all.filter(({ provider, model }) => favourites.includes(`${provider.id}/${model.id}`));
-  const activeRail = rail === "favourites" && favouriteRows.length === 0 ? (selected?.provider.id ?? providers?.[0]?.id ?? "favourites") : rail;
-  const activeProvider = providers?.find(p => p.id === activeRail);
+  const activeRail = rail === "favourites" && favouriteRows.length === 0 || (rail !== "favourites" && !usable.some(p => p.id === rail))
+    ? (selected?.provider.id ?? usable[0]?.id ?? "favourites") : rail;
+  const activeProvider = usable.find(p => p.id === activeRail);
   const needle = query.trim().toLowerCase();
-  const rows = (needle ? all : activeRail === "favourites" ? favouriteRows : all.filter(({ provider }) => provider.id === activeRail))
+  // Calm by default: one row per model, current generation. Search and "Show all models" reach the rest.
+  const current = activeProvider ? currentModels(activeProvider.models, activeProvider.subscription, selected?.provider.id === activeProvider.id ? selected.model.id : undefined) : [];
+  const shown = showAll ? activeProvider?.models ?? [] : current;
+  const hidden = (activeProvider?.models.length ?? 0) - current.length;
+  const rows = (needle ? all : activeRail === "favourites" ? favouriteRows : shown.map((model) => ({ provider: activeProvider!, model })))
     .filter(({ provider, model }) => !needle || `${provider.name} ${model.name}`.toLowerCase().includes(needle));
-  const effective = resolved ? { reasoning: resolved.reasoning?.id, speed: resolved.speed?.id, access: resolved.access } : null;
+  const effective = resolved ? { reasoning: resolved.reasoning?.id, speed: resolved.speed?.id } : null;
   useEffect(() => {
     onSelection?.(resolved ? { provider: resolved.provider.id, model: resolved.model.id, reasoningLevel: resolved.reasoning?.id,
       speed: resolved.speed?.id, accessMode: resolved.access } : undefined);
   }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access]);
+  function openProviderSettings() { onOpenChange(false); window.dispatchEvent(new Event("arca:provider-settings")); }
   function pick(next: Partial<ModelChoice> & { provider: string; model: string }) {
     const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next };
     setChoice(merged);
@@ -173,7 +213,6 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     window.addEventListener("pointerdown", onPointer);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
-  const accessLabel = (mode: string) => ACCESS_KEYS[mode] ? t(ACCESS_KEYS[mode]!) : mode;
   const summary = resolved ? resolved.model.name.replace(SUBSCRIPTION_SUFFIX, "") : t("modelPickerNone");
   const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
   // The model, then which AI runs it and how it is paid for (a subscription, or an API key billed per use).
@@ -189,27 +228,31 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {open && <div className="model-popover" role="dialog" aria-label={t("modelPicker")}>
-        {providers !== null && providers.length === 0 ? <div className="model-empty"><h3>{t("modelPickerEmpty")}</h3><p>{t("modelPickerEmptyDetail")}</p></div> : <>
+        {providers !== null && usable.length === 0 ? <div className="model-empty"><h3>{t("modelPickerEmpty")}</h3><p>{t("modelPickerEmptyDetail")}</p>
+          {providers.length > 0 && <button type="button" onClick={openProviderSettings}>{t("modelOtherAis")}</button>}</div> : <>
           <div className="model-popover-main">
             <nav className="model-rail" aria-label={t("modelProviders")}>
               <button type="button" className="model-rail-item" aria-current={activeRail === "favourites" || undefined}
                 aria-label={t("modelFavourites")} title={t("modelFavourites")} onClick={() => setRail("favourites")}><span className="model-star" data-on=""><Icon name="star" /></span></button>
-              {(providers ?? []).map((provider) => <button key={provider.id} type="button" className="model-rail-item"
-                aria-current={activeRail === provider.id || undefined} aria-label={provider.name} title={provider.message ?? provider.name} data-unavailable={!provider.available || undefined}
+              {usable.map((provider) => <button key={provider.id} type="button" className="model-rail-item"
+                aria-current={activeRail === provider.id || undefined} aria-label={provider.name} title={provider.name}
                 onClick={() => { setRail(provider.id); setQuery(""); }}><ProviderLogo mark={provider.mark} size={18} /></button>)}
+              {(providers ?? []).length > usable.length && <button type="button" className="model-rail-item model-rail-other"
+                aria-label={t("modelOtherAis")} title={t("modelOtherAis")} onClick={openProviderSettings}><Icon name="plus" /></button>}
             </nav>
             <div className="model-list-column">
               <label className="model-search"><Icon name="search" />
                 <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("modelSearch")} aria-label={t("modelSearch")} /></label>
-              {activeProvider && !activeProvider.available && !needle ? <div className="model-note"><strong>{activeProvider.name}</strong><p>{activeProvider.message || t("aiSignInNeeded")}</p><button type="button" onClick={() => { onOpenChange(false); window.dispatchEvent(new Event("arca:provider-settings")); }}>{t("aiConnect")}</button></div> : rows.length === 0 ? <p className="model-note">{t(activeRail === "favourites" ? "modelNoFavourites" : "modelNoMatches")}</p>
+              {rows.length === 0 ? <p className="model-note">{t(activeRail === "favourites" && !needle ? "modelNoFavourites" : "modelNoMatches")}</p>
                 : <ul className="model-list" role="listbox" aria-label={t("modelPicker")}>{rows.map(({ provider, model }, index) => {
                   const key = `${provider.id}/${model.id}`;
                   const isSelected = selected?.provider.id === provider.id && selected.model.id === model.id;
                   return <li key={key} className="model-row" role="option" aria-selected={isSelected}>
                     <button type="button" className="model-row-pick" onClick={() => { pick({ provider: provider.id, model: model.id }); onOpenChange(false); }}>
                       <ProviderLogo mark={provider.mark} size={16} />
-                      <span className="model-row-name">{modelLabel(model.name, t)}</span>
+                      <span className="model-row-name">{baseName(model.name)}</span>
+                      {routeOf(model.name, provider.subscription) === "metered" && <span className="model-row-tag">{t("modelBillingMeteredShort")}</span>}
                       {index < 9 && <kbd>{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
                     </button>
                     <button type="button" className="model-row-star" aria-pressed={favourites.includes(key)}
@@ -217,21 +260,16 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
                       <span className="model-star" data-on={favourites.includes(key) || undefined}><Icon name="star" /></span></button>
                   </li>;
                 })}</ul>}
+              {!needle && activeRail !== "favourites" && (hidden > 0 || showAll) && <button type="button" className="model-show-all" aria-pressed={showAll}
+                onClick={() => setShowAll(!showAll)}>{t(showAll ? "modelShowLess" : "modelShowAll")}</button>}
             </div>
-            {selected && selected.model.reasoning.length > 0 && <div className="model-reasoning" role="radiogroup" aria-label={t("modelReasoning")}>
-              <h3>{t("modelReasoning")}</h3>
-              {selected.model.reasoning.map((level) => <button key={level.id} type="button" role="radio" aria-checked={effective?.reasoning === level.id}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, reasoning: level.id })}>{optionLabel(level, t)}</button>)}
-            </div>}
           </div>
-          {selected && (selected.model.speeds.length > 0 || selected.provider.access.length > 0) && <div className="model-footer">
-            {selected.model.speeds.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelSpeed")}>
+          {selected && (selected.model.reasoning.length > 0 || selected.model.speeds.length > 1) && <div className="model-footer">
+            {selected.model.reasoning.length > 0 && <ReasoningControl levels={selected.model.reasoning} current={effective?.reasoning} t={t}
+              onPick={(reasoning) => pick({ provider: selected.provider.id, model: selected.model.id, reasoning })} />}
+            {selected.model.speeds.length > 1 && <div className="model-segment" role="radiogroup" aria-label={t("modelSpeed")}>
               {selected.model.speeds.map((speed) => <button key={speed.id} type="button" role="radio" aria-checked={effective?.speed === speed.id}
                 onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, speed: speed.id })}>{speed.id === "default" ? t("modelSpeedStandard") : speed.id === "priority" ? t("modelSpeedFast") : optionLabel(speed, t)}</button>)}
-            </div>}
-            {selected.provider.access.length > 0 && <div className="model-segment" role="radiogroup" aria-label={t("modelAccess")}>
-              {selected.provider.access.map((access) => <button key={access} type="button" role="radio" aria-checked={effective?.access === access}
-                onClick={() => pick({ provider: selected.provider.id, model: selected.model.id, access })}>{accessLabel(access)}</button>)}
             </div>}
           </div>}
         </>}

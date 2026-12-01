@@ -24,3 +24,7 @@
 .model-rail-item { width:30px; height:30px; }
 .model-popover-main:has(.model-rail-item:nth-child(10)) { height:min(375px, 50vh); }
 .model-rail-item[data-unavailable] { opacity:.48; }
+.ai-advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--dim); font: 500 13px/18px var(--font); }
+.ai-advanced summary { cursor: pointer; color: var(--mute); }
+.ai-advanced p { margin: 8px 0; font-weight: 400; color: var(--mute); }
+.ai-advanced .model-segment { flex-wrap: wrap; }
