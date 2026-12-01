@@ -19,6 +19,7 @@ private struct RelayMessage: Codable, Identifiable {
     let role: String
     var text: String
     var attachments: [RelayAttachment]?
+    var changedFiles: PhoneChangedFiles?
 }
 
 private struct RelayFrame: Codable {
@@ -378,6 +379,7 @@ struct PhoneRelayChat: View {
                                     }
                                 } else { Label(file.name, systemImage: "paperclip") }
                             }
+                            if let changed = message.changedFiles, changed.count > 0 { PhoneChangedFilesRow(changed: changed) }
                         }.padding(12).background(message.role == "user" ? ArcaTheme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 14))
                     }
                     ForEach(questions) { item in

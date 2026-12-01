@@ -108,6 +108,25 @@ targets:
       testTargets:
         - GatewayUsageTests
 
+  # The phone's "N files changed" row: decoding the relay payload and its copy.
+  PhoneChangedFilesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PhoneChangedFilesTests
+      - path: ArcaVoice/Features/Chat/PhoneChangedFiles.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - PhoneChangedFilesTests
+
   # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
   ArcaSidebarUITests:
     type: bundle.ui-testing
