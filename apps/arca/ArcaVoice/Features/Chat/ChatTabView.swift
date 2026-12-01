@@ -9,6 +9,7 @@ import ArcaVoiceKit
 /// history restores into the same shapes; the empty state is the pet, one
 /// question, and three starter prompts.
 struct ChatTabView: View {
+    @Binding var fallbackDraft: String?
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
@@ -18,7 +19,7 @@ struct ChatTabView: View {
         let entries = log
         // The persisted history stays live while the drawer is closed. Keep its
         // snapshot out of the view that updates as the drawer follows the finger.
-        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects)
+        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects, fallbackDraft: $fallbackDraft)
             .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, snapshot in
                 projects.refresh(fromSnapshot: snapshot)
             }
@@ -30,6 +31,7 @@ private struct ChatTabContent: View {
     @Binding var chat: ChatSession
     let voice: VoiceTalk
     let projects: ChatProjectsStore
+    @Binding var fallbackDraft: String?
     @Environment(\.modelContext) private var context
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusState private var inputFocused: Bool
@@ -42,8 +44,10 @@ private struct ChatTabContent: View {
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
     @State private var pendingImage: Data?
+    @State private var checkingMac = false
+    @State private var lastMacHost: String?
     @State private var voiceReplySession: ChatSession?
-    private let headerClearance: CGFloat = 97
+    private var headerClearance: CGFloat { chat.isOnDeviceConversation ? 119 : 97 }
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
     @State private var previewReplyExpanded = false
@@ -100,6 +104,16 @@ private struct ChatTabContent: View {
                         .accessibilityHidden(true)
                 }
             }
+        }
+        .onChange(of: fallbackDraft, initial: true) { _, draft in
+            guard let draft else { return }
+            fallbackDraft = nil
+            guard !draft.isEmpty else {
+                startNewChat()
+                inputFocused = true
+                return
+            }
+            sendOnIPhone(draft, image: nil)
         }
         .onChange(of: drawerGestureActive) { _, active in
             // Unlike onEnded, gesture state also resets when the system cancels.
@@ -224,10 +238,12 @@ private struct ChatTabContent: View {
             } else {
                 chat = next
                 if let data = note.userInfo?["imageData"] as? Data {
-                    chat.begin(withImage: data, prompt: note.userInfo?["text"] as? String)
+                    pendingImage = data
+                    chat.draftText = note.userInfo?["text"] as? String ?? ""
+                    sendDraft()
                 } else if let text = note.userInfo?["text"] as? String {
                     chat.draftText = text
-                    chat.send()
+                    sendDraft()
                 }
             }
             inputFocused = true
@@ -307,7 +323,12 @@ private struct ChatTabContent: View {
             ArcaHeaderIdentity(name: companionName) {
                 ChatHeaderPetAvatar(thinking: chat.isThinking, listening: voice.isListening)
             }
-                .allowsHitTesting(false)
+            .overlay(alignment: .bottom) {
+                if chat.isOnDeviceConversation {
+                    PhoneChatSourceChip(onIPhone: true).offset(y: 16)
+                }
+            }
+            .allowsHitTesting(false)
         } trailing: {
             HStack(spacing: 8) {
                 NoticeBellButton(floating: true)
@@ -636,12 +657,40 @@ private struct ChatTabContent: View {
     }
 
     private func sendDraft() {
-        if let image = pendingImage {
-            chat.send(image: image)
-            pendingImage = nil
-        } else {
-            chat.send()
+        guard !SidebarFixtureMode.isActive, !checkingMac, !chat.isThinking else { return }
+        let text = chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let image = pendingImage
+        guard !text.isEmpty || image != nil else { return }
+        let origin = chat
+        let originalDraft = chat.draftText
+        checkingMac = true
+        Task { @MainActor in
+            defer { checkingMac = false }
+            let hosts = image == nil ? (try? await PhoneRelay.shared.hosts(timeout: 2)) ?? [] : []
+            guard chat === origin, chat.draftText == originalDraft, pendingImage == image,
+                  ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
+            let connectedHost = lastMacHost.flatMap { hosts.contains($0) ? $0 : nil } ?? hosts.first
+            switch PhoneChatRoute(connectedHost: connectedHost, onlineHosts: hosts, canUseRelay: image == nil) {
+            case .mac(let host):
+                lastMacHost = host
+                chat.draftText = ""
+                PhoneRelay.shared.destination = RelayDestination(host: host, thread: nil, account: nil, initialDraft: text)
+            case .iPhone:
+                sendOnIPhone(text, image: image)
+            }
         }
+    }
+
+    private func sendOnIPhone(_ text: String, image: Data?) {
+        if !chat.isOnDeviceConversation {
+            let wasVoice = voiceReplySession === chat
+            chat.endConversation()
+            chat = ChatSession(conversationId: PhoneChatStorage.makeID())
+            voiceReplySession = wasVoice ? chat : nil
+        }
+        chat.draftText = text
+        chat.sendOnDevice(text, image: image)
+        if chat.draftText.isEmpty { pendingImage = nil }
         revealLatest()
     }
 

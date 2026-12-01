@@ -36,7 +36,16 @@ struct RelayDestination: Identifiable, Equatable {
     let host: String
     let thread: String?
     let account: String?
-    let id = UUID()
+    let id: UUID
+    let initialDraft: String
+
+    init(host: String, thread: String?, account: String?, initialDraft: String = "") {
+        self.host = host
+        self.thread = thread
+        self.account = account
+        self.initialDraft = initialDraft
+        id = UUID()
+    }
 }
 
 @MainActor @Observable
@@ -126,9 +135,11 @@ final class PhoneRelay {
         Task { await refresh() }
     }
 
-    func hosts() async throws -> [String] {
+    func hosts(timeout: TimeInterval = 12) async throws -> [String] {
         guard let credential = ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
-        let bytes = try await data(request("hosts", credential: credential))
+        var req = try request("hosts", credential: credential)
+        req.timeoutInterval = timeout
+        let bytes = try await data(req)
         guard credential == ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
         return try JSONDecoder().decode([String].self, from: bytes)
     }
@@ -274,6 +285,7 @@ private struct PhoneQuestionCard: View {
 
 struct PhoneRelayChat: View {
     let route: RelayDestination
+    let sendOnIPhone: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var threads: [RelayThread] = []
@@ -296,8 +308,10 @@ struct PhoneRelayChat: View {
     @State private var failedFiles = Set<String>()
     @State private var ownerCredential: String?
 
-    init(route: RelayDestination) {
+    init(route: RelayDestination, sendOnIPhone: @escaping (String) -> Void = { _ in }) {
         self.route = route
+        self.sendOnIPhone = sendOnIPhone
+        _draft = State(initialValue: route.initialDraft)
         _selected = State(initialValue: route.thread.map { RelayThread(id: $0, title: L("Mac 대화", "Mac chat")) })
         _ownerCredential = State(initialValue: ArcaCloudAccount.storedToken)
     }
@@ -320,6 +334,12 @@ struct PhoneRelayChat: View {
                     }
                     if selected == nil { threadList } else { conversation }
                 }
+                if stopped || retrying || (ready && selected == nil && threads.isEmpty) {
+                    Button(L("이 iPhone에서 대화", "Chat on this iPhone")) {
+                        fallbackToIPhone()
+                    }
+                    .padding()
+                }
             }
             .navigationTitle(selected?.title ?? L("내 Mac 대화", "Chats on my Mac"))
             .navigationBarTitleDisplayMode(.inline)
@@ -335,6 +355,17 @@ struct PhoneRelayChat: View {
         .task(id: "\(generation)/\(phase == .active)") {
             if phase == .active { await connect() }
         }
+        .onChange(of: retrying || stopped) { _, disconnected in
+            guard disconnected, !route.initialDraft.isEmpty, draft == route.initialDraft else { return }
+            fallbackToIPhone()
+        }
+    }
+
+    private func fallbackToIPhone() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        dismiss()
+        sendOnIPhone(text)
     }
 
     private var threadList: some View {
@@ -351,6 +382,7 @@ struct PhoneRelayChat: View {
 
     private var conversation: some View {
         VStack {
+            if !messages.isEmpty { PhoneChatSourceChip(onIPhone: false) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(messages) { message in
@@ -382,9 +414,12 @@ struct PhoneRelayChat: View {
             }
             HStack {
                 TextField(L("메시지", "Message"), text: $draft, axis: .vertical)
-                Button { Task { await send() } } label: { Image(systemName: "arrow.up.circle.fill") }
+                Button {
+                    if ready { Task { await send() } }
+                    else { fallbackToIPhone() }
+                } label: { Image(systemName: "arrow.up.circle.fill") }
                     .accessibilityLabel(L("보내기", "Send"))
-                    .disabled(!ready || streaming || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled((!ready && !retrying) || streaming || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding().background(ArcaTheme.surface)
         }
     }
@@ -392,8 +427,9 @@ struct PhoneRelayChat: View {
     private func navigate(to thread: RelayThread?) {
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        if selected != nil { draft = "" }
         selected = thread
-        messages = []; questions = []; previews = [:]; draft = ""
+        messages = []; questions = []; previews = [:]
         ready = false; stopped = false; retrying = false
         generation += 1
     }

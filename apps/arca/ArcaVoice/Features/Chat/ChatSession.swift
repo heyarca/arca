@@ -1,6 +1,9 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
+#if os(iOS)
+import FoundationModels
+#endif
 
 /// A live conversation with ARCA — anchored in the Mac's notch or the iPhone
 /// chat tab. Holds the message history, drives Claude turns with long-term
@@ -40,6 +43,11 @@ final class ChatSession {
     private(set) var noteEdits: [UUID: [MeetingNoteEditReceipt]] = [:]
 
     @ObservationIgnored private let isFixture: Bool
+    #if os(iOS)
+    @ObservationIgnored private lazy var onDeviceChat = OnDeviceChat()
+    var isOnDeviceConversation: Bool { PhoneChatStorage.isLocal(conversationId) }
+    #endif
+
     private var canSend: Bool {
         !isFixture && ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId()
     }
@@ -133,7 +141,7 @@ final class ChatSession {
                 parts.append(.text(" "))
             }
             return ChatMessage(
-                role: entry.roleRaw == "user" ? .user : .assistant,
+                role: PhoneChatStorage.isUserRole(entry.roleRaw) ? .user : .assistant,
                 parts: parts
             )
         }
@@ -260,6 +268,86 @@ final class ChatSession {
             }
         }
     }
+
+    #if os(iOS)
+    func sendOnDevice(_ text: String, image: Data? = nil) {
+        guard canSend, isOnDeviceConversation, !isThinking,
+              let context = AppServices.shared.container?.mainContext else { return }
+        let korean = ArcaLanguageResolver.isKorean
+        let queued = OnDeviceChat.requiresMac(text)
+        let history = messages.map { OnDeviceChat.Turn(isUser: $0.role == .user, text: $0.displayText) }
+        var parts: [ChatMessage.Part] = image.map { [.image($0)] } ?? []
+        if !text.isEmpty { parts.append(.text(text)) }
+
+        let status: String?
+        if queued {
+            status = L("이 iPhone에 작업을 저장했어요. Mac이 연결되면 Mac 대화에서 요청을 다시 보내 주세요.",
+                       "I saved the task on this iPhone. Send it in a Mac chat once your Mac is connected.")
+        } else if image != nil {
+            status = L("이 iPhone에서는 사진을 읽을 수 없어요. 사진을 설명하거나 Mac에서 열어 주세요.",
+                       "On-device chat can’t read photos. Describe the photo or open it on your Mac.")
+        } else {
+            status = onDeviceChat.unavailableMessage(korean: korean)
+        }
+
+        let entry = ChatLogEntry(role: queued ? PhoneChatStorage.queuedRole : "user", text: text,
+                                 conversationId: conversationId, imageData: image)
+        let receipt = status.map { ChatLogEntry(role: "assistant", text: $0, conversationId: conversationId) }
+        context.insert(entry)
+        if let receipt { context.insert(receipt) }
+        do { try context.save() }
+        catch {
+            context.delete(entry)
+            if let receipt { context.delete(receipt) }
+            messages.append(ChatMessage(role: .assistant, parts: [.text(L("저장하지 못했어요. 다시 보내 주세요.",
+                                                                              "Couldn’t save this message. Send it again."))]))
+            return
+        }
+
+        draftText = ""
+        messages.append(ChatMessage(role: .user, parts: parts))
+        if let status {
+            messages.append(ChatMessage(role: .assistant, parts: [.text(status)]))
+            return
+        }
+        let id = UUID()
+        messages.append(ChatMessage(id: id, role: .assistant, parts: [], isPending: true))
+        inFlight += 1
+
+        Task { @MainActor in
+            defer { inFlight -= 1 }
+            var reply = ""
+            do {
+                try await onDeviceChat.stream(text, history: history) { snapshot in
+                    reply = snapshot
+                    if let index = messages.firstIndex(where: { $0.id == id }) {
+                        messages[index].parts = [.text(snapshot)]
+                    }
+                }
+            } catch LanguageModelSession.GenerationError.unsupportedLanguageOrLocale {
+                reply = L("Apple Intelligence가 이 언어를 지원하지 않아요. 한국어나 영어로 다시 보내 주세요.",
+                          "Apple Intelligence doesn’t support this language. Try again in English or Korean.")
+            } catch {
+                reply = onDeviceChat.unavailableMessage(korean: korean) ??
+                    L("이 iPhone에서 답을 만들지 못했어요. 질문을 짧게 바꿔 다시 보내 주세요.",
+                      "This iPhone couldn’t answer. Try a shorter message.")
+            }
+            guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+            if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                reply = L("답을 받지 못했어요. 다시 보내 주세요.", "No reply came back. Send it again.")
+            }
+            let entry = ChatLogEntry(role: "assistant", text: reply, conversationId: conversationId)
+            context.insert(entry)
+            do { try context.save() }
+            catch {
+                context.delete(entry)
+                reply += "\n\n" + L("이 답을 저장하지 못했어요.", "Couldn’t save this reply.")
+            }
+            messages[index].parts = [.text(reply)]
+            messages[index].isPending = false
+        }
+    }
+    #endif
 
     // MARK: - Voice ("Arca에게 말하기")
 
