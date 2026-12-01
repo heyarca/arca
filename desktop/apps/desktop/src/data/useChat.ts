@@ -335,17 +335,25 @@ export function useChat(data: DesktopData) {
     }
   }, [data, loadThreads, loadProjects, refresh, wasStored]);
 
+  // Chat-event pipe: a committed message (a question, or a published briefing)
+  // refreshes the open thread's stored messages in place and the thread list,
+  // so the new content appears without switching conversations.
   useEffect(() => {
     let version = 0;
     const stop = data.chatAlerts?.onQuestionsChanged(threadId => {
+      void loadThreads();
       if (selectedRef.current !== threadId) return;
       const latest = ++version;
       void data.readChatThread(threadId).then(thread => {
-        if (latest === version && selectedRef.current === threadId) setDetail(thread);
+        if (latest === version && selectedRef.current === threadId) {
+          setDetail(thread);
+          setMessages(thread.messages);
+          setActivity(thread.activity ?? []);
+        }
       }, () => undefined);
     });
     return () => { ++version; stop?.(); };
-  }, [data]);
+  }, [data, loadThreads]);
   // The composer is already visible while the selected thread's detail is loading.
   const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
   const running = isRunning(detail ?? listed ?? null);

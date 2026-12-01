@@ -27,6 +27,11 @@ const text = (value: unknown): string | null => {
 
 const MAIN_TITLES = ["메인 관제", "main control", "main control tower"];
 
+/** The daemon's reserved read-only Briefings conversation. */
+export function isBriefingThread(thread: ChatThread) {
+  return thread.briefing === true || thread.id === "arca-briefings";
+}
+
 /** The main control thread: flagged by the engine, or titled that way. */
 export function isMainThread(thread: ChatThread) {
   const extra = thread as ChatThread & ThreadExtras;
@@ -223,18 +228,21 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
   const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
   const running = isRunning(thread);
   const index = archived ? -1 : order.indexOf(thread.id);
-  const title = main && !thread.title.trim() ? t("mainControl") : thread.title || t("newChat");
+  const title = main && !thread.title.trim() ? t("mainControl")
+    : isBriefingThread(thread) && !thread.title.trim() ? t("briefingChatTitle")
+      : thread.title || t("newChat");
   const when = relative(text(extra.lastActivity) ?? thread.updatedAt, lang);
   const snippet = snippets.get(thread.id);
   const meta = snippet ?? [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
     text(extra.model) ?? text(extra.provider), running ? null : when].filter(Boolean).join(" · ");
-  const manageable = Boolean(chat.manage) && !main;
+  // The reserved Briefings thread is read-only: the daemon rejects its management.
+  const manageable = Boolean(chat.manage) && !main && !isBriefingThread(thread);
   const openMenu = (x: number, y: number) => { if (manageable) rowState.setMenu({ id: thread.id, x, y }); };
   if (rowState.renaming === thread.id) return <li><RenameField title={thread.title}
     onDone={(next) => { rowState.setRenaming(null); if (next && next !== thread.title) void chat.manage?.(thread.id, { action: "rename", title: next }); }} /></li>;
   return <li>
     <button type="button" className="thread-row" aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
-      aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined} data-archived={archived || undefined}
+      aria-label={title} onClick={() => onOpen(thread.id)} data-main={main || undefined} data-running={running || undefined} data-archived={archived || undefined} data-briefing={isBriefingThread(thread) || undefined}
       aria-haspopup={manageable ? "menu" : undefined}
       onContextMenu={(event) => { if (!manageable) return; event.preventDefault(); openMenu(event.clientX, event.clientY); }}
       onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
