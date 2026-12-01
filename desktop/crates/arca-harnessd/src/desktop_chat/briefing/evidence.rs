@@ -329,19 +329,19 @@ pub(crate) async fn read_response<R: RawResponse>(
     if !(200..300).contains(&status) {
         return Err(format!("status-{status}"));
     }
-    if let Some(remote) = resp.remote_addr() {
-        if !pinned.contains(&remote) {
-            return Err("pin".to_owned());
-        }
+    if let Some(remote) = resp.remote_addr()
+        && !pinned.contains(&remote)
+    {
+        return Err("pin".to_owned());
     }
     let content_type = resp.content_type().unwrap_or_default();
     if !content_type_allowed(&content_type, allowed_types) {
         return Err("type".to_owned());
     }
-    if let Some(n) = resp.content_length() {
-        if n > max_bytes as u64 {
-            return Err("size".to_owned());
-        }
+    if let Some(n) = resp.content_length()
+        && n > max_bytes as u64
+    {
+        return Err("size".to_owned());
     }
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = resp.next_chunk().await.map_err(|_| "network".to_owned())? {
@@ -377,50 +377,45 @@ pub(crate) trait Fetcher: Send + Sync {
 pub(crate) struct HttpFetcher;
 
 impl Fetcher for HttpFetcher {
-    fn fetch(
-        &self,
-        spec: FetchSpec<'_>,
-    ) -> impl Future<Output = Result<FetchedBody, String>> + Send {
-        async move {
-            let target = checked_url(spec.url).map_err(str::to_owned)?;
-            let pinned = match target.literal {
-                Some(ip) => vec![SocketAddr::new(
-                    ip,
+    async fn fetch(&self, spec: FetchSpec<'_>) -> Result<FetchedBody, String> {
+        let target = checked_url(spec.url).map_err(str::to_owned)?;
+        let pinned = match target.literal {
+            Some(ip) => vec![SocketAddr::new(
+                ip,
+                target.url.port_or_known_default().unwrap_or(443),
+            )],
+            None => {
+                resolve_pinned(
+                    target.domain.as_deref().unwrap_or(""),
                     target.url.port_or_known_default().unwrap_or(443),
-                )],
-                None => {
-                    resolve_pinned(
-                        target.domain.as_deref().unwrap_or(""),
-                        target.url.port_or_known_default().unwrap_or(443),
-                    )
-                    .await?
-                }
-            };
-            let mut builder = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .no_proxy()
-                .connect_timeout(CONNECT_TIMEOUT)
-                .read_timeout(READ_TIMEOUT)
-                .timeout(TOTAL_TIMEOUT)
-                .user_agent(USER_AGENT);
-            if let Some(domain) = &target.domain {
-                builder = builder.resolve_to_addrs(domain, &pinned);
+                )
+                .await?
             }
-            let client = builder.build().map_err(|_| "client".to_owned())?;
-            let resp = client
-                .get(target.url.clone())
-                .header(reqwest::header::ACCEPT, spec.accept)
-                .send()
-                .await
-                .map_err(|e| transport_reason(&e))?;
-            read_response(
-                ReqwestResponse(resp),
-                &pinned,
-                spec.allowed_types,
-                spec.max_bytes,
-            )
-            .await
+        };
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .timeout(TOTAL_TIMEOUT)
+            .user_agent(USER_AGENT);
+        if let Some(domain) = &target.domain {
+            builder = builder.resolve_to_addrs(domain, &pinned);
         }
+        let client = builder.build().map_err(|_| "client".to_owned())?;
+        let resp = client
+            .get(target.url.clone())
+            .header(reqwest::header::ACCEPT, spec.accept)
+            .send()
+            .await
+            .map_err(|e| transport_reason(&e))?;
+        read_response(
+            ReqwestResponse(resp),
+            &pinned,
+            spec.allowed_types,
+            spec.max_bytes,
+        )
+        .await
     }
 }
 
@@ -897,14 +892,14 @@ fn wmo_text(code: i64) -> String {
         1 => "mainly clear".to_owned(),
         2 => "partly cloudy".to_owned(),
         3 => "overcast".to_owned(),
-        45 | 48 => "fog".to_owned(),
+        45..=48 => "fog".to_owned(),
         51 | 53 | 55 => "drizzle".to_owned(),
         56 | 57 => "freezing drizzle".to_owned(),
         61 | 63 | 65 => "rain".to_owned(),
         66 | 67 => "freezing rain".to_owned(),
         71 | 73 | 75 => "snowfall".to_owned(),
         77 => "snow grains".to_owned(),
-        80 | 81 | 82 => "rain showers".to_owned(),
+        80..=82 => "rain showers".to_owned(),
         85 | 86 => "snow showers".to_owned(),
         95 => "thunderstorm".to_owned(),
         96 | 99 => "thunderstorm with hail".to_owned(),
@@ -1066,10 +1061,11 @@ pub(crate) async fn geocode_with<F: Fetcher>(
             }
             let mut display = name.to_owned();
             for part in [r["admin1"].as_str(), r["country"].as_str()] {
-                if let Some(p) = part {
-                    if !p.is_empty() && !display.contains(p) {
-                        display = format!("{display}, {p}");
-                    }
+                if let Some(p) = part
+                    && !p.is_empty()
+                    && !display.contains(p)
+                {
+                    display = format!("{display}, {p}");
                 }
             }
             out.push(WeatherLocation {
