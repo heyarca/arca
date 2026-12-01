@@ -166,3 +166,7 @@
 .mention-chip button { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); }
 .mention-chip button:hover { background: var(--surface3); color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .composer-menu { animation: none; } }
+
+/* While a selected conversation loads, hold the transcript's space so the
+   composer stays at the bottom instead of floating. */
+.chat-transcript-loading { flex: 1 1 auto; }
