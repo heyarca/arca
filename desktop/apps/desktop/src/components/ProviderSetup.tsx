@@ -1,11 +1,14 @@
 import { checkProviderModels } from "../data/checkProviderModels";
 import { useEffect, useRef, useState } from "react";
-import type { ChatProvider, DesktopData, ProviderAction, SetupState } from "../data/contract";
+import { IN_APP_LOGIN_DRIVERS, type ChatProvider, type DesktopData, type ProviderAction, type SetupState } from "../data/contract";
+import { friendlyProviderError, useProviderLogin } from "../data/providerLogin";
 import { useLanguage } from "../strings/language";
 import { ArcaPet } from "./ArcaPet";
+import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { Icon } from "./Icon";
 import { ACCESS_CHANGED, ACCESS_MODE_KEYS, ACCESS_PREFERENCE_KEY, markFor, ProviderLogo, readAccessPreference } from "./ModelPicker";
 import "../styles/provider-setup.css";
+import "../styles/login-panel.css";
 
 const stateLabels = { ready: "aiReady", checking: "aiChecking", signIn: "aiSignInNeeded", disabled: "aiDisabled",
   install: "aiMissing", attention: "aiAttention" } as const;
@@ -41,6 +44,14 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const [active, setActive] = useState<{ id: string; kind: "auth-status" | "install-status" } | null>(null);
   const [flow, setFlow] = useState<SetupState>(null);
   const form = useRef<HTMLFormElement>(null);
+  const login = useProviderLogin(data, finished => {
+    if (finished.phase === "succeeded") {
+      const row = providersRef.current.find(p => (p.driver ?? p.id) === finished.driver);
+      if (row) void data.providerAction?.(row.id, "refresh", { models: true }).catch(() => null).finally(() => { setRevision(v => v + 1); window.dispatchEvent(new Event("arca:providers-changed")); });
+    }
+  });
+  const providersRef = useRef<ChatProvider[]>([]);
+  providersRef.current = providers;
   useEffect(() => {
     let current = true;
     async function read() {
@@ -75,10 +86,11 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
     return () => { current = false; clearTimeout(timer); };
   }, [active, data]);
 
-  async function run(p: ChatProvider, action: ProviderAction | "terminal" | "guide", input = {}) {
+  async function run(p: ChatProvider, action: ProviderAction | "terminal" | "guide" | "login", input = {}) {
     setBusy(true); setError(false);
     try {
-      if (action === "terminal") await data.loginInTerminal?.(p.driver ?? p.id);
+      if (action === "login") await login.start(p.driver ?? p.id);
+      else if (action === "terminal") await data.loginInTerminal?.(p.driver ?? p.id);
       else if (action === "guide") await data.openMarkdownLink(p.setup?.documentationUrl ?? installGuides[p.driver ?? p.id]!);
       else {
         const next = await data.providerAction?.(p.id, action, input);
@@ -93,26 +105,44 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const target = providers.find(p => p.id === active?.id);
   const interaction = flow?.interaction;
   const link = interaction?.url ?? flow?.authorizationUrl;
-  const locked = busy || !!active;
-  return <section className="ai-setup" aria-label={t("aiConnect")}>
-    <header><ArcaPet size="card" colorId="arca" /><div><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></div></header>
-    {!providers.length && !error && <p role="status">{t("aiChecking")}</p>}
-    <ul>{providers.map(p => {
+  const locked = busy || !!active || (login.state?.phase === "starting" || login.state?.phase === "waiting" || login.state?.phase === "verifying");
+  // Signed-in providers first; everything else (including the ones that just say "off") folds away,
+  // except a provider that needs attention or a sign-in, which stays in view with its button.
+  const stateOf = (p: ChatProvider) => p.state ?? (p.available ? "ready" : "attention");
+  // The two subscriptions (ChatGPT, Claude) always stay up top so signing in is one click away.
+  const connected = providers.filter(p => stateOf(p) === "ready" || (stateOf(p) !== "disabled" && stateOf(p) !== "install" && stateOf(p) !== "checking" && (p.authStatus === "authenticated" || friendlyProviderError(p.message)?.kind === "expired"))
+    || (IN_APP_LOGIN_DRIVERS.includes(p.driver ?? p.id) && stateOf(p) !== "disabled"));
+  const others = providers.filter(p => !connected.includes(p));
+  const loginRow = login.state ? providers.find(p => (p.driver ?? p.id) === login.state?.driver) : undefined;
+  const row = (p: ChatProvider) => {
       const driver = p.driver ?? p.id;
-      const state = p.state ?? (p.available ? "ready" : "attention");
+      const state = stateOf(p);
+      const inApp = login.available && IN_APP_LOGIN_DRIVERS.includes(driver);
+      const err = state === "ready" || state === "disabled" ? null : friendlyProviderError(p.message);
       const action = state === "disabled" ? "enable" : state === "install" ? p.setup?.canInstall ? "install" : "guide"
-        : p.setup?.canAuthenticate ? "sign-in" : "terminal";
+        : inApp ? "login" : p.setup?.canAuthenticate ? "sign-in" : "terminal";
       const hasAction = action === "guide" ? !!(p.setup?.documentationUrl || installGuides[driver])
-        : action === "terminal" ? !!data.loginInTerminal && (Object.hasOwn(installGuides, driver) || driver === "muse") : !!data.providerAction;
+        : action === "terminal" ? !!data.loginInTerminal && (Object.hasOwn(installGuides, driver) || driver === "muse") : action === "login" ? true : !!data.providerAction;
+      const label = action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : err?.kind === "expired" ? "aiRelogin" : "aiLogin";
       return <li key={p.id}><ProviderLogo mark={markFor(driver)} size={22} />
-        <div><strong>{p.name}</strong><span title={p.message} data-ready={state === "ready"}>{t(stateLabels[state])}</span>
-          {state === "ready" && p.customClaudeServer && <small>{t("aiClaudeCustomServer")}</small>}</div>
+        <div><strong>{p.name}</strong><span title={err ? undefined : p.message} data-ready={state === "ready"}>{err?.kind === "expired" ? t("aiExpired") : t(stateLabels[state])}</span>
+          {state === "ready" && p.customClaudeServer && <small>{t("aiClaudeCustomServer")}</small>}
+          {err && <small className="ai-error" data-kind={err.kind}>{t(err.key).replace("{name}", p.name)}
+            {err.kind !== "expired" && <details><summary>{t("loginDetails")}</summary><pre>{err.raw.slice(0, 400)}</pre></details>}</small>}</div>
         {state !== "ready" && state !== "checking" && hasAction && <button type="button" disabled={locked}
-          onClick={() => void run(p, action)}>{t(action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : "aiLogin")}</button>}
+          onClick={() => void run(p, action)}>{t(label)}</button>}
         {p.state !== "disabled" && data.providerAction && <button type="button" disabled={locked} className="ai-refresh"
           aria-label={t("aiRefresh") + " " + p.name} title={t("aiRefresh")} onClick={() => void run(p, "refresh", { models: true })}><Icon name="sync" /></button>}
       </li>;
-    })}</ul>
+  };
+  return <section className="ai-setup" aria-label={t("aiConnect")}>
+    <header><ArcaPet size="card" colorId="arca" /><div><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></div></header>
+    {!providers.length && !error && <p role="status">{t("aiChecking")}</p>}
+    {loginRow && <ProviderLoginPanel login={login} name={loginRow.name} onRetry={() => void run(loginRow, "login")}
+      onOpenLink={url => data.openMarkdownLink(url).catch(() => undefined)}
+      onInstall={() => void run(loginRow, "guide")} />}
+    <ul>{connected.map(row)}</ul>
+    {others.length > 0 && <details className="ai-more"><summary>{t("aiAddOther")}</summary><ul>{others.map(row)}</ul></details>}
     {target && <div className="ai-flow">
       <strong>{target.name}</strong> <span role="status">{flow?.message || flow?.phase}</span>
       {link && <button type="button" onClick={async () => {

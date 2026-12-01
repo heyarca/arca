@@ -51,6 +51,12 @@ contextBridge.exposeInMainWorld(
     },
     deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     loginInTerminal: (driver) => ipcRenderer.invoke("arca:provider-login", driver),
+    providerLogin: {
+      start: driver => ipcRenderer.invoke("arca:provider-login:start", driver),
+      state: () => ipcRenderer.invoke("arca:provider-login:state"),
+      cancel: () => ipcRenderer.invoke("arca:provider-login:cancel"),
+      submitCode: code => ipcRenderer.invoke("arca:provider-login:code", code),
+    },
     focusApp: () => ipcRenderer.invoke("arca:focus-app"),
     appInfo: () => ipcRenderer.invoke("arca:app-info"),
     harnessEndpoint: () => ipcRenderer.invoke("arca:harness-endpoint"),

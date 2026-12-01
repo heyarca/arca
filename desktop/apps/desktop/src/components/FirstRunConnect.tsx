@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatProvider, ChatSelection, DesktopData } from "../data/contract";
+import { IN_APP_LOGIN_DRIVERS, type ChatProvider, type ChatSelection, type DesktopData } from "../data/contract";
+import { friendlyProviderError, loginActive, useProviderLogin, type ProviderLogin } from "../data/providerLogin";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { BILLING_KEYS, ProviderLogo } from "./ModelPicker";
+import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import "../styles/first-run.css";
 
 // A brand-new Mac with no AI connected: the chat itself asks for one subscription. ChatGPT (Codex)
@@ -18,6 +20,8 @@ const installGuides: Record<string, string> = {
 };
 /** A sign-in started from here waits this long for the account to show up, then stops asking. */
 export const SIGN_IN_WAIT_MS = 10 * 60 * 1000;
+/** An in-app sign-in ends itself (Codex 15 min, Claude 10 min); this only stops waiting for the engine after that. */
+const IN_APP_WAIT_MS = 20 * 60 * 1000;
 const RECHECK_MS = 4000;
 const LIST_MS = 2500;
 /** How long the first engine probe may say "checking" before the buttons show anyway. */
@@ -59,8 +63,10 @@ export type AiStatus = {
   attempt: SignInAttempt | null;
   /** The provider whose sign-in ran out of time, until another starts. */
   expired: StringKey | null;
-  startSignIn: (attempt: Omit<SignInAttempt, "until">) => void;
+  startSignIn: (attempt: Omit<SignInAttempt, "until"> & { until?: number }) => void;
   cancelSignIn: () => void;
+  /** The sign-in that runs inside Arca (Codex, Claude): its code, waiting, and how it ended. */
+  login: ProviderLogin;
 };
 
 /** Whether this Mac has an AI that can chat. Polls only while it has none, and only while visible. */
@@ -96,9 +102,22 @@ export function useAiStatus(data: DesktopData): AiStatus {
   }, [data, read]);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [expired, setExpired] = useState<StringKey | null>(null);
-  const startSignIn = useCallback((next: Omit<SignInAttempt, "until">) => { setExpired(null); setAttempt({ ...next, until: Date.now() + SIGN_IN_WAIT_MS }); }, []);
+  const startSignIn = useCallback((next: Omit<SignInAttempt, "until"> & { until?: number }) => { setExpired(null); setAttempt({ ...next, until: next.until ?? Date.now() + SIGN_IN_WAIT_MS }); }, []);
   const cancelSignIn = useCallback(() => setAttempt(null), []);
   const probeId = attempt ? attempt.provider ?? providers?.find(p => matches(p, attempt))?.id : undefined;
+  const probeRef = useRef(probeId);
+  probeRef.current = probeId;
+  const recheckRef = useRef(recheck);
+  recheckRef.current = recheck;
+  // The in-app sign-in ended: a success asks the engine to look at once (the poll below keeps going);
+  // any other ending stops waiting, and the panel says why.
+  const providersRef = useRef(providers);
+  providersRef.current = providers;
+  const login = useProviderLogin(data, finished => {
+    if (finished.phase !== "succeeded") { setAttempt(null); return; }
+    const row = providersRef.current?.find(p => driverOf(p) === finished.driver);
+    void recheckRef.current(probeRef.current ?? row?.id);
+  });
   // While a sign-in runs in Terminal and the browser, ask the engine to look again every few
   // seconds, while the window is visible, until it lands or the wait runs out.
   useEffect(() => {
@@ -119,7 +138,7 @@ export function useAiStatus(data: DesktopData): AiStatus {
   // A signed-in provider whose models are still loading is a relaunch, not "no AI": same grace.
   const signedIn = providers?.some(p => p.authStatus === "authenticated") ?? false;
   const ready = !list ? true : anyReady ? true : (providers === null && !failed) || (grace && (providers === null || signedIn)) ? null : false;
-  return { ready, providers: providers ?? [], failed, recheck, attempt, expired, startSignIn, cancelSignIn };
+  return { ready, providers: providers ?? [], failed, recheck, attempt, expired, startSignIn, cancelSignIn, login };
 }
 
 type Step = { kind: "install"; name: StringKey } | { kind: "failed" } | null;
@@ -133,56 +152,79 @@ export function FirstRunConnect({ data, ai, onConnect }: {
   const [step, setStep] = useState<Step>(null);
   const [patient, setPatient] = useState(true);
   useEffect(() => { const timer = setTimeout(() => setPatient(false), PATIENCE_MS); return () => clearTimeout(timer); }, []);
+  const login = ai.login;
+  // A sign-in that ended without an account: nothing is waiting for it any more.
+  const loginPhase = login.state?.phase;
+  const onConnectRef = useRef(onConnect);
+  onConnectRef.current = onConnect;
+  useEffect(() => { if (loginPhase === "cancelled" || loginPhase === "timedOut" || loginPhase === "failed") onConnectRef.current?.(null); }, [loginPhase]);
   if (ai.ready === true) return null;
   const rows = PRIMARY.map(entry => ({ ...entry, provider: ai.providers.find(p => driverOf(p) === entry.driver) }));
-  // Buttons work without the engine's word (Terminal sign-in needs only the driver); a short
+  // Buttons work without the engine's word (the CLI sign-in needs only the driver); a short
   // first probe shows one calm line instead, and a probe that hangs never hides them.
   const allChecking = ai.ready === null || (ai.providers.length > 0 && ai.providers.every(p => p.state === "checking"));
   const checking = patient && allChecking;
+  const inApp = login.available;
   async function connect(row: typeof rows[number]) {
     const { provider, driver, name } = row;
-    if (provider?.state === "install") {
+    if (provider?.state === "install" && !inApp) {
       setStep({ kind: "install", name });
       await data.openMarkdownLink(provider.setup?.documentationUrl ?? installGuides[driver]!).catch(() => undefined);
       return;
     }
     try {
       if (provider?.state === "disabled") await data.providerAction?.(provider.id, "enable");
+      setStep(null);
+      if (inApp && IN_APP_LOGIN_DRIVERS.includes(driver)) {
+        ai.startSignIn({ driver, provider: provider?.id, name, until: Date.now() + IN_APP_WAIT_MS });
+        onConnect?.({ driver, provider: provider?.id });
+        await login.start(driver);
+        return;
+      }
       if (!data.loginInTerminal) { window.dispatchEvent(new Event("arca:provider-settings")); return; }
       await data.loginInTerminal(driver);
-      setStep(null);
       ai.startSignIn({ driver, provider: provider?.id, name });
       onConnect?.({ driver, provider: provider?.id });
     } catch { setStep({ kind: "failed" }); }
   }
-  const hint = (provider?: ChatProvider): string | null => !provider ? null
-    : provider.state === "checking" ? t("firstRunRowChecking")
-      : provider.state === "attention" ? provider.message || t("firstRunRowAttention") : null;
   const attempt = ai.attempt;
-  const status = attempt ? t("firstRunWaiting").replace("{name}", t(attempt.name))
+  const loginRow = rows.find(r => r.driver === (login.state?.driver || attempt?.driver));
+  const showPanel = inApp && !!login.state && !!loginRow;
+  const status = showPanel ? null : attempt ? t("firstRunWaiting").replace("{name}", t(attempt.name))
     : step?.kind === "install" ? t("firstRunInstall").replace("{name}", t(step.name))
       : ai.expired ? t("firstRunExpired").replace("{name}", t(ai.expired))
         : checking ? t("firstRunChecking") : null;
+  const busy = loginActive(login.state);
   return <section className="first-run" aria-label={t("firstRunTitle")}>
     {!checking && <><h2>{t("firstRunTitle")}</h2><p>{t("firstRunDetail")}</p></>}
-    {!checking && <div className="first-run-buttons">{rows.map(row => {
-      const note = hint(row.provider);
+    {!checking && !showPanel && <div className="first-run-buttons">{rows.map(row => {
+      const err = row.provider && (row.provider.state === "attention" || row.provider.state === "signIn") ? friendlyProviderError(row.provider.message) : null;
+      const checkingRow = row.provider?.state === "checking";
+      const relogin = err?.kind === "expired";
+      const label = relogin ? t("loginRelogin").replace("{name}", t(row.name)) : t(row.connect);
+      const noteId = `first-run-${row.driver}`;
       return <div key={row.driver} className="first-run-option">
         <button type="button" className="first-run-connect" aria-busy={attempt?.driver === row.driver || undefined}
-          aria-describedby={note ? `first-run-${row.driver}` : undefined}
-          onClick={() => void connect(row)}><ProviderLogo mark={row.mark} size={18} /><span>{t(row.connect)}</span></button>
-        {note && <span id={`first-run-${row.driver}`} className="first-run-hint">{note}</span>}
+          aria-describedby={err || checkingRow ? noteId : undefined}
+          onClick={() => void connect(row)}><ProviderLogo mark={row.mark} size={18} /><span>{label}</span></button>
+        {checkingRow ? <span id={noteId} className="first-run-hint">{t("firstRunRowChecking")}</span>
+          : err ? <span id={noteId} className="first-run-error" data-kind={err.kind} role="status">{t(err.key).replace("{name}", t(row.name))}
+            {err.kind !== "expired" && <details className="login-details"><summary>{t("loginDetails")}</summary><pre>{err.raw.slice(0, 400)}</pre></details>}
+          </span> : null}
       </div>;
     })}</div>}
+    {showPanel && <ProviderLoginPanel login={login} name={t(loginRow!.name)}
+      onRetry={() => void connect(loginRow!)} onOpenLink={url => data.openMarkdownLink(url).catch(() => undefined)}
+      onInstall={() => { void data.openMarkdownLink(loginRow!.provider?.setup?.documentationUrl ?? installGuides[loginRow!.driver]!).catch(() => undefined); }} />}
     {status && <p className="first-run-status" role="status">{status}</p>}
     {step?.kind === "failed" && <p className="first-run-status" role="alert">{t("firstRunFailed")}</p>}
     {ai.failed && !checking && <p className="first-run-status" role="alert">{t("firstRunListError")}{" "}
       <button type="button" className="text-button" onClick={() => void ai.recheck()}>{t("tryAgain")}</button></p>}
-    {attempt && <div className="first-run-actions">
+    {attempt && !inApp && <div className="first-run-actions">
       <button type="button" className="text-button" onClick={() => void ai.recheck(attempt.provider ?? ai.providers.find(p => matches(p, attempt))?.id)}>{t("aiRefresh")}</button>
       <button type="button" className="text-button" onClick={() => { ai.cancelSignIn(); onConnect?.(null); }}>{t("firstRunCancel")}</button>
     </div>}
-    {!checking && <button type="button" className="text-button first-run-other" onClick={() => window.dispatchEvent(new Event("arca:provider-settings"))}>{t("firstRunOther")}</button>}
+    {!checking && !busy && <button type="button" className="text-button first-run-other" onClick={() => window.dispatchEvent(new Event("arca:provider-settings"))}>{t("firstRunOther")}</button>}
   </section>;
 }
 

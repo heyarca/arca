@@ -266,7 +266,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -351,6 +351,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     listChatProviders,
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
+    ...(shell.providerLogin ? { providerLogin: shell.providerLogin } : {}),
     focusApp: shell.focusApp,
     sendFollowUp: async (id, text, dispatchMode, selection, attachments, messageId) => {
       await daemon().json("POST", threadPath(id) + "/messages", { messageId: messageId ?? crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });

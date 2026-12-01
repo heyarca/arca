@@ -23,6 +23,7 @@ import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } 
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
+import { createSystemLogin } from "./providerLogin";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -152,6 +153,20 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!command) throw new Error("unknown login command");
     await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
   });
+  // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
+  const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)));
+  ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
+    trusted(event);
+    if (typeof driver !== "string") throw new Error("invalid driver");
+    return login.start(driver);
+  });
+  ipcMain.handle("arca:provider-login:state", (event) => { trusted(event); return login.state(); });
+  ipcMain.handle("arca:provider-login:cancel", (event) => { trusted(event); login.cancel(); });
+  ipcMain.handle("arca:provider-login:code", (event, code: unknown) => {
+    trusted(event);
+    return typeof code === "string" && login.submitCode(code);
+  });
+  app.on("before-quit", () => login.cancel());
   // A sign-in finished in Terminal and the browser: come back, but only take focus while the user
   // is plausibly still in that sign-in. Long after they left Arca, bounce the Dock icon instead.
   ipcMain.handle("arca:focus-app", (event) => {
