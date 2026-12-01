@@ -60,14 +60,6 @@ export function threadOrder(threads: ChatThreadList): string[] {
   return [...main, ...pinned, ...threads.filter((thread) => !main.includes(thread) && !pinned.includes(thread))].map(({ id }) => id);
 }
 
-// A small, stable glyph per project, like T3 Code's sidebar rows: the first letter on a tint drawn
-// from the speaker palette, so no new colors enter the system.
-function projectTint(name: string) {
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
-  return `var(--speaker-${hash % 8})`;
-}
-
 function relative(iso: string, lang: string) {
   const ms = Date.now() - new Date(iso).getTime();
   if (!Number.isFinite(ms)) return null;
@@ -257,7 +249,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         const box = event.currentTarget.getBoundingClientRect();
         openMenu(box.left + 24, box.bottom);
       }}>
-      <span className="thread-avatar" aria-hidden="true" style={project && !main ? { background: projectTint(project) } : undefined}>
+      <span className="thread-avatar" aria-hidden="true" data-letter={project && !main ? true : undefined}>
         {main || !project ? <ArcaPet size="nav" /> : project.slice(0, 1).toUpperCase()}
         {running && <span className="thread-live" />}
       </span>
