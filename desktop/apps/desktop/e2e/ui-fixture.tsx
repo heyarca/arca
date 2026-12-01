@@ -32,9 +32,23 @@ function fixture() {
     listMeetings: async () => ({ generation: 3, value: { kind: "ready", meetings: [meetingOne.summary, meetingTwo.summary] } }),
     readMeeting: async (id) => ({ generation: 3, value: { kind: "ready", meeting: id === meetingTwo.summary.uid ? meetingTwo : meetingOne } }),
   });
+  // The visual-only running scenario never reaches an account, provider, or microphone.
+  if (new URLSearchParams(window.location.search).has("roomy-running")) {
+    let finish: (() => void) | undefined;
+    data.sendChatMessage = (_id, _text, onDelta) => new Promise((resolve) => {
+      onDelta("Working on the synthetic task.");
+      finish = () => resolve({ id: "fixture-reply", role: "assistant", markdown: "Done.", createdAt: "2026-11-26T13:01:00Z" });
+    });
+    data.sendFollowUp = async () => {};
+    data.stopChatRun = async () => { finish?.(); };
+  }
+  data.talk = {
+    prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
+    speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
+  };
   // Synthetic provider list in the shape GET /v3/chat/providers reports (listChatProviders).
   data.listChatProviders = async () => [
-    { id: "claude", name: "Claude", available: true, authStatus: "authenticated", accessModes: ["approval-required"], models: [
+    { id: "claude", name: "Claude", available: true, subscription: false, authStatus: "authenticated", accessModes: ["approval-required"], models: [
       { id: "fable-5.2", name: "Fable 5.2", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }, { id: "xhigh", name: "Extra High" }, { id: "max", name: "Max" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
       { id: "opus-5.5", name: "Opus 5.5", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High", isDefault: true }, { id: "max", name: "Max" }], speedTiers: [{ id: "default", name: "Standard", isDefault: true }, { id: "priority", name: "Fast" }] },
       { id: "sonnet-5.5", name: "Sonnet 5.5", reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }], speedTiers: [] }] },
