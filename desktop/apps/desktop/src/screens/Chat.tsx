@@ -355,8 +355,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const openThread = chat.openThread;
   // "Ask about this": quote the stored brief under a divider; the question typed above it
   // is the user's own, sent from an ordinary thread. Nothing runs on its own.
-  const askAboutMessage = useCallback((message: ChatMessage) =>
-    onAskAbout?.(`\n---\n${message.markdown.split("\n").map((line) => `> ${line}`).join("\n")}`), [onAskAbout]);
+  // The row is memoized; keep this handler stable across parent renders so streaming does not
+// re-render every message (the latest callback still arrives through the ref).
+const askAboutRef = useRef(onAskAbout);
+askAboutRef.current = onAskAbout;
+const askAboutMessage = useCallback((message: ChatMessage) =>
+    askAboutRef.current?.(`\n---\n${message.markdown.split("\n").map((line) => `> ${line}`).join("\n")}`), []);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
   const press = (command: "diff" | "commit") => {
