@@ -1,5 +1,6 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
+mod checkpoints;
 mod composer;
 mod engine;
 mod git;
@@ -62,6 +63,7 @@ struct Service {
     binary: PathBuf,
     git_card_engine: bool,
     voice_sessions: talk::Sessions,
+    checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
@@ -137,6 +139,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         owner: uid.0.clone(),
         git_card_engine: git::patched_engine(&binary),
         binary,
+        checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
         memory: Arc::new(memory),
@@ -185,7 +188,19 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
         )
-        .route("/v3/chat/threads/{id}/diff", get(projects::diff))
+        .route("/v3/chat/threads/{id}/diff", get(checkpoints::diff))
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/diff",
+            get(checkpoints::turn_diff),
+        )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/revert",
+            get(checkpoints::preview).post(checkpoints::revert),
+        )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/revert/{request}",
+            get(checkpoints::status),
+        )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
@@ -390,6 +405,13 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
         .filter_map(|m| {
+            if m["runId"]
+                .as_str()
+                .and_then(|id| runs.get(id))
+                .is_some_and(|r| r["status"] == "rolled_back")
+            {
+                return None;
+            }
             let mut row = message(m);
             if m["role"] == "user" {
                 let run = m["runId"].as_str().and_then(|id| runs.get(id));
@@ -470,6 +492,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .store
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
+    view["checkpointTurns"] = checkpoints::turns(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))

@@ -9,6 +9,8 @@ import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
 import { WorkLog } from "../components/WorkLog";
+import { UndoTurn } from "../components/UndoTurn";
+import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
 import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
@@ -127,7 +129,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   // One message id per draft from its first submit, so a retry of the same draft never posts twice.
   const draftId = useRef<{ draft: string; id: string } | null>(null);
   const [mdFile, setMdFile] = useState<string | null>(null);
-  useEffect(() => { setMdFile(null); setPreview(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
+  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
+  function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
+  function showMarkdown(path: string) { setDiffPanel(null); setMdFile(path); }
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -198,7 +204,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
   const terminalContext = JSON.stringify([owner, terminalId]);
-  const openPreview = (url: string) => { setMdFile(null); setPreview({ context: terminalContext, url }); };
+  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setPreview({ context: terminalContext, url }); };
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
   const live: ChatMessage[] = streaming && chat.pending && !chat.following
@@ -371,14 +377,29 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
+              checkpoint={lastOfRun && runId && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
+                <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
+                {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
+                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
+                    const result = partial ? "undoPartial" : "undoDone";
+                    const generation = chat.viewGeneration;
+                    void chat.refresh(thread.id).then(() => {
+                      if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
+                    }, () => {
+                      if (chat.isCurrentView(generation)) setRestore({ thread: thread.id, key: "undoRefreshError", revision: 0 });
+                    });
+                  }} />}
+              </div> : undefined}
               work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
-              onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread} />;
+              onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread} />;
           })}</ol>
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
-          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
+          {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
+          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
+            diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
         </article> : <div className="chat-welcome">
@@ -422,12 +443,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
-    {preview?.context === terminalContext && !mdFile && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
+    {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
+      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} />}
+    {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+  checkpoint?: ReactNode;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
   data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
@@ -452,6 +476,7 @@ const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, s
         {message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
         {pendingReply && <WorkingRow since={message.createdAt} />}
         {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
+        {checkpoint}
       </>}
   </li>;
 });

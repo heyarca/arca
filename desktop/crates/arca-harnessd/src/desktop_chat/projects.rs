@@ -143,7 +143,7 @@ pub(super) fn changes(p: &Value) -> Value {
     )
 }
 
-fn last_turn(p: &Value) -> Option<u64> {
+pub(super) fn last_turn(p: &Value) -> Option<u64> {
     let completed: std::collections::HashSet<_> = p["runs"]
         .as_array()
         .into_iter()
@@ -164,29 +164,11 @@ fn last_turn(p: &Value) -> Option<u64> {
 pub(super) fn missing_changes(p: &Value) -> bool {
     let ready = last_turn(p);
     p["checkpoints"].as_array().into_iter().flatten().any(|c| {
-        c["appRunOrdinal"]
-            .as_u64()
-            .is_some_and(|n| ready.is_none_or(|last| n > last))
+        c["status"] != "stale"
+            && c["appRunOrdinal"]
+                .as_u64()
+                .is_some_and(|n| ready.is_none_or(|last| n > last))
     })
-}
-
-/// The thread's whole patch, from the engine's checkpoints.
-pub(super) async fn diff(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    let p = s.detail(&id).await?;
-    let Some(to) = last_turn(&p) else {
-        return Ok(Json(json!({"diff":"","repositories":[]})));
-    };
-    let d = s
-        .rpc()
-        .await?
-        .unary(
-            "orchestration.getFullThreadDiff",
-            &json!({"threadId":id,"toTurnCount":to}),
-        )
-        .await?;
-    Ok(Json(
-        json!({"diff":d["diff"],"repositories":d.get("repositories").cloned().unwrap_or_else(|| json!([]))}),
-    ))
 }
 
 /// The folder the thread works in: its worktree, or its project's folder.

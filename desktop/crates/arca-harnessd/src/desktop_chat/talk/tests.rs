@@ -18,6 +18,7 @@ fn service(path: &FsPath) -> App {
         owner: "test".into(),
         binary: path.join("unused"),
         git_card_engine: false,
+        checkpoint_writes: Default::default(),
         memory: Arc::new(
             brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
         ),
