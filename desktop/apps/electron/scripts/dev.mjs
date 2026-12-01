@@ -6,6 +6,9 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { context as esbuildContext } from "esbuild";
 import { createServer } from "vite";
+import { buildScreenSnapshot } from "./build-snapshot.mjs";
+
+buildScreenSnapshot();
 
 const require = createRequire(import.meta.url);
 // The electron package resolves to the Electron binary path in a Node context.

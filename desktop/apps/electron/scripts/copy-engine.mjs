@@ -27,6 +27,7 @@ export default async ({ appOutDir, packager, arch }) => {
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
+  await fs.copyFile(path.join(packager.projectDir, "dist/electron/screen-snapshot"), path.join(resources, "screen-snapshot"));
   const helper = path.resolve(packager.projectDir, "../talk-model");
   execFileSync("cargo", ["build", "--locked", "--release", "--target-dir", path.join(helper, "target")], { cwd: helper, stdio: "inherit" });
   await fs.copyFile(path.join(helper, "target/release/arca-talk-model"), path.join(resources, "harnessd/arca-talk-model"));

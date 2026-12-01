@@ -11,6 +11,7 @@ export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
 export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string; chatOnly?: boolean };
 
 export type ArcaBridge = {
+  snapshots: import("../../desktop/src/data/snapshots").SnapshotData;
   chatAlerts: NonNullable<import("../../desktop/src/data/contract").DesktopData["chatAlerts"]>;
   speak(text: string, language: string): Promise<void>;
   stopVoice(): Promise<void>;
