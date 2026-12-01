@@ -69,6 +69,8 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
         close: () =>
           new Promise((done) => {
             server.close(() => done());
+            // Active event streams can outlive the daemon and block app quit.
+            server.closeAllConnections();
           }),
       });
     });
