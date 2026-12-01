@@ -261,6 +261,7 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  snapshots?: import("./snapshots").SnapshotData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
     setEnabled(value: boolean): Promise<void>;

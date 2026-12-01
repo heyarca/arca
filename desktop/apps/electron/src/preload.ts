@@ -9,6 +9,20 @@ import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 contextBridge.exposeInMainWorld(
   "arca",
   {
+    snapshots: {
+      status: () => ipcRenderer.invoke("arca:screen-snapshots", "status"),
+      enable: () => ipcRenderer.invoke("arca:screen-snapshots", "enable"),
+      setMode: value => ipcRenderer.invoke("arca:screen-snapshots", "mode", value),
+      setExcludes: value => ipcRenderer.invoke("arca:screen-snapshots", "excludes", value),
+      openPermissionSettings: () => ipcRenderer.invoke("arca:screen-snapshots", "permission-settings"),
+      deleteAll: () => ipcRenderer.invoke("arca:screen-snapshots", "delete"),
+      days: names => ipcRenderer.invoke("arca:screen-snapshots", "days", names),
+      onChange: listener => {
+        const forward = () => listener();
+        ipcRenderer.on("arca:screen-snapshots:changed", forward);
+        return () => ipcRenderer.removeListener("arca:screen-snapshots:changed", forward);
+      },
+    },
     chatAlerts: {
       enabled: () => ipcRenderer.invoke("arca:chat-alerts"),
       setEnabled: value => ipcRenderer.invoke("arca:chat-alerts", value),

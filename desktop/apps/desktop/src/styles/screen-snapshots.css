@@ -1,0 +1,28 @@
+.snapshot-section { display: grid; gap: 10px; }
+.snapshot-section h3, .snapshot-insights h3 {
+  margin: 0;
+  color: var(--ink);
+  font: 600 14px/20px var(--font);
+}
+.snapshot-section label { font-weight: 600; }
+.snapshot-section textarea, .snapshot-insights select {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+}
+.snapshot-section textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.snapshot-section textarea:focus-visible, .snapshot-insights select:focus-visible { outline: 2px solid var(--agent); }
+.snapshot-actions, .snapshot-insights-heading { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.snapshot-insights { margin-top: 16px; }
+.snapshot-insights-heading { justify-content: space-between; margin-bottom: 8px; }
+.snapshot-insights-heading h2 { margin: 0; }
+.snapshot-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+.snapshot-insights-grid h3 { margin-bottom: 6px; }

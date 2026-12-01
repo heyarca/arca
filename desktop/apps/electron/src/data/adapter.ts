@@ -32,6 +32,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  snapshots?: ArcaBridge["snapshots"];
   chatAlerts?: ArcaBridge["chatAlerts"];
   speak?: ArcaBridge["speak"];
   stopVoice?: ArcaBridge["stopVoice"];
@@ -89,6 +90,8 @@ export async function createElectronRuntime(
   config?: { cloudOrigin?: string },
 ): Promise<ElectronRuntime> {
   const resolved = bridgeOf(bridge);
+  const snapshots = resolved.snapshots;
+  const snapshotStatus = snapshots?.status().catch(() => null);
   const endpoint = await resolved.harnessEndpoint();
   if (endpoint === null) {
     throw new Error("the Electron shell did not report a harness proxy endpoint");
@@ -141,6 +144,7 @@ export async function createElectronRuntime(
         shell: { loginInTerminal: resolved.loginInTerminal, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
+      ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

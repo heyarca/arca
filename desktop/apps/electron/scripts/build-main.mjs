@@ -3,6 +3,9 @@
 // extension, as sandboxed preloads require CommonJS.
 
 import { build } from "esbuild";
+import { buildScreenSnapshot } from "./build-snapshot.mjs";
+
+buildScreenSnapshot();
 
 const common = {
   bundle: true,

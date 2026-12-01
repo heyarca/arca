@@ -1,3 +1,4 @@
+import { SnapshotInsights } from "../components/SnapshotInsights";
 import { LocalInsights } from "./LocalMeetings";
 import { useMemo } from "react";
 import { Sample } from "../components/Sample";
@@ -129,6 +130,7 @@ export function Insights({ data, memory, chat, harness }: {
           </Sample>
         </section>}
       </div>
+      {data.snapshots && <SnapshotInsights api={data.snapshots} projectNames={chat.projects.map(project => project.title)} />}
       {data.localMeetings && <LocalInsights api={data.localMeetings} />}
       {insights.length > 0 ? <section className="insights-list" aria-label={t("insightsConnections")}>
         <h2>{t("insightsConnections")}</h2>

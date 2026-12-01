@@ -3,6 +3,7 @@
 
 import { chatAlertCoordinator } from "./chatAlerts";
 import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
+import { registerScreenSnapshots } from "./screenSnapshots";
 import { registerUpdates } from "./updates";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
@@ -124,6 +125,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   const trusted = (event: Electron.IpcMainInvokeEvent) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
+  registerScreenSnapshots(() => mainWindow, trusted);
   ipcMain.handle("arca:chat-alerts", (event, value?: unknown) => {
     trusted(event);
     if (value === undefined) return alertsEnabled();

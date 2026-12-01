@@ -29,6 +29,7 @@ import "../src/preload";
 
 const members = [
   "chatAlerts",
+  "snapshots",
   "deviceRequest",
   "loginInTerminal",
   "focusApp",
