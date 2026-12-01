@@ -32,6 +32,7 @@ const members = [
   "snapshots",
   "deviceRequest",
   "loginInTerminal",
+  "providerLogin",
   "focusApp",
   "appInfo",
   "speak",
@@ -68,6 +69,13 @@ describe("the window.arca preload surface", () => {
     void notes.read!("People/Ada.md");
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:notes", "connect", "v1");
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:notes", "read", "People/Ada.md");
+  });
+
+  it("routes the in-app provider sign-in through its own channels", () => {
+    const login = exposed.api!.providerLogin as Record<string, (...args: unknown[]) => unknown>;
+    void login.start!("codex"); void login.state!(); void login.cancel!(); void login.submitCode!("abc");
+    const calls = vi.mocked(ipcRenderer.invoke).mock.calls;
+    expect(calls).toEqual([["arca:provider-login:start", "codex"], ["arca:provider-login:state"], ["arca:provider-login:cancel"], ["arca:provider-login:code", "abc"]]);
   });
 
   it("routes browserOpenUrl through the arca:browser-open channel", () => {

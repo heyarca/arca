@@ -233,6 +233,15 @@ export type SetupState = {
     requiresConsent?: boolean; acceptsCallback?: boolean; fields?: { name: string; label: string; secret: boolean }[] };
 } | null;
 
+export type LoginPhase = "starting" | "waiting" | "verifying" | "succeeded" | "cancelled" | "timedOut" | "failed";
+export type ProviderLoginState = {
+  id: number; driver: string; phase: LoginPhase;
+  url?: string; code?: string; acceptsCode?: boolean; expiresAt?: number;
+  reason?: "notInstalled" | "unsupported" | "exited" | "notSignedIn"; detail?: string;
+};
+/** Providers whose sign-in runs inside Arca when the host offers `providerLogin`. */
+export const IN_APP_LOGIN_DRIVERS: readonly string[] = ["codex", "claudeAgent"];
+
 export interface DesktopData {
   talk?: import("../components/talk/session").TalkServices;
   localMeetings?: import("./localMeetings").LocalMeetings;
@@ -284,6 +293,14 @@ export interface DesktopData {
   listChatThreads(): Promise<ChatThread[]>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
   loginInTerminal?(driver: string): Promise<void>;
+  /** Sign-in inside Arca for the drivers in IN_APP_LOGIN_DRIVERS; a host without it falls back to loginInTerminal. */
+  providerLogin?: {
+    start(driver: string): Promise<ProviderLoginState>;
+    state(): Promise<ProviderLoginState | null>;
+    cancel(): Promise<void>;
+    /** A code pasted back from the browser (Claude). False: not accepted. */
+    submitCode(code: string): Promise<boolean>;
+  };
   /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
   focusApp?(): Promise<void>;
   listChatProviders?(options?: { background?: boolean }): Promise<ChatProvider[]>;

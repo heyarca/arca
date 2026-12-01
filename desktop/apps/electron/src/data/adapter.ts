@@ -38,6 +38,7 @@ export interface ArcaElectronBridge {
   stopVoice?: ArcaBridge["stopVoice"];
   onSpeaking?: ArcaBridge["onSpeaking"];
   loginInTerminal?: ArcaBridge["loginInTerminal"];
+  providerLogin?: ArcaBridge["providerLogin"];
   focusApp?: ArcaBridge["focusApp"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
@@ -141,7 +142,7 @@ export async function createElectronRuntime(
         client: local ?? client,
         baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
         signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
+        shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
