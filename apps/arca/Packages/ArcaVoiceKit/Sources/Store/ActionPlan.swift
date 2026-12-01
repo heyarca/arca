@@ -420,23 +420,38 @@ public enum PlanDate {
         comps.month = month
         comps.day = day
         var hasTime = false
+        // A stated time that can't exist ("25시", "10시 75분") is no date,
+        // not a silently all-day one.
+        if let stated = group(5).flatMap(Int.init), stated > 24 { return nil }
         if var hour = group(5).flatMap(Int.init), hour <= 24 {
             let meridiem = group(4)
+            let stated = hour
             if let meridiem, ["오후", "저녁", "밤"].contains(meridiem), hour < 12 { hour += 12 }
+            // "밤 12시" is midnight at the end of that day, not noon.
+            if meridiem == "밤", stated == 12 { hour = 24 }
             if meridiem == "낮", hour < 6 { hour += 12 }
             if meridiem == "오전", hour == 12 { hour = 0 }
             comps.hour = hour
             comps.minute = group(7) != nil ? 30 : (group(6).flatMap(Int.init) ?? 0)
+            guard (0...59).contains(comps.minute ?? 0) else { return nil }
             hasTime = true
         } else {
             comps.hour = 0
             comps.minute = 0
         }
-        guard var date = cal.date(from: comps) else { return nil }
-        if group(1) == nil, date < reference.addingTimeInterval(-31 * 86400),
-           let next = cal.date(byAdding: .year, value: 1, to: date) {
-            date = next
+        guard let first = cal.date(from: comps) else { return nil }
+        if group(1) == nil, first < reference.addingTimeInterval(-31 * 86400) {
+            comps.year = (comps.year ?? 0) + 1
         }
+        // Calendar is lenient ("11월 31일" -> 12월 1일, "2월 30일" -> 3월 2일):
+        // a day that doesn't exist in that year is no date, never another day.
+        var day0 = comps
+        day0.hour = 0
+        day0.minute = 0
+        guard let midnight = cal.date(from: day0),
+              cal.component(.month, from: midnight) == month,
+              cal.component(.day, from: midnight) == day,
+              let date = cal.date(from: comps) else { return nil }
         return (date, hasTime)
     }
 
