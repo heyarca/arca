@@ -518,9 +518,8 @@ final class AppServices {
 
     #if os(iOS)
     /// Every App Intent lands here (island buttons, Action Button, Control,
-    /// Back Tap shortcut). Returns false when the work needs the app in the
-    /// foreground — iOS refused the microphone in the background — so the
-    /// intent can bring the app forward and run it again there.
+    /// Back Tap shortcut). Returns false when the command couldn't start,
+    /// so the intent can report the failure or request foreground execution.
     func handleIntent(_ command: ArcaIntentCommand) async -> Bool {
         let foreground = UIApplication.shared.applicationState == .active
         switch command {
@@ -538,8 +537,7 @@ final class AppServices {
             case .start:
                 let started = await startRecordingNow()
                 if started { RecordingActivityController.shared.announceListening() }
-                // In the foreground a failure already shows its alert in the app.
-                return started || foreground
+                return started
             case .stopAfterStart, .cleanUpOnly, .ignore:
                 return true
             }
