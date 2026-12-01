@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld(
     saveSignInRecord: (record: string) => ipcRenderer.invoke("arca:sign-in-record:save", record),
     deleteSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:delete"),
     pickFolder: () => ipcRenderer.invoke("arca:pick-folder"),
+    microphoneAccess: () => ipcRenderer.invoke("arca:microphone-access"),
     notes: {
       snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
       connect: (vaultId?: string) => ipcRenderer.invoke("arca:notes", "connect", vaultId),

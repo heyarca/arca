@@ -42,7 +42,7 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
         .disabled,
   };
 }
-export function localCapture(client: DaemonClient, generation: () => number): RecordingData {
+export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
   const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : choice());
   const listeners = new Set<(state: RecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,6 +73,8 @@ export function localCapture(client: DaemonClient, generation: () => number): Re
   return {
     status: () => state("status"),
     start: async () => {
+      // macOS only shows the permission prompt to this app, not to the daemon that records.
+      if (microphoneAccess && !(await microphoneAccess())) throw { kind: "microphoneDenied" };
       try { return await state("start"); }
       catch (error) {
         if (error && typeof error === "object" && "message" in error && error.message === "microphone could not start") {

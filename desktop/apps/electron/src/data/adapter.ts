@@ -49,6 +49,7 @@ export interface ArcaElectronBridge {
   deleteSignInRecord(): Promise<void>;
   onLinked?(listener: () => void): () => void;
   pickFolder?: ArcaBridge["pickFolder"];
+  microphoneAccess?: ArcaBridge["microphoneAccess"];
   notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
   shareText?: ArcaBridge["shareText"];
@@ -183,7 +184,7 @@ export async function createElectronRuntime(
       ...(local ? { briefings: electronBriefings(local) } : {}),
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
-    recording: local ? localCapture(local, () => signIn.ownerGeneration()) : electronRecordingData,
+    recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess) : electronRecordingData,
     dispose: () => signIn.dispose(),
   };
   runtime = built;

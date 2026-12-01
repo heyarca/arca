@@ -41,6 +41,8 @@ export type ArcaBridge = {
   onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
   // The system folder picker; null when cancelled. Reveal shows an existing folder in Finder.
   pickFolder(): Promise<string | null>;
+  // Whether the microphone is allowed; asks macOS the first time. Recording starts only after this is true.
+  microphoneAccess(): Promise<boolean>;
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
   notes: import("../../desktop/src/data/notes").NotesData;
   revealPath(threadId: string): Promise<void>;
