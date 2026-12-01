@@ -1,8 +1,14 @@
 # Talk latency and project handoff
 
-The final MacBook run projected first audio within 2.5 seconds for 16 of 18 turns. The first-turn median was 2.109 s in Korean and 2.049 s in English. Korean turn three exceeded the budget at its median (2.507 s) and maximum (3.119 s). Actual first audio remains unmeasured.
+The Codex MacBook run projected first audio within 2.5 seconds for 16 of 18 turns. The first-turn median was 2.109 s in Korean and 2.049 s in English. Korean turn three exceeded the budget at its median (2.507 s) and maximum (3.119 s). Actual first audio remains unmeasured.
 
-## Talk session timing
+## Claude subscription measurement
+
+Claude TTFT and end-of-speech to first audio are unverified. On December 1, 2026, an isolated MacBook daemon and a copy of the pinned engine (tool-free marker 2) probed the native Claude CLI, `claude-max` and `claude-sub` separately with Codex disabled. All three advertised Haiku but reported `claudeSubscriptionRoute: customServer`. Opening Talk returned HTTP 503 for each. No model requests were made and there are no Korean or English latency samples.
+
+A synthetic first-party subscription CLI opened through the same daemon and engine returned separate text events, then a terminal success. The project request returned only the work event. Daemon tests verify that subsequent conversation uses the same CLI process and that project summaries use a separate one.
+
+## Codex Talk session timing
 
 Each row contains one turn from each of three independently opened Talk sessions. The clock starts after the microphone would have transcribed the utterance. Preparing Talk is measured separately.
 
@@ -90,4 +96,4 @@ python3 scripts/talk-ttft.py --resources "$BENCH_RESOURCES" --state-root "$BENCH
 
 ### 6. Drift and limits
 
-The two prompts are repeated within a session. Provider load, network and account limits vary. The bench emulates renderer dispatch through the same HTTP routes and checks the completed file edit. Renderer tests cover speech callbacks, barge-in, rejection and following conversation. No microphone, speaker or packaged Electron UI participated. Idle CPU covers the isolated daemon and all surviving descendants, including the separate resource monitor, over 30 seconds after a 10-second settling period. It excludes microphone capture and the renderer. The native helper only falls back to a saved Codex subscription model that can run tool-free. If neither candidate is available the UI reports that Talk is unavailable.
+The two prompts are repeated within a session. Provider load, network and account limits vary. The bench emulates renderer dispatch through the same HTTP routes and checks the completed file edit. Renderer tests cover speech callbacks, barge-in, rejection and following conversation. No microphone, speaker or packaged Electron UI participated. Idle CPU covers the isolated daemon and all surviving descendants, including the separate resource monitor, over 30 seconds after a 10-second settling period. It excludes microphone capture and the renderer. Talk tries the native Codex candidates, then a catalog-listed Haiku on a verified Claude subscription. The UI reports that Talk is unavailable if no eligible session opens.
