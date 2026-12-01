@@ -68,14 +68,16 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
   /** A local recording to open first (Memory's recent recordings). */
   focus?: string | null;
+  /** Open with the search field ready (Memory's "See all"). */
+  startSearching?: boolean;
 }) {
   const { t } = useLanguage();
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState(startSearching);
   const [query, setQuery] = useState("");
   // The shell's Record button bumps the counter; the stage then replaces the
   // reading side until a recording is picked or the capture goes idle again.

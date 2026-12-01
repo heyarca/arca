@@ -63,7 +63,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [recordRequested, setRecordRequested] = useState(false);
   const [recordingRequest, setRecordingRequest] = useState(0);
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
-  const openLibrary = useCallback((recordingId: string | null) => { setLibraryFocus(recordingId); setPlace("library"); setSheet(null); }, []);
+  // Memory's "See all" (no recording) lands on the search field; the Record button does not.
+  const [librarySearch, setLibrarySearch] = useState(false);
+  const openLibrary = useCallback((recordingId: string | null) => { setLibraryFocus(recordingId); setLibrarySearch(recordingId === null); setPlace("library"); setSheet(null); }, []);
   const [draft, setDraft] = useState("");
   const consumeDraft = useCallback(() => setDraft(""), []);
   const { t } = useLanguage();
@@ -122,6 +124,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
       }
     }
     setLibraryFocus(null);
+    setLibrarySearch(false);
     setPlace("library");
     setSheet(null);
     setRecordingRequest((request) => request + 1);
@@ -196,12 +199,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />}
         </main>
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
@@ -220,7 +223,7 @@ type WorkspaceProps = {
   cloudProfile?: CloudProfile | null; openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
   memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
   /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
-  onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null;
+  onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null; librarySearch: boolean;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
   onTry: (prompt: string) => void; draft: string; onDraftUsed: () => void;
   /** Briefing "Ask about this": a new chat pre-filled with the quoted brief, not sent. */
@@ -244,7 +247,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          recordingRequest={props.recordingRequest} focus={props.libraryFocus} />
+          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />
