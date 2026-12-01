@@ -395,6 +395,20 @@ fn pending(row: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// One row of the phone thread list. `updatedAt` rides with `details`, like the project fields:
+/// older phones ignore unknown keys, and a phone without it keeps the engine order.
+fn thread_row(r: &Value, details: bool) -> Value {
+    let mut row = json!({"id":r["id"],"title":r["title"].as_str().unwrap_or("Mac chat")});
+    if details {
+        row["projectId"] = r["projectId"].clone();
+        row["projectTitle"] = r["projectTitle"].clone();
+        if r["updatedAt"].is_string() {
+            row["updatedAt"] = r["updatedAt"].clone();
+        }
+    }
+    row
+}
+
 async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result<(), ()> {
     let frame = |kind: &str, mut body: Value| {
         body["channel"] = msg["channel"].clone();
@@ -417,15 +431,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                 .as_array()
                 .ok_or(())?
                 .iter()
-                .map(|r| {
-                    let mut row =
-                        json!({"id":r["id"],"title":r["title"].as_str().unwrap_or("Mac chat")});
-                    if details {
-                        row["projectId"] = r["projectId"].clone();
-                        row["projectTitle"] = r["projectTitle"].clone();
-                    }
-                    row
-                })
+                .map(|r| thread_row(r, details))
                 .collect::<Vec<_>>();
             frame("threads", json!({"threads":threads}))
         }
@@ -607,6 +613,18 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
 mod tests {
     use super::*;
     use axum::routing::get;
+
+    #[test]
+    fn thread_rows_carry_updated_at_only_for_detailed_phones() {
+        let r = json!({"id":"t","title":"Chat","projectId":"p","projectTitle":"Project","updatedAt":"2026-12-01T10:00:00.000Z"});
+        assert_eq!(thread_row(&r, false), json!({"id":"t","title":"Chat"}));
+        assert_eq!(
+            thread_row(&r, true),
+            json!({"id":"t","title":"Chat","projectId":"p","projectTitle":"Project","updatedAt":"2026-12-01T10:00:00.000Z"})
+        );
+        let bare = json!({"id":"t","title":"Chat"});
+        assert!(thread_row(&bare, true).get("updatedAt").is_none());
+    }
 
     #[test]
     fn snapshot_messages_keep_legacy_text_and_detailed_attachments() {

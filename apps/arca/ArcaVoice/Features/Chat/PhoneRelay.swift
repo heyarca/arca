@@ -7,13 +7,6 @@ import UserNotifications
 
 private enum RelayError: Error { case offline, signedOut }
 
-struct RelayThread: Codable, Identifiable, Hashable {
-    let id: String
-    let title: String
-    var projectId: String?
-    var projectTitle: String?
-}
-
 private struct RelayMessage: Codable, Identifiable {
     let id: String
     let role: String
@@ -344,15 +337,10 @@ struct PhoneRelayChat: View {
     }
 
     private var threadList: some View {
-        let groups = Dictionary(grouping: threads) { $0.projectId ?? "" }
-        return List {
-            ForEach(groups.keys.sorted { a, b in
-                let left = groups[a]?.first?.projectTitle ?? ""
-                let right = groups[b]?.first?.projectTitle ?? ""
-                return left == right ? a < b : left.localizedStandardCompare(right) == .orderedAscending
-            }, id: \.self) { id in
-                Section(groups[id]?.first?.projectTitle ?? L("기타 대화", "Other chats")) {
-                    ForEach(groups[id] ?? []) { thread in
+        List {
+            ForEach(PhoneThreadSections.group(threads)) { section in
+                Section(section.title ?? L("기타 대화", "Other chats")) {
+                    ForEach(section.threads) { thread in
                         Button(thread.title) { navigate(to: thread) }.foregroundStyle(ArcaTheme.ink)
                     }
                 }
