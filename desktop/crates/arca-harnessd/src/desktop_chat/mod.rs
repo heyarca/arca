@@ -699,6 +699,8 @@ async fn providers(
 pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
+    #[serde(default, rename = "allowMetered")]
+    allow_metered: bool,
     #[serde(default, rename = "talkTurn")]
     talk_turn: bool,
     #[serde(skip)]
@@ -725,13 +727,23 @@ pub(super) struct Selection {
     #[serde(rename = "sourcePlanId")]
     source_plan: Option<String>,
 }
+impl Selection {
+    fn permits_metered(&self) -> bool {
+        !self.subscription_only
+            && self.allow_metered
+            && self.provider.is_some()
+            && self.model.is_some()
+    }
+}
+
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
+    let permits_metered = sel.permits_metered();
     // The pin starts background provider probes. Wait only on explicit chat actions.
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
-                && (!sel.subscription_only || picker::subscription(p))
+                && (permits_metered || picker::subscription(p))
                 && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider
@@ -743,7 +755,10 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                 .ok_or(Failure("provider has no models"))?;
             let pick = models
                 .iter()
-                .filter(|m| sel.model.as_ref().is_none_or(|id| m["slug"] == **id))
+                .filter(|m| {
+                    sel.model.as_ref().is_none_or(|id| m["slug"] == **id)
+                        && (permits_metered || !picker::metered_model(m))
+                })
                 .collect::<Vec<_>>();
             let pick = pick
                 .iter()
@@ -762,8 +777,8 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
         tokio::time::sleep(Duration::from_millis(250)).await;
         ps = catalog(rpc).await?;
     }
-    Err(Failure(if sel.subscription_only {
-        "Select a signed-in subscription provider for this turn"
+    Err(Failure(if !permits_metered {
+        "Select a signed-in subscription or explicitly choose a usage-billed model"
     } else {
         "no matching ready provider and model"
     }))

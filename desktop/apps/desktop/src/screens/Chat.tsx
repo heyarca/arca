@@ -5,7 +5,7 @@ import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, release, type ComposerAttachment } from "../data/attachments";
 import { HighlightBar } from "../components/HighlightBar";
-import { billingOf, ModelPicker } from "../components/ModelPicker";
+import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
@@ -102,7 +102,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const threadRef = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   const [picker, setPicker] = useState(false);
-  const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
+  const [picked, setPicked] = useState<{ threadId: string | null; selection: ChatSelection | undefined }>();
+  const selection = picked?.threadId === chat.selectedId ? picked.selection : undefined;
+  const setSelection = useCallback((selection: ChatSelection | undefined) => {
+    setPicked({ threadId: chat.selectedId, selection });
+  }, [chat.selectedId]);
   const savedEffort = chat.detail?.options?.find(option => /effort|reasoning/i.test(option.id))?.value;
   const fallback = useMemo(() => chat.detail ? {
     provider: chat.detail.provider, model: chat.detail.model,
@@ -241,15 +245,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     setReplied(true);
     try { localStorage.setItem(REPLIED, "1"); } catch { /* this session only */ }
   }, [hasReply, replied]);
-  // Suggestions and the waiting message prefer a subscription, else whatever AI this Mac uses.
+  // Suggestions and automatic draft delivery use subscriptions only.
   const chipSelection = subscriptionSelection(ai.providers, selection);
   const bindingOf = (item: QueuedMessage) => item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
+  const queuedSubscription = queued ? subscriptionSelection(ai.providers, selection, bindingOf(queued)) : undefined;
+  const manualQueuedSelection = queuedSubscription ?? (queued ? (selection?.allowMetered ? selection : chipSelection) : undefined);
   const queueSending = useRef<string | null>(null);
   const sendQueued = useCallback(async (item: QueuedMessage, explicit: boolean) => {
     if (queueSending.current) return;
-    const bound = bindingOf(item);
-    // On an explicit Send, any connected AI will do (the user may have connected another one in Settings).
-    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
+    const chosen = explicit ? manualQueuedSelection : subscriptionSelection(ai.providers, selection, bindingOf(item));
     if (!chosen) return;
     queueSending.current = item.id;
     setFailedQueueId(null);
@@ -260,6 +264,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
         where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
         onCreated: (threadId) => {
           createdThread = threadId;
+          rememberMeteredChoice(threadId, chosen);
           setQueued({ ...item, threadId }, threadId);
           setQueued(current => current?.id === item.id ? null : current);
         },
@@ -267,12 +272,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       });
       if (!ok) setFailedQueueId(item.id);
     } finally { queueSending.current = null; }
-  }, [ai.providers, selection, chat, setQueued]);
+  }, [ai.providers, selection, manualQueuedSelection, chat, setQueued]);
   // Which AI the waiting message goes to, and how it is paid for, shown before it goes out.
   const queuedVia = (() => {
     if (!queued) return null;
     const bound = bindingOf(queued);
-    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (bound ? undefined : subscriptionSelection(ai.providers, selection));
+    const chosen = manualQueuedSelection;
     // Before the AI it waits for is signed in, the card names it; billing shows once the engine reports it.
     const provider = chosen ? ai.providers.find((p) => p.id === chosen.provider)
       : bound && ai.providers.find((p) => bound.provider ? p.id === bound.provider : (p.driver ?? p.id) === bound.driver);
@@ -300,7 +305,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   function submitDraft(text: string, steer = false) {
     pinned.current = true;
     const files = attachmentsRef.current;
-    if (ai.ready !== true && !chat.busy) {
+    if ((ai.ready !== true || (ai.providers.length > 0 && !chipSelection && !selection?.allowMetered)) && !chat.busy) {
       // The waiting first message is kept across reloads as text; files cannot wait with it.
       if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
@@ -327,7 +332,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     return new Promise<boolean>((resolve) => {
       // ponytail: sent previews stay as blob URLs until reload (the sending bubble shows them); revoke on send if memory matters.
       const sent = new Set(files.map((item) => item.key));
-      void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
+      const chosen = turnSelection();
+      void chat.send(text, chosen, undefined, { followUp, attachments: files, messageId,
+        onCreated: (threadId) => rememberMeteredChoice(threadId, chosen),
         onAccepted: () => {
           if (draftId.current?.id === messageId) draftId.current = null;
           dropSent(sent);
@@ -453,15 +460,16 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       {!briefing && <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
-          canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
+          canSend={Boolean(manualQueuedSelection) && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
+        {ai.ready === true && ai.providers.length > 0 && !chipSelection && !selection?.allowMetered && <p className="chat-notice" role="status">{t("chatPickBilling")}</p>}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
+            <ModelPicker key={chat.selectedId ?? "draft"} data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
           trailing={<>
             {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}

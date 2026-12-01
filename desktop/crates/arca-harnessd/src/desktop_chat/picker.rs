@@ -101,7 +101,14 @@ pub(super) fn subscription(p: &Value) -> bool {
     }
 }
 
-/// The catalog rows with `subscription` set, so the first-run UI never queues a turn for an API-key route.
+pub(super) fn metered_model(model: &Value) -> bool {
+    model["name"]
+        .as_str()
+        .and_then(|name| name.rsplit_once('·'))
+        .is_some_and(|(_, route)| route.trim().eq_ignore_ascii_case("API"))
+}
+
+/// Adds the engine-authenticated subscription status to each provider.
 pub(super) fn mark_subscriptions(rows: &Value) -> Value {
     let mut rows = rows.clone();
     for p in rows.as_array_mut().into_iter().flatten() {

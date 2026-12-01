@@ -276,6 +276,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
+    requested.allow_metered = requested.permits_metered();
     let interaction = super::threads::interaction_mode(&requested)?;
     let source_plan = super::threads::plan_ref(id, &requested)?;
     let original_provider = saved["instanceId"]

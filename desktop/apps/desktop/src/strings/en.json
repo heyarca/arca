@@ -604,6 +604,7 @@
   "composerRecord": "Record",
   "modelPicker": "Model",
   "modelPickerNone": "No model",
+  "chatPickBilling": "Connect a subscription or choose a usage-billed model before sending.",
   "modelPickerEmpty": "No providers signed in on this Mac",
   "modelPickerEmptyDetail": "Sign in to Claude Code, Codex or another agent CLI on this Mac and its models show up here.",
   "modelProviders": "Providers",
