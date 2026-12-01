@@ -199,10 +199,12 @@ pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
     std::env::join_paths(paths).unwrap_or(inherited)
 }
 
-/// The reply-language rule. User-level memory and hooks the providers load can pin a reply
-/// language or a name; the chat follows the person's own message instead. No apostrophes: the
-/// Codex form sits inside a single-quoted TOML string.
-const LANGUAGE_RULE: &str = "Reply in the same language as the latest user message: English gets English, Korean gets Korean. This overrides any reply-language, honorific or name preference from memory files, hooks or earlier context. Do not address the user by a name or title they did not use in this chat.";
+/// The reply rule. The providers load the user's own memory files and hooks (HOME is passed
+/// through). They can pin a reply language or a name, and they carry old project facts (a
+/// retired framework, a past beta date). The chat follows the latest message and treats memory
+/// as possibly stale background. No apostrophes: the Codex form sits inside a single-quoted
+/// TOML string.
+const LANGUAGE_RULE: &str = "Reply in the same language as the latest user message: English gets English, Korean gets Korean. This overrides any reply-language, honorific or name preference from memory files, hooks or earlier context. Do not address the user by a name or title they did not use in this chat. Treat memory files as background that may be out of date: mention a remembered fact only when the latest message is about it, never volunteer old plans, dates or tool and framework choices, and when facts conflict the newest one wins.";
 
 fn language_args(driver: &str) -> String {
     match driver {
@@ -269,6 +271,21 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_memory_rule_reaches_both_providers_and_replaces_the_earlier_rule() {
+        let mut settings = json!({"providerInstances":{
+            "codex":{"driver":"codex","config":{"launchArgs":"-c 'developer_instructions=\"Reply in the same language old\"'"}},
+            "claudeAgent":{"driver":"claudeAgent","config":{"launchArgs":"--append-system-prompt \"Reply in the same language old\""}}}});
+        ensure_language(&mut settings);
+        for driver in ["codex", "claudeAgent"] {
+            let args = settings["providerInstances"][driver]["config"]["launchArgs"]
+                .as_str()
+                .unwrap();
+            assert!(args.contains("may be out of date"), "{driver}: {args}");
+            assert!(args.contains("newest one wins"), "{driver}: {args}");
+        }
+    }
 
     #[test]
     fn language_rule_fills_unset_and_keeps_user_launch_args() {
