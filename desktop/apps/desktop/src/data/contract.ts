@@ -152,6 +152,8 @@ export type ChatActivity = {
   status?: string | null;
   detail?: string | number | null;
   output?: string | null;
+  /** A command printed output; `workOutput` reads it when the row opens. */
+  hasOutput?: boolean | null;
   exitCode?: number | null;
   additions?: number | null;
   deletions?: number | null;
@@ -160,6 +162,8 @@ export type ChatActivity = {
   startedAt?: string | null;
   completedAt?: string | null;
 };
+/** One command's output, read on demand. `outputTruncated` means the engine sent only the first 256 KiB. */
+export type WorkOutput = { output: string | null; outputTruncated: boolean; exitCode?: number | null; status?: string | null };
 export type ChatSelection = {
   provider?: string;
   model?: string;
@@ -322,6 +326,7 @@ export interface DesktopData {
   projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
   turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
+  workOutput?(threadId: string, itemId: string): Promise<WorkOutput>;
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
   revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
