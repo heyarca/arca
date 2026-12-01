@@ -61,6 +61,8 @@ function briefingApp() {
     commitBrief: (markdown: string) => {
       thread = { ...thread, messages: [...thread.messages, { id: `brief-${thread.messages.length + 1}`, role: "assistant" as const, markdown, createdAt: DAY }] };
     },
+    // Clear history: the daemon hides the bodies and emits the (muted) event.
+    clearBriefs: () => { thread = { ...thread, messages: [] }; },
     notifyThread: () => notify?.("arca-briefings") };
 }
 
@@ -130,5 +132,16 @@ describe("briefings conversation", () => {
     expect(app.readChatThread.mock.calls.length).toBeGreaterThan(readsAfterOpen);
     // The thread list refreshed too.
     expect(app.listChatThreads.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("empties the open briefing view when the muted clear event arrives", async () => {
+    const app = briefingApp();
+    await app.openBriefings();
+    app.clearBriefs();
+    app.notifyThread();
+    await vi.waitFor(() => expect(screen.queryByRole("article")).toBeNull());
+    expect(screen.queryByText("Morning brief:", { exact: false })).toBeNull();
+    // The reserved thread stays open in the list; a new brief will reappear here.
+    expect(screen.getByRole("button", { name: "Briefings" })).toBeTruthy();
   });
 });

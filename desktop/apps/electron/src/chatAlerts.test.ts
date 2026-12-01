@@ -26,6 +26,15 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"finished","thread":"${BRIEFING_THREAD_ID}","id":"run-1"}`)).toBeNull();
   });
 
+  it("accepts the notify flag on briefing events only, as a boolean", () => {
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":false}`))
+      .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-2", notify: false });
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":true}`)?.notify).toBe(true);
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":"yes"}`)).toBeNull();
+    // Ordinary events never carry it.
+    expect(readChatSignal(`chat-event {"kind":"finished","thread":"${hex}","id":"run-1","notify":false}`)).toBeNull();
+  });
+
   it("rejects malformed payloads and oversized ids", () => {
     expect(readChatSignal("listening 9323")).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}"}`)).toBeNull();
@@ -76,6 +85,21 @@ describe("chatAlertCoordinator", () => {
     chatAlertCoordinator(focused.h).receive(signal("brief-3"));
     expect(focused.calls.show).toEqual([]);
     expect(focused.calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+  });
+
+  it("refreshes but stays silent on a muted briefing event (notify:false)", () => {
+    const { h, calls } = host();
+    const alerts = chatAlertCoordinator(h);
+    alerts.receive({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-5", notify: false });
+    // The view still updates (list/detail/messages refresh), nothing alerts.
+    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+    expect(calls.show).toEqual([]);
+    expect(calls.badge).toEqual([]);
+    // A replay of the same committed message stays silent whatever the flag.
+    alerts.receive({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-5" });
+    expect(calls.show).toEqual([]);
+    expect(calls.open).toEqual([]);
+    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID, BRIEFING_THREAD_ID]);
   });
 
   it("hands the briefing kind to the shell so it picks the fixed briefing copy", () => {
