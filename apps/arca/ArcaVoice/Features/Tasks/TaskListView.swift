@@ -30,6 +30,9 @@ struct TaskListView: View {
     @State private var taskSheet: TaskReference?
     @State private var resultSheet: TaskReference?
     @State private var showAdd = false
+    @State private var showToday = false
+    /// Today opens by itself once per launch, only when something waits.
+    @MainActor static var todayShown = false
 
     @Query(filter: #Predicate<TodoTask> { $0.stateRaw != doneStateRaw && $0.stateRaw != trashedStateRaw },
            sort: \TodoTask.createdAt, order: .reverse)
@@ -58,6 +61,19 @@ struct TaskListView: View {
                 .analyticsPrivate()
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ActionsRoute.self) { destination($0) }
+                // The header's empty leading slot reopens Today.
+                .overlay(alignment: .topLeading) {
+                    if path.isEmpty {
+                        Button { showToday = true } label: {
+                            Image("PetBody").resizable().scaledToFit().frame(width: 30, height: 30)
+                                .frame(width: 44, height: 44).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("오늘 할 일 하나씩 보기", "Open Today"))
+                        .accessibilityIdentifier("actions.today")
+                        .padding(.leading, 16).padding(.top, 6)
+                    }
+                }
         }
         .sheet(item: $taskSheet) { reference in
             ActionsTaskResolver(id: reference.id, inSheet: true) { task in
@@ -77,6 +93,21 @@ struct TaskListView: View {
                 #endif
         }
         .sheet(isPresented: $showAdd) { ActionsQuickAddSheet() }
+        // Today: one waiting decision at a time, opened over the list.
+        .fullScreenCover(isPresented: $showToday) {
+            TodayView(onOpen: { route in
+                showToday = false
+                AppServices.shared.pendingRoute = route
+            }, onClose: { showToday = false })
+        }
+        .task {
+            #if DEBUG
+            if TodayFixture.isActive { showToday = true; return }
+            #endif
+            guard !TaskListView.todayShown, !board.needsYou.isEmpty else { return }
+            TaskListView.todayShown = true
+            showToday = true
+        }
         #if DEBUG
         .task { debugOpenRequestedScreen() }
         #endif

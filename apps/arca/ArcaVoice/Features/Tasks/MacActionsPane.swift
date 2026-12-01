@@ -12,9 +12,47 @@ struct MacActionsPane: View {
     @Query(sort: \ActionProposal.createdAt, order: .reverse) private var proposals: [ActionProposal]
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
 
+    @State private var showToday = false
+    /// Today opens by itself once per launch, only when something waits.
+    @MainActor static var todayShown = false
+
     var body: some View {
         MacActionsContent(tasks: tasks, replies: replies, proposals: proposals, sessions: sessions,
                           onCommand: onCommand, onOpenRecording: onOpenRecording)
+            .overlay(alignment: .bottomTrailing) {
+                if !showToday {
+                    Button { showToday = true } label: {
+                        Image("PetBody").resizable().scaledToFit().frame(width: 34, height: 34)
+                            .frame(width: 48, height: 48).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("오늘 할 일 하나씩 보기", "Open Today"))
+                    .accessibilityLabel(L("오늘 할 일 하나씩 보기", "Open Today"))
+                    .accessibilityIdentifier("actions.today")
+                    .padding(20)
+                }
+            }
+            .overlay {
+                if showToday {
+                    TodayView(compact: false, onOpen: { route in
+                        showToday = false
+                        if route == "settings" { onCommand(.settings) }
+                        if route == "chat" { onCommand(.newChat) }
+                    }, onClose: { showToday = false })
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: showToday)
+            .task {
+                #if DEBUG
+                if TodayFixture.isActive { showToday = true; return }
+                #endif
+                let waiting = tasks.contains { $0.state == .needsUser }
+                    || replies.contains { $0.stateRaw == "proposed" } || proposals.contains { $0.stateRaw == "proposed" }
+                guard !Self.todayShown, waiting else { return }
+                Self.todayShown = true
+                showToday = true
+            }
     }
 }
 
