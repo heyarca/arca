@@ -13,9 +13,9 @@ import { join } from "node:path";
 
 /// The slice of Electron safeStorage the store needs; tests inject a fake.
 export interface SafeStorageLike {
-  isEncryptionAvailable(): boolean;
-  encryptString(plainText: string): Buffer;
-  decryptString(encrypted: Buffer): string;
+  isAsyncEncryptionAvailable(): Promise<boolean>;
+  encryptStringAsync(plainText: string): Promise<Buffer>;
+  decryptStringAsync(encrypted: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
 }
 
 export interface SignInStoreOptions {
@@ -29,8 +29,10 @@ export interface SignInStoreOptions {
 }
 
 export interface SignInStore {
-  load(): string | null;
-  save(record: string): void;
+  /// Async because the keyring may show a prompt (or block while the screen is
+  /// locked); a denied or failed decrypt reads back as null.
+  load(): Promise<string | null>;
+  save(record: string): Promise<void>;
   delete(): void;
   /// How the current file is stored, for diagnostics: null when absent.
   format(): "encrypted" | "plain" | null;
@@ -39,10 +41,10 @@ export interface SignInStore {
 const ENCRYPTED_PREFIX = "arca-sign-in-record v1 encrypted ";
 const PLAIN_PREFIX = "arca-sign-in-record v1 plain ";
 
-function encodeEncrypted(safeStorage: SafeStorageLike, record: string): Buffer {
+async function encodeEncrypted(safeStorage: SafeStorageLike, record: string): Promise<Buffer> {
   return Buffer.concat([
     Buffer.from(ENCRYPTED_PREFIX),
-    safeStorage.encryptString(record),
+    await safeStorage.encryptStringAsync(record),
   ]);
 }
 
@@ -53,11 +55,11 @@ function encodePlain(record: string): Buffer {
   ]);
 }
 
-function decode(payload: Buffer, safeStorage: SafeStorageLike | null | undefined): string | null {
+async function decode(payload: Buffer, safeStorage: SafeStorageLike | null | undefined): Promise<string | null> {
   if (payload.subarray(0, ENCRYPTED_PREFIX.length).toString("utf8") === ENCRYPTED_PREFIX) {
     if (!safeStorage) return null;
     try {
-      return safeStorage.decryptString(payload.subarray(ENCRYPTED_PREFIX.length));
+      return (await safeStorage.decryptStringAsync(payload.subarray(ENCRYPTED_PREFIX.length))).result;
     } catch {
       return null;
     }
@@ -80,17 +82,17 @@ export function createSignInStore(options: SignInStoreOptions): SignInStore {
   };
 
   return {
-    load() {
+    async load() {
       if (!existsSync(path)) return null;
       try {
-        return decode(readFileSync(path), safeStorage);
+        return await decode(readFileSync(path), safeStorage);
       } catch {
         return null;
       }
     },
-    save(record) {
-      const encrypted = safeStorage?.isEncryptionAvailable() ?? false;
-      write(encrypted ? encodeEncrypted(safeStorage!, record) : encodePlain(record));
+    async save(record) {
+      const encrypted = (await safeStorage?.isAsyncEncryptionAvailable()) ?? false;
+      write(encrypted ? await encodeEncrypted(safeStorage!, record) : encodePlain(record));
     },
     delete() {
       try {
