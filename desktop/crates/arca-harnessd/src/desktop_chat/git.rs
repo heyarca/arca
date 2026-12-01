@@ -349,6 +349,26 @@ fn engine_failure(e: &T3Error) -> Value {
     }
 }
 
+/// The engine only says "git pull failed" when a fast-forward is impossible or a dirty file would be
+/// overwritten. Say which, from the checkout's own state, so the card never shows a bare failure.
+fn pull_refusal(state: &Value, upstream_changed: &[&str]) -> Option<&'static str> {
+    let count = |key: &str| state[key].as_u64().unwrap_or(0);
+    if count("aheadCount") > 0 && count("behindCount") > 0 {
+        return Some(
+            "This branch has commits the remote does not, and the remote has new commits, so it cannot be fast-forwarded. Push or rebase it first.",
+        );
+    }
+    let overlaps = state["workingTree"]["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["path"].as_str())
+        .any(|path| upstream_changed.contains(&path));
+    overlaps.then_some(
+        "Your local changes would be overwritten by the pull. Commit, stash, or discard them, then pull again.",
+    )
+}
+
 fn local_result(call: &str, done: &Value, name: Option<&str>) -> Value {
     match (call, done["status"].as_str()) {
         ("vcs.pull", Some(status @ ("pulled" | "skipped_up_to_date"))) => {
@@ -379,7 +399,33 @@ async fn local(
     payload["cwd"] = json!(cwd);
     match rpc.unary(call, &payload).await {
         Ok(done) => Ok(local_result(call, &done, target)),
-        Err(e @ T3Error::Rejected { .. }) => Ok(engine_failure(&e)),
+        Err(e @ T3Error::Rejected { .. }) => {
+            let mut failure = engine_failure(&e);
+            if call == "vcs.pull" && failure["message"] == "git pull failed" {
+                let changed = git_output(
+                    cwd,
+                    &[
+                        "-c",
+                        "diff.relative=false",
+                        "diff",
+                        "--name-only",
+                        "-z",
+                        "HEAD",
+                        "@{upstream}",
+                    ],
+                )
+                .await
+                .unwrap_or_default();
+                let changed: Vec<_> = changed
+                    .split(|&b| b == 0)
+                    .filter_map(|p| std::str::from_utf8(p).ok())
+                    .collect();
+                if let Some(why) = pull_refusal(state, &changed) {
+                    failure["message"] = json!(why);
+                }
+            }
+            Ok(failure)
+        }
         Err(e) => Err(e.into()),
     }
 }
@@ -566,6 +612,23 @@ mod tests {
             engine_failure(&T3Error::Closed("x".into())),
             json!({"error":"failed"})
         );
+    }
+
+    #[test]
+    fn a_refused_pull_says_why_instead_of_git_pull_failed() {
+        let diverged = json!({"aheadCount":1,"behindCount":2,"workingTree":{"files":[]}});
+        assert!(
+            pull_refusal(&diverged, &[])
+                .unwrap()
+                .contains("fast-forwarded")
+        );
+        let dirty = json!({"aheadCount":0,"behindCount":2,"workingTree":{"files":[{"path":"a.txt"},{"path":"wip.txt"}]}});
+        assert!(
+            pull_refusal(&dirty, &["a.txt", "new.txt"])
+                .unwrap()
+                .contains("overwritten")
+        );
+        assert_eq!(pull_refusal(&dirty, &["new.txt"]), None);
     }
 
     #[test]
