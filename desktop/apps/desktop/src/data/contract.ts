@@ -81,9 +81,13 @@ export type GitStatus = { prText: boolean; branch: string | null; head: string |
 export type GitAction =
   | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
   | { kind: "push"; branch: string }
+  | { kind: "pull"; branch: string }
+  | { kind: "switchBranch"; branch: string; name: string }
   | { kind: "createPr"; branch: string; title: string; body: string };
 export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type GitBranches = { current: string | null; branches: string[] };
+/** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
+export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
 export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
@@ -222,6 +226,7 @@ export interface DesktopData {
   addProject?(): Promise<ChatProject | null>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
+  threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
   turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;

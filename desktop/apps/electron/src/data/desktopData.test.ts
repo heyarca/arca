@@ -36,12 +36,17 @@ describe("electronDesktopData", () => {
       signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
     await data.threadGit!("a/b");
     await data.runGit!("a/b", { kind: "push", branch: "fix" });
+    await data.threadBranches!("a/b");
+    await data.runGit!("a/b", { kind: "switchBranch", branch: "fix", name: "main" });
     const calls = transport.mock.calls;
     expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "GET"],
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "POST"],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git/branches", "GET"],
+      ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "POST"],
     ]);
     expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ kind: "push", branch: "fix" });
+    expect(JSON.parse(String(calls[3]?.[1]?.body))).toEqual({ kind: "switchBranch", branch: "fix", name: "main" });
   });
 
   it("sends thread rename, pin, archive, archived list and message search to the chat endpoint", async () => {

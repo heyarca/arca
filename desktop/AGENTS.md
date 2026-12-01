@@ -48,7 +48,8 @@ Electron-only product decision.
   Do not hardcode provider counts, model lists, or supported controls.
 - [GitCard](apps/desktop/src/components/GitCard.tsx) and the
   [Git backend](crates/arca-harnessd/src/desktop_chat/git.rs) implement status,
-  selected-file commits, push, and pull-request actions. Use temporary
+  selected-file commits, push, pull, local branch switching, and pull-request actions.
+  Pull and switch call the engine's `vcs.pull` and `vcs.switchRef`; they never stash or force. Use temporary
   repositories and fake services in tests; do not push to a real remote as
   a smoke check.
 - [Talk](apps/desktop/src/components/talk/useTalk.ts) uses local speech

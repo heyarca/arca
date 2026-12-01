@@ -202,6 +202,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             get(checkpoints::status),
         )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
+        .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))

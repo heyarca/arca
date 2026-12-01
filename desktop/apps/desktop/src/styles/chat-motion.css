@@ -107,6 +107,11 @@
 .git-meta { color: var(--dim); overflow-wrap: anywhere; }
 .git-meta b { color: var(--ink); }
 .git-meta code { font-size: 12px; }
+.git-branch { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.git-branch::after { content: " ▾"; color: var(--mute); }
+.git-branches { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; color: var(--dim); }
+.git-branches [aria-current] { border-color: var(--ink); }
+.git-engine-text { overflow-wrap: anywhere; }
 .git-form, .git-form label { display: grid; gap: 4px; }
 .git-form { gap: 8px; }
 .git-form input:not([type=checkbox]), .git-form textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--surface); font: inherit; }
