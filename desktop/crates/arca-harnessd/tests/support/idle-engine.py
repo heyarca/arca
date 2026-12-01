@@ -72,6 +72,9 @@ class Handler(BaseHTTPRequestHandler):
                 terminals = [{"status": "running"}] if (profile / "pty").exists() else []
                 frame = {"_tag": "Chunk", "requestId": request["id"],
                          "values": [{"type": "snapshot", "terminals": terminals}]}
+            elif tag == "projects.ensureScratch":
+                frame = {"_tag": "Exit", "requestId": request["id"],
+                         "exit": {"_tag": "Success", "value": {"projectId": "scratch"}}}
             elif tag == "server.getConfig":
                 stall("catalog")
                 frame = {"_tag": "Exit", "requestId": request["id"],
