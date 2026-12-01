@@ -5,6 +5,7 @@ mod checkpoints;
 mod composer;
 mod engine;
 mod git;
+mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
 mod picker;
@@ -77,19 +78,23 @@ struct Service {
     checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
+    idle: idle::Activity,
     memory: Arc<brain::Memory>,
     briefing: briefing::BriefingApp,
 }
 type App = Arc<Service>;
 impl Service {
-    fn admit_turn(&self) -> Result<tokio::sync::OwnedRwLockReadGuard<()>> {
-        self.turns
+    fn admit_turn(&self) -> Result<idle::Turn> {
+        let guard = self
+            .turns
             .clone()
             .try_read_owned()
-            .map_err(|_| Failure("restarting to update"))
+            .map_err(|_| Failure("restarting to update"))?;
+        Ok(self.idle.turn(guard))
     }
 
     async fn engine(&self) -> Result<tokio::sync::MappedMutexGuard<'_, Engine>> {
+        self.idle.touch();
         let mut g = self.engine.lock().await;
         if !g.as_mut().is_some_and(Engine::alive) {
             *g = Some(Engine::start(&self.binary, &self.state).await?);
@@ -156,6 +161,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
+        idle: Default::default(),
         memory,
         voice_sessions: Mutex::default(),
         briefing: briefing.clone(),
@@ -163,10 +169,42 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     briefing.attach(app.clone());
     let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
     let update_state = app.clone();
-    let routes = Router::new()
+    let reaper = idle::reap(app.clone());
+    let routes = chat_router(app.clone());
+    #[cfg(target_os = "macos")]
+    let routes = routes.merge(meetings::router(app.clone())?);
+    let relay_chat = routes.clone().layer(axum::middleware::from_fn_with_state(
+        app,
+        idle::relay_request,
+    ));
+    let routes = routes.merge(arca_relay_link::routes(relay_chat, uid.0.clone()));
+    // The phone relay only receives the public router above. The shell holds this
+    // HTTP response open while Squirrel stages a restart; disconnect releases it.
+    let routes = routes.route(
+        "/desktop-update/reserve",
+        post(reserve_update).with_state(update_state),
+    );
+    let router = crate::tcp::authenticated_router(
+        routes,
+        Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
+        ServiceIdentity {
+            issuer: "https://arca-the-zone-bio.vercel.app".into(),
+            user_id: uid,
+        },
+        secret,
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    println!("listening {}", listener.local_addr()?.port());
+    tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{},_=reaper=>{}}
+    // Let an in-flight briefing finish and stop the next one from starting.
+    let _ = briefing_shutdown.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(5), briefing_loop).await;
+    Ok(())
+}
+fn chat_router(app: App) -> Router {
+    Router::new()
         .merge(briefing::routes::router())
         .route("/v3/chat/threads", get(list).post(create))
-        .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
@@ -198,9 +236,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/chat/archived", get(threads::archived))
         .route("/v3/chat/search", get(threads::search))
         .route("/v3/gestures", post(gesture))
-        .route("/v3/brain/people", get(people))
-        .route("/v3/brain/promises", get(promise_counts))
-        .route("/v3/skills", get(skills))
+        .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
@@ -235,44 +271,27 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),
         )
+        .route_layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            idle::request,
+        ))
+        .route("/v3/chat/activity-days", get(activity_days))
+        .route("/v3/brain/people", get(people))
+        .route("/v3/brain/promises", get(promise_counts))
+        .route("/v3/skills", get(skills))
         .route("/v3/memory", get(brain::index))
         .route("/v3/memory/sequence", get(brain::sequence))
         .route("/v3/memory/search", get(brain::search))
         .route("/v3/memory/writings", get(brain::writings))
         .route("/v3/memory/days", get(brain::days))
-        .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/memory/entities/{id}", get(brain::entity))
         .with_state(app.clone())
-        .merge(crate::connectors::router(brain_path, &app.owner));
-    #[cfg(target_os = "macos")]
-    let routes = routes.merge(meetings::router(app)?);
-    let routes = routes
-        .clone()
-        .merge(arca_relay_link::routes(routes, uid.0.clone()));
-    // The phone relay only receives the public router above. The shell holds this
-    // HTTP response open while Squirrel stages a restart; disconnect releases it.
-    let routes = routes.route(
-        "/desktop-update/reserve",
-        post(reserve_update).with_state(update_state),
-    );
-    let router = crate::tcp::authenticated_router(
-        routes,
-        Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
-        ServiceIdentity {
-            issuer: "https://arca-the-zone-bio.vercel.app".into(),
-            user_id: uid,
-        },
-        secret,
-    );
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
-    println!("listening {}", listener.local_addr()?.port());
-    tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{}}
-    // Stop the briefing loop before the process exits so a in-flight publication
-    // finishes or the flag stops the next one from starting.
-    let _ = briefing_shutdown.send(true);
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), briefing_loop).await;
-    Ok(())
+        .merge(crate::connectors::router(
+            app.state.join("brain.sqlite3"),
+            &app.owner,
+        ))
 }
+
 async fn reserve_update(State(s): State<App>) -> Result<Response> {
     let Ok(guard) = s.turns.clone().try_write_owned() else {
         return Ok(StatusCode::CONFLICT.into_response());
@@ -335,6 +354,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     if guard.is_none() && !cache.exists() && s.state.join("engine/userdata/statev2.sqlite").exists()
     {
         // Upgrade a desktop profile with pre-cache history once.
+        s.idle.touch();
         match Engine::start(&s.binary, &s.state).await {
             Ok(engine) => *guard = Some(engine),
             Err(e) => {
@@ -346,15 +366,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         }
     }
     let rows = match guard.as_mut() {
-        Some(engine) => {
-            let v = engine.read("/api/orchestration/shell").await?;
-            let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
-            let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
-            let tmp = cache.with_extension("tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(tmp, cache)?;
-            rows
-        }
+        Some(engine) => cache_threads(&s, engine).await?,
         None => match std::fs::read(&cache) {
             Ok(bytes) => {
                 let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
@@ -378,6 +390,17 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         rows.push(row);
     }
     Ok(Json(json!(rows)))
+}
+
+async fn cache_threads(s: &Service, engine: &Engine) -> Result<Vec<Value>> {
+    let cache = s.state.join("thread-list.json");
+    let v = engine.read("/api/orchestration/shell").await?;
+    let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
+    let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
+    let tmp = cache.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, cache)?;
+    Ok(rows)
 }
 fn valid_thread_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -604,8 +627,34 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
         json!({"providers":picker::mark_subscriptions(&cfg["providers"]),"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
     )
 }
-async fn providers(State(s): State<App>) -> Result<Json<Value>> {
-    Ok(Json(catalog(&s.rpc().await?).await?))
+#[derive(Deserialize)]
+struct CatalogQuery {
+    #[serde(default)]
+    background: bool,
+}
+
+async fn providers(
+    State(s): State<App>,
+    axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
+) -> Result<Json<Value>> {
+    if query.background {
+        let mut guard = s.engine.lock().await;
+        if let Some(engine) = guard.as_mut()
+            && engine.alive()
+        {
+            let value = catalog(&engine.rpc).await?;
+            s.idle.save_catalog(&value);
+            return Ok(Json(value));
+        }
+        if guard.is_none()
+            && let Some(catalog) = s.idle.catalog()
+        {
+            return Ok(Json(catalog));
+        }
+    }
+    let value = catalog(&s.rpc().await?).await?;
+    s.idle.save_catalog(&value);
+    Ok(Json(value))
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {

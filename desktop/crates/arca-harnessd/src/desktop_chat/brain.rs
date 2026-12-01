@@ -1369,7 +1369,9 @@ pub(super) fn after_turn(s: App, thread: String, message: String, user: String, 
     if s.memory.memory_thread().as_deref() == Some(thread.as_str()) {
         return;
     }
+    let activity = s.idle.track();
     tokio::spawn(async move {
+        let _activity = activity;
         let memory = s.memory.clone();
         let ingested = tokio::task::spawn_blocking(move || {
             memory.ingest_turn(&thread, &message, &user, &assistant, now_ms())

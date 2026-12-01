@@ -108,25 +108,25 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   useEffect(() => { setChoice(read(choiceKey(threadId), null)); }, [threadId]);
   // The engine can start after the first paint, so an empty or failed read is retried when the
   // picker opens and when the window regains focus.
-  const [reads, setReads] = useState(0);
+  const [refresh, setRefresh] = useState({ background: false });
 
   const waiting = !providers?.length || providers.some(p => p.state === "checking");
   useEffect(() => {
-    const again = () => setReads(v => v + 1);
+    const again = () => setRefresh({ background: false });
     window.addEventListener("focus", again);
     window.addEventListener("arca:providers-changed", again);
-    const stop = open || waiting ? pollWhileVisible(again, 4000, false) : undefined;
+    const stop = open || waiting ? pollWhileVisible(() => setRefresh({ background: !open }), 4000, false) : undefined;
     return () => { stop?.(); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
   }, [open, waiting]);
   useEffect(() => {
     let current = true;
     if (!data.listChatProviders) { setProviders([]); return; }
-    void Promise.resolve().then(() => data.listChatProviders!()).then(
+    void Promise.resolve().then(() => data.listChatProviders!(refresh.background && !open ? { background: true } : undefined)).then(
       (raw) => { if (current) setProviders(readProviders(raw)); },
       () => { if (current) setProviders([]); },
     );
     return () => { current = false; };
-  }, [data, reads, open]);
+  }, [data, refresh, open]);
   useEffect(() => {
     if (open && providers) checkProviderModels(data, providers);
   }, [open, data, providers]);

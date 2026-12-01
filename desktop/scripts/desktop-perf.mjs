@@ -14,6 +14,8 @@ if (!process.argv[2]) throw new Error("Pass a packaged Arca.app");
 const binary = resolve(process.argv[2], "Contents/MacOS/Arca");
 // A pinned upstream protocol fixture enables three cold runs through the real chat stack.
 const turnFixture = process.argv[3];
+const idleStop = process.argv[4] === "--idle-stop";
+if (idleStop && !turnFixture) throw new Error("Idle stop measurement requires the provider fixture");
 const epoch = () => performance.timeOrigin + performance.now();
 
 function debuggerPipe(child) {
@@ -131,21 +133,25 @@ async function installFixture(home) {
   await writeFile(join(bin, "codex"), "#!" + process.execPath + "\n" + peer, { mode: 0o755 });
 }
 
-async function measureTurn(send, evaluate, pid) {
+async function measureTurn(send, evaluate, pid, prompt = "local memory benchmark") {
   await evaluate('localStorage.setItem("arcaAiSetupSeen", "dismissed")');
   const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
     for (const type of ["keyDown", "keyUp"]) {
       await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
     }
   };
-  const reply = text => evaluate(`Array.from(document.querySelectorAll(".thread-messages li")).some(n => n.textContent.includes(${JSON.stringify(text)}))`);
+  const replyCount = text => evaluate('Array.from(document.querySelectorAll(".thread-messages li")).filter(n => n.textContent.includes(' + JSON.stringify(text) + ')).length');
+  const previous = await replyCount("fixture reply");
   const start = performance.now();
   await evaluate('document.querySelector(".composer textarea:not([hidden])").focus()');
-  await send("Input.insertText", { text: "local memory benchmark" });
+  await send("Input.insertText", { text: prompt });
   await press("Enter", "Enter", 13);
-  await until(() => reply("fixture reply"), "first assistant delta");
+  const working = await evaluate('!!document.querySelector(".working-row")');
+  await until(async () => (await replyCount("fixture reply")) > previous, "first assistant delta");
   const firstReplyMs = Math.round(performance.now() - start);
-  await until(() => reply("fixture reply done"), "completed response");
+  await until(async () => (await replyCount("fixture reply done")) > previous, "completed response");
+  await until(() => evaluate('!document.querySelector(".working-row")'), "turn settled");
+  if (idleStop) return { firstReplyMs, working };
   await press("j", "KeyJ", 74, 4);
   await until(() => evaluate('!!document.querySelector(".terminal-panel .preview-text")'), "terminal open");
   await evaluate('document.querySelector(".terminal-panel .preview-text").click()');
@@ -209,7 +215,41 @@ async function measure(home, mode, pair) {
     const visible = await evaluate('document.visibilityState === "visible" && !document.querySelector("dialog[open]")');
     if (!visible) throw new Error("Unattended Home was not visible");
     const row = { pair, mode, startupMs, interactiveMs: Math.round(interactive - start), engineMs: Math.round(engineReady - start) };
-    if (turnFixture) {
+    if (idleStop) {
+      await measureTurn(send, evaluate, child.pid); // Create the thread before comparing follow-ups.
+      const warm = await measureTurn(send, evaluate, child.pid, "reply before idle stop");
+      const summarize = processes => ({
+        rssMiB: processes.reduce((sum, p) => sum + p.rssKiB, 0) / 1024,
+        engineMiB: processes.filter(p => p.name === "t3").reduce((sum, p) => sum + p.rssKiB, 0) / 1024,
+      });
+      await sleep(5000); // Let the post-turn refresh and local memory work settle.
+      const before = processTree(child.pid);
+      const engine = before.find(p => p.name === "t3");
+      const daemon = before.find(p => p.name === "arca-harnessd");
+      if (!engine || !daemon) throw new Error("Missing warm engine or daemon");
+      const waitStart = performance.now();
+      let after;
+      do {
+        if (performance.now() - waitStart > 16 * 60_000) throw new Error("Engine stayed resident");
+        await sleep(1000);
+        after = processTree(child.pid);
+      } while (after.some(p => p.pid === engine.pid));
+      if (after.some(p => p.name === "t3") || !after.some(p => p.pid === daemon.pid)) {
+        throw new Error("The idle stop should leave only the daemon resident");
+      }
+      const waitMs = Math.round(performance.now() - waitStart);
+      const cold = await measureTurn(send, evaluate, child.pid, "reply after idle stop");
+      const restarted = processTree(child.pid).find(p => p.name === "t3");
+      if (!cold.working || !restarted || restarted.pid === engine.pid) {
+        throw new Error("Expected working state and a new engine process");
+      }
+      row.idleStop = {
+        before: summarize(before), after: summarize(after),
+        waitMs,
+        warmFirstReplyMs: warm.firstReplyMs, restartedFirstReplyMs: cold.firstReplyMs,
+        extraFirstReplyMs: cold.firstReplyMs - warm.firstReplyMs, working: cold.working,
+      };
+    } else if (turnFixture) {
       row.idle = await idle(child.pid);
       Object.assign(row, await measureTurn(send, evaluate, child.pid));
     } else if (mode === "warm") {
@@ -252,11 +292,11 @@ async function measure(home, mode, pair) {
   }
 }
 
-for (let i = 1; i <= 3; i++) {
+for (let i = 1; i <= (idleStop ? 1 : 3); i++) {
   const home = await mkdtemp("/private/tmp/arca-perf-");
   try {
     await mkdir(join(home, "Library"), { recursive: true });
     await measure(home, "cold", i);
     if (!turnFixture) await measure(home, "warm", i);
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); }
 }
