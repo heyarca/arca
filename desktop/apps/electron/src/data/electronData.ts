@@ -313,9 +313,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType }), file, undefined, "application/octet-stream")));
   // Welcome, Settings and the picker share one catalog read. While the window is
   // hidden, keep their outstanding refresh pending until the user returns.
-  let providers: Promise<ReturnType<typeof normalizeCatalog>> | undefined;
-  const listChatProviders = () => {
-    providers ??= (async () => {
+  const providers = new Map<boolean, Promise<ReturnType<typeof normalizeCatalog>>>();
+  const listChatProviders: NonNullable<DesktopData["listChatProviders"]> = ({ background = false } = {}) => {
+    const pending = providers.get(background);
+    if (pending) return pending;
+    const read = (async () => {
       if (typeof document !== "undefined" && document.hidden) {
         await new Promise<void>(resolve => {
           const resume = () => {
@@ -326,9 +328,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
           document.addEventListener("visibilitychange", resume);
         });
       }
-      return normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers"));
-    })().finally(() => { providers = undefined; });
-    return providers;
+      return normalizeCatalog(await daemon().json<ProviderCatalog>("GET", "/v3/chat/providers" + (background ? "?background=true" : "")));
+    })().finally(() => { providers.delete(background); });
+    providers.set(background, read);
+    return read;
   };
   return {
     signInState: async () => signIn.snapshot(),

@@ -24,6 +24,15 @@ pub(super) struct Voice {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
 }
+pub(super) fn live_sessions(sessions: &mut HashMap<String, Session>) -> bool {
+    sessions.retain(|_, entry| {
+        entry.voice.try_lock().map_or(true, |mut voice| {
+            !matches!(voice.process.try_wait(), Ok(Some(_)))
+        })
+    });
+    !sessions.is_empty()
+}
+
 impl Voice {
     async fn read(&mut self) -> Result<Value> {
         let line = tokio::time::timeout(Duration::from_secs(60), self.output.next_line())
@@ -92,11 +101,7 @@ async fn open_ready(
             continue;
         }
         let mut sessions = s.voice_sessions.lock().await;
-        sessions.retain(|_, entry| {
-            entry.voice.try_lock().map_or(true, |mut voice| {
-                matches!(voice.process.try_wait(), Ok(None))
-            })
-        });
+        live_sessions(&mut sessions);
         let (close, _) = watch::channel(());
         sessions.insert(
             id.to_owned(),
@@ -313,4 +318,20 @@ async fn emit(tx: &Events, kind: &str, data: Value) -> Result<()> {
     tx.send(Ok(Event::default().event(kind).data(data.to_string())))
         .await
         .map_err(|_| Failure("voice listener disconnected"))
+}
+
+#[cfg(test)]
+pub(super) async fn idle_test_session(s: &App) {
+    let mut command = Command::new("/bin/sleep");
+    command.arg("300");
+    let voice = spawn(command, None).unwrap();
+    let (close, _) = watch::channel(());
+    s.voice_sessions.lock().await.insert(
+        "test".into(),
+        Session {
+            voice: Arc::new(Mutex::new(voice)),
+            close,
+            claude: None,
+        },
+    );
 }

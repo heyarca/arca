@@ -1,4 +1,5 @@
 // Local JSON-RPC peer for the desktop RSS benchmark. Upstream supplies the wire schema.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -40,9 +41,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "turn/start": {
       const threadId = fixture.rootThreadId;
-      const { turn } = fixture.responses.turnStart;
+      const turn = { ...fixture.responses.turnStart.turn, id: randomUUID() };
       const ids = { threadId, turnId: turn.id };
-      const item = { id: "fixture-item", type: "agentMessage", text: "fixture reply done", phase: "final_answer" };
+      const item = { id: randomUUID(), type: "agentMessage", text: "fixture reply done", phase: "final_answer" };
       reply({ turn });
       notify("turn/started", { threadId, turn });
       notify("item/started", { ...ids, item: { ...item, text: "" } });

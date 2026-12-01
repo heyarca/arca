@@ -68,9 +68,9 @@ export function useAiStatus(data: DesktopData): AiStatus {
   const [providers, setProviders] = useState<ChatProvider[] | null>(null);
   const [failed, setFailed] = useState(false);
   const list = data.listChatProviders;
-  const read = useCallback(async () => {
+  const read = useCallback(async (background = false) => {
     if (!list) return;
-    try { setProviders(await list()); setFailed(false); } catch { setFailed(true); }
+    try { setProviders(await list(background ? { background } : undefined)); setFailed(false); } catch { setFailed(true); }
   }, [list]);
   const anyReady = providers?.some(canChat) ?? false;
   useEffect(() => {
@@ -78,7 +78,7 @@ export function useAiStatus(data: DesktopData): AiStatus {
     const again = () => void read();
     window.addEventListener("focus", again);
     window.addEventListener("arca:providers-changed", again);
-    const stop = anyReady ? undefined : pollWhileVisible(again, LIST_MS, false);
+    const stop = anyReady ? undefined : pollWhileVisible(() => void read(true), LIST_MS, false);
     return () => { stop?.(); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
   }, [read, anyReady]);
   const probing = useRef(false);

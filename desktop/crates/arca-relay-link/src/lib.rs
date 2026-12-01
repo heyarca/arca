@@ -65,8 +65,29 @@ struct Lease {
 
 /// Mount behind the existing caller-bearer middleware, on the account-specific desktop-chat instance.
 pub fn routes(chat: Router, owner: String) -> Router {
+    mount(chat, owner, |chat, owner, rx| {
+        tokio::spawn(run(chat, owner, rx))
+    })
+}
+
+/// Run the real message bridge against an isolated relay fixture.
+#[cfg(all(debug_assertions, feature = "loopback-test"))]
+pub fn loopback_routes(chat: Router, owner: String, url: String) -> Router {
+    assert!(url.starts_with("ws://127.0.0.1:"));
+    mount(chat, owner, move |chat, owner, rx| {
+        tokio::spawn(async move {
+            run_socket(chat, owner, rx, &url).await;
+        })
+    })
+}
+
+fn mount(
+    chat: Router,
+    owner: String,
+    start: impl FnOnce(Router, String, watch::Receiver<Option<Lease>>) -> tokio::task::JoinHandle<()>,
+) -> Router {
     let (tx, rx) = watch::channel(None);
-    tokio::spawn(run(chat.clone(), owner.clone(), rx));
+    start(chat.clone(), owner.clone(), rx);
     Router::new().route("/phone-link/session",post(move |Json(input):Json<Option<Lease>>| async move {
         if input.as_ref().is_some_and(|l| l.account != owner || owner=="local" || !l.token.starts_with("d1.") || l.token.len()>512) {
             return StatusCode::FORBIDDEN

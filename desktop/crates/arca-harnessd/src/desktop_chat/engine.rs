@@ -35,6 +35,22 @@ impl Engine {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    pub async fn stop(mut self) -> Result<()> {
+        if self.alive()
+            && let Some(pid) = self.child.id()
+        {
+            // The child is still owned and unreaped, so the pid cannot be reused here.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        }
+        match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
+            Ok(waited) => {
+                waited?;
+            }
+            Err(_) => self.child.kill().await?,
+        }
+        Ok(())
+    }
+
     pub async fn start(binary: &Path, state: &Path) -> Result<Self> {
         let dir = state.join("engine");
         let workspace = state.join("workspace");
