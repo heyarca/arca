@@ -16,20 +16,25 @@ public enum MeetingOwner {
     /// The owner's items: named after them, "me", or nobody in particular.
     /// Items another participant owns stay in the notes only.
     public static func isMine(_ assignee: String?, ownerName: String) -> Bool {
-        let parts = names(in: assignee ?? "")
-        if parts.isEmpty { return true }
+        let raw = assignee?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.isEmpty { return true }
+        // Not blank but no name in it ("," / "/"): nobody we can tell, not the owner.
+        let parts = names(in: raw)
+        if parts.isEmpty { return false }
         let owner = normalize(ownerName)
         return parts.contains { matches($0, owner: owner) }
     }
 
     static func normalize(_ s: String) -> String {
-        s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // NFC first: a decomposed (NFD) 민성 is the same name, but not the same scalars.
+        s.precomposedStringWithCanonicalMapping.lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// "민성, 지현" / "도윤 / 민성" / "Dana & Tom" → each named assignee.
     static func names(in assignee: String) -> [String] {
         var s = normalize(assignee)
-        for sep in [" and ", " 및 ", "&", "/", "·", "+", ";"] { s = s.replacingOccurrences(of: sep, with: ",") }
+        for sep in [" and ", " 및 ", "&", "/", "·", "+", ";", "，", "、", "／", "＆"] { s = s.replacingOccurrences(of: sep, with: ",") }
         return s.split(separator: ",").map { normalize(String($0)) }.filter { !$0.isEmpty }
     }
 

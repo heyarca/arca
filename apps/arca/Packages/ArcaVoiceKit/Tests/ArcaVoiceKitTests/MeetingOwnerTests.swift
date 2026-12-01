@@ -60,4 +60,22 @@ import ArcaVoiceCore
         #expect(!mine("화자 2", "박민성"))
         #expect(!mine("팀", "박민성"))
     }
+
+    @Test func separatorsOnlyIsNotTheOwners() {
+        #expect(!mine(",", "박민성"))
+        #expect(!mine(" / ", "박민성"))
+        #expect(!mine("&", "Dana Lee"))
+    }
+
+    /// Decomposed Hangul (NFD) and full-width separators are the same names.
+    @Test func unicodeFormsAndFullWidthSeparatorsStillMatch() {
+        let nfdGiven = "민성".decomposedStringWithCanonicalMapping
+        let nfdOwner = "박민성".decomposedStringWithCanonicalMapping
+        #expect(nfdGiven.unicodeScalars.count != "민성".unicodeScalars.count)
+        #expect(mine(nfdGiven, "박민성"))
+        #expect(mine("민성", nfdOwner))
+        #expect(mine("민성，지현", "박민성"))
+        #expect(mine("지현、민성", "박민성"))
+        #expect(!mine("민，지현", "박민성"))
+    }
 }
