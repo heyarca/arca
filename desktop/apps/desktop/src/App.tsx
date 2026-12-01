@@ -2,12 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { PhoneOffer } from "./components/PhoneOffer";
 import { AccountSheet } from "./components/AccountSheet";
 import { ArcaPet } from "./components/ArcaPet";
+import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icon";
 import { QuestPanel } from "./components/QuestPanel";
 import { RecordControl } from "./components/RecordControl";
 import { SwiftGlyph } from "./components/SwiftGlyph";
 import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider } from "./design/appearance";
+import { CommandRegistryContext, isPaletteShortcut, shellCommands, threadEntries } from "./data/commandPalette";
+import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
 import type { HarnessData } from "./data/harness";
@@ -53,6 +56,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [palette, setPalette] = useState(false);
+  const [registry] = useState<CommandRegistry>(() => new Map());
   const [recordRequested, setRecordRequested] = useState(false);
   const [recordingRequest, setRecordingRequest] = useState(0);
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
@@ -113,6 +118,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
+      // ⌘K toggles the palette; a Korean IME mid-composition keeps its keys. While it is open nothing else fires behind it.
+      if (isPaletteShortcut(event)) { if (!event.isComposing && event.keyCode !== 229) { event.preventDefault(); setPalette((open) => !open); } return; }
+      if (palette) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
       if (event.shiftKey) return;
@@ -128,9 +136,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order]);
+  }, [openSettings, openProfile, openChat, sheet, order, palette]);
+  const closePalette = useCallback(() => setPalette(false), []);
+  const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
+      <CommandRegistryContext.Provider value={registry}>
       <div className="shell swift-shell">
         <div className="window-drag-strip" data-tauri-drag-region="true" />
         <aside className="sidebar">
@@ -170,7 +181,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
               memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} owner={owner} />}
         </main>
+        {palette && <CommandPalette commands={[
+          ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
+          ...[...registry.values()].flat(),
+        ]} threads={threadEntries({ t, threads: Array.isArray(chat.threads) ? chat.threads : [], threadIds: order, openThread: openChat })}
+          onRun={runPalette} onClose={closePalette} />}
       </div>
+      </CommandRegistryContext.Provider>
     </OwnerGenerationContext.Provider>
   );
 }

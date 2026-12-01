@@ -970,5 +970,15 @@
   "worldSourcesMissing": "Couldn’t read {sources} right now. They count again once they load.",
   "connectPeopleError": "Couldn’t read the people Arca knows.",
   "threadArchiveConfirmUnknown": "Couldn’t check whether “{title}” is still working. Archiving stops anything it runs.",
-  "queuedViaName": "Sends with {name}"
+  "queuedViaName": "Sends with {name}",
+  "cpTitle": "Command palette",
+  "cpPlaceholder": "Search commands and chats",
+  "cpCommands": "Commands",
+  "cpOpenPlace": "Open {place}",
+  "cpOpenSettings": "Open settings",
+  "cpPreviousChat": "Previous chat",
+  "cpNextChat": "Next chat",
+  "cpTerminal": "Show or hide terminal",
+  "cpEmpty": "Nothing matches.",
+  "cpHint": "↑↓ to move · Enter to run · Esc to close"
 }

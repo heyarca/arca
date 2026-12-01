@@ -1,3 +1,4 @@
+import { useRegisterCommands } from "../data/commandPalette";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
@@ -342,6 +343,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     button.scrollIntoView({ block: "nearest" });
     if (button.getAttribute("aria-expanded") !== "true") button.click();
   };
+  // ⌘K lists what this chat can do now, the same actions the / menu runs.
+  useRegisterCommands("chat", [
+    { id: "terminal", label: t("cpTerminal"), shortcut: "⌘J", run: () => setTerminal((was) => !was) },
+    ...(thread && data.threadDiff ? [{ id: "diff", label: t("viewDiff"), run: () => press("diff"),
+      enabled: () => Boolean(threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]:not(:disabled)")) }] : []),
+  ]);
   const composerMenu = {
     data,
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },

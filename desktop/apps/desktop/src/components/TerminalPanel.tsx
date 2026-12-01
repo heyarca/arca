@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { useRegisterCommands } from "../data/commandPalette";
 import type { DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
@@ -45,6 +46,7 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     setFresh(slot);
     setTabs(value => ({ ...value, items: [...value.items, { slot, name: "" }] }));
   };
+  useRegisterCommands("terminal", enabled && !closing && tabs.items.length < terminalLimit ? [{ id: "terminal-new", label: t("terminalNew"), shortcut: "⌘T", run: add }] : []);
   const closeTab = async () => {
     if (!threadId || !data.closeTerminal || closing) return;
     setClosing(true); setCloseFailed(false);

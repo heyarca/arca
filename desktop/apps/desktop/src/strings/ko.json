@@ -970,5 +970,15 @@
   "worldSourcesMissing": "지금 읽지 못한 항목: {sources}. 읽히면 다시 더해요.",
   "connectPeopleError": "Arca가 아는 사람 목록을 읽지 못했어요.",
   "threadArchiveConfirmUnknown": "‘{title}’ 대화가 아직 일하는지 확인하지 못했어요. 보관하면 진행 중인 작업이 멈춰요.",
-  "queuedViaName": "보낼 AI: {name}"
+  "queuedViaName": "보낼 AI: {name}",
+  "cpTitle": "명령 팔레트",
+  "cpPlaceholder": "명령이나 대화 찾기",
+  "cpCommands": "명령",
+  "cpOpenPlace": "{place} 열기",
+  "cpOpenSettings": "설정 열기",
+  "cpPreviousChat": "이전 대화",
+  "cpNextChat": "다음 대화",
+  "cpTerminal": "터미널 열기·닫기",
+  "cpEmpty": "맞는 항목이 없어요.",
+  "cpHint": "↑↓ 이동 · Enter 실행 · Esc 닫기"
 }
