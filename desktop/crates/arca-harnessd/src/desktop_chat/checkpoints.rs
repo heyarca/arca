@@ -19,9 +19,12 @@ fn root_turns(p: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     })
 }
 
+/// Files listed per turn for read-only summaries (the paired phone). `fileCount` keeps the total.
+pub(super) const SUMMARY_FILES: usize = 50;
+
 /// The turns the chat offers "View diff" and "Undo" for. A turn whose snapshot was read and is
 /// empty (a reply that touched nothing) has nothing to show or restore; one whose snapshot is
-/// missing stays, because files may have changed.
+/// missing stays, because files may have changed. Each turn also carries a capped file summary.
 pub(super) fn turns(p: &Value) -> Value {
     let mut turns: Vec<_> = root_turns(p)
         .filter(|c| c["status"] != "ready" || c["files"].as_array().is_some_and(|f| !f.is_empty()))
@@ -30,7 +33,15 @@ pub(super) fn turns(p: &Value) -> Value {
     json!(
         turns
             .into_iter()
-            .map(|c| json!({"runId":c["runId"],"ordinal":c["appRunOrdinal"]}))
+            .map(|c| {
+                let all: Vec<_> = rows(c, "files").filter(|f| f["path"].is_string()).collect();
+                let files: Vec<_> = all
+                    .iter()
+                    .take(SUMMARY_FILES)
+                    .map(|f| json!({"path":f["path"].as_str().unwrap_or_default().chars().take(512).collect::<String>(),"additions":f["additions"].as_u64().unwrap_or(0),"deletions":f["deletions"].as_u64().unwrap_or(0)}))
+                    .collect();
+                json!({"runId":c["runId"],"ordinal":c["appRunOrdinal"],"fileCount":all.len(),"files":files})
+            })
             .collect::<Vec<_>>()
     )
 }
@@ -422,7 +433,28 @@ mod tests {
                 run("edit", 3, "ready", json!([{"path":"a.rs","additions":1,"deletions":0}]))]});
         assert_eq!(
             turns(&p),
-            json!([{"runId":"gone","ordinal":2},{"runId":"edit","ordinal":3}])
+            json!([
+                {"runId":"gone","ordinal":2,"fileCount":0,"files":[]},
+                {"runId":"edit","ordinal":3,"fileCount":1,"files":[{"path":"a.rs","additions":1,"deletions":0}]}
+            ])
+        );
+    }
+
+    #[test]
+    fn turn_file_summaries_are_capped_but_keep_the_total() {
+        let many: Vec<_> = (0..SUMMARY_FILES + 7)
+            .map(|i| json!({"path":format!("f{i}.rs"),"additions":i,"deletions":1}))
+            .collect();
+        let p = json!({
+            "runs":[{"id":"big","status":"completed"}],
+            "checkpointScopes":[{"kind":"root_run","id":"root"}],
+            "checkpoints":[{"status":"ready","runId":"big","appRunOrdinal":1,"scopeId":"root","files":many}]});
+        let t = &turns(&p)[0];
+        assert_eq!(t["fileCount"], SUMMARY_FILES + 7);
+        assert_eq!(t["files"].as_array().unwrap().len(), SUMMARY_FILES);
+        assert_eq!(
+            t["files"][3],
+            json!({"path":"f3.rs","additions":3,"deletions":1})
         );
     }
 

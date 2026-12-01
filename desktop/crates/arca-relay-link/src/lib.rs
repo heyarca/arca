@@ -29,6 +29,11 @@ const STABLE_CONNECTION: Duration = Duration::from_secs(30);
 const MIN_BACKOFF: Duration = Duration::from_secs(3);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const REVISION_INTERVAL: Duration = Duration::from_secs(2);
+const CHANGED_FILES_CAP: usize = 50;
+// The relay closes frames over 256 KiB, so only the newest turns carry a file list.
+const CHANGED_FILES_TURNS: usize = 10;
+// The engine captures a turn's checkpoint just after the run settles.
+const CHECKPOINT_SETTLE: Duration = Duration::from_secs(3);
 static EVENTS: LazyLock<broadcast::Sender<Value>> = LazyLock::new(|| broadcast::channel(128).0);
 
 // Local wakeups never enter the push queue or contain question text.
@@ -327,6 +332,42 @@ fn phone_message(m: &Value, details: bool) -> Value {
     message
 }
 
+/// Adds the turn's changed-file summary to the last assistant message of each run that
+/// changed files (`checkpointTurns` comes from the desktop chat view). Read-only: paths and
+/// line counts only, never file contents.
+fn attach_changed_files(row: &Value, messages: &mut [Value]) {
+    let turns: HashMap<&str, &Value> = row["checkpointTurns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["fileCount"].as_u64().is_some_and(|n| n > 0))
+        .filter_map(|t| Some((t["runId"].as_str()?, t)))
+        .collect();
+    if turns.is_empty() {
+        return;
+    }
+    let mut last = HashMap::<&str, usize>::new();
+    for (i, m) in row["messages"].as_array().into_iter().flatten().enumerate() {
+        if let (true, Some(run)) = (m["role"] == "assistant", m["runId"].as_str()) {
+            last.insert(run, i);
+        }
+    }
+    let mut newest: Vec<_> = last.into_iter().collect();
+    newest.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
+    for (run, i) in newest.into_iter().take(CHANGED_FILES_TURNS) {
+        if let (Some(turn), Some(message)) = (turns.get(run), messages.get_mut(i)) {
+            let files: Vec<_> = turn["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(CHANGED_FILES_CAP)
+                .cloned()
+                .collect();
+            message["changedFiles"] = json!({"count": turn["fileCount"], "files": files});
+        }
+    }
+}
+
 /// Older clients summarize attachments in text.
 fn phone_text(m: &Value, images: usize, files: usize) -> Value {
     let count = |n: usize, one: &str| match n {
@@ -395,12 +436,15 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
             let row = read_json(chat, &path).await?;
             let mut running = row["runInProgress"] == true;
             let snapshot = |row: &Value| -> Result<Value, ()> {
-                let messages: Vec<_> = row["messages"]
+                let mut messages: Vec<_> = row["messages"]
                     .as_array()
                     .ok_or(())?
                     .iter()
                     .map(|m| phone_message(m, details))
                     .collect();
+                if details {
+                    attach_changed_files(row, &mut messages);
+                }
                 let mut value = frame("snapshot", json!({"messages":messages}));
                 if details {
                     value["pendingQuestions"] = json!(pending(row));
@@ -409,10 +453,16 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                 Ok(value)
             };
             let mut last = pending(&row);
+            let mut turns = row["checkpointTurns"].clone();
+            let mut settle = details;
             tx.send(snapshot(&row)?).await.map_err(|_| ())?;
             while running || details {
                 // Idle open threads wait for local events without polling the engine or relay.
                 let finished = tokio::select! {
+                    _ = tokio::time::sleep(CHECKPOINT_SETTLE), if settle => {
+                        settle = false;
+                        false
+                    }
                     event = changes.recv(), if details => {
                         if let Ok(id) = event && id != thread { continue; }
                         false
@@ -425,7 +475,12 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                 };
                 let row = read_json(chat, &path).await?;
                 let questions = pending(&row);
-                if row["runInProgress"] != true && (running || finished || !last.is_empty()) {
+                let files_changed = details && row["checkpointTurns"] != turns;
+                if row["runInProgress"] != true
+                    && (running || finished || !last.is_empty() || files_changed)
+                {
+                    settle = details && (running || finished);
+                    turns = row["checkpointTurns"].clone();
                     tx.send(snapshot(&row)?).await.map_err(|_| ())?;
                 } else if details && questions != last {
                     tx.send(frame("questions", json!({"pendingQuestions":questions})))
@@ -583,6 +638,99 @@ mod tests {
         let detailed = phone_message(&mixed, true);
         assert_eq!(detailed["text"], mixed["markdown"]);
         assert_eq!(detailed["attachments"], mixed["attachments"]);
+    }
+
+    #[test]
+    fn detailed_snapshots_carry_each_turns_changed_files_on_its_last_assistant_message() {
+        let files: Vec<_> = (0..CHANGED_FILES_CAP + 5)
+            .map(|i| json!({"path":format!("f{i}.rs"),"additions":i,"deletions":0}))
+            .collect();
+        let row = json!({
+            "messages":[
+                {"id":"u1","role":"user","markdown":"edit","runId":"r1"},
+                {"id":"a1","role":"assistant","markdown":"working","runId":"r1"},
+                {"id":"a2","role":"assistant","markdown":"done","runId":"r1"},
+                {"id":"u2","role":"user","markdown":"just chat","runId":"r2"},
+                {"id":"a3","role":"assistant","markdown":"hello","runId":"r2"}],
+            "checkpointTurns":[
+                {"runId":"r1","ordinal":1,"fileCount":CHANGED_FILES_CAP + 5,"files":files},
+                {"runId":"r2","ordinal":2,"fileCount":0,"files":[]}]});
+        let build = |details| {
+            let mut m: Vec<_> = row["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| phone_message(m, details))
+                .collect();
+            if details {
+                attach_changed_files(&row, &mut m);
+            }
+            m
+        };
+        let m = build(true);
+        assert!(m[0].get("changedFiles").is_none() && m[1].get("changedFiles").is_none());
+        assert!(m[3].get("changedFiles").is_none() && m[4].get("changedFiles").is_none());
+        assert_eq!(m[2]["changedFiles"]["count"], CHANGED_FILES_CAP + 5);
+        assert_eq!(
+            m[2]["changedFiles"]["files"].as_array().unwrap().len(),
+            CHANGED_FILES_CAP
+        );
+        assert_eq!(
+            m[2]["changedFiles"]["files"][1],
+            json!({"path":"f1.rs","additions":1,"deletions":0})
+        );
+        // Only the newest turns carry a list, keeping snapshots under the relay's frame limit.
+        let busy: Vec<_> = (0..CHANGED_FILES_TURNS + 3).map(|i| json!({"id":format!("a{i}"),"role":"assistant","markdown":"x","runId":format!("r{i}")})).collect();
+        let turns: Vec<_> = (0..CHANGED_FILES_TURNS + 3).map(|i| json!({"runId":format!("r{i}"),"ordinal":i,"fileCount":1,"files":[{"path":"a","additions":1,"deletions":0}]})).collect();
+        let mut out: Vec<_> = busy.iter().map(|m| phone_message(m, true)).collect();
+        attach_changed_files(&json!({"messages":busy,"checkpointTurns":turns}), &mut out);
+        assert_eq!(
+            out.iter()
+                .filter(|m| m.get("changedFiles").is_some())
+                .count(),
+            CHANGED_FILES_TURNS
+        );
+        assert!(out[2].get("changedFiles").is_none() && out[3].get("changedFiles").is_some());
+        // Older clients never see the new field, and projectless chats have no turns at all.
+        assert!(build(false).iter().all(|m| m.get("changedFiles").is_none()));
+        let mut none = vec![phone_message(&row["messages"][2], true)];
+        attach_changed_files(
+            &json!({"messages":row["messages"],"checkpointTurns":[]}),
+            &mut none,
+        );
+        assert!(none[0].get("changedFiles").is_none());
+    }
+
+    #[tokio::test]
+    async fn open_with_details_reads_checkpoints_that_land_just_after_the_run() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = reads.clone();
+        let chat = Router::new().route("/v3/chat/threads/{id}", get(move || {
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                let turns = if n == 0 { json!([]) } else { json!([{"runId":"r1","ordinal":1,"fileCount":1,"files":[{"path":"a.rs","additions":2,"deletions":1}]}]) };
+                Json(json!({"messages":[{"id":"a","role":"assistant","markdown":"Done","runId":"r1"}],"checkpointTurns":turns,"runInProgress":false}))
+            }
+        }));
+        let (tx, mut rx) = mpsc::channel(8);
+        let id = "b".repeat(64);
+        tokio::time::pause();
+        let task = tokio::spawn(async move {
+            let _ = respond(
+                &chat,
+                &json!({"type":"open","request":"r","channel":"c","thread":id,"details":true}),
+                &tx,
+            )
+            .await;
+        });
+        let first = rx.recv().await.unwrap();
+        assert!(first["messages"][0].get("changedFiles").is_none());
+        let second = rx.recv().await.unwrap();
+        assert_eq!(
+            second["messages"][0]["changedFiles"],
+            json!({"count":1,"files":[{"path":"a.rs","additions":2,"deletions":1}]})
+        );
+        task.abort();
     }
 
     #[test]
