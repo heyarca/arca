@@ -41,6 +41,7 @@ const members = [
   "harnessEndpoint",
   "openExternal",
   "pickFolder",
+  "microphoneAccess",
   "notes",
   "revealPath",
   "shareText",

@@ -216,6 +216,14 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     const picked = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "createDirectory"] });
     return picked.canceled ? null : picked.filePaths[0] ?? null;
   };
+  // The bundled daemon records the microphone, but only this process can show the macOS prompt: asked from
+  // the daemon, an undetermined permission blocks the start forever. Resolve it here first.
+  ipcMain.handle("arca:microphone-access", async (event) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    const status = systemPreferences.getMediaAccessStatus("microphone");
+    if (status === "not-determined") return systemPreferences.askForMediaAccess("microphone");
+    return status === "granted";
+  });
   ipcMain.handle("arca:pick-folder", async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
     return pickFolder();

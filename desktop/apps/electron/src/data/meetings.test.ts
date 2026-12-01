@@ -33,3 +33,14 @@ it("shares the idle status poll and switches cadence as soon as recording starts
     vi.useRealTimers();
   }
 });
+
+it("asks for the microphone before the daemon records and never starts without it", async () => {
+  const request = vi.fn(async () => Response.json({ phase: "recording", elapsedMs: 0, sessionId: "a", recoverable: false }));
+  const client = new DaemonClient({ baseUrl: "http://localhost", fetch: request });
+  const denied = localCapture(client, () => 0, async () => false);
+  await expect(denied.start(false)).rejects.toEqual({ kind: "microphoneDenied" });
+  expect(request).not.toHaveBeenCalled();
+  const allowed = localCapture(client, () => 0, async () => true);
+  await expect(allowed.start(false)).resolves.toMatchObject({ phase: "recording" });
+  expect(request).toHaveBeenCalledOnce();
+});
