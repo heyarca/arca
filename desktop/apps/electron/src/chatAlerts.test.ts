@@ -1,0 +1,171 @@
+// Regression tests for the briefing chat-event pipe and the briefing data
+// routes the UI consumes. The briefing event uses the reserved thread id and a
+// stable message id; ordinary events keep the 64-hex rule.
+
+import { describe, expect, it, vi } from "vitest";
+import { BRIEFING_THREAD_ID, chatAlertCoordinator, readChatSignal } from "./chatAlerts";
+import { DaemonClient } from "./data/daemon";
+import { electronDesktopData } from "./data/electronData";
+import type { BriefingState, SignInSnapshot } from "../../desktop/src/data/contract";
+import type { ElectronSignIn } from "./data/electronSignIn";
+
+const hex = "a".repeat(64);
+
+describe("readChatSignal", () => {
+  it("parses ordinary events for 64-hex threads only", () => {
+    expect(readChatSignal(`chat-event {"kind":"finished","thread":"${hex}","id":"run-1"}`))
+      .toEqual({ kind: "finished", thread: hex, id: "run-1" });
+    expect(readChatSignal(`chat-event {"kind":"refresh","thread":"${hex}","id":"x"}`)?.kind).toBe("refresh");
+    expect(readChatSignal(`chat-event {"kind":"finished","thread":"short","id":"run-1"}`)).toBeNull();
+  });
+
+  it("accepts the briefing event only with the reserved thread id", () => {
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-1"}`))
+      .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-1" });
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${hex}","id":"brief-1"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"briefings","id":"brief-1"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"finished","thread":"${BRIEFING_THREAD_ID}","id":"run-1"}`)).toBeNull();
+  });
+
+  it("rejects malformed payloads and oversized ids", () => {
+    expect(readChatSignal("listening 9323")).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"${"x".repeat(257)}"}`)).toBeNull();
+  });
+});
+
+type Host = Parameters<typeof chatAlertCoordinator>[0];
+
+function host(overrides: Partial<Host> = {}) {
+  const calls = { badge: [] as number[], show: [] as string[], open: [] as string[], refresh: [] as string[] };
+  const h: Host = {
+    enabled: () => true,
+    focused: () => false,
+    badge: (n) => calls.badge.push(n),
+    show: (kind, open) => { calls.show.push(kind); open(); },
+    open: (thread) => calls.open.push(thread),
+    refresh: (thread) => calls.refresh.push(thread),
+    ...overrides,
+  };
+  return { h, calls };
+}
+
+describe("chatAlertCoordinator", () => {
+  const signal = (id: string) => ({ kind: "briefing" as const, thread: BRIEFING_THREAD_ID, id });
+
+  it("refreshes the reserved thread and alerts once per stable message id", () => {
+    const { h, calls } = host();
+    const alerts = chatAlertCoordinator(h);
+    alerts.receive(signal("brief-1"));
+    // A daemon restart may repeat the event for the committed message; the
+    // stable id is the dedupe key, so the alert never doubles.
+    alerts.receive(signal("brief-1"));
+    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID, BRIEFING_THREAD_ID]);
+    expect(calls.show).toEqual(["briefing"]);
+    expect(calls.open).toEqual([BRIEFING_THREAD_ID]);
+    expect(calls.badge).toEqual([1]);
+  });
+
+  it("keeps the global notification gate and the focused-window rule", () => {
+    const muted = host({ enabled: () => false });
+    chatAlertCoordinator(muted.h).receive(signal("brief-2"));
+    expect(muted.calls.show).toEqual([]);
+    expect(muted.calls.badge).toEqual([]);
+    expect(muted.calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+
+    const focused = host({ focused: () => true });
+    chatAlertCoordinator(focused.h).receive(signal("brief-3"));
+    expect(focused.calls.show).toEqual([]);
+    expect(focused.calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+  });
+
+  it("hands the briefing kind to the shell so it picks the fixed briefing copy", () => {
+    const { h, calls } = host();
+    chatAlertCoordinator(h).receive(signal("brief-4"));
+    expect(calls.show).toEqual(["briefing"]);
+    expect(calls.open).toEqual([BRIEFING_THREAD_ID]);
+  });
+});
+
+const snapshot = (): SignInSnapshot => ({
+  revision: 1,
+  state: { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", name: null, plan: null, stats: null } },
+  error: null, relayGeneration: 5, relayConfigured: false, ownerGeneration: 7,
+});
+
+const signIn = (): ElectronSignIn => ({
+  snapshot: () => snapshot(),
+  subscribe: () => () => undefined,
+  start: async () => ({ status: "idle" }),
+  checkAgain: async () => ({ status: "idle" }),
+  cancel: () => ({ status: "idle" }),
+  signOut: async () => ({ status: "idle" }),
+  ownerGeneration: () => 7,
+  relayGeneration: () => 5,
+});
+
+const state: BriefingState = {
+  revision: 3,
+  settings: {
+    enabled: false, consentToModelProcessing: false, language: "en", timezone: "UTC",
+    morningTime: "08:00", quietStart: "22:00", quietEnd: "07:00",
+    deadlineNudges: true, notifications: true, interests: "", displayName: "",
+    weather: null, sources: [],
+  },
+  nextScheduledAt: null,
+  recentRuns: [],
+  settingsAudit: [],
+};
+
+describe("briefing routes over the daemon client", () => {
+  it("reads BriefingState from GET /v3/briefings", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(state));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.briefings!.state();
+    expect(transport.mock.calls.map(([url, init]) => [String(url), init?.method]))
+      .toEqual([["http://127.0.0.1:1234/v3/briefings", "GET"]]);
+  });
+
+  it("saves settings with the expected revision and reads locations explicitly", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(state));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.briefings!.saveSettings(3, state.settings);
+    await data.briefings!.locations("Yeouido");
+    const calls = transport.mock.calls;
+    expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      ["http://127.0.0.1:1234/v3/briefings/settings", "PUT"],
+      ["http://127.0.0.1:1234/v3/briefings/locations?q=Yeouido", "GET"],
+    ]);
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({ expectedRevision: 3, settings: state.settings });
+  });
+
+  it("requests a manual run by commandId and clears history by revision", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(state));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.briefings!.run("cmd-1");
+    await data.briefings!.run("cmd-1");
+    await data.briefings!.clearHistory(3);
+    const calls = transport.mock.calls;
+    expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      ["http://127.0.0.1:1234/v3/briefings/run", "POST"],
+      ["http://127.0.0.1:1234/v3/briefings/run", "POST"],
+      ["http://127.0.0.1:1234/v3/briefings/history/clear", "POST"],
+    ]);
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({ commandId: "cmd-1" });
+    expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ commandId: "cmd-1" });
+    expect(JSON.parse(String(calls[2]?.[1]?.body))).toEqual({ expectedRevision: 3 });
+  });
+
+  it("surfaces the daemon's settings revision conflict instead of hiding it", async () => {
+    const transport = vi.fn<typeof fetch>(async (_url, init) =>
+      init?.method === "PUT"
+        ? Response.json({ code: "briefingConflict", message: "settings revision moved" }, { status: 409 })
+        : Response.json(state));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await expect(data.briefings!.saveSettings(1, state.settings)).rejects.toMatchObject({ code: "briefingConflict" });
+  });
+});
