@@ -436,7 +436,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
-        </article> : <div className="chat-welcome">
+        </article> : (!chat.selectedId || (Array.isArray(chat.messages) && chat.messages.length === 0)) ? <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
           {ai.ready === true ? <>
@@ -451,7 +451,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             {replied && welcomeExtra}
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
-        </div>}
+        </div> : null}
       {!briefing && <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null} via={queuedVia}

@@ -142,7 +142,8 @@ export function useChat(data: DesktopData) {
     selectedRef.current = id;
     setSelectedId(id);
     setDetail(null);
-    setMessages(null);
+    // Keep the previous conversation painted while this one loads: clearing here
+    // rendered the welcome screen for a frame on every switch.
     setPending(null);
     sendingRef.current = false;
     try {

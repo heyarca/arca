@@ -142,6 +142,8 @@ it("searches actual history and returns from a thread to the welcome view", asyn
 it("shows the welcome instead of a blank transcript for an empty saved conversation", async () => {
   render(<LanguageProvider><Chat data={fixtureData({ listChatThreads: async () => threads })} /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Weekend plan" }));
+  // The previous conversation stays painted while the empty one loads; the
+  // welcome replaces it as soon as the (empty) transcript resolves.
+  expect(await screen.findByRole("button", { name: labels.characterEditorOpen })).toBeTruthy();
   expect(screen.queryByRole("article")).toBeNull();
-  expect(screen.getByRole("button", { name: labels.characterEditorOpen })).toBeTruthy();
 });
