@@ -5,9 +5,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { BRIEFING_THREAD_ID, chatAlertCoordinator, readChatSignal } from "./chatAlerts";
 import { DaemonClient } from "./data/daemon";
-import { electronDesktopData } from "./data/electronData";
-import type { BriefingState, SignInSnapshot } from "../../desktop/src/data/contract";
-import type { ElectronSignIn } from "./data/electronSignIn";
+import { electronBriefings } from "./data/electronData";
+import type { BriefingState } from "../../desktop/src/data/contract";
 
 const hex = "a".repeat(64);
 
@@ -87,23 +86,6 @@ describe("chatAlertCoordinator", () => {
   });
 });
 
-const snapshot = (): SignInSnapshot => ({
-  revision: 1,
-  state: { status: "linked", identity: { userId: "u", organizationId: "o", email: "e@arca.test", name: null, plan: null, stats: null } },
-  error: null, relayGeneration: 5, relayConfigured: false, ownerGeneration: 7,
-});
-
-const signIn = (): ElectronSignIn => ({
-  snapshot: () => snapshot(),
-  subscribe: () => () => undefined,
-  start: async () => ({ status: "idle" }),
-  checkAgain: async () => ({ status: "idle" }),
-  cancel: () => ({ status: "idle" }),
-  signOut: async () => ({ status: "idle" }),
-  ownerGeneration: () => 7,
-  relayGeneration: () => 5,
-});
-
 const state: BriefingState = {
   revision: 3,
   settings: {
@@ -120,19 +102,17 @@ const state: BriefingState = {
 describe("briefing routes over the daemon client", () => {
   it("reads BriefingState from GET /v3/briefings", async () => {
     const transport = vi.fn<typeof fetch>(async () => Response.json(state));
-    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
-      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
-    await data.briefings!.state();
+    const briefings = electronBriefings(new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }));
+    await briefings.state();
     expect(transport.mock.calls.map(([url, init]) => [String(url), init?.method]))
       .toEqual([["http://127.0.0.1:1234/v3/briefings", "GET"]]);
   });
 
   it("saves settings with the expected revision and reads locations explicitly", async () => {
     const transport = vi.fn<typeof fetch>(async () => Response.json(state));
-    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
-      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
-    await data.briefings!.saveSettings(3, state.settings);
-    await data.briefings!.locations("Yeouido");
+    const briefings = electronBriefings(new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }));
+    await briefings.saveSettings(3, state.settings);
+    await briefings.locations("Yeouido");
     const calls = transport.mock.calls;
     expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
       ["http://127.0.0.1:1234/v3/briefings/settings", "PUT"],
@@ -143,11 +123,10 @@ describe("briefing routes over the daemon client", () => {
 
   it("requests a manual run by commandId and clears history by revision", async () => {
     const transport = vi.fn<typeof fetch>(async () => Response.json(state));
-    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
-      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
-    await data.briefings!.run("cmd-1");
-    await data.briefings!.run("cmd-1");
-    await data.briefings!.clearHistory(3);
+    const briefings = electronBriefings(new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }));
+    await briefings.run("cmd-1");
+    await briefings.run("cmd-1");
+    await briefings.clearHistory(3);
     const calls = transport.mock.calls;
     expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
       ["http://127.0.0.1:1234/v3/briefings/run", "POST"],
@@ -164,8 +143,7 @@ describe("briefing routes over the daemon client", () => {
       init?.method === "PUT"
         ? Response.json({ code: "briefingConflict", message: "settings revision moved" }, { status: 409 })
         : Response.json(state));
-    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
-      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
-    await expect(data.briefings!.saveSettings(1, state.settings)).rejects.toMatchObject({ code: "briefingConflict" });
+    const briefings = electronBriefings(new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }));
+    await expect(briefings.saveSettings(1, state.settings)).rejects.toMatchObject({ code: "briefingConflict" });
   });
 });

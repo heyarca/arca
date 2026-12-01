@@ -253,6 +253,20 @@ function parseJson<T>(text: string): T | null {
 // DesktopData: sign-in over the cloud flow, relay and meetings degraded
 // ---------------------------------------------------------------------------
 
+/// The briefing capability over the daemon client. The adapter attaches it
+/// only for the bundled private-chat endpoint (the daemon that owns the
+/// briefing store), never as a probe of the configured general daemon: no
+/// 404 polling fallback.
+export function electronBriefings(client: DaemonClient): NonNullable<DesktopData["briefings"]> {
+  return {
+    state: () => client.json<BriefingState>("GET", "/v3/briefings"),
+    saveSettings: (expectedRevision, settings) => client.json<BriefingState>("PUT", "/v3/briefings/settings", { expectedRevision, settings }),
+    locations: (query) => client.json<WeatherLocation[]>("GET", "/v3/briefings/locations?q=" + encodeURIComponent(query)),
+    run: (commandId) => client.json<BriefingRun>("POST", "/v3/briefings/run", { commandId }),
+    clearHistory: (expectedRevision) => client.json<BriefingState>("POST", "/v3/briefings/history/clear", { expectedRevision }),
+  };
+}
+
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
@@ -422,13 +436,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     } } : {}),
     openFileInEditor: async (path, threadId) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId }); },
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
-    briefings: {
-      state: () => daemon().json<BriefingState>("GET", "/v3/briefings"),
-      saveSettings: (expectedRevision, settings) => daemon().json<BriefingState>("PUT", "/v3/briefings/settings", { expectedRevision, settings }),
-      locations: (query) => daemon().json<WeatherLocation[]>("GET", "/v3/briefings/locations?q=" + encodeURIComponent(query)),
-      run: (commandId) => daemon().json<BriefingRun>("POST", "/v3/briefings/run", { commandId }),
-      clearHistory: (expectedRevision) => daemon().json<BriefingState>("POST", "/v3/briefings/history/clear", { expectedRevision }),
-    },
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
