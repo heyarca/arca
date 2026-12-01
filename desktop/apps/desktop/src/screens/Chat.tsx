@@ -148,7 +148,41 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const draftId = useRef<{ draft: string; id: string } | null>(null);
   const [mdFile, setMdFile] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
-  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
+  const [restore, setRestore] = useState<
+    | { type: "pending" | "paused"; thread: string; run: string; request: string; revision: number }
+    | { type: "notice"; thread: string; key: "undoFailed" | "undoPartial" | "undoDone" | "undoRefreshError"; revision: number }
+    | null
+  >(null);
+  const { refresh, viewGeneration } = chat;
+  useEffect(() => {
+    if (restore?.type !== "pending" || restore.thread !== chat.selectedId || !data.revertStatus) return;
+    const { thread, run, request, revision } = restore;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const readStatus = data.revertStatus;
+    const check = async () => {
+      try {
+        const { status } = await readStatus(thread, run, request);
+        if (cancelled) return;
+        if (status === "pending") {
+          timer = setTimeout(() => void check(), 500);
+          return;
+        }
+        let key: "undoFailed" | "undoPartial" | "undoDone" | "undoRefreshError" = "undoFailed";
+        if (status === "restored" || status === "partial") {
+          key = status === "restored" ? "undoDone" : "undoPartial";
+          try { await refresh(thread); } catch { key = "undoRefreshError"; }
+        }
+        if (!cancelled) {
+          setRestore({ type: "notice", thread, key, revision: revision + 1 });
+        }
+      } catch {
+        if (!cancelled) setRestore({ ...restore, type: "paused" });
+      }
+    };
+    void check();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [restore, data.revertStatus, chat.selectedId, refresh, viewGeneration]);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
   useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
@@ -418,14 +452,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
-                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
-                    const result = partial ? "undoPartial" : "undoDone";
-                    const generation = chat.viewGeneration;
-                    void chat.refresh(thread.id).then(() => {
-                      if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
-                    }, () => {
-                      if (chat.isCurrentView(generation)) setRestore({ thread: thread.id, key: "undoRefreshError", revision: 0 });
-                    });
+                  busy={chat.busy || (restore?.thread === thread.id && restore.type !== "notice")} isolated={Boolean(chat.detail.worktreePath)}
+                  onStarted={request => {
+                    if (chat.isCurrentView(chat.viewGeneration)) setRestore(previous => ({
+                      type: "pending", thread: thread.id, run: runId, request, revision: previous?.revision ?? 0,
+                    }));
                   }} />}
               </div> : undefined}
               work={work} data={data}
@@ -436,7 +467,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
-          {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={threadFolder} />}
@@ -458,6 +488,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">
+        {restore?.thread === chat.selectedId && restore.type === "notice" && <p className="chat-notice" role="status">{t(restore.key)}</p>}
+        {restore?.thread === chat.selectedId && restore.type === "pending" && <p className="chat-notice" role="status">{t("undoPending")}</p>}
+        {restore?.thread === chat.selectedId && restore.type === "paused" && <p className="chat-notice" role="status">{t("undoUnknown")}{" "}
+          <button onClick={() => setRestore({ ...restore, type: "pending" })}>{t("undoCheck")}</button></p>}
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
           canSend={Boolean(manualQueuedSelection) && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}

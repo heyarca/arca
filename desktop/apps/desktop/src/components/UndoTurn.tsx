@@ -1,19 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { DesktopData, RevertPreview } from "../data/contract";
-import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 
-type Step = { type: "idle" | "loading" | "sending" } | { type: "confirm"; preview: RevertPreview }
-  | { type: "poll"; request: string; paused: boolean } | { type: "notice"; key: StringKey };
+type Step = { type: "idle" | "loading" | "sending" | "previewError" | "sendError" } | { type: "confirm"; preview: RevertPreview };
 
-export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
+export function UndoTurn({ data, thread, run, busy, isolated, onStarted }: {
   data: DesktopData; thread: string; run: string; busy: boolean; isolated: boolean;
-  onDone: (partial: boolean) => void;
+  onStarted: (request: string) => void;
 }) {
   const { t } = useLanguage();
   const [step, set] = useState<Step>({ type: "idle" });
-  const done = useRef(onDone);
-  done.current = onDone;
   const generation = useRef(0);
   useEffect(() => {
     if (busy) {
@@ -22,25 +18,6 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
     }
     return () => { generation.current++; };
   }, [busy]);
-  useEffect(() => {
-    if (step.type !== "poll" || step.paused || !data.revertStatus) return;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const request = step.request;
-    const check = async () => {
-      try {
-        const result = await data.revertStatus!(thread, run, request);
-        if (!current) return;
-        if (result.status === "pending") timer = setTimeout(() => void check(), 500);
-        else if (result.status === "restored" || result.status === "partial") {
-          set({ type: "idle" });
-          done.current(result.status === "partial");
-        } else set({ type: "notice", key: "undoFailed" });
-      } catch { if (current) set({ type: "poll", request, paused: true }); }
-    };
-    void check();
-    return () => { current = false; clearTimeout(timer); };
-  }, [data, thread, run, step]);
   const preview = async () => {
     if (!data.previewRevert || busy) return;
     const id = ++generation.current;
@@ -48,20 +25,22 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
     try {
       const result = await data.previewRevert(thread, run);
       if (id === generation.current) set({ type: "confirm", preview: result });
-    } catch { if (id === generation.current) set({ type: "notice", key: "undoReviewError" }); }
+    } catch { if (id === generation.current) set({ type: "previewError" }); }
   };
   const confirm = async () => {
     if (!data.revertTurn || busy || step.type !== "confirm") return;
     set({ type: "sending" });
     try {
       const { requestId } = await data.revertTurn(thread, run, step.preview);
-      set({ type: "poll", request: requestId, paused: false });
-    } catch { set({ type: "notice", key: "undoFailed" }); }
+      onStarted(requestId);
+      set({ type: "idle" });
+    } catch { set({ type: "sendError" }); }
   };
   return <div className="checkpoint-undo"><button className="changed-action" title={!isolated ? t("undoShared") : undefined}
-    disabled={!isolated || busy || (step.type !== "idle" && step.type !== "notice")} onClick={() => void preview()}>{t("undoTurn")}</button>
+    disabled={!isolated || busy || (step.type === "loading" || step.type === "sending" || step.type === "confirm")} onClick={() => void preview()}>{t("undoTurn")}</button>
     {step.type === "loading" && <small role="status">{t("diffLoading")}</small>}
-    {step.type === "notice" && <small className="changed-note" role="status">{t(step.key)}</small>}
+    {step.type === "previewError" && <small className="changed-note" role="status">{t("undoReviewError")}</small>}
+    {step.type === "sendError" && <small className="changed-note" role="status">{t("undoFailed")}</small>}
     {step.type === "confirm" && !busy && <section className="checkpoint-confirm" role="group" aria-label={t("undoConfirm")}>
       <p>{t("undoExplain")}</p>{step.preview.files.length ? <ul>{step.preview.files.map(path => <li key={path}><code>{path}</code></li>)}</ul> : <p>{t("undoNoFiles")}</p>}
       {!!step.preview.possiblyCleaned?.length && <><p>{t("undoIgnored")}</p>
@@ -69,8 +48,6 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
       <button className="changed-action" onClick={() => set({ type: "idle" })}>{t("cancel")}</button>{" "}
       <button className="changed-action" onClick={() => void confirm()}>{t("undoConfirm")}</button>
     </section>}
-    {(step.type === "sending" || (step.type === "poll" && !step.paused)) && <small role="status">{t("undoPending")}</small>}
-    {step.type === "poll" && step.paused && <p role="status">{t("undoUnknown")}{" "}
-      <button onClick={() => set({ ...step, paused: false })}>{t("undoCheck")}</button></p>}
+    {step.type === "sending" && <small role="status">{t("undoPending")}</small>}
   </div>;
 }
