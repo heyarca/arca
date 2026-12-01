@@ -60,16 +60,26 @@ public enum MeetingOwner {
             let (a, b) = (tokens[0], owner)
             // "박민성" in onboarding, "민성" in the notes — or the reverse:
             // the given name of a three-syllable Korean name.
-            return (b.count == 3 && a == String(b.dropFirst())) || (a.count == 3 && b == String(a.dropFirst()))
+            return given(of: b) == a || given(of: a) == b
         }
-        // "Dana" for Dana Lee, or "Dana Lee" for an owner set up as "Dana":
-        // the given name, if it is more than an initial.
-        if tokens.count == 1, ownerTokens.count >= 2, let given = ownerTokens.first, given.count >= 3 {
+        // "Dana" / "Al" for Dana Lee / Al Smith: the given name, if it is more
+        // than an initial. A surname alone ("Lee", "Park") is not enough.
+        if tokens.count == 1, ownerTokens.count >= 2, let given = ownerTokens.first, given.count >= 2 {
             return tokens[0] == given
         }
-        if ownerTokens.count == 1, tokens.count >= 2, let given = tokens.first, given.count >= 3 {
-            return owner == given
+        // An owner set up as just "Dana": "Dana Lee", or "Lee Dana" in family-name order.
+        if ownerTokens.count == 1, tokens.count == 2, owner.count >= 2 {
+            return tokens.contains(owner)
         }
         return false
+    }
+
+    static let compoundSurnames: Set<String> = ["남궁", "제갈", "선우", "황보", "독고", "사공", "서문", "동방"]
+
+    /// 박민성 → 민성, 남궁민수 → 민수. Nil when the given name cannot be told apart.
+    static func given(of fullName: String) -> String? {
+        if fullName.count == 3 { return String(fullName.dropFirst()) }
+        if fullName.count == 4, compoundSurnames.contains(String(fullName.prefix(2))) { return String(fullName.dropFirst(2)) }
+        return nil
     }
 }

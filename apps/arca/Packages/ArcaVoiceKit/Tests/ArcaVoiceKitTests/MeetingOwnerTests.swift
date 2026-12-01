@@ -25,6 +25,12 @@ import ArcaVoiceCore
         #expect(mine("Dana Lee", "Dana Lee"))
         #expect(mine("lee dana", "Dana Lee"))
         #expect(mine("Dana", "Dana Lee"))
+        #expect(mine("Al", "Al Smith"))          // a short given name is still a name
+        #expect(mine("Dana Lee", "Dana"))        // onboarding typed the given name only
+        #expect(mine("Lee Dana", "Dana"))
+        #expect(mine("Al Smith", "Al"))
+        #expect(mine("민수", "남궁민수"))          // compound surname
+        #expect(mine("남궁민수", "민수"))
     }
 
     /// The model writes honorifics, titles and shared tasks the way people talk.
@@ -52,6 +58,12 @@ import ArcaVoiceCore
         #expect(!mine("김민성", "박민성"))
         #expect(!mine("Minsung Kim", "Minsung Park"))
         #expect(!mine("Danae", "Dana"))
+        #expect(!mine("Alan", "Al"))
+        #expect(!mine("A", "Al Smith"))          // an initial
+        #expect(!mine("Smith", "Al Smith"))
+        #expect(!mine("남궁", "남궁민수"))
+        #expect(!mine("궁민수", "남궁민수"))
+        #expect(!mine("Dana Lee Kim", "Dana"))
     }
 
     @Test func otherNamesAndSpeakerLabelsAreNotMine() {
