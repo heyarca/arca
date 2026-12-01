@@ -27,7 +27,9 @@ export type HarnessProxy = { url: string; close(): Promise<void> };
 
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, OPTIONS",
+  // PUT is the briefing settings write (/v3/briefings/settings); a browser
+  // preflights it from the file:// renderer, so it must be listed here.
+  "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Last-Event-ID, Accept",
   "access-control-max-age": "600",
 };
