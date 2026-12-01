@@ -35,12 +35,12 @@ it("does not leave the new owner busy when a previous owner's command finishes l
   };
   const hook = renderHook(({ generation }) => useRecording(data, generation), { initialProps: { generation: 1 } });
   await act(async () => {});
-  let command!: Promise<void>;
+  let command!: Promise<boolean>;
   act(() => { command = hook.result.current.start(); });
   expect(hook.result.current.busy).toBe(true);
   hook.rerender({ generation: 2 });
   expect(hook.result.current.busy).toBe(false);
-  await act(async () => { finish(state); await command; });
+  await act(async () => { finish(state); expect(await command).toBe(false); });
   expect(hook.result.current.busy).toBe(false);
 });
 

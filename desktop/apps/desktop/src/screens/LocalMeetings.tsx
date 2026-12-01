@@ -291,7 +291,8 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
 export function LocalInsights({ api }: { api: LocalMeetings }) {
   const { t } = useLanguage();
   const { value, error } = useRead<LocalIndex>(api.list, true);
-  if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
+  if (error && !value) return <p role="status">{t("meetingLoadError")}</p>;
+  if (!value) return <div className="insights-list"><section><h2>{t("meetingWeek")}</h2><div className="workspace-skeleton" aria-hidden="true" /></section></div>;
   const recent = value.meetings.filter((m) => m.phase === "complete").slice(0, 8);
   const promises = promisesThisWeek(value, new Date());
   return (

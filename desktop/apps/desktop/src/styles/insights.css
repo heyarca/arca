@@ -47,3 +47,12 @@
 .insights > .insights-list > section .insights-card { background: var(--surface2); }
 .insights-sample-progress { display: grid; gap: 12px; }
 .insights > .insights-list--sample { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+
+.workspace-skeleton {
+  block-size: 0.75rem;
+  inline-size: min(12rem, 70%);
+  margin-block: 0.65rem;
+  border-radius: 0.375rem;
+  background: currentColor;
+  opacity: 0.12;
+}

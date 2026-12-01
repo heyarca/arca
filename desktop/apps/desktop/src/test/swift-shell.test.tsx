@@ -49,3 +49,19 @@ it("keeps one recording subscription and safety Stop available across navigation
   fireEvent.click(screen.getByRole("button", { name: labels.recordStop }));
   await waitFor(() => expect(capture.data.stop).toHaveBeenCalledTimes(1));
 });
+
+
+it("keeps the current screen and shows microphone instructions if local capture cannot start", async () => {
+  const capture = recorder();
+  vi.mocked(capture.data.start).mockRejectedValue({ kind: "microphoneDenied" });
+  const localMeetings = {
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: async () => { throw new Error("no meetings"); },
+    import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false,
+  };
+  render(<App data={fixtureData({ localMeetings })} recording={capture.data} />);
+  fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: labels.record }));
+  expect(await screen.findByText(labels.recordErrorMicrophoneDenied)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: labels.library })).toBeNull();
+  expect(localMeetings.list).not.toHaveBeenCalled();
+});

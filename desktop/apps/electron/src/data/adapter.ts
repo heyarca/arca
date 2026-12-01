@@ -171,7 +171,7 @@ export async function createElectronRuntime(
             return outcome;
           } finally { await reader.cancel().catch(() => undefined); }
         },
-        prepare: () => local.json<void>("POST", "/v3/talk/prepare"),
+        prepare: (signal) => local.json<void>("POST", "/v3/talk/prepare", undefined, signal),
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),

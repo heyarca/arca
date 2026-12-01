@@ -82,22 +82,26 @@ export function useTalk(api: TalkServices | undefined, generation: number, execu
       error: reason => { stop(); setError(reason); },
     });
     active.current = session;
-    const voiceReady = (async () => {
-      if (!api.openChat || !api.closeChat) throw new Error("Voice session unavailable");
-      const { id } = await api.openChat(selection);
-      const close = () => { void api.closeChat!(id).catch(() => {}); };
-      if (session.lifetime.signal.aborted) { close(); return; }
-      voiceId = id;
-      session.lifetime.signal.addEventListener("abort", close, { once: true });
-    })().catch(() => { session.fail("provider"); });
+    const timer = setTimeout(() => session.fail("timeout"), 15000);
+    session.lifetime.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     try {
-      await Promise.all([api.prepare(), voiceReady]);
-    } catch { session.fail("voice"); return; }
-    if (session.lifetime.signal.aborted) return;
-    try {
-      session.microphonePlayback = await microphone(session.lifetime.signal, session.frame, () => session.fail("mic"));
-      if (!session.lifetime.signal.aborted) phaseChanged("listening");
-    } catch { session.fail("mic"); }
+      try {
+        if (!api.openChat || !api.closeChat) throw new Error("Voice session unavailable");
+        const { id } = await api.openChat(selection);
+        const close = () => { void api.closeChat!(id).catch(() => {}); };
+        if (session.lifetime.signal.aborted) { close(); return; }
+        voiceId = id;
+        session.lifetime.signal.addEventListener("abort", close, { once: true });
+      } catch { session.fail("provider"); return; }
+      try {
+        await api.prepare(session.lifetime.signal);
+      } catch { session.fail("voice"); return; }
+      if (session.lifetime.signal.aborted) return;
+      try {
+        session.microphonePlayback = await microphone(session.lifetime.signal, session.frame, () => session.fail("mic"));
+        if (!session.lifetime.signal.aborted) phaseChanged("listening");
+      } catch { session.fail("mic"); }
+    } finally { clearTimeout(timer); }
   }, [api, busy, selection, stop]);
 
   useEffect(() => {

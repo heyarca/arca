@@ -72,7 +72,15 @@ export function localCapture(client: DaemonClient, generation: () => number): Re
   };
   return {
     status: () => state("status"),
-    start: () => state("start"),
+    start: async () => {
+      try { return await state("start"); }
+      catch (error) {
+        if (error && typeof error === "object" && "message" in error && error.message === "microphone could not start") {
+          throw { kind: "microphoneDenied" };
+        }
+        throw error;
+      }
+    },
     pause: () => state("pause"),
     resume: () => state("resume"),
     stop: () => finish("stop"),

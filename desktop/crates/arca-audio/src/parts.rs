@@ -321,7 +321,7 @@ impl OwnerSessions {
     }
 
     /// Removes a session whose complete contents are this app's manifest and
-    /// zero-length track files. Any other entry, including a non-empty track,
+    /// track files with no PCM and a verified header, if present. Any other entry, including a non-empty track,
     /// a foreign file or a damaged track, leaves everything untouched and
     /// returns false, so ambiguous data always survives for recovery.
     pub fn remove_empty_session(&self, session_id: &str) -> io::Result<bool> {
@@ -417,7 +417,7 @@ fn is_track_name(name: &str) -> bool {
 }
 
 /// The verified-empty contents of a session directory: the manifest and
-/// zero-length track files, including those in part directories, plus the
+/// track files with no PCM and a verified header, if present, including those in part directories, plus the
 /// then-empty part directories. Any other entry makes the whole session
 /// non-removable.
 fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
@@ -443,7 +443,7 @@ fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
                 if sub_type.is_dir() || !is_track_name(&sub_name) {
                     return None;
                 }
-                if part.symlink_metadata(Path::new(&sub_name)).ok()?.len() != 0 {
+                if !empty_track(&part, &sub_name) {
                     return None;
                 }
                 files.push(format!("{name}/{sub_name}"));
@@ -452,7 +452,7 @@ fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
         } else if name == MANIFEST {
             files.push(name);
         } else if is_track_name(&name) {
-            if dir.symlink_metadata(Path::new(&name)).ok()?.len() != 0 {
+            if !empty_track(dir, &name) {
                 return None;
             }
             files.push(name);
@@ -461,6 +461,13 @@ fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
         }
     }
     Some((files, parts))
+}
+
+fn empty_track(dir: &Dir, name: &str) -> bool {
+    session_fs::open_file(dir, name, false)
+        .ok()
+        .flatten()
+        .is_some_and(|file| caf::is_empty(&file).unwrap_or(false))
 }
 
 /// Reads the completion marker: true only for the exact completion bytes.
@@ -871,7 +878,11 @@ mod tests {
         fs::write(sessions.path().join(empty).join("microphone.caf"), b"").unwrap();
         let part = sessions.path().join(empty).join("part-1");
         fs::create_dir(&part).unwrap();
-        fs::write(part.join("systemAudio.caf"), b"").unwrap();
+        let part = sessions
+            .dir
+            .open_dir(Path::new(&format!("{empty}/part-1")))
+            .unwrap();
+        caf::initialize(session_fs::create_file(&part, "systemAudio.caf").unwrap()).unwrap();
         assert!(sessions.remove_empty_session(empty).unwrap());
         assert!(!sessions.path().join(empty).exists());
 

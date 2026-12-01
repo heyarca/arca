@@ -9,7 +9,7 @@ const BYTES_PER_FRAME: u64 = 2;
 const HEADER_LEN: usize = 68;
 const LPCM_DESCRIPTION: [u32; 5] = [LPCM_LITTLE_ENDIAN, BYTES_PER_FRAME as u32, 1, 1, 16];
 
-pub(crate) fn initialize(mut file: File) -> io::Result<File> {
+fn header() -> Vec<u8> {
     let mut header = Vec::with_capacity(HEADER_LEN);
     header.extend_from_slice(FILE_HEADER);
     header.extend_from_slice(b"desc");
@@ -22,7 +22,11 @@ pub(crate) fn initialize(mut file: File) -> io::Result<File> {
     header.extend_from_slice(b"data");
     header.extend_from_slice(&u64::MAX.to_be_bytes());
     header.extend_from_slice(&0u32.to_be_bytes()); // edit count
-    file.write_all(&header)?;
+    header
+}
+
+pub(crate) fn initialize(mut file: File) -> io::Result<File> {
+    file.write_all(&header())?;
     Ok(file)
 }
 
@@ -35,6 +39,17 @@ pub(crate) fn write(file: &mut File, samples: &[i16]) -> io::Result<()> {
         file.write_all(&bytes[..chunk.len() * 2])?;
     }
     Ok(())
+}
+
+/// Only an empty file or the complete, unchanged header written by this app.
+pub(crate) fn is_empty(mut file: &File) -> io::Result<bool> {
+    match file.metadata()?.len() {
+        0 => Ok(true),
+        len if len == HEADER_LEN as u64 => {
+            Ok(read::<HEADER_LEN>(&mut file)? == header().as_slice())
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Returns the number of complete PCM frames. Recovery can drop an incomplete tail.

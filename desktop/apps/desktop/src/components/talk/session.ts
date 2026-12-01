@@ -5,7 +5,7 @@ import type { ChatSelection } from "../../data/contract";
 
 export type TalkPhase = "preparing" | "listening" | "thinking" | "speaking";
 export interface TalkServices {
-  prepare(): Promise<void>;
+  prepare(signal: AbortSignal): Promise<void>;
   openChat?(selection?: ChatSelection): Promise<{ id: string }>;
   closeChat?(id: string): Promise<void>;
   voiceTurn?(id: string, text: string, delta: (text: string) => void, summaryLanguage?: string): Promise<"done" | "work">;
@@ -18,7 +18,7 @@ export interface TalkView {
   phase(value: TalkPhase): void;
   level(value: number): void;
   draft(value: string): void;
-  error(reason: "voice" | "mic" | "provider"): void;
+  error(reason: "voice" | "mic" | "provider" | "timeout"): void;
   send(text: string, delta: (text: string) => void): Promise<boolean>;
   interrupt(): void;
 }
@@ -97,7 +97,7 @@ export class TalkSession {
     this.view.draft("");
   }
 
-  fail(reason: "voice" | "mic" | "provider") {
+  fail(reason: "voice" | "mic" | "provider" | "timeout") {
     if (this.lifetime.signal.aborted) return;
     this.close();
     this.view.error(reason);

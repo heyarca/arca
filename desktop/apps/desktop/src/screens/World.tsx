@@ -199,7 +199,7 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
       <section className="world-section" aria-label={t("worldSkills")}>
         <h2>{t("worldSkills")}</h2>
         <p className="connect-note">{t("worldSkillsDetail")}</p>
-        {skills === null ? <p className="quest-note" role="status">{t("loading")}</p>
+        {skills === null ? <div className="workspace-skeleton" aria-hidden="true" />
           : skills.length === 0 ? <p className="quest-note">{t("worldSkillsEmpty")}</p>
             : <ul className="world-skills">{skills.map((skill) => {
               const prompt = lang === "ko" ? skill.tryPromptKo : skill.tryPromptEn;

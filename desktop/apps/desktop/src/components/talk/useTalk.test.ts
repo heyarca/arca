@@ -69,3 +69,42 @@ it("discards a superseded handoff and reports a rejected dispatch without saying
   expect(view.api.speak).toHaveBeenCalledTimes(1);
   view.unmount();
 });
+function services() {
+  return {
+    openChat: vi.fn<() => Promise<{ id: string }>>(),
+    prepare: vi.fn(async () => {}),
+    closeChat: vi.fn(async () => {}),
+    recognize: vi.fn(),
+    speak: vi.fn(),
+    stopVoice: vi.fn(async () => {}),
+    onSpeaking: () => () => {},
+  };
+}
+
+it("reports a missing provider without attempting to prepare speech", async () => {
+  const api = services();
+  api.openChat.mockRejectedValue(new Error("voice subscription unavailable"));
+  const { result } = renderHook(() => useTalk(api, 0, async () => false, false));
+  await act(() => result.current.toggle());
+  expect(result.current.phase).toBeNull();
+  expect(result.current.error).toBe("provider");
+  expect(api.prepare).not.toHaveBeenCalled();
+});
+
+it("ends stalled startup and closes a voice session that arrives late", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = services();
+    let finish!: (value: { id: string }) => void;
+    api.openChat.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useTalk(api, 0, async () => false, false));
+    act(() => { void result.current.toggle(); });
+    expect(result.current.phase).toBe("preparing");
+    act(() => { vi.advanceTimersByTime(15000); });
+    expect(result.current.phase).toBeNull();
+    expect(result.current.error).toBe("timeout");
+    await act(async () => { finish({ id: "late" }); });
+    expect(api.closeChat).toHaveBeenCalledWith("late");
+    expect(api.prepare).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
