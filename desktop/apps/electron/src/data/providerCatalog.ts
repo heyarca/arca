@@ -1,10 +1,11 @@
-import type { ChatModel, ChatOption, ChatProvider } from "../../../desktop/src/data/contract";
+import type { ChatModel, ChatOption, ChatProvider, ChatUsageWindow } from "../../../desktop/src/data/contract";
 
 type Descriptor = { id: string; role?: string; type: string; options?: { id: string; label: string; isDefault?: boolean }[] };
 type EngineModel = { slug: string; name: string; isDefault?: boolean; capabilities?: { optionDescriptors?: Descriptor[] } | null };
 type EngineProvider = {
   instanceId: string; driver: string; displayName?: string; enabled: boolean; installed: boolean;
   auth: { status: ChatProvider["authStatus"]; type?: string; claudeSubscriptionRoute?: "subscription" | "customServer" | "other" }; status: string; availability?: string; unavailableReason?: string;
+  usageLimits?: unknown;
   message?: string; modelsRetained?: boolean; subscription?: boolean; models: EngineModel[]; supportedRuntimeModes?: string[]; setup?: ChatProvider["setup"];
 };
 export type ProviderCatalog = { providers: EngineProvider[]; defaultRuntimeMode: string };
@@ -22,6 +23,20 @@ function model(m: EngineModel): ChatModel {
     reasoningLevels: choices(descriptors.find(d => d.role === "reasoning" || ["effort", "reasoningEffort"].includes(d.id))),
     speedTiers: choices(descriptors.find(d => ["fastMode", "serviceTier"].includes(d.id))) };
 }
+// Only forward display fields from T3's ServerProviderUsageLimits contract.
+function usageWindows(value: unknown): ChatUsageWindow[] {
+  if (!value || typeof value !== "object" || ("unavailable" in value && value.unavailable)
+    || !("windows" in value) || !Array.isArray(value.windows)) return [];
+  const windows: unknown[] = value.windows;
+  return windows.flatMap(window => {
+    if (!window || typeof window !== "object" || !("id" in window) || typeof window.id !== "string"
+      || !("label" in window) || typeof window.label !== "string" || !("usedPercent" in window)
+      || typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent)
+      || window.usedPercent < 0 || window.usedPercent > 100) return [];
+    const resetsAt = "resetsAt" in window && typeof window.resetsAt === "string" ? window.resetsAt : undefined;
+    return [{ id: window.id, label: window.label, usedPercent: window.usedPercent, resetsAt }];
+  });
+}
 export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
   return catalog.providers.map(p => {
     const accessModes = runtimeModes.filter(mode => !p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(mode));
@@ -31,7 +46,8 @@ export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
       : p.auth.status === "unknown" && (p.status === "checking" || (!p.installed && p.status === "warning")) ? "checking"
       : !p.installed ? "install"
       : p.auth.status === "unauthenticated" ? "signIn" : available ? "ready" : "attention";
-    return { id: p.instanceId, driver: p.driver, name: p.displayName ?? p.driver, available, state, setup: p.setup,
+    const windows = p.enabled && p.installed && p.auth.status === "authenticated" ? usageWindows(p.usageLimits) : [];
+    return { id: p.instanceId, ...(windows.length ? { usageWindows: windows } : {}), driver: p.driver, name: p.displayName ?? p.driver, available, state, setup: p.setup,
       customClaudeServer: p.driver === "claudeAgent" && (p.auth.claudeSubscriptionRoute === "customServer"
         || (p.auth.claudeSubscriptionRoute === undefined && p.auth.type === "customEndpoint")),
       authStatus: p.auth.status, ...(typeof p.subscription === "boolean" ? { subscription: p.subscription } : {}), message: p.unavailableReason ?? p.message, models: p.models.map(model),

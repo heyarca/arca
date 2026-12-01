@@ -14,6 +14,24 @@ describe("pinned engine provider catalog", () => {
     expect(normalizeCatalog(catalog).map(p => [p.customClaudeServer, p.available]))
       .toEqual([[true, true], [false, true], [true, true], [false, true]]);
   });
+  it("forwards validated usage windows without credential metadata", () => {
+    const usageLimits = { checkedAt: "2026-12-01T09:00:00Z", credentialFingerprint: "fixture", windows: [
+      { id: "primary", label: "5-hour window", kind: "session", usedPercent: 25, resetsAt: "2026-12-01T10:00:00Z" },
+      { id: "invalid", label: "Invalid", kind: "other", usedPercent: -1 },
+    ] };
+    const base = { instanceId: "codex", driver: "codex", enabled: true, installed: true,
+      status: "ready", models: [], usageLimits };
+    const rows = normalizeCatalog({ defaultRuntimeMode: "auto", providers: [
+      { ...base, auth: { status: "authenticated" } },
+      { ...base, auth: { status: "authenticated" }, usageLimits: { ...usageLimits, unavailable: { reason: "unsupported" } } },
+      { ...base, auth: { status: "unauthenticated" } },
+    ] });
+    expect(rows.map(row => row.usageWindows)).toEqual([
+      [{ id: "primary", label: "5-hour window", usedPercent: 25, resetsAt: "2026-12-01T10:00:00Z" }],
+      undefined,
+      undefined,
+    ]);
+  });
   it("retains an unknown driver, managed model names and the engine's access mode", () => {
     const base = { instanceId: "work", driver: "extraDriver", displayName: "Work", enabled: true, installed: true,
       auth: { status: "authenticated", type: "customEndpoint" }, status: "ready",

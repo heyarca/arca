@@ -65,7 +65,7 @@ describe("desktop shell navigation", () => {
     expect(await panel.findByText("Approve the push")).toBeTruthy();
     expect(panel.getByText("Port the colors")).toBeTruthy();
     expect(panel.queryByText("Old work")).toBeNull();
-    expect(panel.getByText(labels.questUsageEmpty)).toBeTruthy();
+    expect(panel.queryByRole("heading", { name: labels.questUsage })).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: labels.questHide }));
     expect(screen.getByRole("button", { name: labels.questShow })).toBeTruthy();
   });
@@ -110,7 +110,10 @@ describe("desktop shell navigation", () => {
     const listRuns = vi.fn().mockRejectedValueOnce(new Error("engine starting")).mockResolvedValue([]);
     const harness = { listRuns } as unknown as HarnessData;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    render(<App data={fixtureData()} harness={harness} />);
+    render(<App data={fixtureData({
+      memoryIndex: async () => ({ ownerId: "me", entries: [], decisions: [], promises: [], memoryCount: 1 }),
+      memoryEntity: async () => { throw new Error("unused"); },
+    })} harness={harness} />);
     const panel = within(screen.getByRole("region", { name: labels.quests }));
     const retry = await panel.findByRole("button", { name: labels.tryAgain });
     expect(panel.queryByText(labels.questTodayEmpty)).toBeNull();

@@ -13,6 +13,7 @@ import {
 import type { MemoryClaim, MemoryData, MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
 import { prepareNoteMarkdown } from "../data/notes";
 import type { NoteRow, NotesData, NotesSnapshot } from "../data/notes";
+import { useMemoryIndex } from "../data/useMemoryIndex";
 import { useNotes } from "../data/useNotes";
 import { samples } from "../data/samples";
 import { locale } from "../strings/catalog";
@@ -64,34 +65,8 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-/** The live index, re-read every few seconds so new chat memory appears without a reload. */
-function useMemoryIndex(memory: MemoryData | null) {
-  const [state, setState] = useState<{ index: MemoryIndex | null; failed: boolean }>({ index: null, failed: false });
-  useEffect(() => {
-    if (!memory) return;
-    let current = true;
-    let reading = false;
-    let lastSequence: number | undefined;
-    const read = async () => {
-      if (reading) return;
-      reading = true;
-      try {
-        const sequence = await memory.memorySequence?.();
-        if (!current || (sequence !== undefined && sequence === lastSequence)) return;
-        const index = await memory.memoryIndex();
-        if (current) { lastSequence = sequence; setState({ index, failed: false }); }
-      } catch {
-        if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null }));
-      } finally { reading = false; }
-    };
-    const stop = pollWhileVisible(read, REFRESH_MS);
-    return () => { current = false; stop(); };
-  }, [memory]);
-  return state;
-}
-
-export function MemoryWiki({ data, initialSegment = "people", onOpenChat, onOpenLibrary }: {
-  data: DesktopData; initialSegment?: MemorySegment; onOpenChat?: (threadId: string) => void;
+export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary }: {
+  data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; onOpenChat?: (threadId: string) => void;
   /** Opens Library on one recording, or on the recording search for `null`. */
   onOpenLibrary?: (meetingId: string | null) => void;
 }) {
@@ -100,7 +75,7 @@ export function MemoryWiki({ data, initialSegment = "people", onOpenChat, onOpen
   const { index, failed } = useMemoryIndex(memory);
   const [segment, setSegment] = useState<MemorySegment>(initialSegment);
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<Selection>(null);
+  const [selection, setSelection] = useState<Selection>(initialPromiseId ? { kind: "promise", id: initialPromiseId } : null);
   const [notes, setNotes] = useState<MemoryClaim[]>([]);
   const [noteHits, setNoteHits] = useState<NoteRow[]>([]);
   const notesApi = data.notes;

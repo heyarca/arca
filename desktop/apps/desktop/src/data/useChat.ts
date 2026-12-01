@@ -367,7 +367,7 @@ export function useChat(data: DesktopData) {
   }, [data, loadThreads]);
   // The composer is already visible while the selected thread's detail is loading.
   const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
-  const running = isRunning(detail ?? listed ?? null);
+  const running = isChatTurnInProgress(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
     if (!selectedId || (!following && (!running || hasPending))) return;
@@ -378,7 +378,7 @@ export function useChat(data: DesktopData) {
       reading = true;
       try {
         const thread = await refresh(selectedId);
-        if (mounted.current && viewGeneration.current === generation && !isRunning(thread)) setFollowing(false);
+        if (mounted.current && viewGeneration.current === generation && !isChatTurnInProgress(thread)) setFollowing(false);
       } finally { reading = false; }
     };
     return pollWhileVisible(() => { void tick().catch(() => {}); }, 1000, false);
@@ -428,7 +428,8 @@ export function useChat(data: DesktopData) {
   };
 }
 
-function isRunning(thread: ChatThread | null) {
+// Turn states used by arca-harnessd desktop_chat::turns::in_progress.
+export function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
 }
 
