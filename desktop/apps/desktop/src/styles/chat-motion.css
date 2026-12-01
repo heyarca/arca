@@ -36,6 +36,13 @@
 .work-status[data-status="completed"] { background: #2f9e5b; }
 .work-status[data-status="failed"], .work-status[data-status="interrupted"], .work-status[data-status="cancelled"] { background: #d64545; }
 .work-output { grid-column: 2 / -1; margin: 2px 0 6px; padding: 8px 10px; max-height: 180px; overflow: auto; border-radius: 10px; background: var(--surface2); color: var(--dim); font: 400 12px/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-detail { grid-column: 2 / -1; display: grid; gap: 4px; margin: 2px 0 6px; min-width: 0; }
+.work-detail .work-output { margin: 0; max-height: 320px; user-select: text; }
+.work-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; color: var(--mute); font: 500 12px/16px var(--font); }
+.work-command { margin: 0; padding: 8px 10px; max-height: 160px; overflow: auto; border-radius: 10px; background: var(--surface2); color: var(--ink); font: 400 12px/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.work-detail-note { margin: 0; color: var(--mute); font: 400 12px/16px var(--font); }
+.work-copy { display: inline-flex; align-items: center; gap: 6px; }
+.work-copy small { color: var(--mute); }
 .work-open { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); background: var(--control); color: var(--ink); font: 500 12px/16px var(--font); }
 .work-more { justify-self: start; padding: 2px 0; border: 0; background: none; color: var(--link, var(--dim)); font: 500 12px/16px var(--font); cursor: pointer; }
 

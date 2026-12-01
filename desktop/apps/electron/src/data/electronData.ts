@@ -375,6 +375,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
     turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),
+    workOutput: (id, item) => daemon().json("GET", threadPath(id) + "/work/" + encodeURIComponent(item)),
     previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
     revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),
     revertStatus: (id, run, request) => daemon().json("GET", runPath(id, run) + "/revert/" + encodeURIComponent(request)),

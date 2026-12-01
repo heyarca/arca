@@ -495,7 +495,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const sourceRevision = message.revision ?? message.createdAt;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
-    {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
+    {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} threadId={threadId} data={data} />}
     {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
       : <>
         {message.attachments?.length ? <MessageAttachments items={message.attachments}
