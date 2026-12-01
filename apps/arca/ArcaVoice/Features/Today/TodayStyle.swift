@@ -1,19 +1,48 @@
 import SwiftUI
 import ArcaVoiceKit
 import CoreText
+#if os(iOS)
+import UIKit
+#endif
 
-/// Today's own palette and type. Warm black, one orange, warm white.
-/// Orange is reserved for the primary action and for problems.
+/// Today's palette and type, measured from the reference demo
+/// (`today-view/reference/ui-spec.md`). Pale grey-blue page, black ink,
+/// black pill button, white sheets. Arca orange is one small accent only.
+/// `Theme.dark` keeps the Arca warm-black look for the one comparison shot.
 enum TodayStyle {
+    struct Theme: Equatable {
+        var page: Color
+        var ink: Color
+        var muted: Color
+        var faint: Color
+        var button: Color
+        var onButton: Color
+        var sheet: Color
+        var pill: Color
+        var selected: Color
+
+        static let light = Theme(
+            page: Color(red: 0xEE / 255, green: 0xF2 / 255, blue: 0xF3 / 255),
+            ink: Color(red: 0x0B / 255, green: 0x0F / 255, blue: 0x10 / 255),
+            muted: Color(red: 0x70 / 255, green: 0x74 / 255, blue: 0x75 / 255),
+            faint: Color(red: 0x9A / 255, green: 0x9E / 255, blue: 0x9F / 255),
+            button: Color(red: 0x0B / 255, green: 0x0F / 255, blue: 0x10 / 255),
+            onButton: .white,
+            sheet: .white,
+            pill: Color(red: 0xEE / 255, green: 0xF0 / 255, blue: 0xF1 / 255),
+            selected: Color(red: 0xE7 / 255, green: 0xE7 / 255, blue: 0xE7 / 255))
+
+        static let dark = Theme(
+            page: night, ink: paper, muted: paper.opacity(0.62), faint: paper.opacity(0.45),
+            button: orange, onButton: night,
+            sheet: Color(red: 0.13, green: 0.105, blue: 0.09), pill: paper.opacity(0.08), selected: paper.opacity(0.12))
+    }
+
     static let night = Color(red: 0x17 / 255, green: 0x13 / 255, blue: 0x10 / 255)
     static let orange = Color(red: 0xE8 / 255, green: 0x57 / 255, blue: 0x2A / 255)
     static let paper = Color(red: 0xFF / 255, green: 0xF8 / 255, blue: 0xF1 / 255)
-    static let mute = paper.opacity(0.62)
-    static let faint = paper.opacity(0.10)
-    /// Warm white on orange is under 3:1, so the button label is warm black.
-    static let onOrange = night
 
-    static let fontNames = ["SatoshiToday-Bold", "SatoshiToday-Black", "PretendardToday-SemiBold", "PretendardToday-ExtraBold"]
+    static let fontNames = ["SatoshiToday-Regular", "SatoshiToday-Medium", "PretendardToday-Regular", "PretendardToday-Medium"]
 
     /// The fonts ship as plain bundle resources (Info.plist and project.yml
     /// belong to other work), so both platforms register them per process.
@@ -25,11 +54,16 @@ enum TodayStyle {
         }
     }()
 
-    /// Latin in Satoshi, Hangul in Pretendard via a cascade list.
-    static func font(_ size: CGFloat, heavy: Bool = false) -> Font {
+    /// Latin in Satoshi, Hangul in Pretendard via a cascade list. The
+    /// reference type is regular weight for headlines, medium for labels.
+    static func font(_ size: CGFloat, medium: Bool = false) -> Font {
         _ = registration
-        let latin = heavy ? "SatoshiToday-Black" : "SatoshiToday-Bold"
-        let hangul = heavy ? "PretendardToday-ExtraBold" : "PretendardToday-SemiBold"
+        #if os(iOS)
+        // Follow Dynamic Type: the measured sizes are the default (Large) size.
+        let size = UIFontMetrics.default.scaledValue(for: size)
+        #endif
+        let latin = medium ? "SatoshiToday-Medium" : "SatoshiToday-Regular"
+        let hangul = medium ? "PretendardToday-Medium" : "PretendardToday-Regular"
         let cascade = [CTFontDescriptorCreateWithNameAndSize(hangul as CFString, size)] as CFArray
         let attrs: [CFString: Any] = [kCTFontNameAttribute: latin, kCTFontCascadeListAttribute: cascade]
         let descriptor = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
@@ -43,103 +77,56 @@ enum TodayStyle {
             (CTFontCopyPostScriptName(CTFontCreateWithName(name as CFString, 12, nil)) as String) == name
         }
     }
+
+    /// Measured motion (ui-spec.md §Motion).
+    static let sheetRise = Animation.spring(response: 0.42, dampingFraction: 0.9)
+    static let sheetDrop = Animation.easeIn(duration: 0.18)
+    static let slide = Animation.spring(response: 0.7, dampingFraction: 0.86)
 }
 
-/// Warm black with a slow orange glow and drifting film grain.
-/// Reduce Motion freezes it on one frame.
-struct TodayBackdrop: View {
-    /// Glow anchor in unit space: where the object sits.
-    var focus = UnitPoint(x: 0.5, y: 0.42)
-    var glow: Double = 1
-    var frozen = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Group {
-            if reduceMotion || frozen {
-                canvas(t: 0)
-            } else {
-                TimelineView(.animation(minimumInterval: 1 / 15)) { ctx in
-                    canvas(t: ctx.date.timeIntervalSinceReferenceDate)
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func canvas(t: Double) -> some View {
-        Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(TodayStyle.night))
-            let r = min(max(size.width, size.height) * 0.62, 760)
-            let drift = CGPoint(x: sin(t * 0.11) * size.width * 0.04, y: cos(t * 0.083) * size.height * 0.025)
-            let c = CGPoint(x: size.width * focus.x + drift.x, y: size.height * focus.y + drift.y)
-            ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                     with: .radialGradient(Gradient(stops: [
-                        .init(color: TodayStyle.orange.opacity(0.26 * glow), location: 0),
-                        .init(color: TodayStyle.orange.opacity(0.08 * glow), location: 0.42),
-                        .init(color: TodayStyle.orange.opacity(0), location: 1)]),
-                                           center: c, startRadius: 0, endRadius: r))
-            // Grain: a fixed scatter that slides a few points. It drifts, never flickers.
-            let shift = CGFloat(Int(t * 4) % 9)
-            var rng = TodayRandom(seed: 7)
-            var specks = Path()
-            let count = min(Int(size.width * size.height / 40), 30_000)
-            for _ in 0..<count {
-                let x = (CGFloat(rng.next()) * size.width + shift * 3).truncatingRemainder(dividingBy: size.width)
-                let y = (CGFloat(rng.next()) * size.height + shift * 2).truncatingRemainder(dividingBy: size.height)
-                specks.addRect(CGRect(x: x, y: y, width: 1, height: 1))
-            }
-            ctx.fill(specks, with: .color(TodayStyle.paper.opacity(0.05)))
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
-                Gradient(colors: [.clear, .black.opacity(0.38)]),
-                center: CGPoint(x: size.width / 2, y: size.height * 0.45),
-                startRadius: min(size.width, size.height) * 0.42, endRadius: max(size.width, size.height) * 0.8))
-        }
-    }
-}
-
-struct TodayRandom {
-    private var state: UInt64
-    init(seed: UInt64) { state = (seed &* 0x9E37_79B9_7F4A_7C15) | 1 }
-    mutating func next() -> Double {
-        state ^= state << 13; state ^= state >> 7; state ^= state << 17
-        return Double(state % 1_000_000) / 1_000_000
-    }
-}
-
-/// The one primary action. Full width, 60pt, orange, warm black label.
+/// Black pill primary button: 54 pt, full capsule (measured 53.4 pt).
 struct TodayButtonStyle: ButtonStyle {
+    var theme: TodayStyle.Theme = .light
     var busy = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(TodayStyle.font(18, heavy: true))
-            .foregroundStyle(TodayStyle.onOrange)
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .background {
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(TodayStyle.orange)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(LinearGradient(colors: [.white.opacity(0.20), .clear], startPoint: .top, endPoint: .center))
-                    }
-                    .shadow(color: TodayStyle.orange.opacity(0.4), radius: configuration.isPressed ? 8 : 20, y: 8)
-            }
-            .opacity(busy ? 0.72 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(duration: 0.18), value: configuration.isPressed)
+            .font(TodayStyle.font(17, medium: true))
+            .foregroundStyle(theme.onButton)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(Capsule().fill(theme.button))
+            .opacity(busy ? 0.6 : configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
-/// The quiet secondary action. 44pt target, no fill.
+/// The quiet secondary action. 44 pt target, no fill.
 struct TodayQuietButtonStyle: ButtonStyle {
+    var theme: TodayStyle.Theme = .light
     var leading = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(TodayStyle.font(16))
-            .foregroundStyle(TodayStyle.paper.opacity(0.78))
-            .frame(minWidth: 88, minHeight: 48, alignment: leading ? .leading : .center)
+            .font(TodayStyle.font(15))
+            .foregroundStyle(theme.muted)
+            .frame(minWidth: 88, minHeight: 44, alignment: leading ? .leading : .center)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+/// Light grey circle close button (44 pt, measured).
+struct TodayCloseButton: View {
+    var theme: TodayStyle.Theme = .light
+    var label = L("닫기", "Close")
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(theme.pill))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

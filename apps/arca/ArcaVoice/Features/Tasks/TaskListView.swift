@@ -47,6 +47,9 @@ struct TaskListView: View {
            sort: \ReplyProposal.createdAt, order: .reverse)
     private var allProposals: [ReplyProposal]
 
+    @Query(filter: #Predicate<ActionProposal> { $0.stateRaw == "proposed" })
+    private var actionProposals: [ActionProposal]
+
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
 
@@ -104,7 +107,8 @@ struct TaskListView: View {
             #if DEBUG
             if TodayFixture.isActive { showToday = true; return }
             #endif
-            guard !TaskListView.todayShown, !board.needsYou.isEmpty else { return }
+            guard !TaskListView.todayShown,
+                  TodayModel.hasWaiting(tasks: tasks, replies: allProposals, proposals: actionProposals) else { return }
             TaskListView.todayShown = true
             showToday = true
         }

@@ -19,6 +19,7 @@ struct MacActionsPane: View {
     var body: some View {
         MacActionsContent(tasks: tasks, replies: replies, proposals: proposals, sessions: sessions,
                           onCommand: onCommand, onOpenRecording: onOpenRecording)
+            .accessibilityHidden(showToday)
             .overlay(alignment: .bottomTrailing) {
                 if !showToday {
                     Button { showToday = true } label: {
@@ -35,10 +36,13 @@ struct MacActionsPane: View {
             .overlay {
                 if showToday {
                     TodayView(compact: false, onOpen: { route in
+                        // Every route Today can return lands somewhere real on the Mac:
+                        // settings and chat by command, the rest is this Tasks pane itself.
                         showToday = false
                         if route == "settings" { onCommand(.settings) }
                         if route == "chat" { onCommand(.newChat) }
                     }, onClose: { showToday = false })
+                    .accessibilityAddTraits(.isModal)
                     .transition(.opacity)
                 }
             }
@@ -47,9 +51,8 @@ struct MacActionsPane: View {
                 #if DEBUG
                 if TodayFixture.isActive { showToday = true; return }
                 #endif
-                let waiting = tasks.contains { $0.state == .needsUser }
-                    || replies.contains { $0.stateRaw == "proposed" } || proposals.contains { $0.stateRaw == "proposed" }
-                guard !Self.todayShown, waiting else { return }
+                guard !Self.todayShown,
+                      TodayModel.hasWaiting(tasks: tasks, replies: replies, proposals: proposals) else { return }
                 Self.todayShown = true
                 showToday = true
             }

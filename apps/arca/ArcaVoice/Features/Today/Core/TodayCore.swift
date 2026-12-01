@@ -42,6 +42,42 @@ enum TodayAction: Sendable, Equatable {
     case open(String)
 }
 
+/// The small black chip above the hero: one icon and one word.
+enum TodayChip: String, Sendable, Equatable {
+    case invite, clash, claim, reply, summary
+
+    var word: String {
+        switch self {
+        case .invite: return L("초대", "Invite")
+        case .clash: return L("겹침", "Clash")
+        case .claim: return L("청구", "Claim")
+        case .reply: return L("답장", "Reply")
+        case .summary: return L("요약", "Summary")
+        }
+    }
+}
+
+/// One pre-chosen choice in the sheet. Choosing it only rewrites the button
+/// label; the action still runs through the card's own approval path on tap.
+struct TodayOption: Sendable, Equatable, Identifiable {
+    var id: String
+    /// Small line on top ("수 12월 2일").
+    var small: String
+    /// Big line ("2:30").
+    var big: String
+    /// The button label once this option is chosen ("수 2:30으로 보내기").
+    var action: String
+    /// What the approval path uses when this option is chosen (an ISO start time).
+    var value: String? = nil
+    /// Short parts for the hero object: weekday, day number, short time ("화", "1", "10:00").
+    var parts: [String] = []
+}
+
+struct TodayDetail: Sendable, Equatable {
+    var symbol: String
+    var text: String
+}
+
 /// One labelled fact on the decision area: recipient, attachment, amount, deadline.
 struct TodayFact: Sendable, Equatable {
     enum Kind: String, Sendable { case to, attachment, amount, due, when }
@@ -73,8 +109,22 @@ struct TodayItem: Sendable, Equatable, Identifiable {
     var dueAt: Date?
     /// One word printed on the prop as its wink ("답장", "청구", "마감").
     var stamp: String? = nil
-    /// Key facts for deciding without opening anything (Mac decision area).
+    /// Key facts for deciding without opening anything (sheet / Mac decision area).
     var facts: [TodayFact] = []
+    var chip: TodayChip = .summary
+    /// The header's second line: what to do now ("보험 청구부터 보내요").
+    var lead: String = ""
+    /// One caption line under the hero, and its small sub line.
+    var caption: String = ""
+    var sub: String = ""
+    /// Words printed on the hero object (document names, times). Display only.
+    var labels: [String] = []
+    /// The sheet's pre-chosen options. Empty = the sheet shows the facts.
+    var options: [TodayOption] = []
+    /// The option Arca recommends; the sheet opens with it selected.
+    var preferred: String? = nil
+    /// Up to three small detail rows under the caption: (SF symbol, short text).
+    var details: [TodayDetail] = []
 
     var needsApproval: Bool { action == .approve }
 }
@@ -105,6 +155,8 @@ struct TodayInputs: Sendable {
         var question: String
         var summary: String
         var start: Date? = nil
+        /// Alternative ISO start times the source proposed (none from the engine yet).
+        var alternatives: [String] = []
     }
     struct Now: Sendable {
         var title: String
@@ -133,7 +185,10 @@ enum TodayQueue {
                 title: TodayText.ready(L("\(who)님 답장", "Reply to \(who)")),
                 buttonTitle: reply.failed ? L("다시 보내기", "Send again") : L("답장 보내기", "Send reply"),
                 action: .approve, object: .letter, rank: 10, dueAt: nil, stamp: L("답장", "Reply"),
-                facts: TodayFacts.make(to: reply.to, attachment: reply.attachment)))
+                facts: TodayFacts.make(to: reply.to, attachment: reply.attachment),
+                chip: .reply, lead: TodayText.lead(L("\(who)님 답장부터 보내요", "Reply to \(who) first")),
+                caption: who, sub: L("답장 초안이 준비됐어요", "A reply draft is ready"),
+                labels: [who]))
         }
         for task in inputs.tasks where !task.macMini {
             items.append(TodayItem(
@@ -144,7 +199,10 @@ enum TodayQueue {
                 object: TodayText.object(for: task.title, fallback: task.isSend ? .letter : .documents),
                 rank: task.dueAt == nil ? 20 : 5, dueAt: task.dueAt, stamp: TodayText.stampWord(task.title),
                 facts: TodayFacts.make(to: TodayFacts.email(in: task.draft), amount: TodayFacts.amount(in: task.title + " " + (task.draft ?? "")),
-                                       due: task.dueAt)))
+                                       due: task.dueAt),
+                chip: TodayText.chip(for: task.title, send: task.isSend),
+                lead: TodayText.lead(TodayText.first(task.title)),
+                caption: TodayText.headline(task.title), sub: L("초안이 준비됐어요", "The draft is ready")))
         }
         for proposal in inputs.proposals {
             items.append(TodayItem(
@@ -152,12 +210,21 @@ enum TodayQueue {
                 title: TodayText.headline(proposal.summary.isEmpty ? proposal.question : proposal.summary),
                 buttonTitle: proposal.isCalendar ? L("캘린더에 넣기", "Add to calendar") : L("할 일에 넣기", "Add to tasks"),
                 action: .approve, object: proposal.isCalendar ? .calendar : .documents, rank: 30, dueAt: proposal.start,
-                facts: TodayFacts.make(when: proposal.start)))
+                facts: TodayFacts.make(when: proposal.start),
+                chip: .invite,
+                lead: TodayText.lead(L("일정 하나 넣어요", "Add one event")),
+                caption: TodayText.headline(proposal.summary.isEmpty ? proposal.question : proposal.summary),
+                sub: proposal.start.map { TodayFacts.day($0, time: true) } ?? "",
+                options: TodayFacts.slots(proposal.alternatives)))
         }
+        let localKeys = Set(inputs.replies.map { TodayText.key(L("\(TodayText.shortName($0.author))님 답장", "Reply to \(TodayText.shortName($0.author))")) }
+                            + inputs.tasks.map { TodayText.key($0.title) }
+                            + inputs.proposals.map { TodayText.key($0.summary.isEmpty ? $0.question : $0.summary) })
         for (index, card) in inputs.now.enumerated() where card.kind != "calm" {
             let title = TodayText.headline(card.title)
-            // The local queue already holds the same thing.
-            if items.contains(where: { $0.title == title }) { continue }
+            // The local queue already holds the same thing (matched on the undecorated headline).
+            let key = TodayText.key(card.title)
+            if !key.isEmpty, localKeys.contains(key) { continue }
             let urgent = card.kind == "flight" || card.kind == "deadline"
             items.append(TodayItem(
                 id: "now:\(index):\(card.title)", source: .now(index: index),
@@ -167,7 +234,10 @@ enum TodayQueue {
                 object: TodayText.object(for: card.title, fallback: TodayText.object(forKind: card.kind)),
                 // The Mac mini already ranked these; keep its order behind cards that are ready to approve.
                 rank: (urgent ? 1 : 40) + index, dueAt: card.dueAt, stamp: TodayText.stampWord(card.title),
-                facts: TodayFacts.make(due: card.dueAt)))
+                facts: TodayFacts.make(due: card.dueAt),
+                chip: card.kind == "reply" ? .reply : TodayText.chip(for: card.title, send: false),
+                lead: TodayText.lead(L("이것부터 봐요", "Look at this first")),
+                caption: title, sub: TodayText.nowSub(card.kind)))
         }
         return Array(items.enumerated().sorted { a, b in
             a.element.rank != b.element.rank ? a.element.rank < b.element.rank : a.offset < b.offset
@@ -212,10 +282,16 @@ enum TodayLoad: Sendable, Equatable {
 /// One tap at a time. A card only counts as done when its source reports a
 /// verified outcome; failures keep it on screen with the reason.
 struct TodayFlow: Sendable, Equatable {
+    /// The option chosen in the sheet for the current card. Display only: it
+    /// rewrites the button; the tap still runs the card's own approval path.
+    private(set) var chosen: String?
+
     enum Phase: Sendable, Equatable {
         case showing
         case working
         case failed(String)
+        /// Delivery unknown: the card stays, a tap only hands it off to be checked.
+        case unconfirmed(String)
         /// The queue ran out. `handled` counts only source-confirmed cards.
         case allDone(handled: Int, handedOff: Int)
     }
@@ -227,12 +303,17 @@ struct TodayFlow: Sendable, Equatable {
         case handedOff
         /// The source reported a problem. Never counted as done.
         case failed(String)
+        /// It may have gone out without evidence. Never counted as done and never
+        /// retried from Today: the card's button only opens the task to check.
+        case unconfirmed(String)
     }
 
     private(set) var items: [TodayItem]
     private(set) var index = 0
     private(set) var handled: [String] = []
     private(set) var handedOff: [String] = []
+    /// Cards put back with "later", in that order; a refresh keeps them at the back.
+    private(set) var postponed: [String] = []
     private(set) var phase: Phase = .showing
 
     init(items: [TodayItem]) {
@@ -254,8 +335,26 @@ struct TodayFlow: Sendable, Equatable {
         guard let item = current else { return nil }
         switch phase {
         case .showing, .failed: phase = .working; return item
-        case .working, .allDone: return nil
+        case .working, .allDone, .unconfirmed: return nil
         }
+    }
+
+    /// Selects Arca's recommended option if nothing is chosen yet (sheet open).
+    mutating func preselect() {
+        guard chosen == nil, let item = current, !item.options.isEmpty else { return }
+        chosen = item.preferred.flatMap { p in item.options.first { $0.id == p }?.id } ?? item.options.first?.id
+    }
+
+    /// Chooses one of the current card's pre-chosen options. Never runs anything.
+    mutating func choose(_ id: String) {
+        guard let item = current, item.options.contains(where: { $0.id == id }), phase != .working else { return }
+        chosen = id
+    }
+
+    /// The button label: the chosen option's concrete action, or the card's default.
+    var buttonTitle: String? {
+        guard let item = current else { return nil }
+        return item.options.first { $0.id == chosen }?.action ?? item.buttonTitle
     }
 
     /// Records what the source said happened to the card that was tapped.
@@ -265,17 +364,63 @@ struct TodayFlow: Sendable, Equatable {
         case .verified, .handedOff:
             if outcome == .verified { handled.append(item.id) } else { handedOff.append(item.id) }
             index += 1
+            chosen = nil
             phase = index < items.count ? .showing : .allDone(handled: handled.count, handedOff: handedOff.count)
         case .failed(let reason):
             phase = .failed(reason)
+        case .unconfirmed(let reason):
+            phase = .unconfirmed(reason)
         }
+    }
+
+    /// The user opened an unconfirmed card's task to check it: it moves on,
+    /// not counted as done.
+    mutating func handOffCurrent() {
+        guard let item = current else { return }
+        handedOff.append(item.id)
+        index += 1
+        chosen = nil
+        phase = index < items.count ? .showing : .allDone(handled: handled.count, handedOff: handedOff.count)
+    }
+
+    /// After the user opened the fix (settings), the card may be retried with a fresh tap.
+    mutating func clearFailure() {
+        if case .failed = phase { phase = .showing }
+    }
+
+    /// True while a card is mid-decision: a refresh must not rebuild the queue.
+    var isBusy: Bool {
+        switch phase {
+        case .working, .failed, .unconfirmed: return true
+        default: return chosen != nil
+        }
+    }
+
+    /// The same session with a new set of waiting cards (store refresh).
+    /// Confirmed and handed-off cards, and their done icons, are kept.
+    func replacingRemaining(with fresh: [TodayItem]) -> TodayFlow {
+        let kept = items.filter { handled.contains($0.id) || handedOff.contains($0.id) }
+        // Postponed cards stay at the back, in the order they were put there.
+        let front = fresh.filter { !postponed.contains($0.id) }
+        let back = postponed.compactMap { id in fresh.first { $0.id == id } }
+        var next = TodayFlow(items: kept + front + back)
+        next.handled = handled
+        next.handedOff = handedOff
+        next.postponed = postponed.filter { id in fresh.contains { $0.id == id } }
+        next.index = kept.count
+        next.phase = fresh.isEmpty ? .allDone(handled: handled.count, handedOff: handedOff.count) : .showing
+        return next
     }
 
     /// Puts the card at the back without counting it as done.
     mutating func later() {
         guard current != nil, phase != .working, remaining > 1 else { return }
-        items.append(items.remove(at: index))
+        let moved = items.remove(at: index)
+        items.append(moved)
+        postponed.removeAll { $0 == moved.id }
+        postponed.append(moved.id)
         phase = .showing
+        chosen = nil
     }
 }
 
@@ -298,6 +443,46 @@ enum TodayText {
         let parts = s.split(whereSeparator: \.isWhitespace)
         return parts.prefix(maxTitleWords).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+    }
+
+    /// A comparison key: the headline without spaces, punctuation or honorifics.
+    static func key(_ raw: String) -> String {
+        headline(raw).lowercased().replacingOccurrences(of: "님", with: "")
+            .filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// The header's second line, capped at six words like every big line.
+    static func lead(_ raw: String) -> String {
+        raw.split(whereSeparator: \.isWhitespace).prefix(maxTitleWords).joined(separator: " ")
+    }
+
+    /// "보험 청구 발송" → "보험 청구부터 보내요": the first noun plus what to do.
+    static func first(_ raw: String) -> String {
+        let h = headline(raw)
+        let t = h.lowercased()
+        let who = h.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? h
+        if t.contains("청구") { return L("\(who) 청구부터 보내요", "Send the \(who) claim first") }
+        if ["답장", "회신", "reply"].contains(where: t.contains) { return L("\(who) 답장부터 보내요", "Reply to \(who) first") }
+        if ["요청", "물어", "ask"].contains(where: t.contains) { return L("\(who) 요청부터 보내요", "Send the \(who) request first") }
+        if ["신청", "apply"].contains(where: t.contains) { return L("\(who) 신청부터 해요", "Do the \(who) application first") }
+        return L("\(who)부터 처리해요", "Start with \(who)")
+    }
+
+    static func chip(for title: String, send: Bool) -> TodayChip {
+        let t = title.lowercased()
+        if ["청구", "claim", "결제", "invoice", "납부"].contains(where: t.contains) { return .claim }
+        if ["답장", "회신", "reply"].contains(where: t.contains) { return .reply }
+        if ["미팅", "회의", "일정", "점심", "meeting"].contains(where: t.contains) { return .invite }
+        return send ? .reply : .summary
+    }
+
+    static func nowSub(_ kind: String) -> String {
+        switch kind {
+        case "reply": return L("답장할 차례예요", "Your turn to reply")
+        case "deadline": return L("오늘 마감이에요", "Due today")
+        case "flight": return L("곧 출발해요", "Leaving soon")
+        default: return L("Mac mini가 골라 줬어요", "Picked by your Mac mini")
+        }
     }
 
     /// The prop's one-word wink, taken from what the item is about.
@@ -380,6 +565,25 @@ enum TodayFacts {
         if let due { out.append(.init(kind: .due, value: day(due))) }
         if let when { out.append(.init(kind: .when, value: day(when, time: true))) }
         return out
+    }
+
+    /// Sheet options from ISO start times: "수 12월 2일" over "2:30", button "수 2:30으로 넣기".
+    static func slots(_ isos: [String]) -> [TodayOption] {
+        let parse = ISO8601DateFormatter()
+        let local = ISO8601DateFormatter(); local.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime]
+        local.timeZone = .current
+        return isos.prefix(3).enumerated().compactMap { i, iso in
+            guard let d = parse.date(from: iso) ?? local.date(from: iso) else { return nil }
+            let dayF = DateFormatter(); dayF.locale = Locale(identifier: L("ko_KR", "en_US")); dayF.setLocalizedDateFormatFromTemplate("EEE MMMd")
+            let timeF = DateFormatter(); timeF.locale = Locale(identifier: L("ko_KR", "en_US")); timeF.setLocalizedDateFormatFromTemplate("h:mm")
+            let wd = DateFormatter(); wd.locale = Locale(identifier: L("ko_KR", "en_US")); wd.setLocalizedDateFormatFromTemplate("EEE")
+            let t = timeF.string(from: d)
+            let short = DateFormatter(); short.locale = Locale(identifier: "en_US_POSIX"); short.dateFormat = "h:mm"
+            let day = String(Calendar(identifier: .gregorian).component(.day, from: d))
+            return TodayOption(id: "slot\(i)", small: dayF.string(from: d), big: t,
+                               action: L("\(wd.string(from: d)) \(t)으로 넣기", "Add \(wd.string(from: d)) \(t)"), value: iso,
+                               parts: [wd.string(from: d), day, short.string(from: d)])
+        }
     }
 
     static func email(in text: String?) -> String? {

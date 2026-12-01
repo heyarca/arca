@@ -29,6 +29,21 @@ final class TodayModel {
     @ObservationIgnored var runner: TodayRunner = .live
 
     var face: TodayFace { TodayFace.make(flow: flow, load: load) }
+    /// The decision sheet (phone). UI state only; opening it never runs anything.
+    var sheetOpen = false
+
+    func openSheet() { flow.preselect(); sheetOpen = true }
+    func closeSheet() { sheetOpen = false }
+    func choose(_ id: String) { flow.choose(id) }
+
+    /// True when the stores hold a card Today would show (the same filters as
+    /// `rebuild`). Hosts use it to open Today by themselves only when it has work.
+    static func hasWaiting(tasks: [TodoTask], replies: [ReplyProposal], proposals: [ActionProposal]) -> Bool {
+        replies.contains { $0.stateRaw == "proposed" || $0.stateRaw == "failed" }
+            || proposals.contains { $0.stateRaw == "proposed" }
+            || tasks.contains { $0.state == .needsUser && TaskDesk.isExternal($0.actionKind)
+                && !$0.isMacMiniHandoff && !ActionsTaskInfo.hasUnconfirmedDelivery($0) }
+    }
 
     /// Rebuilds from the stores. Keeps the current card and its phase when
     /// nothing about the queue changed, so a refresh never resets a tap.
@@ -48,7 +63,8 @@ final class TodayModel {
             .filter { $0.stateRaw == "proposed" }
             .sorted { $0.createdAt > $1.createdAt }
             .map { .init(id: $0.uid, isCalendar: $0.kindRaw == "calendar", question: $0.question, summary: $0.summary,
-                         start: ($0.payload["start"] as? String).flatMap(TodayModel.parseISO)) }
+                         start: ($0.payload["start"] as? String).flatMap(TodayModel.parseISO),
+                         alternatives: ($0.payload["alternatives"] as? [String]) ?? []) }
         lastLocal = inputs
         apply()
     }
@@ -59,13 +75,16 @@ final class TodayModel {
         let items = TodayQueue.build(inputs)
         let localCount = inputs.replies.count + inputs.tasks.filter { !$0.macMini }.count + inputs.proposals.count
         load = TodayLoad.resolve(local: localCount, now: nowStatus)
-        if flow.phase == .working { return }
+        // Mid-decision (working, failed, unconfirmed, or an option chosen): don't rebuild
+        // under the user. The refresh runs again after the card is resolved.
+        if flow.isBusy { return }
         // Mid-session: never resurrect a card already handled or handed off.
         let seen = Set(flow.handled + flow.handedOff)
         let fresh = items.filter { !seen.contains($0.id) }
         if fresh.map(\.id) == flow.items.dropFirst(flow.index).map(\.id) { return }
         if !seen.isEmpty, fresh.isEmpty { return }   // stay on the all-done screen
-        flow = TodayFlow(items: fresh)
+        // Keep the session's confirmed and handed-off cards so done icons and counts survive.
+        flow = flow.replacingRemaining(with: fresh)
     }
 
     /// Reads the Mac mini's ranking. Network faults never clear local cards.
@@ -87,7 +106,8 @@ final class TodayModel {
         case 401, 403:
             nowCards = []; nowStatus = .notLinked
         case 404:
-            nowCards = []; nowStatus = .calm
+            // A missing route is not a verified calm day.
+            if nowCards.isEmpty { nowStatus = .unreachable }
         default:
             if nowCards.isEmpty { nowStatus = .unreachable }
         }
@@ -126,16 +146,35 @@ final class TodayModel {
             return
         case .card:
             break
+        case .done:
+            open("tasks")   // read-only: the summary is the existing task list
+            return
         default:
             return
         }
         if case .failed(let reason) = flow.phase, let fix = TodayText.fixRoute(for: reason) {
-            open(fix)   // the failed card stays; nothing is retried without a fresh tap after the fix
+            open(fix)
+            // The card stays; after the fix, the next tap retries it.
+            flow.clearFailure()
             return
         }
-        guard let item = flow.tap() else { return }
+        if case .unconfirmed = flow.phase {
+            // Never resend: open the task list to check what went out.
+            open("tasks")
+            flow.handOffCurrent()
+            apply()
+            return
+        }
+        let chosen = flow.current?.options.first { $0.id == flow.chosen }
+        guard var item = flow.tap() else { return }
+        // The runner sees only the option the user picked (if any).
+        item.options = chosen.map { [$0] } ?? []
         let outcome = await runner.run(item, context, open)
+        // The sheet closes either way: success moves on, failure shows the problem on the card.
+        sheetOpen = false
         flow.finish(outcome)
+        // Store changes that landed while the card was working were skipped; pick them up now.
+        apply()
     }
 
     func later() { flow.later() }
@@ -167,12 +206,29 @@ struct TodayRunner {
             else { return .failed(L("이미 처리됐어요", "Already handled")) }
             guard let desk = TaskEngine.shared.desk else { return .failed(L("보낼 연결이 없어요", "No way to send")) }
             await desk.approve(t)
-            return t.state == .done ? .verified : .failed(L("보낸 걸 확인 못 했어요", "Couldn't confirm it sent"))
+            if t.state == .done { return .verified }
+            // Delivery may have gone out without evidence: never offer a blind resend here.
+            return ActionsTaskInfo.hasUnconfirmedDelivery(t)
+                ? .unconfirmed(L("보냈는지 확인이 필요해요", "Check whether it went out"))
+                : .failed(L("보내지 못했어요", "Couldn't send"))
         case (.proposal(let id), .approve):
             guard let p = try? context.fetch(FetchDescriptor<ActionProposal>(predicate: #Predicate { $0.uid == id })).first
             else { return .failed(L("이미 처리됐어요", "Already handled")) }
+            // The user picked another proposed time: use it for this accept only. The
+            // engine reads `start` + `durationMinutes`, so the length is kept.
+            let original = p.payloadJSON
+            if let start = item.options.first?.value {
+                var payload = p.payload
+                payload["start"] = start
+                if let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) {
+                    p.payloadJSON = json
+                }
+            }
             await ProposalEngine.shared.accept(p, context: context)
-            return p.stateRaw == "accepted" ? .verified : .failed(short(p.note) ?? L("넣지 못했어요", "Couldn't add it"))
+            if p.stateRaw == "accepted" { return .verified }
+            p.payloadJSON = original
+            try? context.save()
+            return .failed(short(p.note) ?? L("넣지 못했어요", "Couldn't add it"))
         case (.now, .approve):
             return .failed(L("여기서는 열기만 해요", "Open it to handle"))
         }

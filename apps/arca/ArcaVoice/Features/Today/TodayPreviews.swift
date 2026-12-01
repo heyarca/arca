@@ -3,84 +3,69 @@ import SwiftUI
 import ArcaVoiceKit
 import AppKit
 
-/// Renders Today to PNG for design review.
+/// Renders Today to PNG for design review and reference comparison.
 ///
-/// `ARCA -arcaRenderPickleDocs <dir> -arcaTodayOnly [-arcaTodaySeed <file.json>]`
+/// `ARCA -arcaRenderPickleDocs <dir> -arcaTodayOnly`
 ///
-/// The seed file is a local, never-committed list of cards
-/// (`[{"title", "button", "object", "day"?, "facts"?: [["to", "…"]]}]`). Without
-/// it the sanitized fixture is used. Writes phone (390×844 @3x) and Mac
-/// (1280×800 @2x, inside a drawn app window) PNGs for the first card, a failed
-/// card, all-done and offline, plus `today-words.json` with word counts.
+/// Uses the sanitized fixture (`TodayFixture.items`). Writes phone screens at
+/// 393×852 @3x (the reference's iPhone 16 Pro size) for the five compared
+/// moments, plus failed/offline, the Mac pane at 1280×800 @2x, one dark
+/// variant, and `today-words.json`.
 @MainActor
 enum TodayPreviews {
-    struct Seed: Decodable {
-        var title: String
-        var button: String
-        var object: String
-        var day: Int?
-        var stamp: String?
-        var facts: [[String]]?
-    }
-
     static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains("-arcaTodayOnly") }
-
-    static func items() -> [TodayItem] {
-        let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "-arcaTodaySeed"), args.indices.contains(i + 1),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: args[i + 1])),
-              let seeds = try? JSONDecoder().decode([Seed].self, from: data) else { return TodayFixture.items }
-        return seeds.enumerated().map { n, s in
-            TodayItem(id: "seed:\(n)", source: .task(UUID()), title: TodayText.headline(s.title), buttonTitle: s.button,
-                      action: .approve, object: TodayObject(rawValue: s.object) ?? .documents, rank: n,
-                      dueAt: s.day.flatMap { Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: $0)) },
-                      stamp: s.stamp ?? TodayText.stampWord(s.title),
-                      facts: (s.facts ?? []).compactMap { f in
-                          guard f.count == 2, let kind = TodayFact.Kind(rawValue: f[0]) else { return nil }
-                          return TodayFact(kind: kind, value: f[1])
-                      })
-        }
-    }
 
     static func render(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let items = items()
-        var first = TodayFlow(items: items)
-        let card = TodayFace.make(flow: first, load: .ready)
-        _ = first.tap()
-        first.finish(.failed(L("Gmail이 끊겨서 못 보냈어요", "Gmail is disconnected, not sent")))
-        let failed = TodayFace.make(flow: first, load: .ready)
-        var all = TodayFlow(items: items)
-        for _ in items { _ = all.tap(); all.finish(.verified) }
+        let items = TodayFixture.items
+        let phone = CGSize(width: 393, height: 852)
+
+        var flow = TodayFlow(items: items)
+        let initial = TodayFace.make(flow: flow, load: .ready)
+        flow.preselect()
+        let sheet = TodayFace.make(flow: flow, load: .ready)
+        flow.choose(items[0].options[0].id)
+        let selected = TodayFace.make(flow: flow, load: .ready)
+        // Summary: the claim card (third), its facts sheet.
+        var toClaim = TodayFlow(items: items)
+        for _ in 0..<2 { _ = toClaim.tap(); toClaim.finish(.verified) }
+        let claim = TodayFace.make(flow: toClaim, load: .ready)   // facts only: the summary detail
+        var clashFlow = TodayFlow(items: items)
+        _ = clashFlow.tap(); clashFlow.finish(.verified)
+        let clash = TodayFace.make(flow: clashFlow, load: .ready)
+        var failing = toClaim
+        _ = failing.tap(); failing.finish(.failed(L("Gmail이 끊겨서 못 보냈어요", "Gmail is disconnected, not sent")))
+        let failed = TodayFace.make(flow: failing, load: .ready)
+        var all = TodayFlow(items: Array(items.prefix(3)))
+        for _ in 0..<3 { _ = all.tap(); all.finish(.verified) }
         let done = TodayFace.make(flow: all, load: .ready)
         let offline = TodayFace.make(flow: TodayFlow(items: []), load: .offline)
-        var scenes: [(String, TodayFace)] = [("card", card), ("failed", failed), ("done", done), ("offline", offline)]
-        // Every task object once, so each composite gets looked at.
-        var walk = TodayFlow(items: items)
-        for n in 1..<items.count {
-            _ = walk.tap(); walk.finish(.verified)
-            scenes.append(("card\(n + 1)", TodayFace.make(flow: walk, load: .ready)))
-        }
+
+        let shots: [(String, TodayFace, Bool)] = [
+            ("1-initial", initial, false), ("2-sheet", sheet, true), ("3-selected", selected, true),
+            ("4-summary", claim, true), ("5-done", done, false), ("6-clash", clash, false),
+            ("7-failed", failed, false), ("8-offline", offline, false)]
         var words: [String: Int] = [:]
-        for (name, face) in scenes {
-            words["\(name)-phone"] = face.visibleWords
-            words["\(name)-mac"] = face.visibleWordsMac
-            write(TodayScreen(face: face, compact: true, still: true, onLater: {}),
-                  size: CGSize(width: 390, height: 844), scale: 3,
-                  to: dir.appendingPathComponent("today-\(name)-phone.png"))
-            write(MacFrame { TodayScreen(face: face, compact: false, still: true, onLater: {}, onClose: {}) },
-                  size: CGSize(width: 1280, height: 800), scale: 2,
-                  to: dir.appendingPathComponent("today-\(name)-mac.png"))
+        for (name, face, sheet) in shots {
+            words[name] = face.visibleWords
+            write(TodayScreen(face: face, compact: true, still: true, sheetOpen: sheet, onLater: {}),
+                  size: phone, scale: 3, to: dir.appendingPathComponent("today-\(name)-phone.png"))
         }
+        for (name, face) in [("1-initial", selected), ("4-summary", claim), ("5-done", done)] {
+            write(MacFrame { TodayScreen(face: face, compact: false, still: true, onLater: {}, onClose: {}) },
+                  size: CGSize(width: 1280, height: 800), scale: 2, to: dir.appendingPathComponent("today-\(name)-mac.png"))
+        }
+        write(TodayScreen(face: initial, compact: true, theme: .dark, still: true, onLater: {}),
+              size: phone, scale: 3, to: dir.appendingPathComponent("today-dark-variant-phone.png"))
         let meta: [String: Any] = ["words": words, "fontsLoaded": TodayStyle.fontsLoaded,
-                                   "titles": items.map(\.title), "buttons": items.map(\.buttonTitle)]
+                                   "leads": items.map(\.lead), "buttons": items.map(\.buttonTitle)]
         if let data = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: dir.appendingPathComponent("today-words.json"))
         }
     }
 
-    /// The Mac context around the panel: the app's sidebar column and the
-    /// pane's title strip, so the render shows Today inside the window.
+    /// The Mac context around the pane: the app's sidebar column and the pane
+    /// title strip, so the render shows Today inside the window.
     struct MacFrame<Content: View>: View {
         @ViewBuilder var content: () -> Content
         private let places: [(String, String)] = [
@@ -90,34 +75,30 @@ enum TodayPreviews {
         var body: some View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Color.clear.frame(height: 40)
+                    HStack(spacing: 8) {
+                        ForEach([Color(red: 1, green: 0.37, blue: 0.34), Color(red: 1, green: 0.74, blue: 0.18),
+                                 Color(red: 0.16, green: 0.79, blue: 0.25)], id: \.self) { c in Circle().fill(c).frame(width: 12, height: 12) }
+                    }
+                    .padding(.leading, 8).frame(height: 40)
                     ForEach(places, id: \.1) { symbol, name in
                         let on = name == L("할 일", "Tasks")
                         HStack(spacing: 10) {
                             Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).frame(width: 22)
                             Text(name).font(.system(size: 14, weight: .medium))
                         }
-                        .foregroundStyle(on ? Color.white : Color.white.opacity(0.55))
+                        .foregroundStyle(on ? Color.black : Color.black.opacity(0.55))
                         .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(on ? Color.white.opacity(0.08) : .clear))
+                        .background(RoundedRectangle(cornerRadius: 9).fill(on ? Color.black.opacity(0.06) : .clear))
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 12)
                 .frame(width: 232)
-                .background(Color(red: 0.09, green: 0.075, blue: 0.065))
-                Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(L("할 일", "Tasks")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
-                        Spacer()
-                    }
-                    .padding(.horizontal, 20).frame(height: 52)
-                    Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
-                    content()
-                }
+                .background(Color(red: 0.96, green: 0.965, blue: 0.97))
+                Rectangle().fill(Color.black.opacity(0.07)).frame(width: 1)
+                content()
             }
-            .background(TodayStyle.night)
+            .background(TodayStyle.Theme.light.page)
         }
     }
 

@@ -55,6 +55,12 @@ struct TodayQueueTests {
         #expect(TodayText.fixRoute(for: "보낸 걸 확인 못 했어요") == nil)
     }
 
+    @Test func nowCardDuplicatingALocalReplyIsDropped() {
+        let now = [TodayInputs.Now(title: "Test Person님 답장", kind: "reply", dueAt: nil, deeplink: nil)]
+        let items = TodayQueue.build(inputs(now: now))
+        #expect(items.filter { if case .now = $0.source { true } else { false } }.isEmpty)
+    }
+
     @Test func capsTheQueue() {
         var many = inputs()
         many.replies = (0..<9).map { .init(id: UUID(), author: "P\($0)", question: nil, failed: false) }
@@ -113,6 +119,60 @@ struct TodayFlowTests {
         #expect(flow.current?.source == .task(taskID))
         #expect(flow.handled.isEmpty)
         #expect(flow.items.last?.source == .reply(replyID))
+    }
+
+    @Test func choosingAnOptionOnlyRewritesTheButton() {
+        var item = TodayQueue.build(inputs())[0]
+        item.options = [.init(id: "a", small: "수", big: "2:30", action: "수 2:30으로 보내기")]
+        var flow = TodayFlow(items: [item])
+        #expect(flow.buttonTitle == item.buttonTitle)
+        flow.choose("a")
+        #expect(flow.buttonTitle == "수 2:30으로 보내기")
+        #expect(flow.phase == .showing)          // choosing never runs anything
+        #expect(flow.handled.isEmpty)
+        flow.choose("nope")                       // unknown ids are ignored
+        #expect(flow.buttonTitle == "수 2:30으로 보내기")
+        _ = flow.tap(); flow.finish(.verified)
+        #expect(flow.buttonTitle == nil)
+    }
+
+    @Test func leadsAreShortAndActionFirst() {
+        #expect(TodayText.first("Sample 청구 발송 [메모]") == "Sample 청구부터 보내요")
+        #expect(TodayText.words(TodayText.lead("하나 둘 셋 넷 다섯 여섯 일곱")) == 6)
+        #expect(TodayText.chip(for: "Sample 청구 발송", send: true) == .claim)
+    }
+
+    @Test func refreshKeepsConfirmedCardsAndDoneIcons() {
+        var flow = TodayFlow(items: items)
+        _ = flow.tap(); flow.finish(.verified)
+        let extra = TodayItem(id: "new", source: .task(UUID()), title: "New", buttonTitle: "Go",
+                              action: .approve, object: .documents, rank: 1)
+        let next = flow.replacingRemaining(with: [extra])
+        #expect(next.handled == flow.handled)
+        #expect(next.current?.id == "new")
+        #expect(next.items.first?.id == flow.items.first?.id)    // confirmed card kept for its done icon
+        let empty = flow.replacingRemaining(with: [])
+        #expect(empty.phase == .allDone(handled: 1, handedOff: 0))
+    }
+
+    @Test func unconfirmedDeliveryIsNeverRetried() {
+        var flow = TodayFlow(items: items)
+        _ = flow.tap()
+        flow.finish(.unconfirmed("Check whether it went out"))
+        #expect(flow.tap() == nil)                // no resend from Today
+        #expect(flow.handled.isEmpty)
+        flow.handOffCurrent()                     // the user opens it to check
+        #expect(flow.handedOff.count == 1)
+        #expect(flow.handled.isEmpty)
+    }
+
+    @Test func laterSurvivesARefresh() {
+        var flow = TodayFlow(items: items)
+        let first = flow.current!.id
+        flow.later()
+        let refreshed = flow.replacingRemaining(with: items)
+        #expect(refreshed.items.last?.id == first)
+        #expect(refreshed.current?.id != first)
     }
 
     @Test func emptyQueueStartsDoneWithZeroHandled() {

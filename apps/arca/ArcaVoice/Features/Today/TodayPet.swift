@@ -59,21 +59,14 @@ struct TodayPet: View {
         .accessibilityLabel("Arca")
     }
 
-    /// The art for this pose and object.
+    static let avatarName = "TodayPetDone"
+
+    /// The art for this pose. Small on Today: it peeks beside the object.
     var artName: String {
-        let held: String? = switch object {
-        case .letter: "Letter"
-        case .card: "Card"
-        case .calendar: "Calendar"
-        case .documents: "Claim"
-        case nil: nil
-        }
         switch pose {
-        // A failed card keeps its object, held a little lower: the pet is sorry, the task is still there.
-        case .worried: return held.map { "TodayPetWorry\($0)" } ?? "TodayPetConcerned"
-        case .celebrating: return "TodayPetDone"
+        case .worried: return "TodayPetConcerned"
         case .resting: return "TodayPetOffline"
-        case .offering, .working: return held.map { "TodayPet\($0)" } ?? "TodayPetDone"
+        case .offering, .working, .celebrating: return "TodayPetDone"
         }
     }
 
@@ -83,11 +76,7 @@ struct TodayPet: View {
         // Feet sit at 86% of the art square.
         let feet: CGFloat = 0.86
         return ZStack {
-            // Contact shadow under the feet plus a faint orange spill from the jelly.
-            Ellipse().fill(TodayStyle.orange.opacity(0.2 * m.glow))
-                .frame(width: s * 0.78, height: s * 0.1).blur(radius: s * 0.05)
-                .offset(y: s * (feet - 0.5) + s * 0.02)
-            Ellipse().fill(.black.opacity(0.5))
+            Ellipse().fill(.black.opacity(0.18))
                 .frame(width: s * 0.62 * (1 - m.lift * 0.45), height: s * 0.05).blur(radius: s * 0.02)
                 .offset(y: s * (feet - 0.5) + s * 0.01)
 
