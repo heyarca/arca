@@ -39,6 +39,7 @@ const members = [
   "harnessEndpoint",
   "openExternal",
   "pickFolder",
+  "notes",
   "revealPath",
   "shareText",
   "loadSignInRecord",
@@ -58,6 +59,14 @@ beforeEach(() => {
 describe("the window.arca preload surface", () => {
   it("exposes only the named shell operations", () => {
     expect([...Object.keys(exposed.api!)].sort()).toEqual([...members].sort());
+  });
+
+  it("routes the local notes through one arca:notes channel", () => {
+    const notes = exposed.api!.notes as Record<string, (...args: unknown[]) => unknown>;
+    void notes.connect!("v1");
+    void notes.read!("People/Ada.md");
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:notes", "connect", "v1");
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:notes", "read", "People/Ada.md");
   });
 
   it("routes browserOpenUrl through the arca:browser-open channel", () => {

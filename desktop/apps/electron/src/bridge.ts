@@ -38,6 +38,8 @@ export type ArcaBridge = {
   onBrowserEvent(listener: (event: BrowserWindowEvent) => void): () => void;
   // The system folder picker; null when cancelled. Reveal shows an existing folder in Finder.
   pickFolder(): Promise<string | null>;
+  // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
+  notes: import("../../desktop/src/data/notes").NotesData;
   revealPath(threadId: string): Promise<void>;
   // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
   shareText(text: string): Promise<void>;

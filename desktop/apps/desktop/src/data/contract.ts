@@ -328,6 +328,8 @@ export interface DesktopData {
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
   memoryGraph(): Promise<MemoryGraph>;
+  /** Notes on this Mac (an Obsidian vault, Arca's memories file) for Memory; the Electron shell only. */
+  notes?: import("./notes").NotesData;
   cloudProfile(): Promise<CloudProfile>;
   connectCards(): Promise<ConnectOwnerCard[]>;
   peoplePage(query: string | null, offset: number): Promise<PeoplePage>;

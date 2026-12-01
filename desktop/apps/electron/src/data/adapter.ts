@@ -47,6 +47,7 @@ export interface ArcaElectronBridge {
   deleteSignInRecord(): Promise<void>;
   onLinked?(listener: () => void): () => void;
   pickFolder?: ArcaBridge["pickFolder"];
+  notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
   shareText?: ArcaBridge["shareText"];
 }
@@ -140,6 +141,7 @@ export async function createElectronRuntime(
         shell: { loginInTerminal: resolved.loginInTerminal, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
         clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
       }),
+      ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
         openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),

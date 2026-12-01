@@ -1091,5 +1091,18 @@
   "cpEmpty": "맞는 항목이 없어요.",
   "sidebarResizeLabel": "사이드바 크기 조절",
   "sidebarResizeHint": "두 번 클릭하거나 Enter 키를 누르면 기본 너비로 돌아갑니다",
-  "cpHint": "↑↓ 이동 · Enter 실행 · Esc 닫기"
+  "cpHint": "↑↓ 이동 · Enter 실행 · Esc 닫기",
+  "memoryObsidianTitle": "Obsidian 보관함 연결하기",
+  "memoryObsidianHint": "이 Mac에 있는 노트를 읽어 사람, 프로젝트, 글, 전기를 채워요. 읽기만 하고, 노트는 이 Mac 밖으로 나가지 않아요.",
+  "memoryObsidianConnect": "{name} 연결",
+  "memoryObsidianPick": "폴더 직접 고르기…",
+  "memoryObsidianFrom": "Obsidian · {name}",
+  "memoryObsidianConnected": "Obsidian · {name} · 노트 {count}개",
+  "memoryObsidianDisconnect": "연결 끊기",
+  "memoryObsidianTruncated": "보관함이 커서 각 섹션의 앞부분만 보여요. 검색은 전체에서 찾아요.",
+  "memoryNotes": "노트",
+  "memoryShowMore": "더 보기",
+  "memoryDailyNote": "데일리 노트",
+  "memoryArcaMemories": "Arca 기억",
+  "memoryNoteLoadError": "이 노트를 열지 못했어요. 옮겨졌거나 지워졌을 수 있어요."
 }
