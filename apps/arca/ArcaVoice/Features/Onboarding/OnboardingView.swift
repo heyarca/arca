@@ -309,15 +309,12 @@ private struct ActionButtonPage: View {
 
     var body: some View {
         OneJobPage(title: L("동작 버튼에 연결할까요?", "Put Arca on the Action Button?"),
-                   sub: L("누르고 말하면 앱을 열지 않아도 대답해요. 잠금 화면에서도요.",
-                          "Press and talk. Arca answers without opening the app, even locked."),
+                   sub: L("길게 누르면 녹음을 시작하고, 다시 길게 누르면 저장해요.",
+                          "Press and hold to start recording. Press and hold again to stop and save."),
                    cta: L("설정 열기", "Open Settings"),
-                   action: { ActionButtonSetup.openSettings(); UserDefaults.standard.set(true, forKey: "arca.actionButtonCard.dismissed"); action() },
+                   action: { ActionButtonSetup.openSettings(); action() },
                    secondary: (L("나중에 할게요", "Later"), action)) {
-            VStack(spacing: 16) {
-                ActionButtonCoach()
-                GetShortcutButton()
-            }
+            ActionButtonCoach()
         }
     }
 }
