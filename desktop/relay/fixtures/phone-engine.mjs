@@ -157,6 +157,10 @@ wss.on("connection", ws => {
         { id: "effort", options: [{ id: "low" }] }
       ] } }]
     }] });
+    if (tag === "projects.ensureScratch") {
+      // Chat detail checks the scratch ID to suppress file changes only for plain chats.
+      return success({ projectId: "project-scratch" });
+    }
     // The composer menus. The search also returns an entry that climbs out of the folder, which
     // the daemon must drop; the provider scan reports one snapshot for the asked folder.
     if (tag === "projects.searchEntries") {
