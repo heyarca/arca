@@ -27,3 +27,10 @@
 @keyframes quest-pulse { 50% { opacity: .45; } }
 @media (max-width: 1180px) { .quest-panel[data-open="true"] { flex-basis: 248px; } }
 @media (max-width: 960px) { .quest-panel[data-open="true"] { display: none; } }
+
+.quest-item-meta[data-overdue] { color: var(--o1); }
+.quest-usage-provider { padding: 4px 0; }
+.quest-usage-provider h4 { margin: 0; font: 600 13px/18px var(--font); }
+.quest-usage-provider dl { margin: 4px 0 0; color: var(--mute); font: 400 12px/17px var(--font); }
+.quest-usage-provider dl > div { display: flex; justify-content: space-between; gap: 8px; }
+.quest-usage-provider dd { margin: 0; text-align: end; }

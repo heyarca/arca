@@ -181,12 +181,19 @@ export type ChatSelection = {
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
+export type ChatUsageWindow = {
+  id: string;
+  label: string;
+  usedPercent: number;
+  resetsAt?: string;
+};
 export type ChatProvider = {
   id: string;
   name: string;
   available: boolean;
   authStatus: "authenticated" | "unauthenticated" | "unknown";
   customClaudeServer?: boolean;
+  usageWindows?: ChatUsageWindow[];
   models: ChatModel[];
   driver?: string;
   state?: "ready" | "disabled" | "install" | "signIn" | "checking" | "attention";

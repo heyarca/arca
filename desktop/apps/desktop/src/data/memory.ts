@@ -172,9 +172,15 @@ export function buildSection(index: MemoryIndex, kind: "person" | "project", now
   return { needsYou, rest };
 }
 
+export function openOwnerPromises(index: MemoryIndex, now: Date = new Date()): MemoryPromise[] {
+  return index.promises
+    .filter(p => p.status === "open" && (p.promisorId === index.ownerId || p.beneficiaryId === index.ownerId))
+    .sort((a, b) => comparePromises(a, b, now));
+}
+
 /** Open promises split by direction from the owner's view, each sorted overdue-first. */
 export function promiseGroups(index: MemoryIndex, now: Date = new Date()): { iOwe: MemoryPromise[]; owedToMe: MemoryPromise[] } {
-  const open = index.promises.filter((p) => p.status === "open").sort((a, b) => comparePromises(a, b, now));
+  const open = openOwnerPromises(index, now);
   return {
     iOwe: open.filter((p) => p.promisorId === index.ownerId),
     owedToMe: open.filter((p) => p.beneficiaryId === index.ownerId && p.promisorId !== index.ownerId),

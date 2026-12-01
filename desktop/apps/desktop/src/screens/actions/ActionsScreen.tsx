@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps } from "react";
 import { Icon } from "../../components/Icon";
+import { Sample } from "../../components/Sample";
 import { SwiftGlyph } from "../../components/SwiftGlyph";
 import { StatusPanel } from "../../components/StatusPanel";
 import type { DesktopData } from "../../data/contract";
 import { asErrorBody, nativeHarnessData } from "../../data/harness";
 import type { ErrorBody, HarnessData, RunListItem, RunState, RunSummary } from "../../data/harness";
+import { hasMemory, isOverdue, openOwnerPromises } from "../../data/memory";
+import { samples } from "../../data/samples";
+import { useMemoryIndex } from "../../data/useMemoryIndex";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
 import type { StringKey } from "../../strings/catalog";
@@ -60,9 +64,10 @@ const pillActionKey: Record<RunState, StringKey> = {
   stopped: "actionsUi.viewDetails",
 };
 
-export function Actions({ harness = nativeHarnessData, desktop }: {
+export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }: {
   harness?: HarnessData;
   desktop: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
+  onOpenPromise?: (id: string) => void;
 }) {
   const { lang, t } = useLanguage();
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
@@ -132,6 +137,32 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
     });
   }, []);
 
+  const memory = onOpenPromise && hasMemory(desktop) ? desktop : null;
+  const { index, failed: memoryFailed } = useMemoryIndex(memory);
+  const now = new Date();
+  const promises = index ? openOwnerPromises(index, now) : [];
+  const showSample = onOpenPromise && (!memory || (index && !index.entries.length && !index.promises.length
+    && !index.decisions.length && !index.memoryCount));
+  const promiseList = segment === "needsYou" && onOpenPromise && <>
+    {promises.length > 0 && <ul className="swift-run-list" aria-label={t("memoryOpenPromises")}>
+      {promises.map(promise => <li key={promise.id}>
+        <button type="button" className="swift-run-card" onClick={() => onOpenPromise(promise.id)}>
+          <span className="swift-caption"><SwiftGlyph name={isOverdue(promise, now) ? "alert" : "checklist"} />
+            <span className="swift-caption-label">{promise.action}</span></span>
+          <span className="swift-pill"><span className="swift-pill-muted">
+            {t(isOverdue(promise, now) ? "memoryOverdue" : promise.promisorId === index?.ownerId ? "memoryIOwe" : "memoryOwedToMe")}
+          </span></span>
+        </button>
+      </li>)}
+    </ul>}
+    {memoryFailed && <p className="swift-empty-list">{t("memoryUnavailable")}</p>}
+    {memory && !index && !memoryFailed && <p className="loading" role="status">{t("loading")}</p>}
+    {showSample && runs?.length === 0 && <Sample hint={t("questSampleHint")} label={t("questAll")}>
+      <span className="swift-caption"><SwiftGlyph name="checklist" />{samples(lang).day.promise}</span>
+    </Sample>}
+  </>;
+  const heading = t(onOpenPromise ? "questAll" : "actions");
+
   const pane = (
     <div className="swift-segments" role="group" aria-label={t("actionsUi.segmentGroup")}>
       {segmentIds.map((id) => (
@@ -160,8 +191,9 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
       <div className="swift-actions">
         <div className="actions-split" data-detail="false">
           <section className="split-list">
-            <div className="swift-heading"><h2>{t("actions")}</h2></div>
+            <div className="swift-heading"><h2>{heading}</h2></div>
             {pane}
+            {promiseList}
           </section>
           <section className="split-detail">
             {error ? (
@@ -196,13 +228,14 @@ export function Actions({ harness = nativeHarnessData, desktop }: {
       <div className="actions-split" data-detail={activeRunId !== null}>
         <section className="split-list">
           <div className="swift-heading">
-            <h2>{t("actions")}</h2>
+            <h2>{heading}</h2>
             <button type="button" className={`button${formOpen ? " primary" : ""}`}
               aria-pressed={formOpen || undefined} onClick={openForm}>
               {t("newRun")}
             </button>
           </div>
           {pane}
+          {promiseList}
           {runs.length === 0 ? (
             <p className="swift-empty-list">{t("emptyRuns")}</p>
           ) : visible.length === 0 ? (
