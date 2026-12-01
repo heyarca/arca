@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 
-// The composer's plus button: the system file picker. Only the files picked here are read.
-export function AttachMenu({ onFiles }: { onFiles?: (files: File[]) => void }) {
+// The composer's plus button: secondary tools and the system file picker.
+export function AttachMenu({ onFiles, terminal, onTerminal }: { onFiles?: (files: File[]) => void; terminal?: boolean; onTerminal?: () => void }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -25,6 +25,9 @@ export function AttachMenu({ onFiles }: { onFiles?: (files: File[]) => void }) {
         <button type="button" role="menuitem" className="attach-item" disabled={!onFiles} onClick={() => picker.current?.click()}>
           <Icon name="note" /><span><strong>{t("attachFiles")}</strong><small>{t(onFiles ? "attachHint" : "attachUnavailable")}</small></span>
         </button>
+        {onTerminal && <button type="button" role="menuitemcheckbox" aria-checked={Boolean(terminal)} className="attach-item" onClick={() => { onTerminal(); setOpen(false); button.current?.focus(); }}>
+          <Icon name="terminal" /><span><strong>{t("terminalToggle")}</strong><small>{t("terminalShortcut")}</small></span>
+        </button>}
       </div>}
       <input ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(event) => {
         const files = [...(event.currentTarget.files ?? [])];

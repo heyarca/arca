@@ -13,10 +13,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   followUp?: boolean;
   disabled?: boolean;
   voiceDraft?: string;
-  /** Controls before the field (the chat's attach menu) and before Send (model picker, mic). */
+  /** Controls in the lower toolbar, before and after the flexible spacer. */
   leading?: ReactNode;
   trailing?: ReactNode;
-  /** While a reply streams and the engine can stop it, the round button becomes Stop. */
+  /** While a task runs, Stop stays visible independently of draft actions. */
   stop?: () => void;
   /** Files above the field; the owner keeps them so a drop anywhere on the chat lands here too. */
   attachments?: ComposerAttachment[];
@@ -27,6 +27,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
+  const voiceEditor = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const editRevision = useRef(0);
   const commitFrame = useRef<number | null>(null);
@@ -65,9 +66,20 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (!next) setDismissed(null);
   }
 
+  function grow(field: HTMLTextAreaElement) {
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, 168)}px`;
+  }
+
+  useEffect(() => {
+    if (editor.current) grow(editor.current);
+    if (voiceEditor.current) grow(voiceEditor.current);
+  }, [initialDraft, voiceDraft]);
+
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     editRevision.current++;
     field.value = value;
+    grow(field);
     field.setSelectionRange(cursor, cursor);
     field.focus();
     setHasDraft(value.trim().length > 0);
@@ -110,6 +122,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     const clear = (accepted: void | boolean) => {
       if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
+      grow(field);
       setHasDraft(false);
       setMentions([]);
       setTrigger(null);
@@ -172,12 +185,19 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         }}><Icon name="close" /></button>
       </li>)}
     </ul>}
+    {(stop || (followUp && canSend && voiceDraft === undefined)) && <div className="composer-status-row" role="group" aria-label={t("chatTaskActions")}>
+      {stop && <button type="button" className="composer-stop-task" onClick={stop}><Icon name="stop" />{t("chatStopTask")}</button>}
+      {followUp && canSend && voiceDraft === undefined && <div className="composer-follow-up">
+        <button type="button" disabled={disabled} onClick={() => send()}>{t("queueSend")}</button>
+        <button type="button" disabled={disabled} onClick={() => send(true)}>{t("queueSendNow")}</button>
+      </div>}
+    </div>}
     <div className="composer">
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
-      {leading}
-      {voiceDraft !== undefined && <textarea aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
-      <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
+      <div className="composer-writing-row">
+        {voiceDraft !== undefined && <textarea ref={voiceEditor} aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
+        <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
         ref={editor}
         aria-label={t("talkToArca")}
         placeholder={t("talkToArca")}
@@ -189,6 +209,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
           const field = event.currentTarget;
           editRevision.current++;
           setHasDraft(field.value.trim().length > 0);
+          grow(field);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
           track(field);
         }}
@@ -201,6 +222,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
           setTrigger(null);
         }}
         onCompositionEnd={(event) => {
+          editRevision.current += 1;
           composing.current = false;
           clearBoundary();
           commitFrame.current = requestAnimationFrame(() => { commitFrame.current = null; });
@@ -211,13 +233,16 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onKeyUp={(event) => { if (event.key === "Enter") clearBoundary(); }}
         disabled={disabled}
         rows={1}
-      />
-      {trailing}
-      {stop && (!followUp || !canSend) ? <button type="button" className="button primary send-button" onClick={stop} aria-label={t("chatStop")} title={t("chatStop")}>
-        <Icon name="stop" />
-      </button> : <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()}>
-        <Icon name="arrow" /><span className="visually-hidden">{t(followUp ? "queueSend" : "send")}</span>
-      </button>}
+        />
+      </div>
+      <div className="composer-tools">
+        <div className="composer-tools-left">{leading}</div>
+        <div className="composer-tools-right">{trailing}
+          {!followUp && !stop && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()}>
+            <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
+          </button>}
+        </div>
+      </div>
     </div>
   </>);
 }
