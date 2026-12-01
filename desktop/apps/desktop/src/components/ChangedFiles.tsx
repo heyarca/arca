@@ -18,8 +18,9 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, dif
     ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} /> : null;
   // Only a confirmed empty change list hides the card. A checkpoint the engine could not read means
   // files may have changed, so the card says so instead of going quiet.
+  // No folder means a plain chat (the engine's scratch folder): nothing there to review or undo.
   const unreadable = Boolean(thread.missingChanges) && !streaming;
-  const showFiles = files.length > 0 || unreadable || Boolean(thread.checkpointTurns?.length);
+  const showFiles = Boolean(folder) && (files.length > 0 || unreadable || Boolean(thread.checkpointTurns?.length));
   const add = files.reduce((n, f) => n + f.additions, 0);
   const del = files.reduce((n, f) => n + f.deletions, 0);
   if (!showFiles && !git) return null;

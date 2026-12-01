@@ -26,7 +26,8 @@
 .checkpoint-line .hljs-comment { color: var(--dim); font-style: italic; }
 .checkpoint-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin-block: 4px; }
 .checkpoint-actions:has(.checkpoint-confirm) { display: grid; justify-items: start; }
-.checkpoint-undo { min-width: 0; }
+.checkpoint-undo { min-width: 0; display: grid; justify-items: start; gap: 4px; }
+.checkpoint-undo .changed-note { margin: 0; font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
 .checkpoint-confirm { margin-top: 6px; max-width: 56ch; }
 .checkpoint-confirm p { margin: 0 0 8px; }
 .checkpoint-confirm { max-height: 48vh; overflow: auto; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }

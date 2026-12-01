@@ -218,14 +218,31 @@ describe("per-provider first-run states", () => {
     let fail = true;
     const list = vi.fn(async () => { if (fail) throw new Error("engine down"); return []; });
     render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: list })} />);
+    // Failing for longer than the engine's start-up grace is a real failure worth saying out loud.
     const panel = within(await screen.findByRole("region", { name: labels.firstRunTitle }));
-    expect(await panel.findByText(labels.firstRunListError, { exact: false })).toBeTruthy();
+    expect(await panel.findByText(labels.firstRunListError, { exact: false }, { timeout: 12_000 })).toBeTruthy();
     expect(panel.getByRole("button", { name: labels.firstRunOther })).toBeTruthy();
     expect(panel.getByRole("button", { name: labels.firstRunConnectChatGPT })).toBeTruthy();
     fail = false;
     fireEvent.click(panel.getByRole("button", { name: labels.tryAgain }));
     await waitFor(() => expect(panel.queryByText(labels.firstRunListError, { exact: false })).toBeNull());
     expect(panel.getByRole("button", { name: labels.firstRunConnectClaude })).toBeTruthy();
+  }, 20_000);
+
+  it("stays quiet while the engine is still starting, then connects by itself without the connect wall", async () => {
+    let starting = true;
+    const list = vi.fn(async () => { if (starting) throw new Error("engine starting"); return [ai("codex", "ready")]; });
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: list })} />);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByText(labels.firstRunListError, { exact: false })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
+    expect(screen.queryByRole("heading", { name: labels.firstRunTitle })).toBeNull();
+    starting = false;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
+    await waitFor(() => expect(chip.disabled).toBe(false));
+    expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
   });
 
   it("treats a signed-in provider with no models as not ready instead of disabling every suggestion", async () => {
@@ -272,9 +289,18 @@ describe("changed files", () => {
   it("shows that changes could not be read instead of hiding the card", () => {
     const thread = { id: "t", title: "", createdAt: at, updatedAt: at, status: "idle", changes: [], missingChanges: true,
       messages: [{ id: "a", role: "assistant", markdown: "done", createdAt: at }] } as ChatThread;
-    render(<LanguageProvider><ChangedFiles data={fixtureData()} thread={thread} folder={null} /></LanguageProvider>);
+    render(<LanguageProvider><ChangedFiles data={fixtureData()} thread={thread} folder="/work" /></LanguageProvider>);
     expect(screen.getByRole("region", { name: labels.changedFiles })).toBeTruthy();
     expect(screen.getByText(labels.changesUnreadable)).toBeTruthy();
+  });
+
+  it("shows nothing for a plain chat with no folder, even when a snapshot looks unread", () => {
+    const thread = { id: "t", title: "", createdAt: at, updatedAt: at, status: "idle", changes: [], missingChanges: true,
+      checkpointTurns: [{ runId: "r", ordinal: 1 }], messages: [{ id: "a", role: "assistant", markdown: "What time?", createdAt: at }] } as ChatThread;
+    render(<LanguageProvider><ChangedFiles data={fixtureData({ threadDiff: async () => ({ diff: "", repositories: [] }), openInEditor: async () => {} })} thread={thread} folder={null} /></LanguageProvider>);
+    expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
+    expect(screen.queryByText(labels.changesUnreadable)).toBeNull();
+    expect(screen.queryByText(labels.viewDiff)).toBeNull();
   });
 
   it("still hides on a confirmed empty change list", () => {

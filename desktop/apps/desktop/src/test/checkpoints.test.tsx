@@ -99,3 +99,19 @@ it("refreshes the conversation, changed files and Git status after a confirmed r
   expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
   await waitFor(() => expect(threadGit.mock.calls.length).toBeGreaterThan(previousReads));
 });
+
+it("shows no diff, undo or changed-files UI for a plain chat with no project folder", async () => {
+  const plain = { ...thread, id: "plain", title: "Morning planning", missingChanges: true, changes: [], checkpointTurns: [{ runId: "b", ordinal: 1 }],
+    messages: [{ id: "q", role: "user" as const, markdown: "Help me plan today", createdAt: "2026-12-01T09:00:00Z" },
+      { id: "last", role: "assistant" as const, runId: "b", markdown: "What are your priorities?", createdAt: "2026-12-01T09:00:01Z" }] };
+  const data = fixtureData({ listChatThreads: async () => [plain], readChatThread: async () => plain, threadDiff: async () => patch("x.ts"),
+    previewRevert: async () => ({ checkpointId: "cp", latestRunId: "b", files: [] }), revertTurn: async () => ({ requestId: "r" }), revertStatus: async () => ({ status: "restored" }) });
+  render(<App data={data} />);
+  fireEvent.click(await screen.findByRole("button", { name: plain.title }));
+  expect(await screen.findByText("What are your priorities?")).toBeTruthy();
+  expect(screen.queryByText(labels.viewDiff)).toBeNull();
+  expect(screen.queryByText(labels.undoTurn)).toBeNull();
+  expect(screen.queryByText(labels.changesUnreadable)).toBeNull();
+  expect(screen.queryByText(labels.undoReviewError)).toBeNull();
+  expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
+});

@@ -544,6 +544,18 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
     view["checkpointTurns"] = checkpoints::turns(&p);
+    // A plain chat runs in the engine's scratch folder: it has no files to review or undo, and the
+    // engine takes no usable snapshots there, so its checkpoints must never read as "changes".
+    let scratch = s
+        .rpc()
+        .await?
+        .unary("projects.ensureScratch", &json!({}))
+        .await;
+    if projects::in_scratch(&p, scratch.as_ref().ok()) {
+        view["changes"] = json!([]);
+        view["missingChanges"] = json!(false);
+        view["checkpointTurns"] = json!([]);
+    }
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
