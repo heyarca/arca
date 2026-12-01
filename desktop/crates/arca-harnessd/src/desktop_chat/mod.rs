@@ -211,6 +211,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/providers", get(providers))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
+        .route("/v3/chat/threads/{id}/work/{item}", get(work_output))
         .route("/v3/chat/threads/{id}/messages", post(turns::send))
         .route(
             "/v3/chat/threads/{id}/queue/{run}",
@@ -541,17 +542,55 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         Some(s) => json!(s.chars().take(400).collect::<String>()),
         None => v.clone(),
     };
-    // The tail of a command's output is where its result is.
-    let output = i["output"].as_str().map(|o| {
-        let skip = o.chars().count().saturating_sub(600);
-        o.chars().skip(skip).collect::<String>()
-    });
+    let command = kind == "command_execution";
+    // The engine withholds command output from thread snapshots and live events and sets
+    // `outputOmitted`; `work_output` reads it when the row opens. Commands stay whole.
+    let has_output = command
+        && (i["outputOmitted"] == true || i["output"].as_str().is_some_and(|o| !o.is_empty()));
     Some(json!({
         "id":i["id"],"runId":i["runId"],"type":kind,"title":i["title"],"status":i["status"],
-        "detail":clip(&detail),"output":output,"exitCode":i["exitCode"],
+        "detail":if command { detail } else { clip(&detail) },"exitCode":i["exitCode"],
+        "hasOutput":has_output,
         "additions":i["additions"],"deletions":i["deletions"],
         "childThreadId":i["childThreadId"],"result":clip(&i["result"]),
         "startedAt":i["startedAt"],"completedAt":i["completedAt"],
+    }))
+}
+/// The suffix T3 appends to text it cut for transport. Its single-item read keeps the first
+/// 256 KiB of a command's input and output.
+const ENGINE_TRUNCATION: &str = "\n… output truncated for transport";
+
+/// The output of one command in the work log, read when the row is opened.
+async fn work_output(
+    State(s): State<App>,
+    Path((id, item)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    if briefing::is_reserved(&id) || !valid_thread_id(&id) {
+        return Err(Failure("unknown chat thread"));
+    }
+    s.require_visible(&id)?;
+    Ok(Json(command_output(&s.rpc().await?, &id, &item).await?))
+}
+async fn command_output(rpc: &T3Client, thread: &str, item: &str) -> Result<Value> {
+    let v = rpc
+        .unary(
+            "orchestration.getTurnItem",
+            &json!({"threadId":thread,"itemId":item}),
+        )
+        .await?;
+    let i = &v["item"];
+    if i["type"] != "command_execution" {
+        return Err(Failure("unknown work item"));
+    }
+    let raw = i["output"].as_str().unwrap_or_default();
+    let (text, truncated) = raw
+        .strip_suffix(ENGINE_TRUNCATION)
+        .map_or((raw, false), |t| (t, true));
+    Ok(json!({
+        "output": (!text.is_empty()).then_some(text),
+        "outputTruncated": truncated,
+        "exitCode": i["exitCode"],
+        "status": i["status"],
     }))
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
@@ -961,7 +1000,8 @@ mod work_tests {
             "input":"ls -la","output":"x".repeat(900),"exitCode":0});
         let row = work_item(&cmd).unwrap();
         assert_eq!(row["detail"], "ls -la");
-        assert_eq!(row["output"].as_str().unwrap().len(), 600);
+        assert!(row["output"].is_null());
+        assert_eq!(row["hasOutput"], true);
         assert_eq!(row["runId"], "r1");
         assert!(work_item(&json!({"type":"assistant_message","text":"hi"})).is_none());
         assert!(work_item(&json!({"type":"reasoning","text":"hm"})).is_none());
@@ -970,5 +1010,89 @@ mod work_tests {
                 .unwrap();
         assert_eq!(agent["detail"].as_str().unwrap().len(), 400);
         assert_eq!(agent["childThreadId"], "c");
+    }
+
+    #[test]
+    fn command_rows_keep_the_whole_command_and_flag_withheld_output() {
+        let long = format!("cat <<'EOF' > notes.md\n{}\nEOF", "line ".repeat(200));
+        let wire = json!({"id":"i1","type":"command_execution","input":long,"outputOmitted":true});
+        let row = work_item(&wire).unwrap();
+        assert_eq!(row["detail"], long);
+        assert_eq!(row["hasOutput"], true);
+        assert!(row["output"].is_null());
+        let silent =
+            work_item(&json!({"id":"i2","type":"command_execution","input":"true"})).unwrap();
+        assert_eq!(silent["hasOutput"], false);
+        let search = work_item(&json!({"type":"file_search","pattern":"p".repeat(500)})).unwrap();
+        assert_eq!(search["detail"].as_str().unwrap().len(), 400);
+        assert_eq!(search["hasOutput"], false);
+    }
+
+    async fn engine() -> (
+        turns::fake_engine::FakeT3Server,
+        T3Client,
+        turns::fake_engine::FakeConnection,
+    ) {
+        let server = turns::fake_engine::start_fake_server().await;
+        let rpc = T3Client::connect(
+            server.url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let conn = server.next_connection().await;
+        (server, rpc, conn)
+    }
+
+    #[tokio::test]
+    async fn command_output_reads_one_item_and_reports_engine_truncation() {
+        let (_server, rpc, conn) = engine().await;
+        let task =
+            tokio::spawn(async move { command_output(&rpc, "chat", "item-1").await.unwrap() });
+        let request = conn.next_request().await;
+        assert_eq!(request["tag"], "orchestration.getTurnItem");
+        assert_eq!(
+            request["payload"],
+            json!({"threadId":"chat","itemId":"item-1"})
+        );
+        let cut = format!("{}{ENGINE_TRUNCATION}", "a".repeat(1000));
+        conn.send_exit(
+            request["id"].as_str().unwrap(),
+            json!({"item":{"id":"item-1","type":"command_execution","input":"yes","output":cut,"exitCode":1,"status":"failed"}}),
+        )
+        .await;
+        assert_eq!(
+            task.await.unwrap(),
+            json!({"output":"a".repeat(1000),"outputTruncated":true,"exitCode":1,"status":"failed"})
+        );
+    }
+
+    #[tokio::test]
+    async fn command_output_refuses_other_items_and_reports_no_output() {
+        let (_server, rpc, conn) = engine().await;
+        let task = tokio::spawn(async move {
+            (
+                command_output(&rpc, "chat", "edit").await.is_err(),
+                command_output(&rpc, "chat", "quiet").await.unwrap(),
+            )
+        });
+        let request = conn.next_request().await;
+        conn.send_exit(
+            request["id"].as_str().unwrap(),
+            json!({"item":{"id":"edit","type":"file_change","diffStr":"secret"}}),
+        )
+        .await;
+        let request = conn.next_request().await;
+        conn.send_exit(
+            request["id"].as_str().unwrap(),
+            json!({"item":{"id":"quiet","type":"command_execution","input":"true","exitCode":0,"status":"completed"}}),
+        )
+        .await;
+        let (refused, quiet) = task.await.unwrap();
+        assert!(refused);
+        assert_eq!(
+            quiet,
+            json!({"output":null,"outputTruncated":false,"exitCode":0,"status":"completed"})
+        );
     }
 }
