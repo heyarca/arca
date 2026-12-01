@@ -1019,6 +1019,7 @@
   "briefingSourceWeb": "웹",
   "briefingSourceFetched": "{time}에 가져옴",
   "briefingReasonNoProvider": "연결된 AI 프로바이더가 없습니다.",
+  "briefingReasonUnknown": "이 브리핑을 마치지 못했습니다.",
   "briefingReasonUnsupported": "설치된 엔진이 브리핑 작성을 지원하지 않습니다.",
   "briefingReasonEmpty": "모델이 쓸 수 있는 응답을 보내지 않았습니다.",
   "briefingReasonNoContent": "이번에는 보낼 내용이 없습니다.",

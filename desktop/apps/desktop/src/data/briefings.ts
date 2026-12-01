@@ -11,8 +11,9 @@ export function briefingCommandId(): string {
   return crypto.randomUUID();
 }
 
-/// Stable reason codes -> string keys. Unknown codes stay technical
-/// identifiers: the UI shows them verbatim rather than inventing prose.
+/// Stable reason codes -> string keys. Unknown codes render a generic
+/// localized status, never the raw string: backend reasons are fixed safe
+/// statuses, and an unmapped code could carry provider or URL text.
 const REASONS = {
   "no-provider": "briefingReasonNoProvider",
   "toolless-unsupported": "briefingReasonUnsupported",
@@ -33,24 +34,26 @@ const REASONS = {
   "dns-private": "briefingReasonDns",
 } as const satisfies Record<string, import("../strings/catalog").StringKey>;
 
-/** A source status (`status-503`) or a validation rule (`validation:citation`). */
-const REASON_PREFIXES: [string, import("../strings/catalog").StringKey][] = [
-  ["status-", "briefingReasonSourceStatus"],
-  ["validation:", "briefingReasonValidation"],
-];
-
-export function briefingReasonKey(reason: string): import("../strings/catalog").StringKey | null {
+/// A source status (`status-503`) or a validation rule (`validation:citation`).
+/// The suffix is only shown when it is the bounded shape the taxonomy defines
+/// (digits / a bare token); anything else falls through to the generic status,
+/// so a stray backend string can never render as chat-visible text.
+export function briefingReasonKey(reason: string): import("../strings/catalog").StringKey {
   if (reason in REASONS) return REASONS[reason as keyof typeof REASONS];
-  for (const [prefix, key] of REASON_PREFIXES) if (reason.startsWith(prefix)) return key;
-  return null;
+  if (reason.startsWith("status-") && /^\d{3}$/.test(reason.slice("status-".length))) return "briefingReasonSourceStatus";
+  if (reason.startsWith("validation:") && /^[a-z][a-z0-9-]*$/i.test(reason.slice("validation:".length))) return "briefingReasonValidation";
+  return "briefingReasonUnknown";
 }
 
-/// One-line status for a run: localized when the reason is known, otherwise the
-/// raw technical code. `undefined` for delivered runs (they have a reason to show).
+/// One-line status for a run: a fixed localized status for every reason,
+/// known or not. `null` for delivered runs (they have nothing to explain).
 export function briefingReasonText(run: BriefingRun, t: (key: import("../strings/catalog").StringKey) => string): string | null {
   if (!run.reason) return null;
   const key = briefingReasonKey(run.reason);
-  return key ? t(key).replace("{code}", run.reason) : run.reason;
+  const fragment = key === "briefingReasonSourceStatus" ? run.reason.slice("status-".length)
+    : key === "briefingReasonValidation" ? run.reason.slice("validation:".length)
+      : run.reason;
+  return t(key).replace("{code}", fragment);
 }
 
 export const briefingStatusKeys = {

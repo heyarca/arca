@@ -1019,6 +1019,7 @@
   "briefingSourceWeb": "Web",
   "briefingSourceFetched": "Fetched {time}",
   "briefingReasonNoProvider": "No AI provider is connected.",
+  "briefingReasonUnknown": "This briefing did not finish.",
   "briefingReasonUnsupported": "The installed engine cannot write briefings.",
   "briefingReasonEmpty": "The model returned nothing usable.",
   "briefingReasonNoContent": "Nothing worth sending this time.",

@@ -145,6 +145,25 @@ describe("briefing settings section", () => {
       expect.objectContaining({ sources: [{ id: expect.any(String), label: "Arca notes", url: "https://arca.test/blog", kind: "page" }] })));
   });
 
+  it("renders an unmapped reason as a fixed localized status without leaking raw text", async () => {
+    const leaky = "status-503 https://provider.example/callback?token=1";
+    const state = briefingState({
+      recentRuns: [
+        { id: "run-x", kind: "morning", status: "failed", createdAt: "2026-12-01T08:00:00+09:00", updatedAt: "2026-12-01T08:01:00+09:00", deliveredAt: null, reason: leaky, messageId: null },
+        { id: "run-y", kind: "manual", status: "suppressed", createdAt: "2026-11-30T18:00:00+09:00", updatedAt: "2026-11-30T18:00:10+09:00", deliveredAt: null, reason: "validation:citation", messageId: null },
+        { id: "run-z", kind: "deadline", status: "failed", createdAt: "2026-11-29T18:00:00+09:00", updatedAt: "2026-11-29T18:00:10+09:00", deliveredAt: null, reason: "status-503", messageId: null },
+      ],
+    });
+    openBriefings(fixtureData({ briefings: briefingApi(state) }));
+    const history = await screen.findByRole("list", { name: labels.briefingRecent });
+    expect(within(history).getByText(labels.briefingReasonUnknown)).toBeTruthy();
+    expect(within(history).getByText(labels.briefingReasonValidation.replace("{code}", "citation"))).toBeTruthy();
+    expect(within(history).getByText(labels.briefingReasonSourceStatus.replace("{code}", "503"))).toBeTruthy();
+    // Neither the raw unmapped reason nor its URL/provider text reaches the DOM.
+    expect(document.body.textContent).not.toContain("provider.example");
+    expect(document.body.textContent).not.toContain(leaky);
+  });
+
   it("reports a revision conflict and reloads the latest state", async () => {
     const latest = briefingState({ revision: 8 });
     const api = briefingApi(briefingState());
