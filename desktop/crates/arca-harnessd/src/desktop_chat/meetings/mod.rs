@@ -412,6 +412,7 @@ mod tests {
             checkpoint_writes: Default::default(),
             turns: Default::default(),
             engine: Mutex::new(None),
+            engine_child: Default::default(),
             idle: Default::default(),
             briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "local"),
             memory,

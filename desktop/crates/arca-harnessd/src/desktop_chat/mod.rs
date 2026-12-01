@@ -26,7 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use engine::{Engine, random_id};
+use engine::{Engine, EngineChild, random_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
@@ -78,6 +78,7 @@ struct Service {
     checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
+    engine_child: EngineChild,
     idle: idle::Activity,
     memory: Arc<brain::Memory>,
     briefing: briefing::BriefingApp,
@@ -96,8 +97,9 @@ impl Service {
     async fn engine(&self) -> Result<tokio::sync::MappedMutexGuard<'_, Engine>> {
         self.idle.touch();
         let mut g = self.engine.lock().await;
-        if !g.as_mut().is_some_and(Engine::alive) {
-            *g = Some(Engine::start(&self.binary, &self.state).await?);
+        if g.is_none() || !self.engine_child.alive().await {
+            *g = None;
+            *g = Some(Engine::start(&self.engine_child, &self.binary, &self.state).await?);
         }
         Ok(tokio::sync::MutexGuard::map(g, |e| e.as_mut().unwrap()))
     }
@@ -166,6 +168,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
+        engine_child: Default::default(),
         idle: Default::default(),
         memory,
         voice_sessions: Mutex::default(),
@@ -179,7 +182,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
     let relay_chat = routes.clone().layer(axum::middleware::from_fn_with_state(
-        app,
+        app.clone(),
         idle::relay_request,
     ));
     let routes = routes.merge(arca_relay_link::routes(relay_chat, uid.0.clone()));
@@ -200,11 +203,28 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     println!("listening {}", listener.local_addr()?.port());
-    tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{},_=reaper=>{}}
+    let result = tokio::select! {
+        result = axum::serve(listener, router).into_future() => result,
+        _ = crate::shutdown_signal() => Ok(()),
+        _ = reaper => Ok(()),
+    };
+    app.engine_child.close();
     // Let an in-flight briefing finish and stop the next one from starting.
     let _ = briefing_shutdown.send(true);
-    let _ = tokio::time::timeout(Duration::from_secs(5), briefing_loop).await;
-    Ok(())
+    let mut briefing_loop = briefing_loop;
+    if tokio::time::timeout(Duration::from_secs(5), &mut briefing_loop)
+        .await
+        .is_err()
+    {
+        briefing_loop.abort();
+        let _ = briefing_loop.await;
+    }
+    // Reap T3 before the shell can reopen this profile. Dropping the runtime
+    // alone can leave the old process holding the profile's server lock.
+    if let Err(error) = app.engine_child.stop().await {
+        eprintln!("Arca engine shutdown: {}", error.0);
+    }
+    Ok(result?)
 }
 fn chat_router(app: App) -> Router {
     Router::new()
@@ -361,7 +381,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     {
         // Upgrade a desktop profile with pre-cache history once.
         s.idle.touch();
-        match Engine::start(&s.binary, &s.state).await {
+        match Engine::start(&s.engine_child, &s.binary, &s.state).await {
             Ok(engine) => *guard = Some(engine),
             Err(e) => {
                 return match briefing_row {
@@ -393,9 +413,12 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     };
     let mut rows = rows;
     rows.retain(|row| {
+        // Only Arca-generated IDs can have an isolation record. Keep the
+        // existing sidebar metadata for other IDs from saved history.
         row["id"]
             .as_str()
-            .is_some_and(|id| projects::require_worktree(&s.state, id, row).is_ok())
+            .filter(|id| valid_thread_id(id))
+            .is_none_or(|id| projects::require_worktree(&s.state, id, row).is_ok())
     });
     if let Some(row) = briefing_row {
         rows.push(row);
@@ -687,9 +710,9 @@ async fn providers(
     axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
 ) -> Result<Json<Value>> {
     if query.background {
-        let mut guard = s.engine.lock().await;
-        if let Some(engine) = guard.as_mut()
-            && engine.alive()
+        let guard = s.engine.lock().await;
+        if let Some(engine) = guard.as_ref()
+            && s.engine_child.alive().await
         {
             let value = catalog(&engine.rpc).await?;
             s.idle.save_catalog(&value);

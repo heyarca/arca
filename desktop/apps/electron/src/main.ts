@@ -26,8 +26,8 @@ import { createNotesService } from "./notes";
 import { createSystemLogin } from "./providerLogin";
 
 const READY_TIMEOUT_MS = 10_000;
-// The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
-const SHUTDOWN_GRACE_MS = 5_000;
+// The bundled daemon allows five seconds each for the briefing and engine to exit.
+const BUNDLED_CHAT_SHUTDOWN_GRACE_MS = 11_000;
 
 function log(line: string): void {
   console.log(`[arca] ${line}`);
@@ -335,7 +335,10 @@ app.on("before-quit", (event) => {
   stopVoice();
   event.preventDefault();
   const stopped = (async () => {
-    await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
+    await Promise.all([
+      sidecar && shutdownSidecar(sidecar),
+      chatSidecar && shutdownSidecar(chatSidecar, BUNDLED_CHAT_SHUTDOWN_GRACE_MS),
+    ]);
     await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {

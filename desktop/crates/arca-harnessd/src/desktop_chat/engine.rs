@@ -2,7 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arca_t3::{T3Auth, T3Client};
@@ -13,6 +14,7 @@ use sha2_11::Sha256;
 use tokio::{
     io::AsyncWriteExt,
     process::{Child, Command},
+    sync::Mutex,
 };
 
 use super::{Failure, Result};
@@ -23,35 +25,87 @@ pub(super) fn random_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Holds the child across request cancellation, including during bootstrap and idle stop.
+#[derive(Default)]
+pub(super) struct EngineChild {
+    child: Mutex<Option<Child>>,
+    closing: AtomicBool,
+}
+
+impl EngineChild {
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Release);
+    }
+
+    fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    async fn spawn(&self, command: &mut Command) -> Result<tokio::process::ChildStdin> {
+        let mut slot = self.child.lock().await;
+        if self.is_closing() {
+            return Err(Failure("desktop chat is shutting down"));
+        }
+        let mut child = command.spawn()?;
+        let stdin = child.stdin.take();
+        *slot = Some(child);
+        stdin.ok_or(Failure("engine bootstrap pipe unavailable"))
+    }
+
+    async fn status(&self) -> Result<Option<ExitStatus>> {
+        let mut slot = self.child.lock().await;
+        let child = slot.as_mut().ok_or(Failure("engine process unavailable"))?;
+        Ok(child.try_wait()?)
+    }
+
+    pub async fn alive(&self) -> bool {
+        matches!(self.status().await, Ok(None))
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        let mut slot = self.child.lock().await;
+        let Some(child) = slot.as_mut() else {
+            return Ok(());
+        };
+        if child.try_wait()?.is_none()
+            && let Some(pid) = child.id()
+        {
+            // The child is still owned and unreaped, so the pid cannot be reused here.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        }
+        match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+            Ok(waited) => {
+                waited?;
+            }
+            Err(_) => child.kill().await?,
+        }
+        *slot = None;
+        Ok(())
+    }
+}
+
 pub(super) struct Engine {
-    child: Child,
     pub rpc: T3Client,
     http: reqwest::Client,
     origin: String,
     bearer: String,
 }
+
 impl Engine {
-    pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+    pub async fn start(process: &EngineChild, binary: &Path, state: &Path) -> Result<Self> {
+        if process.is_closing() {
+            return Err(Failure("desktop chat is shutting down"));
+        }
+        // A caller may have disconnected halfway through a previous bootstrap.
+        process.stop().await?;
+        let result = Self::boot(process, binary, state).await;
+        if result.is_err() && !process.is_closing() {
+            let _ = process.stop().await;
+        }
+        result
     }
 
-    pub async fn stop(mut self) -> Result<()> {
-        if self.alive()
-            && let Some(pid) = self.child.id()
-        {
-            // The child is still owned and unreaped, so the pid cannot be reused here.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        }
-        match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
-            Ok(waited) => {
-                waited?;
-            }
-            Err(_) => self.child.kill().await?,
-        }
-        Ok(())
-    }
-
-    pub async fn start(binary: &Path, state: &Path) -> Result<Self> {
+    async fn boot(process: &EngineChild, binary: &Path, state: &Path) -> Result<Self> {
         let dir = state.join("engine");
         let workspace = state.join("workspace");
         fs::create_dir_all(&workspace)?;
@@ -76,11 +130,7 @@ impl Engine {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        let mut child = cmd.spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or(Failure("engine bootstrap pipe unavailable"))?;
+        let mut stdin = process.spawn(&mut cmd).await?;
         stdin.write_all(format!("{envelope}\n").as_bytes()).await?;
         drop(stdin);
         let http = reqwest::Client::builder()
@@ -91,7 +141,7 @@ impl Engine {
             .map_err(|_| Failure("loopback transport unavailable"))?;
         tokio::time::timeout(Duration::from_secs(45), async {
             loop {
-                if let Some(status) = child.try_wait()? {
+                if let Some(status) = process.status().await? {
                     eprintln!("Arca engine exited before readiness: {status}");
                     return Err(Failure("engine exited before readiness"));
                 }
@@ -163,7 +213,6 @@ impl Engine {
         .await?;
         eprintln!("Arca engine ready (bundled 8bbdd336, protocol 2)");
         Ok(Self {
-            child,
             rpc,
             http,
             origin,

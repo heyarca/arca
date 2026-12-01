@@ -254,6 +254,7 @@ mod http_tests {
             checkpoint_writes: Default::default(),
             turns: Default::default(),
             engine: tokio::sync::Mutex::new(None),
+            engine_child: Default::default(),
             idle: Default::default(),
             memory,
             briefing: b,
