@@ -117,5 +117,5 @@
 .git-form input:not([type=checkbox]), .git-form textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--surface); font: inherit; }
 .git-form textarea { resize: vertical; }
 .git-form .git-checkbox { display: flex; align-items: center; }
-.git-primary, .git-primary:hover { background: var(--ink); color: var(--surface); }
+.git-primary, .git-primary:hover { background: var(--primaryButton); color: var(--primaryGlyph); }
 .git-card button:disabled { opacity: .45; }

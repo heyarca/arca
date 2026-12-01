@@ -78,7 +78,7 @@ a { color: var(--link); }
 }
 .button:hover:not(:disabled) { background: var(--surface); }
 .button.primary { border-color: transparent; color: var(--primaryGlyph); background: var(--primaryButton); }
-.button.primary:hover:not(:disabled) { background: var(--dim); }
+.button.primary:hover:not(:disabled) { background: var(--primaryButton); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primaryGlyph) 24%, transparent); }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .card {
   display: grid;

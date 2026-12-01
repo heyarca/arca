@@ -41,7 +41,7 @@ describe("chat color", () => {
 
   it("writes tokens for a picked color and leaves the deep-orange defaults for Arca", () => {
     applyChatColor("pink");
-    expect(root.style.getPropertyValue("--agent")).toBe("#ed77ac");
+    expect(root.style.getPropertyValue("--accent")).toBe("#ed77ac");
     expect(root.style.getPropertyValue("--userBubble")).toBe(bubbleFor("#ed77ac").bg);
     expect(root.dataset.chatColor).toBe("pink");
     expect(root.dataset.chatInk).toBe("dark");
