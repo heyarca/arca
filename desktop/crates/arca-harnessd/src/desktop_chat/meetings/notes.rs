@@ -9,6 +9,13 @@ fn hash(text: &str) -> String {
 fn commit(key: &str, content: &str) -> Commit {
     Commit::new("desktop-meetings", key, hash(content))
 }
+/// Case- and whitespace-insensitive form of a person name.
+fn normalized(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
 fn date_ok(date: &str) -> bool {
     time::Date::parse(
         date,
@@ -124,6 +131,7 @@ fn parse_notes(reply: &Value, indices: std::ops::Range<usize>) -> Result<Notes> 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let brain = s.brain();
     let id = m.id.to_string();
+    let owner = s.chat.memory.owner.clone();
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let err = |_: arca_brain::BrainError| Failure("could not save meeting to the local brain");
     let digest =
@@ -146,8 +154,32 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         )
         .map_err(err)?
         .value;
+    // (normalized name, display name, id) for every person page but the owner,
+    // read once and extended as this meeting creates people.
+    let mut people: Vec<(String, String, String)> = brain
+        .list_people()
+        .map_err(err)?
+        .into_iter()
+        .filter(|e| e.id != owner)
+        .map(|e| (normalized(&e.display_name), e.display_name, e.id))
+        .collect();
+    // Promises this meeting already wrote, by commitment key. The ledger is
+    // the durable record, so this holds even when the receipt never reached
+    // meeting.json (a crash between the Brain write and the meeting save).
+    let saved: std::collections::BTreeMap<String, String> = brain
+        .list_promises(None)
+        .map_err(err)?
+        .into_iter()
+        .map(|p| (p.commitment_key, p.id))
+        .collect();
     for (i, p) in notes.promises.iter_mut().enumerate() {
         let key = format!("{id}/promise/{i}");
+        // A retry keeps what an earlier save wrote rather than resolving the
+        // names again against a directory that may have changed since.
+        if let Some(existing) = saved.get(&key) {
+            p.receipt = Some(existing.clone());
+            continue;
+        }
         let source = &m.segments[p.segment];
         let entity = |name: &str, kind: EntityKind, identity: String| {
             brain
@@ -155,21 +187,42 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 .map(|w| w.value.id)
                 .map_err(err)
         };
-        let person = |name: &str| {
-            entity(
-                name,
-                EntityKind::Person,
-                format!("person/{}", hash(&name.trim().to_lowercase())),
-            )
+        // Reuse the page Memory already has for this name (chat or an earlier
+        // meeting) so a name written in another case or spacing neither forks
+        // the person nor replays the creating commit with a different hash.
+        // Only an unambiguous match is reused. When several pages share the
+        // name, only an exact spelling match is reused; otherwise a page keyed
+        // by the exact spelling is created rather than guessing who it was.
+        // The owner is never matched: a promisor written as "Me" in a meeting
+        // is not evidence that the account owner made it.
+        let mut person = |name: &str| -> Result<String> {
+            let wanted = normalized(name);
+            let found: Vec<&(String, String, String)> =
+                people.iter().filter(|(n, _, _)| *n == wanted).collect();
+            let exact: Vec<_> = found.iter().filter(|(_, d, _)| d.trim() == name).collect();
+            let identity = match (found.as_slice(), exact.as_slice()) {
+                ([only], _) => return Ok(only.2.clone()),
+                (_, [only]) => return Ok(only.2.clone()),
+                ([], _) => format!("person/{}", hash(&name.trim().to_lowercase())),
+                _ => format!(
+                    "person/{}/{}",
+                    hash(&name.trim().to_lowercase()),
+                    hash(name.trim())
+                ),
+            };
+            let id = entity(name, EntityKind::Person, identity)?;
+            if !people.iter().any(|(_, _, known)| *known == id) {
+                people.push((wanted, name.trim().to_owned(), id.clone()));
+            }
+            Ok(id)
         };
         let who = person(p.who.trim())?;
-        let to = match p
-            .beneficiary
-            .as_deref()
-            .map(str::trim)
-            .filter(|to| !to.is_empty() && !to.eq_ignore_ascii_case(p.who.trim()))
-        {
-            Some(name) => person(name)?,
+        let named = match p.beneficiary.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => Some(person(name)?),
+            _ => None,
+        };
+        let to = match named.filter(|to| *to != who) {
+            Some(to) => to,
             None => entity(
                 "Meeting participants",
                 EntityKind::Topic,
