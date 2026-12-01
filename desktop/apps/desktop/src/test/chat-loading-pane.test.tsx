@@ -1,0 +1,34 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { Chat } from "../screens/Chat";
+import { LanguageProvider } from "../strings/language";
+import { catalogs } from "../strings/catalog";
+import type { ChatThread } from "../data/contract";
+import { fixtureData } from "./fixtures";
+
+const labels = catalogs.en;
+const at = "2026-12-01T09:00:00Z";
+const thread: ChatThread = { id: "a", title: "Loading target", createdAt: at, updatedAt: at,
+  messages: [{ id: "a1", role: "assistant", markdown: "Loaded body", createdAt: at }] };
+
+it("holds the transcript space while a conversation loads, without the welcome flash", async () => {
+  let done!: (value: ChatThread) => void;
+  const pending = new Promise<ChatThread>((resolve) => { done = resolve; });
+  const data = fixtureData({
+    listChatThreads: async () => [thread],
+    readChatThread: async (id: string) => id === "a" ? pending : thread,
+  });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  // Cold start: no conversation open yet, so the welcome is the real screen.
+  expect(await screen.findByText(labels.chatWelcomeDetail)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Loading target" }));
+  // While loading: no welcome, no article, and a status filler holding the space.
+  expect(screen.queryByText(labels.chatWelcomeDetail)).toBeNull();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.getByRole("status", { name: labels.loading })).toBeTruthy();
+  // The composer stays mounted below the filler.
+  expect(screen.getByRole("textbox", { name: labels.talkToArca })).toBeTruthy();
+  await act(async () => { done(thread); });
+  expect(await screen.findByText("Loaded body")).toBeTruthy();
+  expect(screen.queryByRole("status", { name: labels.loading })).toBeNull();
+});
