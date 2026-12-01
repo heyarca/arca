@@ -53,6 +53,11 @@ function fixture() {
     data.listProjects = async () => [{ id: "arca-app", title: "arca-app", workspaceRoot: "/synthetic/arca-app", canWorktree: true }];
     data.projectBranches = async () => ({ current: "main", branches: ["main", "release", "feat/recording-fixes", "feat/worktree-base", "fix/sidebar-width", "fix/draft-reset", "chore/deps", "docs/readme", "hotfix/login"] });
   }
+  // `?pinned-proof`: one project thread pinned, to see the sidebar fallback avatar next to the pet.
+  if (new URLSearchParams(window.location.search).has("pinned-proof")) {
+    const read = data.listChatThreads;
+    data.listChatThreads = async (...args) => (await read(...args)).map((thread) => thread.id === "fixture-chat-2" ? { ...thread, pinned: true } : thread);
+  }
   // Synthetic provider list in the shape GET /v3/chat/providers reports (listChatProviders).
   data.listChatProviders = async () => [
     { id: "claude", name: "Claude", available: true, subscription: false, authStatus: "authenticated", accessModes: ["approval-required"], models: [

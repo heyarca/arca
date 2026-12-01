@@ -245,6 +245,20 @@ describe("per-provider first-run states", () => {
     expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
   });
 
+  it("stays quiet at relaunch while a signed-in provider is still loading its models", async () => {
+    let loaded = false;
+    const list = vi.fn(async () => [ai("codex", "ready", { models: loaded ? ai("codex", "ready").models : [] }), ai("claudeAgent", "signIn")]);
+    render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: list })} />);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
+    expect(screen.queryByRole("heading", { name: labels.firstRunTitle })).toBeNull();
+    loaded = true;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
+    await waitFor(() => expect(chip.disabled).toBe(false));
+  });
+
   it("treats a signed-in provider with no models as not ready instead of disabling every suggestion", async () => {
     render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [ai("codex", "ready", { models: [] }), ai("claudeAgent", "signIn")] })} />);
     expect(await screen.findByRole("region", { name: labels.firstRunTitle })).toBeTruthy();

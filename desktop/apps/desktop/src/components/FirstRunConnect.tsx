@@ -116,7 +116,9 @@ export function useAiStatus(data: DesktopData): AiStatus {
     void data.focusApp?.().catch(() => undefined);
   }, [landed, data]);
   // Without a provider list (a host that cannot tell), the chat behaves as before.
-  const ready = !list ? true : anyReady ? true : providers === null && (!failed || grace) ? null : false;
+  // A signed-in provider whose models are still loading is a relaunch, not "no AI": same grace.
+  const signedIn = providers?.some(p => p.authStatus === "authenticated") ?? false;
+  const ready = !list ? true : anyReady ? true : (providers === null && !failed) || (grace && (providers === null || signedIn)) ? null : false;
   return { ready, providers: providers ?? [], failed, recheck, attempt, expired, startSignIn, cancelSignIn };
 }
 

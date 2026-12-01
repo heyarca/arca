@@ -12,6 +12,8 @@
 .thread-row[aria-current] { background: var(--surface3); }
 .thread-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 10px; background: var(--surface); color: #fff; font: 700 13px/1 var(--font); }
 .thread-row[aria-current] .thread-avatar { background: var(--surface2); }
+/* A project letter is Arca orange, never a per-project tint: one accent, the same as the character. */
+.thread-avatar[data-letter], .thread-row[aria-current] .thread-avatar[data-letter] { background: var(--accent); }
 .thread-avatar .arca-pet--nav { width: 24px; height: 24px; }
 .thread-live { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--surface2); }
 .thread-stack { flex: 1; min-width: 0; display: grid; }
