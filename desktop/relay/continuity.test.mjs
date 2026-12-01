@@ -173,7 +173,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.deepEqual(desktopAlerts, [], "Talk must not emit desktop notifications");
   let phone = await connect();
   const list = await phone.read(phone.send("list", { details: true }), "threads");
-  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat", projectId: "project-private", projectTitle: "Fixture project" }]);
+  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat", projectId: "project-private", projectTitle: "Fixture project", updatedAt: "2026-12-01T10:00:00.000Z" }]);
   // The iPhone opens a fresh socket when the selection changes from the list to a thread.
   const leftList = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   phone.ws.close(1000);

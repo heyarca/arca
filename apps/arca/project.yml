@@ -146,6 +146,22 @@ targets:
       testTargets:
         - PhoneReactionTests
 
+  # The phone's Mac chat list: project sections, no-project last, newest first.
+  PhoneThreadSectionsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PhoneThreadSectionsTests
+      - path: ArcaVoice/Features/Chat/PhoneThreadSections.swift
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - PhoneThreadSectionsTests
+
   # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
   ArcaSidebarUITests:
     type: bundle.ui-testing

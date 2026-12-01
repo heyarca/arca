@@ -11,7 +11,7 @@ const boot = JSON.parse(readFileSync(0, "utf8"));
 const project = "project-private";
 const visible = "a".repeat(64);
 const hidden = "b".repeat(64);
-const thread = id => ({ id, projectId: project, title: id === visible ? "Project chat" : "Arca memory",
+const thread = id => ({ id, projectId: project, updatedAt: "2026-12-01T10:00:00.000Z", title: id === visible ? "Project chat" : "Arca memory",
   worktreePath: process.env.ARCA_FIXTURE_WORKTREE ?? "/private/test-worktree", modelSelection: { instanceId: "fixture", model: "fixture" },
   runtimeMode: "approval-required" });
 const state = new Map([visible, hidden].map(id => [id, { thread: thread(id), runs: [], messages: [],
