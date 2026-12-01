@@ -114,3 +114,18 @@ it("retains the draft when the caller refuses it during validation", () => {
   expect(editor().value).toBe("");
   expect(send).toHaveBeenNthCalledWith(2, "Keep this draft");
 });
+
+it("does not clear a new edit even if it matches the submitted draft again", async () => {
+  let accept!: (value: boolean) => void;
+  const sent = new Promise<boolean>(resolve => { accept = resolve; });
+  const send = vi.fn(() => sent);
+  render(<Composer onSend={send} initialDraft="who are you" />);
+  const field = editor();
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  expect(send).toHaveBeenCalledTimes(1);
+  input("next thought", field);
+  input("who are you", field);
+  await act(async () => { accept(true); await sent; });
+  expect(field.value).toBe("who are you");
+});

@@ -290,11 +290,15 @@ export function useChat(data: DesktopData) {
         }]);
       }
       const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
+        // A streamed reply proves the server took the user turn even if its dispatch
+        // callback was delayed. The composer must not wait for the model to finish.
+        save();
         if (currentView()) {
           onDelta?.(delta);
           setPending((current) => (current ? { ...current, markdown: current.markdown + delta } : current));
         }
       }, selection, (row) => {
+        save();
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }

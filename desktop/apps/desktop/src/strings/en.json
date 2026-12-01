@@ -995,5 +995,7 @@
   "cpNextChat": "Next chat",
   "cpTerminal": "Show or hide terminal",
   "cpEmpty": "Nothing matches.",
+  "sidebarResizeLabel": "Resize sidebar",
+  "sidebarResizeHint": "Double-click or press Enter to reset width",
   "cpHint": "↑↓ to move · Enter to run · Esc to close"
 }

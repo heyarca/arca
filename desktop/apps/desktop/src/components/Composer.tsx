@@ -77,8 +77,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   }, [initialDraft, voiceDraft]);
 
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
+    editRevision.current++;
     field.value = value;
-    editRevision.current += 1;
     grow(field);
     field.setSelectionRange(cursor, cursor);
     field.focus();
@@ -116,11 +116,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
     const raw = field.value;
-    const revision = editRevision.current;
     if (!raw.trim() && attachments.length === 0) return;
+    const revision = editRevision.current;
     const text = serializeMentions(raw, mentions);
     const clear = (accepted: void | boolean) => {
-      if (accepted === false || field.value !== raw || editRevision.current !== revision) return;
+      if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
       grow(field);
       setHasDraft(false);
@@ -207,7 +207,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         defaultValue={initialDraft}
         onInput={(event) => {
           const field = event.currentTarget;
-          editRevision.current += 1;
+          editRevision.current++;
           setHasDraft(field.value.trim().length > 0);
           grow(field);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
@@ -216,9 +216,9 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onSelect={(event) => track(event.currentTarget)}
         onBlur={() => setTrigger(null)}
         onCompositionStart={() => {
-          editRevision.current += 1;
           clearBoundary();
           composing.current = true;
+          editRevision.current++;
           setTrigger(null);
         }}
         onCompositionEnd={(event) => {

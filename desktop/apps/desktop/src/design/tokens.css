@@ -14,12 +14,15 @@
   --link: #2a5fc4;
   --userBubble: #ec9478;
   --userInk: #101113;
-  --agent: #e8572a;
+  --accent: #e8572a;
+  --onAccent: #101113;
+  --onAccentFilter: brightness(0);
+  --agent: var(--accent);
   --control: #ffffff;
   --tabBar: #ffffff;
   --selectedTab: var(--surface3);
-  --primaryButton: var(--ink);
-  --primaryGlyph: var(--bg);
+  --primaryButton: var(--accent);
+  --primaryGlyph: var(--onAccent);
   --placeholder: var(--mute);
   --o1: #b8400c;
   --ember: #e8590c;

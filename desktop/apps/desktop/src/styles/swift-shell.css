@@ -1,8 +1,11 @@
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 html, body, #root, .ui-fixture-root { height: 100%; }
 body { overflow: hidden; }
-.window-drag-strip { position: absolute; top: 0; left: 0; width: 272px; height: 48px; z-index: 1; }
-.swift-shell { height: 100%; min-height: 0; grid-template-columns: 272px minmax(0, 1fr); padding: 1px; }
+.window-drag-strip { position: absolute; top: 0; left: 0; width: var(--sidebar-width, 272px); height: 48px; z-index: 1; }
+.shell.swift-shell { position: relative; height: 100%; min-height: 0; grid-template-columns: var(--sidebar-width, 272px) minmax(0, 1fr); padding: 1px; }
+.sidebar-resize-handle { position: absolute; top: 56px; bottom: 16px; left: calc(var(--sidebar-width) - 4px); z-index: 2; width: 8px; cursor: col-resize; touch-action: none; -webkit-app-region: no-drag; }
+.sidebar-resize-handle::after { content: ""; display: block; width: 2px; height: 100%; margin: auto; border-radius: 2px; background: transparent; }
+.sidebar-resize-handle:hover::after, .sidebar-resize-handle:focus-visible::after { background: var(--line2); }
 .swift-shell .workspace { position: relative; }
 .swift-shell .workspace { height: 100%; overflow: hidden; }
 .swift-shell .sidebar { position: relative; top: auto; display: flex; flex-direction: column; height: calc(100% - 16px); padding: 50px 8px 8px; overflow: hidden; border-radius: 18px; box-shadow: var(--panel-shadow); background: color-mix(in srgb, var(--surface2) 92%, transparent); }
@@ -24,11 +27,11 @@ body { overflow: hidden; }
 .account-chip > .icon { width: 16px; height: 16px; color: var(--mute); }
 .account-chip-email { font: 400 12px/16px var(--font); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sidebar-recording { min-width: 0; display: grid; gap: 8px; }
-.sidebar-record-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 10px 0 14px; border: 0; border-radius: 999px; background: var(--ember); color: white; font: 600 15px/20px var(--font); }
-.sidebar-record-button .swift-glyph { filter: brightness(0) invert(1); width: 18px; height: 18px; }
+.sidebar-record-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 10px 0 14px; border: 0; border-radius: 999px; background: var(--primaryButton); color: var(--primaryGlyph); font: 600 15px/20px var(--font); }
+.sidebar-record-button .swift-glyph { filter: var(--onAccentFilter); width: 18px; height: 18px; }
 .sidebar-record-button > span { flex: 1; text-align: left; }
-.sidebar-record-button > kbd { background: rgb(255 255 255 / 24%); border-radius: 6px; padding: 2px 6px; font: 600 11px/14px var(--font); }
-.sidebar-record-button:hover:not(:disabled) { filter: brightness(1.05); }
+.sidebar-record-button > kbd { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent); border-radius: 6px; padding: 2px 6px; font: 600 11px/14px var(--font); }
+.sidebar-record-button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primaryGlyph) 24%, transparent); }
 .sidebar-record-live { display: flex; gap: 7px; align-items: center; min-height: 48px; padding: 8px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .sidebar-record-live > div { flex: 1; min-width: 0; display: grid; font: 400 11px/16px var(--font); }
 .sidebar-record-live > div strong { font-weight: 600; }
@@ -47,9 +50,9 @@ body { overflow: hidden; }
 .swift-shell .card { border: 0; border-radius: 26px; background: var(--surface); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) { --panel-shadow: 0 1px 8px rgb(0 0 0 / 26%); --icon-filter: invert(1); } }
 :root[data-appearance="dark"] { --panel-shadow: 0 1px 8px rgb(0 0 0 / 26%); --icon-filter: invert(1); }
-@media (max-width: 1052px) {
+@media (max-width: 1100px) {
   .window-drag-strip { width: 76px; }
-  .swift-shell { grid-template-columns: 76px minmax(0, 1fr); }
+  .shell.swift-shell { grid-template-columns: 76px minmax(0, 1fr); }
   .swift-shell .sidebar { padding-top: 50px; padding-inline: 8px; }
   .swift-shell .nav-button { width: 44px; min-height: 44px; padding: 0; margin-inline: auto; justify-content: center; }
   .swift-shell .nav-button > span:not(.nav-glyph) { display: none; }

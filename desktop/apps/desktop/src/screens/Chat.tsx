@@ -133,7 +133,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
-  function showMarkdown(path: string) { setDiffPanel(null); setMdFile(path); }
+  const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
   useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3).
   useEffect(() => {

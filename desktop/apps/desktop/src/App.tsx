@@ -7,6 +7,7 @@ import { Icon } from "./components/Icon";
 import { QuestPanel } from "./components/QuestPanel";
 import { RecordControl } from "./components/RecordControl";
 import { SwiftGlyph } from "./components/SwiftGlyph";
+import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider } from "./design/appearance";
 import { CommandRegistryContext, isPaletteShortcut, shellCommands, threadEntries } from "./data/commandPalette";
@@ -65,6 +66,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [draft, setDraft] = useState("");
   const consumeDraft = useCallback(() => setDraft(""), []);
   const { t } = useLanguage();
+  const sidebarLayout = useSidebarResize();
   const signIn = useSignIn(data);
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
@@ -142,7 +144,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <CommandRegistryContext.Provider value={registry}>
-      <div className="shell swift-shell">
+      <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined}
+        style={{ "--sidebar-width": `${sidebarLayout.width}px` } as React.CSSProperties}>
         <div className="window-drag-strip" data-tauri-drag-region="true" />
         <aside className="sidebar">
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
@@ -169,6 +172,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             </button>
           </div>
         </aside>
+        {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}

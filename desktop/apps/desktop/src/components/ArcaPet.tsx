@@ -11,11 +11,13 @@ import "../styles/pet.css";
 // face, so mood is motion on the whole figure (styles/pet.css), never an overlay.
 const LUMINANCE = ".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0";
 
-export function ArcaPet({ size = "hero", mood = "idle", colorId }: {
+export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false }: {
   size?: "hero" | "avatar" | "nav" | "card" | "empty";
   mood?: "idle" | "listening" | "thinking";
   /** A fixed color (swatch previews); otherwise the saved character color. */
   colorId?: string;
+  /** Draw the same colored body with animated eyes instead of its usual face. */
+  typing?: boolean;
 }) {
   const saved = useCharacterId();
   const swatch = swatchById(colorId ?? saved);
@@ -36,8 +38,9 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId }: {
             </filter>
           </svg>
           <img src={characterBody} alt="" draggable={false} style={{ filter: `url(#${filterId})` }} />
-          <img src={characterFace} alt="" draggable={false} />
-        </> : <img src={character} alt="" draggable={false} />}
+          {!typing && <img src={characterFace} alt="" draggable={false} />}
+        </> : <img src={typing ? characterBody : character} alt="" draggable={false} />}
+        {typing && <><span className="typing-eye typing-eye--left" /><span className="typing-eye typing-eye--right" /></>}
       </span>
     </span>
   );
