@@ -40,6 +40,9 @@ function markStartup(phase: string): void {
 }
 
 markStartup("main");
+// Run Chromium's network service inside this process instead of a separate helper: the helper held
+// ~50 MiB of resident memory at idle for a UI that only talks to loopback and a few https pages.
+app.commandLine.appendSwitch("enable-features", "NetworkServiceInProcess2");
 if (process.argv.includes("--arca-startup-bench")) process.on("SIGTERM", () => app.quit());
 
 let sidecar: ChildProcess | null = null;

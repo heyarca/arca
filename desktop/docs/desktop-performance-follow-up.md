@@ -127,3 +127,22 @@ An additional three latency-only launches per revision ran serially after the me
 | First visible reply (ms) | 508 / 506 / 515 | 508 | 529 / 519 / 510 | 519 |
 
 The serial check recorded a 13 ms higher composer median, a 110 ms higher catalog median and an 11 ms higher first-reply median. The two timing series disagree on the direction of these differences. The no-regression criterion remains open.
+
+## Network service in the main process, December 2, 2026
+
+Chromium ran its network service as a separate `Arca Helper` process that held about 50 MiB resident at idle. Arca's shell only talks to loopback and to the https pages it opens, so `main.ts` now sets `NetworkServiceInProcess2`. Idle RSS fell from 789.6 to 742.8 MiB. After one chat it fell from 907.8 to 855.7 MiB. A single idle-stop run (engine stopped after chat idle) fell from 523.1 to 475.6 MiB. The 450 MiB target is still not met: the engine (~300 MiB resident while running) and the renderer (~160 MiB) are the remaining large parts.
+
+Each figure is the median of nine launches of the same packaged Studio build (three `desktop-perf.mjs` runs with the pinned provider fixture, each cold, idle 60 s, then one fixture chat). The idle-stop figures are one run each. The only difference between the two bundles is the `main.js` line.
+
+| Process (MiB, median) | Before, idle | After, idle | Before, after chat | After, after chat |
+|---|---:|---:|---:|---:|
+| Arca (main) | 163.2 | 166.1 | 179.2 | 182.0 |
+| Arca Helper (GPU + network) | 141.4 | 91.6 | 144.8 | 94.7 |
+| Arca Helper (Renderer) | 158.8 | 158.4 | 180.6 | 180.2 |
+| t3 (engine) | 300.7 | 299.2 | 318.1 | 318.4 |
+| arca-harnessd | 19.8 | 19.9 | 21.2 | 21.2 |
+| t3-resource-monitor | 7.0 | 7.0 | 7.1 | 7.1 |
+| Local provider peer (node) | 0 | 0 | 56.7 | 56.7 |
+| Total | 789.6 | 742.8 | 907.8 | 855.7 |
+
+Running the network service in the shell removes its process boundary, so a network-service crash now takes the shell down with it. A check with the packaged Electron 45.5.0 binary (`net.fetch`, a hidden window and an in-page `fetch` to an https site) returned 200 each time and listed only the Browser, GPU and Tab processes. Idle CPU stayed between 1.9 and 2.7 % of one core in both variants. `--in-process-gpu` was tried once and rejected: its total was the same, because about 35 MiB moved into the main process, and it ties GPU crashes to the shell.
