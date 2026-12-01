@@ -64,7 +64,10 @@ describe("git actions in a chat", () => {
       featureBranch: false,
     });
     fireEvent.click(screen.getByRole("button", { name: "Push" }));
-    await screen.findByText("0 ahead · 0 behind", {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create PR" })).toHaveProperty("disabled", false), {
+      timeout: 5000,
+    });
+    expect(screen.queryByRole("img")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create PR" }));
     expect(screen.getByLabelText("PR title")).toHaveProperty("value", "Fix the save button");
     expect(screen.getByLabelText("Description")).toHaveProperty("value", reply.markdown);
@@ -103,7 +106,12 @@ describe("git actions in a chat", () => {
         data={data}
       />,
     );
-    expect(await screen.findByText("2 ahead · 1 behind")).toBeTruthy();
+    expect(await screen.findByText("↑2")).toBeTruthy();
+    expect(screen.getByText("↓1")).toBeTruthy();
+    expect(screen.getByLabelText("Ahead of the remote by 2")).toBeTruthy();
+    expect(screen.getByLabelText("Behind the remote by 1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pull" }).className).toContain("primary");
+    expect(screen.getByRole("button", { name: "Push" }).className).not.toContain("primary");
     expect(screen.getByText("f001123")).toBeTruthy();
     expect(screen.getByRole("link")).toHaveProperty("href", status.pr);
   });
@@ -244,5 +252,28 @@ describe("pull and switch branch", () => {
     render(<ChangedFiles thread={thread} folder="/work" data={fixtureData({ threadGit: async () => initial, runGit, threadBranches: async () => branches })} />);
     await screen.findByText("fix-save");
     expect(screen.getByRole("button", { name: "Pull" })).toHaveProperty("disabled", true);
+  });
+
+  it("shows chips only for non-zero counts and promotes Push when only ahead", async () => {
+    const tracked = { ...initial, upstream: true };
+    const view = render(
+      <ChangedFiles thread={thread} folder="/work" data={fixtureData({ threadGit: async () => tracked, runGit: vi.fn() })} />,
+    );
+    await screen.findByText("fix-save");
+    expect(screen.queryByText(/[↑↓]/)).toBeNull();
+    expect(screen.queryByText(/ahead|behind/)).toBeNull();
+    for (const name of ["Push", "Pull"]) expect(screen.getByRole("button", { name }).className).not.toContain("primary");
+    view.unmount();
+    render(
+      <ChangedFiles
+        thread={thread}
+        folder="/work"
+        data={fixtureData({ threadGit: async () => ({ ...tracked, ahead: 3 }), runGit: vi.fn() })}
+      />,
+    );
+    expect(await screen.findByText("↑3")).toBeTruthy();
+    expect(screen.queryByText(/↓/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Push" }).className).toContain("primary");
+    expect(screen.getByRole("button", { name: "Pull" }).className).not.toContain("primary");
   });
 });

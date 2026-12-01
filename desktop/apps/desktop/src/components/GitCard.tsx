@@ -131,6 +131,11 @@ export function GitCard({
   const pr = status?.pr || (created && created.branch === branch ? created.url : null);
   if (!status && !readError) return null;
   const disabled = turnBusy || !!busy || reading || readError;
+  const full = (key: StringKey, n: number) => t(key).replace("{n}", String(n));
+  const pushOff = disabled || !status?.remote || (!!status.upstream && status.ahead === 0);
+  const pullOff = disabled || !status?.remote || !status.upstream;
+  // One primary at a time: catching up beats publishing.
+  const primary = status && status.behind > 0 && !pullOff ? "pull" : status && status.ahead > 0 && !pushOff ? "push" : null;
   const content = (
     <>
       {readError && (
@@ -159,11 +164,18 @@ export function GitCard({
           )}
           {status.head && <code>{status.head}</code>}
           {status.upstream ? (
-            <span>
-              {t("gitCounts")
-                .replace("{ahead}", String(status.ahead))
-                .replace("{behind}", String(status.behind))}
-            </span>
+            <>
+              {status.ahead > 0 && (
+                <span className="git-chip" role="img" aria-label={full("gitAheadFull", status.ahead)} title={full("gitAheadFull", status.ahead)}>
+                  {full("gitAheadChip", status.ahead)}
+                </span>
+              )}
+              {status.behind > 0 && (
+                <span className="git-chip" role="img" aria-label={full("gitBehindFull", status.behind)} title={full("gitBehindFull", status.behind)}>
+                  {full("gitBehindChip", status.behind)}
+                </span>
+              )}
+            </>
           ) : (
             <span>{t(status.remote ? "gitUnpublished" : "gitNoRemote")}</span>
           )}
@@ -209,8 +221,8 @@ export function GitCard({
           </button>
           <button
             type="button"
-            className="changed-action"
-            disabled={disabled || !status.remote || (status.upstream && status.ahead === 0)}
+            className={primary === "push" ? "changed-action primary" : "changed-action"}
+            disabled={pushOff}
             onClick={() => {
               void run({ kind: "push", branch });
             }}
@@ -219,8 +231,8 @@ export function GitCard({
           </button>
           <button
             type="button"
-            className="changed-action"
-            disabled={disabled || !status.remote || !status.upstream}
+            className={primary === "pull" ? "changed-action primary" : "changed-action"}
+            disabled={pullOff}
             onClick={() => {
               void run({ kind: "pull", branch });
             }}
