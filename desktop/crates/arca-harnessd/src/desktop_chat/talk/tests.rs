@@ -25,7 +25,8 @@ fn service(path: &FsPath) -> App {
         briefing: super::super::briefing::Briefing::for_tests(
             path,
             Arc::new(
-                brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
+                brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread"))
+                    .unwrap(),
             ),
             "test",
         ),
