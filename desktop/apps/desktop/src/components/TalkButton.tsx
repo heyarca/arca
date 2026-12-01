@@ -10,6 +10,6 @@ export function TalkButton({ talk, disabled }: { talk: ReturnType<typeof useTalk
   return <button type="button" className="composer-talk" data-live={Boolean(phase)} title={t(phase ? "talkStop" : "talkStart") + " (⌥Space)"}
     aria-label={t(phase ? "talkStop" : "talkStart")} aria-pressed={Boolean(phase)} disabled={!phase && disabled} onClick={() => void talk.toggle()}>
     {phase ? <span className="talk-meter" ref={talk.meter} aria-hidden="true"><i/><i/><i/><i/><i/></span> : <Icon name="wave" />}
-    <span role="status">{label}</span>{phase && <Icon name="stop" />}
+    <span className="visually-hidden" role="status">{label}</span>
   </button>;
 }

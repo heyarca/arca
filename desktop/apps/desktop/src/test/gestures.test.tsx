@@ -2,14 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { createRef } from "react";
 import type { RefObject } from "react";
-import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { GestureBadge } from "../components/GestureBadge";
 import { HighlightBar } from "../components/HighlightBar";
 import {
   ARCA_STATUS_EMOJI,
   BRAIN_LABELS,
-  REACTION_EMOJI,
-  REACTION_LABELS,
   STATUS_LABELS,
   MockBrainData,
   buildHighlightRequestFor,
@@ -118,38 +115,6 @@ it("hides the bar for selections outside a message and on Escape", () => {
   expect(onGesture).not.toHaveBeenCalled();
 });
 
-it("lists the standard reactions and dispatches add on click", () => {
-  const onReact = vi.fn();
-  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
-  render(<EmojiReactionBar message={message} onReact={onReact} />);
-  const bar = screen.getByRole("toolbar", { name: en("reactionBar") });
-  expect(within(bar).getAllByRole("button")).toHaveLength(REACTION_EMOJI.length);
-  for (const emoji of REACTION_EMOJI) {
-    // Family labels are shared on purpose (📌🧠⭐ all remember); match the glyph.
-    expect(reactionButton(bar, emoji).getAttribute("aria-label")).toBe(REACTION_LABELS[emoji].en);
-  }
-  fireEvent.click(reactionButton(bar, "🧠"));
-  expect(onReact).toHaveBeenCalledExactlyOnceWith("🧠", "add", message);
-
-  const request = buildReactionRequest(message, "🧠", "add", { collectionId: "personal-01", commandId: "cmd-r1" });
-  expect(request).toMatchObject({
-    kind: "reaction", collectionId: "personal-01", commandId: "cmd-r1",
-    emoji: "🧠", operation: "add",
-    target: { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" },
-  });
-});
-
-it("dispatches remove when clicking the active reaction", () => {
-  const onReact = vi.fn();
-  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
-  render(<EmojiReactionBar message={message} active="📌" onReact={onReact} />);
-  const bar = screen.getByRole("toolbar", { name: en("reactionBar") });
-  const pinned = reactionButton(bar, "📌");
-  expect(pinned.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(pinned);
-  expect(onReact).toHaveBeenCalledExactlyOnceWith("📌", "remove", message);
-});
-
 it("renders the ARCA status emoji for every state", () => {
   for (const status of Object.keys(ARCA_STATUS_EMOJI) as ArcaStatus[]) {
     const { unmount } = render(<GestureBadge status={status} seq={7} />);
@@ -201,9 +166,10 @@ it("replays gestures as thread annotations", async () => {
   expect((await brain.threadAnnotations("thread-other")).highlights).toHaveLength(0);
 });
 
-
-function reactionButton(bar: HTMLElement, emoji: string): HTMLElement {
-  const match = within(bar).getAllByRole("button").find((button) => button.textContent === emoji);
-  if (!match) throw new Error(`no reaction button for ${emoji}`);
-  return match;
-}
+it("still builds the reaction wire request the engine accepts", () => {
+  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
+  expect(buildReactionRequest(message, "🧠", "add", { collectionId: "personal-01", commandId: "cmd-r1" })).toMatchObject({
+    kind: "reaction", collectionId: "personal-01", commandId: "cmd-r1", emoji: "🧠", operation: "add",
+    target: { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" },
+  });
+});

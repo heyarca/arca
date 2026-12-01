@@ -19,7 +19,7 @@
 .color-swatch-dot { background: var(--surface2); color: var(--ink); }
 .color-swatch:active .color-swatch-dot { transform: scale(.94); }
 .color-swatch-dot[data-picked] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
-.color-swatch:has(input:focus-visible) .color-swatch-dot { outline: 2px solid var(--link); outline-offset: 5px; }
+.color-swatch:has(input:focus-visible) .color-swatch-dot { outline: 2px solid var(--focus-ring); outline-offset: 5px; }
 .color-swatch .arca-pet--nav { width: 24px; height: 24px; }
 .color-swatch .arca-pet::before { display: none; }
 .color-swatch-check { width: 9px; height: 15px; margin-top: -3px; border: solid currentColor; border-width: 0 3px 3px 0; border-radius: 1px; transform: rotate(45deg); }

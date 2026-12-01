@@ -6,16 +6,16 @@ import { MessageAttachments } from "../components/Attachments";
 import { admit, release, type ComposerAttachment } from "../data/attachments";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker } from "../components/ModelPicker";
-import { EmojiReactionBar } from "../components/EmojiReactionBar";
+import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ChangedFiles } from "../components/ChangedFiles";
-import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
-import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
-import { arcaReaction } from "../data/reaction";
+import { brainLabel, buildHighlightRequestFor } from "../data/brain";
+import type { HighlightAction, HighlightSelection } from "../data/brain";
+import { arcaReaction, reactionName } from "../data/reaction";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
@@ -111,10 +111,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true, talkTurn: true }, undefined, callbacks),
     chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [reactionEdits, setReactionEdits] = useState<Record<string, ReactionEmoji | null>>({});
-  const reactionWrites = useRef(new Set<string>());
-  useEffect(() => { reactionWrites.current = new Set(); setReactionEdits({}); }, [chat.selectedId]);
-  const reactions = { ...chat.detail?.reactions, ...reactionEdits };
   // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
   const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: "default" });
   const [terminal, setTerminal] = useState(false);
@@ -192,22 +188,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       if (action === "execute" && executeRequest.current?.commandId === request.commandId) executeRequest.current.pending = false;
     }
   }
-  const onReact = useCallback(async (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => {
-    if (!data.dispatchGesture) {
-      setReactionEdits((current) => ({ ...current, [message.messageId]: operation === "add" ? emoji : null }));
-      return;
-    }
-    if (reactionWrites.current.has(message.messageId)) return;
-    const writes = reactionWrites.current;
-    writes.add(message.messageId);
-    try {
-      const receipt = await data.dispatchGesture(buildReactionRequest(message, emoji, operation, { collectionId: "chat", commandId: crypto.randomUUID() }));
-      if (receipt.status === "rejected") throw new Error("reaction rejected");
-      if (writes === reactionWrites.current) setReactionEdits((current) => ({ ...current, [message.messageId]: operation === "add" ? emoji : null }));
-    } catch {
-      if (writes === reactionWrites.current) setNotice({ ok: false, text: t("highlightError").replace("{action}", emoji) });
-    } finally { writes.delete(message.messageId); }
-  }, [data, t]);
   const stored = Array.isArray(chat.messages) ? chat.messages : [];
   // The folder a turn can change: the thread's worktree or its project. A plain chat has neither.
   const threadFolder = chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === chat.detail?.projectId)?.workspaceRoot ?? null;
@@ -425,7 +405,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
                     });
                   }} />}
               </div> : undefined}
-              work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
+              work={work} data={data}
               onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} />;
           })}</ol>
@@ -467,7 +447,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
           trailing={<>
-            {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /><span>{t("composerRecord")}</span></button>}
+            {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
@@ -485,18 +465,18 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread, briefingThread, onAskAbout }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, data, onOpenFile, openThread, briefingThread, onAskAbout }: {
   checkpoint?: ReactNode;
   updateQueued: ChatState["updateQueued"];
-  message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
-  data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
+  message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[];
+  data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
   briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = message.id === "pending-reply";
   const fresh = pendingReply || message.id.startsWith("sending-");
-  const ref = { threadId, messageId: message.id, sourceRevision: message.revision ?? message.createdAt };
+  const sourceRevision = message.revision ?? message.createdAt;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} />}
@@ -505,14 +485,13 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {message.attachments?.length ? <MessageAttachments items={message.attachments}
           src={(item) => item.previewUrl ?? (item.id.startsWith("sending-") ? undefined : data.attachmentUrl?.(threadId, item.id))} /> : null}
         {(message.markdown || !message.attachments?.length) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
-          <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
+          <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
-        {!briefingThread && message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
+        {!briefingThread && message.role === "user" && !message.delivery && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
         {pendingReply && <WorkingRow since={message.createdAt} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
-        {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
         {checkpoint}
       </>}
   </li>;

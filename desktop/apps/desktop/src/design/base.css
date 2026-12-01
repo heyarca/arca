@@ -4,7 +4,13 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: var(--type-bod
 button, select, textarea { color: inherit; font: inherit; }
 button, select { cursor: pointer; }
 button:disabled { cursor: default; opacity: .54; }
-:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+:root { --focus-ring: color-mix(in srgb, var(--accent) 62%, transparent); }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+/* Text fields never get the box outline: they show a soft accent halo, or their shell does. */
+textarea:focus-visible, select:focus-visible, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]):focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.composer textarea:focus-visible, .cp-input:focus-visible, .memory-search input:focus-visible, .model-search input:focus-visible { box-shadow: none; }
+.composer:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--panel-shadow); }
+.memory-search:focus-within, .model-search:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
 ::selection { color: var(--userInk); background: var(--userBubble); }
 h1, h2, h3, h4, p, dl, dd { margin: 0; overflow-wrap: anywhere; }
 h1 { font: var(--type-title1); letter-spacing: -.024em; }
