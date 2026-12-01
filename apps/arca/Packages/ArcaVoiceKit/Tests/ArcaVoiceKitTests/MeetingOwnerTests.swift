@@ -84,6 +84,8 @@ import ArcaVoiceCore
         #expect(!mine("Smith", "Al Smith"))
         #expect(!mine("남궁", "남궁민수"))
         #expect(!mine("궁민수", "남궁민수"))
+        #expect(!mine("남궁민", "궁민"))          // 남궁 + 민, not 남 + 궁민
+        #expect(!mine("궁민", "남궁민"))
         #expect(!mine("Dana Lee Kim", "Dana"))
     }
 

@@ -90,8 +90,10 @@ public enum MeetingOwner {
 
     /// 박민성 → 민성, 남궁민수 → 민수. Nil when the given name cannot be told apart.
     static func given(of fullName: String) -> String? {
-        if fullName.count == 3 { return String(fullName.dropFirst()) }
-        if fullName.count == 4, compoundSurnames.contains(String(fullName.prefix(2))) { return String(fullName.dropFirst(2)) }
+        let compound = compoundSurnames.contains(String(fullName.prefix(2)))
+        // 남궁민 / 선우진: 남궁+민 or 남+궁민? Unknown, so no given name to match.
+        if fullName.count == 3 { return compound ? nil : String(fullName.dropFirst()) }
+        if fullName.count == 4, compound { return String(fullName.dropFirst(2)) }
         return nil
     }
 }
