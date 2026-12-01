@@ -16,7 +16,7 @@ export function attachPhoneLink(store: SignInStore, backend: Endpoint): void {
   });
   async function refresh(): Promise<void> {
     let body = "null";
-    const raw = store.load();
+    const raw = await store.load();
     if (raw) {
       const value: unknown = JSON.parse(raw);
       if (value && typeof value === "object" && "token" in value && typeof value.token === "string" &&
@@ -25,8 +25,15 @@ export function attachPhoneLink(store: SignInStore, backend: Endpoint): void {
     }
     await post("session", body);
   }
-  void refresh().catch(() => {});
-  const timer = setInterval(() => { void refresh().catch(() => {}); }, 15000);
+  // A keyring prompt can leave a load pending; do not stack requests behind it.
+  let refreshing = false;
+  const tick = () => {
+    if (refreshing) return;
+    refreshing = true;
+    void refresh().catch(() => {}).finally(() => { refreshing = false; });
+  };
+  tick();
+  const timer = setInterval(tick, 15000);
   timer.unref();
 
   // This local command exposes only a generic notification for an existing thread.

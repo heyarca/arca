@@ -196,10 +196,10 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     trusted(event);
     return signInStore.load();
   });
-  function changeOwner(update: () => void) {
-    const before = JSON.stringify(chatOwner(signInStore.load()));
-    update();
-    if (app.isPackaged && before !== JSON.stringify(chatOwner(signInStore.load())) && !process.env.ARCA_HARNESSD_CONFIG) {
+  async function changeOwner(update: () => void | Promise<void>) {
+    const before = JSON.stringify(chatOwner(await signInStore.load()));
+    await update();
+    if (app.isPackaged && before !== JSON.stringify(chatOwner(await signInStore.load())) && !process.env.ARCA_HARNESSD_CONFIG) {
       app.relaunch();
       app.quit();
     }
@@ -382,7 +382,7 @@ app.whenReady().then(() => {
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(store.load()), (child) => { chatSidecar = child; }, log, signal => alerts.receive(signal));
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, log, signal => alerts.receive(signal));
     attachPhoneLink(store, backend);
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };

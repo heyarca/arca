@@ -20,61 +20,61 @@ function freshDirectory(): string {
 }
 
 // A fake keyring: XOR "encryption" so encrypted payloads differ from plaintext
-// and only decryptString can reverse them.
+// and only decryptStringAsync can reverse them.
 const fakeSafeStorage = (): SafeStorageLike => ({
-  isEncryptionAvailable: () => true,
-  encryptString: (plain) => Buffer.from([...Buffer.from(plain, "utf8")].map((b) => b ^ 0x5a)),
-  decryptString: (encrypted) => Buffer.from([...encrypted].map((b) => b ^ 0x5a)).toString("utf8"),
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (plain) => Buffer.from([...Buffer.from(plain, "utf8")].map((b) => b ^ 0x5a)),
+  decryptStringAsync: async (encrypted) => ({ result: Buffer.from([...encrypted].map((b) => b ^ 0x5a)).toString("utf8"), shouldReEncrypt: false }),
 });
 
 describe("sign-in record store", () => {
-  it("round-trips a record through safeStorage encryption", () => {
+  it("round-trips a record through safeStorage encryption", async () => {
     const directory = freshDirectory();
     const store = createSignInStore({ directory, safeStorage: fakeSafeStorage() });
-    store.save("{\"token\":\"device-secret\",\"owner\":{\"userId\":\"u1\"}}");
+    await store.save("{\"token\":\"device-secret\",\"owner\":{\"userId\":\"u1\"}}");
     expect(store.format()).toBe("encrypted");
-    expect(store.load()).toBe("{\"token\":\"device-secret\",\"owner\":{\"userId\":\"u1\"}}");
+    expect(await store.load()).toBe("{\"token\":\"device-secret\",\"owner\":{\"userId\":\"u1\"}}");
     const payload = readFileSync(join(directory, "sign-in-record")).toString("utf8");
     // The file never contains the plaintext record.
     expect(payload).not.toContain("device-secret");
   });
 
-  it("falls back to plaintext 0600 when safeStorage cannot encrypt", () => {
+  it("falls back to plaintext 0600 when safeStorage cannot encrypt", async () => {
     const directory = freshDirectory();
-    const fallback: SafeStorageLike = { ...fakeSafeStorage(), isEncryptionAvailable: () => false };
+    const fallback: SafeStorageLike = { ...fakeSafeStorage(), isAsyncEncryptionAvailable: async () => false };
     const plainStore = createSignInStore({ directory, safeStorage: fallback });
-    plainStore.save("record-body");
+    await plainStore.save("record-body");
     expect(plainStore.format()).toBe("plain");
-    expect(plainStore.load()).toBe("record-body");
+    expect(await plainStore.load()).toBe("record-body");
   });
 
-  it("still decrypts an encrypted record after the keyring stops offering encryption", () => {
+  it("still decrypts an encrypted record after the keyring stops offering encryption", async () => {
     const directory = freshDirectory();
     const capable = createSignInStore({ directory, safeStorage: fakeSafeStorage() });
-    capable.save("encrypted-once");
-    const degraded: SafeStorageLike = { ...fakeSafeStorage(), isEncryptionAvailable: () => false };
-    expect(createSignInStore({ directory, safeStorage: degraded }).load()).toBe("encrypted-once");
+    await capable.save("encrypted-once");
+    const degraded: SafeStorageLike = { ...fakeSafeStorage(), isAsyncEncryptionAvailable: async () => false };
+    expect(await createSignInStore({ directory, safeStorage: degraded }).load()).toBe("encrypted-once");
   });
 
-  it("creates and keeps the record file at mode 0600", () => {
+  it("creates and keeps the record file at mode 0600", async () => {
     const directory = freshDirectory();
     const store = createSignInStore({ directory, safeStorage: fakeSafeStorage() });
-    store.save("first");
+    await store.save("first");
     expect(statSync(join(directory, "sign-in-record")).mode & 0o777).toBe(0o600);
     // Rewriting an existing file keeps the mode (writeFileSync mode is
     // creation-only).
-    store.save("second");
+    await store.save("second");
     expect(statSync(join(directory, "sign-in-record")).mode & 0o777).toBe(0o600);
-    expect(store.load()).toBe("second");
+    expect(await store.load()).toBe("second");
   });
 
-  it("reads null for a missing, corrupted, or unknown-format file", () => {
+  it("reads null for a missing, corrupted, or unknown-format file", async () => {
     const directory = freshDirectory();
     const store = createSignInStore({ directory, safeStorage: fakeSafeStorage() });
-    expect(store.load()).toBeNull();
+    expect(await store.load()).toBeNull();
 
     writeFileSync(join(directory, "sign-in-record"), "garbage without a format tag");
-    expect(store.load()).toBeNull();
+    expect(await store.load()).toBeNull();
     expect(store.format()).toBeNull();
 
     // An encrypted record without a usable keyring cannot be decoded.
@@ -82,25 +82,32 @@ describe("sign-in record store", () => {
       Buffer.from("arca-sign-in-record v1 encrypted "),
       Buffer.from([1, 2, 3]),
     ]));
-    expect(createSignInStore({ directory, safeStorage: null }).load()).toBeNull();
+    expect(await createSignInStore({ directory, safeStorage: null }).load()).toBeNull();
   });
 
-  it("deletes the record and tolerates repeated deletes", () => {
+  it("reads null instead of throwing when the keychain denies decryption", async () => {
+    const directory = freshDirectory();
+    await createSignInStore({ directory, safeStorage: fakeSafeStorage() }).save("secret");
+    const denied: SafeStorageLike = { ...fakeSafeStorage(), decryptStringAsync: () => Promise.reject(new Error("denied")) };
+    expect(await createSignInStore({ directory, safeStorage: denied }).load()).toBeNull();
+  });
+
+  it("deletes the record and tolerates repeated deletes", async () => {
     const directory = freshDirectory();
     const store = createSignInStore({ directory, safeStorage: fakeSafeStorage() });
-    store.save("gone-soon");
+    await store.save("gone-soon");
     store.delete();
     expect(existsSync(join(directory, "sign-in-record"))).toBe(false);
-    expect(store.load()).toBeNull();
+    expect(await store.load()).toBeNull();
     store.delete();
     expect(store.format()).toBeNull();
   });
 
-  it("honors a custom file name", () => {
+  it("honors a custom file name", async () => {
     const directory = freshDirectory();
     const store = createSignInStore({ directory, safeStorage: fakeSafeStorage(), file: "sign-in-record.test" });
-    store.save("named");
+    await store.save("named");
     expect(statSync(join(directory, "sign-in-record.test")).mode & 0o777).toBe(0o600);
-    expect(store.load()).toBe("named");
+    expect(await store.load()).toBe("named");
   });
 });
