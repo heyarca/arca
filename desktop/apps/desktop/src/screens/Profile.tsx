@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
+import { BriefingSettings } from "../components/BriefingSettings";
 import { Icon } from "../components/Icon";
 import type { IconName } from "../components/Icon";
 import { ProviderSetup } from "../components/ProviderSetup";
@@ -19,12 +20,13 @@ import { RelayAttach } from "./RelayAttach";
 import "../styles/swift-profile.css";
 import "../styles/settings-sheet.css";
 
-export type SettingsSection = "account" | "providers" | "notifications" | "recording" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "providers" | "notifications" | "briefings" | "recording" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
   providers: { label: "settingsUi.providers", icon: "sparkles" },
   notifications: { label: "chatNotifications", icon: "bell" },
+  briefings: { label: "settingsUi.briefings", icon: "bolt" },
   recording: { label: "settingsUi.recording", icon: "mic" },
   devices: { label: "settingsUi.devices", icon: "display" },
   appearance: { label: "settingsUi.appearance", icon: "brush" },
@@ -36,8 +38,9 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
   return (Object.keys(sectionMeta) as SettingsSection[]).filter((section) =>
     section === "providers" ? Boolean(data?.providerAction)
       : section === "notifications" ? Boolean(data?.chatAlerts)
-        : section === "recording" ? Boolean(data?.localMeetings)
-          : true);
+        : section === "briefings" ? Boolean(data?.briefings)
+          : section === "recording" ? Boolean(data?.localMeetings)
+            : true);
 }
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
@@ -77,7 +80,8 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
         </>
           : section === "providers" && data ? <ProviderSetup data={data} />
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
-              : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} /></section>
+              : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
+                : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} /></section>
                 : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><LanguageSection /></>
                     : <About />}

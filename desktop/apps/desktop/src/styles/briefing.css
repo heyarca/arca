@@ -1,0 +1,130 @@
+/* Briefing surfaces: provenance under a delivered brief, the read-only
+   reserved conversation, and the Briefings settings form rows. */
+
+.briefing-aside {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 4px;
+}
+.briefing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.briefing-sources {
+  max-width: 460px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface2);
+  font: 400 13px/18px var(--font);
+}
+.briefing-sources ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.briefing-sources li {
+  display: grid;
+  gap: 4px;
+}
+.briefing-source-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+.briefing-source-kind {
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 12px;
+}
+.briefing-sources blockquote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.briefing-sources footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.briefing-sources footer .text-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Settings form rows that pair a label with a compact control. */
+.briefing-field { justify-content: space-between; gap: 12px; }
+.briefing-field input[type="text"], .briefing-field input[type="time"] {
+  flex: none;
+  width: 150px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface2);
+  color: var(--ink);
+  font: 400 14px/18px var(--font);
+}
+.briefing-field input.briefing-zone { width: 210px; font-family: ui-monospace, monospace; }
+.briefing-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.briefing-save-row .button { min-height: 38px; }
+.briefing-results {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 14px/18px var(--font);
+}
+.briefing-results .button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+}
+.briefing-result-detail {
+  color: var(--dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.briefing-source-row, .briefing-run-row, .briefing-weather-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 40px;
+}
+.briefing-run-reason {
+  flex-basis: 100%;
+  color: var(--dim);
+  font: 400 12px/16px var(--font);
+}
+.briefing-source-row > span:first-child, .briefing-run-row > span:first-child { flex: none; font-weight: 600; }
+.briefing-run-row > span:first-child { flex: 1; }
+.briefing-run-row time { margin-left: auto; color: var(--dim); font-size: 12px; }
+.briefing-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface2);
+}
+.briefing-confirm p { margin: 0; font: 400 14px/20px var(--font); }
+.briefing-confirm > div { display: flex; gap: 10px; }

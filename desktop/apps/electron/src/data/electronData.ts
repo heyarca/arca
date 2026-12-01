@@ -29,6 +29,9 @@ import type {
   ChatAttachment,
   ChatUpload,
   ComposerScope,
+  BriefingRun,
+  BriefingState,
+  WeatherLocation,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -249,6 +252,20 @@ function parseJson<T>(text: string): T | null {
 // ---------------------------------------------------------------------------
 // DesktopData: sign-in over the cloud flow, relay and meetings degraded
 // ---------------------------------------------------------------------------
+
+/// The briefing capability over the daemon client. The adapter attaches it
+/// only for the bundled private-chat endpoint (the daemon that owns the
+/// briefing store), never as a probe of the configured general daemon: no
+/// 404 polling fallback.
+export function electronBriefings(client: DaemonClient): NonNullable<DesktopData["briefings"]> {
+  return {
+    state: () => client.json<BriefingState>("GET", "/v3/briefings"),
+    saveSettings: (expectedRevision, settings) => client.json<BriefingState>("PUT", "/v3/briefings/settings", { expectedRevision, settings }),
+    locations: (query) => client.json<WeatherLocation[]>("GET", "/v3/briefings/locations?q=" + encodeURIComponent(query)),
+    run: (commandId) => client.json<BriefingRun>("POST", "/v3/briefings/run", { commandId }),
+    clearHistory: (expectedRevision) => client.json<BriefingState>("POST", "/v3/briefings/history/clear", { expectedRevision }),
+  };
+}
 
 export interface ElectronDesktopOptions {
   client?: DaemonClient;

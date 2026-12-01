@@ -90,9 +90,12 @@ const alerts = chatAlertCoordinator({
   show: (kind, open) => {
     if (!Notification.isSupported()) return;
     const ko = (alertLanguage ?? app.getLocale()).startsWith("ko");
+    // Briefing notifications stay a fixed private copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
-      : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
+      : kind === "briefing"
+        ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+        : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();

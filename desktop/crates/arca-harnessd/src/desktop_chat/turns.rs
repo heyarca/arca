@@ -189,6 +189,9 @@ pub(super) async fn send(
     Path(id): Path<String>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
@@ -639,7 +642,10 @@ pub(super) fn in_progress(run: &Value) -> bool {
     )
 }
 
-pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;
     if let Some(run) = active_run(&p) {
@@ -649,7 +655,7 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
         )
         .await?;
     }
-    Ok(Json(Value::Null))
+    Ok(Json(Value::Null).into_response())
 }
 
 #[derive(Deserialize)]
@@ -663,7 +669,10 @@ pub(super) async fn update_queued(
     State(s): State<App>,
     Path((id, run)): Path<(String, String)>,
     Json(action): Json<QueueAction>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
     let _turn = s.admit_turn()?;
     s.require_visible(&id)?;
     let mut command = json!({"commandId":random_id(), "threadId":id, "runId":run});
@@ -682,7 +691,7 @@ pub(super) async fn update_queued(
         .await?
         .unary("orchestration.dispatchCommand", &command)
         .await?;
-    Ok(Json(Value::Null))
+    Ok(Json(Value::Null).into_response())
 }
 
 #[cfg(test)]

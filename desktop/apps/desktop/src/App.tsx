@@ -96,6 +96,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet(null);
     if (id) void chat.openThread(id); else chat.newChat();
   }, [chat]);
+  // Briefing "Ask about this": an ordinary new chat with the quoted brief in the composer.
+  const askAbout = useCallback((text: string) => { openChat(null); setDraft(text); }, [openChat]);
   const openThreadFromAlert = chat.openThread;
   useEffect(() => data.chatAlerts?.onOpen(id => {
     setSheet(null);
@@ -178,12 +180,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} owner={owner} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} owner={owner} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />}
         </main>
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
@@ -205,6 +207,8 @@ type WorkspaceProps = {
   onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
   onTry: (prompt: string) => void; draft: string; onDraftUsed: () => void;
+  /** Briefing "Ask about this": a new chat pre-filled with the quoted brief, not sent. */
+  onAskAbout: (text: string) => void;
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
 };
@@ -219,7 +223,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   return <>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
-        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed}
+        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} />
         <QuestPanel key={signIn.ownerGeneration} harness={harness} chat={chat} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>

@@ -30,8 +30,10 @@ import type { ChatActivity, ChatMessage, ChatSelection, DesktopData, GitBranches
 import { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
+import { BriefingAside } from "../components/BriefingMessage";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
+import "../styles/briefing.css";
 
 const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => ({ default: m.PreviewPanel })));
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
@@ -50,10 +52,14 @@ type ChatState = ReturnType<typeof useChat>;
 /** The chat screen on its own (thread list beside the canvas); the app shell puts the list in the sidebar. */
 export function Chat({ data }: { data: DesktopData }) {
   const chat = useChat(data);
+  const [draft, setDraft] = useState("");
+  const consumeDraft = useCallback(() => setDraft(""), []);
+  // "Ask about this": a normal new chat whose composer starts from the quoted brief.
+  const askAbout = useCallback((text: string) => { chat.newChat(); setDraft(text); }, [chat]);
   return (
     <div className="swift-chat">
       <ThreadList chat={chat} active onOpen={(id) => { if (id) void chat.openThread(id); else chat.newChat(); }} />
-      <ChatCanvas data={data} chat={chat} />
+      <ChatCanvas data={data} chat={chat} draft={draft} onDraftUsed={consumeDraft} onAskAbout={askAbout} />
     </div>
   );
 }
@@ -63,10 +69,12 @@ const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", 
 const REPLIED = "arcaFirstReplyDone";
 function readReplied() { try { return localStorage.getItem(REPLIED) === "1"; } catch { return false; } }
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeExtra, owner = "local" }: {
+export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, welcomeExtra, owner = "local" }: {
   data: DesktopData; chat: ChatState; onRecord?: () => void;
   draft?: string;
   onDraftUsed?: () => void;
+  /** Opens a normal new chat with the composer pre-filled (the briefing "Ask about this" draft). */
+  onAskAbout?: (text: string) => void;
   /** Shown once Arca has replied for the first time, on the welcome and under a thread (the phone-link offer). */
   welcomeExtra?: ReactNode;
   /** Whose waiting first message this is (it is kept per owner across reloads). */
@@ -84,6 +92,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const [replied, setReplied] = useState(readReplied);
   const [initialDraft] = useState(draft);
   useEffect(() => { if (initialDraft) onDraftUsed?.(); }, [initialDraft, onDraftUsed]);
+  // A draft handed over while the canvas is open (briefing "Ask about this") reseeds the composer.
+  useEffect(() => {
+    if (!draft || draft === initialDraft) return;
+    setSeed((current) => ({ key: (current?.key ?? 0) + 1, text: draft }));
+    onDraftUsed?.();
+  }, [draft, initialDraft, onDraftUsed]);
   const threadRef = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   const [picker, setPicker] = useState(false);
@@ -113,7 +127,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [dropping, setDropping] = useState(false);
-  const canAttach = Boolean(data.attachmentUrl);
+  // The reserved Briefings conversation is read-only: no sends, no project or thread mutations.
+  const briefing = chat.detail?.briefing === true;
+  const canAttach = Boolean(data.attachmentUrl) && !briefing;
   const attach = useCallback((files: File[]) => {
     const { added, refusal } = admit(attachmentsRef.current, files);
     if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
@@ -135,14 +151,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
   useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
-  // ⌘J toggles the terminal (T3).
+  // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
+    if (briefing) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") { event.preventDefault(); setTerminal((open) => !open); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [briefing]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 5000); return () => clearTimeout(timer); }, [notice]);
   const executeRequest = useRef<{ key: string; commandId: string; pending: boolean } | null>(null);
   async function onGesture(action: HighlightAction, highlight: HighlightSelection) {
@@ -336,6 +353,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     });
   }
   const openThread = chat.openThread;
+  // "Ask about this": quote the stored brief under a divider; the question typed above it
+  // is the user's own, sent from an ordinary thread. Nothing runs on its own.
+  // The row is memoized; keep this handler stable across parent renders so streaming does not
+// re-render every message (the latest callback still arrives through the ref).
+const askAboutRef = useRef(onAskAbout);
+askAboutRef.current = onAskAbout;
+const askAboutMessage = useCallback((message: ChatMessage) =>
+    askAboutRef.current?.(`\n---\n${message.markdown.split("\n").map((line) => `> ${line}`).join("\n")}`), []);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
   const press = (command: "diff" | "commit") => {
@@ -399,17 +424,18 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
                   }} />}
               </div> : undefined}
               work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
-              onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread} />;
+              onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
+              briefingThread={briefing} onAskAbout={askAboutMessage} />;
           })}</ol>
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
-          {data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
+          {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
-          {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
+          {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
-          <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />
+          {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
@@ -426,7 +452,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div>}
-      <div className="chat-composer-area">
+      {!briefing && <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
@@ -446,7 +472,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
         {chat.busy && data.sendFollowUp && <small className="queue-shortcuts">{t("queueShortcuts")}</small>}
         {chat.followUpError && <p role="alert" className="chat-send-error">{t(chat.followUpError === "ended" ? "steerEnded" : "queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
-      </div>
+      </div>}
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
@@ -457,12 +483,13 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread, briefingThread, onAskAbout }: {
   checkpoint?: ReactNode;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
   data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
+  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = message.id === "pending-reply";
@@ -478,10 +505,11 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {(message.markdown || !message.attachments?.length) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={ref.sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
-        {message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
-        {message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
-        {message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
+        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
+        {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
+        {!briefingThread && message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
         {pendingReply && <WorkingRow since={message.createdAt} />}
+        {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
         {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
         {checkpoint}
       </>}

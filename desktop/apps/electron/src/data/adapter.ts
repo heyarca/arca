@@ -16,6 +16,7 @@ import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
+import { electronBriefings } from "./electronData";
 import { electronBrowserData } from "./electronBrowser";
 import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
@@ -169,6 +170,10 @@ export async function createElectronRuntime(
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
       ...(local ? { localMeetings: localMeetings(local) } : {}),
+      // Briefings live in the bundled private-chat daemon's own store: the
+      // capability attaches only when that endpoint exists, and a configured
+      // general daemon without it answers real errors (no 404 probing).
+      ...(local ? { briefings: electronBriefings(local) } : {}),
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
     recording: local ? localCapture(local, () => signIn.ownerGeneration()) : electronRecordingData,
