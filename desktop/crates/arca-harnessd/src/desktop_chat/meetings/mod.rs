@@ -517,4 +517,212 @@ mod tests {
         wav.pop();
         assert!(inference::wav_duration(&wav).is_err());
     }
+
+    fn set_promise(m: &mut Meeting, who: &str, beneficiary: Option<&str>, what: &str) {
+        let p = &mut m.notes.as_mut().unwrap().promises[0];
+        p.who = who.into();
+        p.beneficiary = beneficiary.map(str::to_owned);
+        p.what = what.into();
+    }
+
+    #[test]
+    fn a_later_meeting_that_writes_a_name_in_another_case_saves_to_the_same_person() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut first = fixture(&s);
+        notes::persist(&s, &mut first).unwrap();
+        let mut second = fixture(&s);
+        set_promise(&mut second, "mina", Some("alex"), "Book the venue");
+        notes::persist(&s, &mut second).unwrap();
+        let mut third = fixture(&s);
+        set_promise(&mut third, "김 민아", None, "회의록 공유");
+        notes::persist(&s, &mut third).unwrap();
+        let mut fourth = fixture(&s);
+        set_promise(&mut fourth, "김  민아 ", None, "견적서 보내기");
+        notes::persist(&s, &mut fourth).unwrap();
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 4);
+        let by_action = |a: &str| rows.iter().find(|r| r.action == a).unwrap();
+        assert_eq!(
+            by_action("Send report").promisor_id,
+            by_action("Book the venue").promisor_id
+        );
+        assert_eq!(
+            by_action("Send report").beneficiary_id,
+            by_action("Book the venue").beneficiary_id
+        );
+        assert_eq!(
+            by_action("회의록 공유").promisor_id,
+            by_action("견적서 보내기").promisor_id
+        );
+        let people = s.brain().list_people().unwrap();
+        let named = |n: &str| {
+            people
+                .iter()
+                .filter(|e| e.display_name.to_lowercase() == n)
+                .count()
+        };
+        assert_eq!(named("mina"), 1);
+        assert_eq!(named("alex"), 1);
+        assert_eq!(named("김 민아"), 1);
+        // The owner page plus Mina, Alex and 김 민아; nothing else.
+        assert_eq!(people.len(), 4);
+    }
+
+    #[test]
+    fn a_meeting_promise_lands_on_the_person_page_chat_memory_already_built() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let memory = &s.chat.memory;
+        let (event, body) = memory
+            .ingest_turn(
+                "t1",
+                "m1",
+                "Mina Lee from Example Studio leads Pilot.",
+                "Noted.",
+                1_000,
+            )
+            .unwrap();
+        let x = super::super::brain::parse_extraction(
+            r#"{"people":[{"name":"Mina Lee","org":"Example Studio","role":"Design lead"}],
+                "projects":[{"name":"Pilot","people":["Mina Lee"]}]}"#,
+        )
+        .unwrap();
+        memory.apply(&event, &body, x).unwrap();
+        let mut m = fixture(&s);
+        set_promise(&mut m, "Mina Lee", Some("Alex"), "Send report");
+        notes::persist(&s, &mut m).unwrap();
+        let people = s.brain().list_people().unwrap();
+        let minas: Vec<_> = people
+            .iter()
+            .filter(|e| e.display_name == "Mina Lee")
+            .collect();
+        assert_eq!(minas.len(), 1, "one Living Dossier page for Mina Lee");
+        let page = memory.entity_json(&minas[0].id).unwrap();
+        let owed = page["owedBy"].as_array().unwrap();
+        assert_eq!(owed.len(), 1);
+        assert_eq!(owed[0]["action"], "Send report");
+        assert_eq!(owed[0]["dueLocalDate"], "2026-12-04");
+        assert_eq!(page["facts"].as_array().unwrap().len(), 3);
+        let links: Vec<_> = page["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(links.contains(&"Example Studio".to_owned()));
+        assert!(links.contains(&"Pilot".to_owned()));
+        assert_eq!(page["events"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_first_person_promisor_in_a_meeting_is_never_routed_to_the_owner() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        for (who, to) in [("Me", Some("나")), ("I", None), ("나", Some("Alex"))] {
+            let mut m = fixture(&s);
+            set_promise(&mut m, who, to, &format!("Task from {who}"));
+            notes::persist(&s, &mut m).unwrap();
+        }
+        let owner = s.chat.memory.owner.clone();
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| r.promisor_id != owner && r.beneficiary_id != owner)
+        );
+    }
+
+    #[test]
+    fn a_beneficiary_that_is_the_promisor_after_normalizing_goes_to_participants() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        set_promise(&mut m, "Mina  Lee", Some(" mina lee"), "Send report");
+        notes::persist(&s, &mut m).unwrap();
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 1);
+        let to = s.brain().get_entity(&rows[0].beneficiary_id).unwrap();
+        assert_eq!(to.display_name, "Meeting participants");
+        assert_eq!(
+            s.brain()
+                .list_people()
+                .unwrap()
+                .iter()
+                .filter(|e| e
+                    .display_name
+                    .to_lowercase()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    == ["mina", "lee"])
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn two_existing_pages_with_one_name_are_not_merged_by_a_meeting() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let brain = s.brain();
+        let seed = |tag: &str, name: &str| {
+            brain
+                .create_entity(
+                    &arca_brain::Commit::new("seed", tag, tag),
+                    arca_brain::EntityKind::Person,
+                    name,
+                )
+                .unwrap()
+                .value
+                .id
+        };
+        let first = seed("a", "Alex Kim");
+        let second = seed("b", "alex kim");
+        // An exact spelling picks that page.
+        let mut m = fixture(&s);
+        set_promise(&mut m, "alex kim", None, "Call the vendor");
+        notes::persist(&s, &mut m).unwrap();
+        // A third spelling is ambiguous: a separate page, not either seed,
+        // and the save still succeeds on a replay.
+        let mut n = fixture(&s);
+        set_promise(&mut n, "ALEX KIM", None, "Book the room");
+        notes::persist(&s, &mut n).unwrap();
+        notes::persist(&s, &mut n).unwrap();
+        let rows = brain.list_promises(None).unwrap();
+        assert_eq!(rows.len(), 2);
+        let by_action = |a: &str| rows.iter().find(|r| r.action == a).unwrap();
+        assert_eq!(by_action("Call the vendor").promisor_id, second);
+        let third = &by_action("Book the room").promisor_id;
+        assert!(*third != first && *third != second);
+        assert_eq!(brain.list_people().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_retry_after_chat_adds_a_same_name_page_keeps_the_saved_promise() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        notes::persist(&s, &mut m).unwrap();
+        let saved = s.brain().list_promises(None).unwrap();
+        let memory = &s.chat.memory;
+        let (event, body) = memory
+            .ingest_turn("t1", "m1", "Mina joined.", "ok", 1_000)
+            .unwrap();
+        let x = super::super::brain::parse_extraction(r#"{"people":[{"name":"Mina"}]}"#).unwrap();
+        memory.apply(&event, &body, x).unwrap();
+        // The receipt never reached meeting.json before a crash.
+        m.notes.as_mut().unwrap().promises[0].receipt = None;
+        notes::persist(&s, &mut m).unwrap();
+        assert_eq!(
+            m.notes.as_ref().unwrap().promises[0].receipt.as_deref(),
+            Some(saved[0].id.as_str())
+        );
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, saved[0].id);
+        assert_eq!(rows[0].promisor_id, saved[0].promisor_id);
+        assert_eq!(rows[0].beneficiary_id, saved[0].beneficiary_id);
+        // The retry adds no page: the owner, both Mina pages and Alex.
+        assert_eq!(s.brain().list_people().unwrap().len(), 4);
+    }
 }
