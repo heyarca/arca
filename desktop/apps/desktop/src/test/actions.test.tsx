@@ -199,7 +199,7 @@ describe("Run detail", () => {
     expect(screen.queryByRole("article")).toBeNull();
     await act(async () => { finish(summary("failed")); });
     await waitFor(() => expect(fx.subscriberCount(runId)).toBe(0));
-    expect(screen.getByRole("heading", { name: labels.newRun })).toBeTruthy();
+    expect(screen.getByRole("region", { name: labels.newRun })).toBeTruthy();
   });
 
   it("retires run data on a fatal denial and never restores it when the retry fails", async () => {
@@ -802,6 +802,19 @@ describe("New run form", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
     expect(await screen.findByText(labels.projectRequired)).toBeTruthy();
     expect(createRun).not.toHaveBeenCalled();
+  });
+
+  it("renders one finished card: no repeated title, a labeled project field and the full composer", async () => {
+    renderActions(harnessFixture({ runs: [] }));
+    const form = await screen.findByRole("region", { name: labels.newRun });
+    // The list's New run button already names the pane; the card adds no second title.
+    expect(within(form).queryByRole("heading")).toBeNull();
+    expect(screen.queryAllByRole("heading", { name: labels.newRun })).toHaveLength(0);
+    expect(within(form).getByRole("textbox", { name: labels.project })).toBeTruthy();
+    // The same two-row composer as Chat: writing row over the toolbar with Send.
+    const composer = within(form).getByRole("textbox", { name: labels.talkToArca }).closest(".composer");
+    expect(composer?.querySelector(".composer-writing-row + .composer-tools")).toBeTruthy();
+    expect(within(form).getByRole("button", { name: labels.send })).toBeTruthy();
   });
 
   it("creates a run and opens its detail", async () => {

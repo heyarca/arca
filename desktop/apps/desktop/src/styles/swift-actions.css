@@ -279,3 +279,30 @@
   padding: 4px 20px 24px;
   overflow-y: auto;
 }
+
+/* New run form: the list's pressed New run button is its title. The card
+   stretches its children because the shared composer sizes to its container
+   (container-type: inline-size) and would collapse under .card's start alignment. */
+.swift-actions .new-run {
+  justify-items: stretch;
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
+}
+.swift-actions .project-field {
+  display: grid;
+  gap: 6px;
+  color: var(--mute);
+  font: 500 0.8125rem / 1.2308 var(--font);
+}
+.swift-actions .project-field input {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line2);
+  border-radius: 22px;
+  background: var(--surface2);
+  color: var(--ink);
+  font: 400 1rem / 1.25 var(--font);
+  letter-spacing: -0.01em;
+}
+.swift-actions .project-field input::placeholder { color: var(--placeholder); }
