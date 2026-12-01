@@ -34,8 +34,7 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
   }
 
   return (
-    <div className="card new-run">
-      <h2>{t("newRun")}</h2>
+    <section className="card new-run" aria-label={t("newRun")}>
       <label className="project-field">
         <span>{t("project")}</span>
         <input type="text" value={project} placeholder={t("projectPlaceholder")}
@@ -46,6 +45,6 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
       <fieldset className="composer-locked" disabled={busy}>
         <Composer onSend={send} initialDraft={initialDraft} />
       </fieldset>
-    </div>
+    </section>
   );
 }
