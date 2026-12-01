@@ -1,5 +1,5 @@
-const { app, BrowserWindow } = require("electron");
-const fs = require("node:fs/promises");
+import { app, BrowserWindow } from "electron";
+import fs from "node:fs/promises";
 const root = process.argv[2];
 if (!root) throw new Error("Usage: electron e2e/roomy-snapshot.cjs <output-directory>");
 const url = "http://127.0.0.1:1420/?roomy-running#ui-fixture";
