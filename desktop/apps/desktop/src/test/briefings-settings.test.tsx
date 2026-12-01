@@ -9,7 +9,7 @@ import { AppearanceProvider } from "../design/appearance";
 import { useSignIn } from "../data/useSignIn";
 import type { DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, briefingApi, briefingState } from "./fixtures";
+import { fixtureData, briefingApi, briefingSettingsBase, briefingState } from "./fixtures";
 
 const labels = catalogs.en;
 
@@ -92,8 +92,9 @@ describe("briefing settings section", () => {
   });
 
   it("sends a manual run with a fresh idempotent id and shows the queued outcome", async () => {
-    const { api, data } = briefingData();
-    openBriefings(data);
+    const enabled = briefingState({ settings: { ...briefingSettingsBase, enabled: true, consentToModelProcessing: true } });
+    const api = briefingApi(enabled);
+    openBriefings(fixtureData({ briefings: api }));
     fireEvent.click(await screen.findByRole("button", { name: labels.briefingSendNow }));
     await vi.waitFor(() => expect(api.run).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^.{8,}$/)));
     expect(await screen.findByText(labels.briefingStatusQueued)).toBeTruthy();
@@ -101,6 +102,40 @@ describe("briefing settings section", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.briefingSendNow }));
     await vi.waitFor(() => expect(api.run).toHaveBeenCalledTimes(2));
     expect(api.run.mock.calls[1]?.[0]).not.toBe(firstId);
+  });
+
+  it("keeps send now disabled until the saved settings enable and consent to briefings", async () => {
+    const { api, data } = briefingData();
+    openBriefings(data);
+    const send = await screen.findByRole("button", { name: labels.briefingSendNow });
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+    expect(api.run).not.toHaveBeenCalled();
+  });
+
+  it("polls a manual run while visible and never overwrites unsaved form edits", { timeout: 15_000 }, async () => {
+    const enabled = briefingState({ settings: { ...briefingSettingsBase, enabled: true, consentToModelProcessing: true } });
+    const delivered = briefingState({
+      settings: enabled.settings,
+      recentRuns: [
+        { id: "run-9", kind: "manual", status: "delivered", createdAt: "2026-12-01T10:00:00+09:00", updatedAt: "2026-12-01T10:01:00+09:00", deliveredAt: "2026-12-01T10:01:00+09:00", reason: null, messageId: "brief-9" },
+        ...enabled.recentRuns,
+      ],
+    });
+    const api = briefingApi(enabled);
+    api.state.mockResolvedValueOnce(enabled).mockResolvedValueOnce(delivered).mockResolvedValue(delivered);
+    openBriefings(fixtureData({ briefings: api }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.briefingSendNow }));
+    const line = await screen.findByRole("status");
+    expect(within(line).getByText(labels.briefingStatusQueued)).toBeTruthy();
+    // The person keeps typing while the run is followed in the background.
+    fireEvent.change(screen.getByLabelText(labels.briefingMorningTime), { target: { value: "07:45" } });
+    await vi.waitFor(() => {
+      const status = screen.getByRole("status");
+      expect(within(status).getByText(labels.briefingStatusDelivered)).toBeTruthy();
+      expect((screen.getByLabelText(labels.briefingMorningTime) as HTMLInputElement).value).toBe("07:45");
+    }, { timeout: 12_000 });
+    expect(api.state.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it("asks for confirmation before clearing the briefing history", async () => {

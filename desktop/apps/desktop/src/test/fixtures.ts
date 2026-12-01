@@ -109,8 +109,10 @@ export function briefingApi(state = briefingState()) {
       ({ ...state, revision: expectedRevision + 1, settings })),
     locations: vi.fn(async (query: string): Promise<import("../data/contract").WeatherLocation[]> => query === "Yeouido"
       ? [{ name: "Yeouido", latitude: 37.52, longitude: 126.93 }] : []),
-    run: vi.fn(async (commandId: string): Promise<import("../data/contract").BriefingRun> =>
-      ({ id: `run-${commandId}`, kind: "manual", status: "queued", createdAt: "2026-12-01T10:00:00+09:00", updatedAt: "2026-12-01T10:00:00+09:00", deliveredAt: null, reason: "busy-deferred", messageId: null })),
+    run: vi.fn(async (commandId: string): Promise<import("../data/contract").BriefingRun> => {
+      void commandId;
+      return { id: "run-9", kind: "manual", status: "queued", createdAt: "2026-12-01T10:00:00+09:00", updatedAt: "2026-12-01T10:00:00+09:00", deliveredAt: null, reason: "busy-deferred", messageId: null };
+    }),
     clearHistory: vi.fn(async (expectedRevision: number): Promise<import("../data/contract").BriefingState> =>
       ({ ...state, revision: expectedRevision + 1, settings: state.settings })),
   };

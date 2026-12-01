@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { pollWhileVisible } from "../data/visiblePolling";
 import { Icon } from "./Icon";
 import type { ApprovedSource, BriefingRun, WeatherLocation } from "../data/contract";
 import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, thisMacTimezone, useBriefings } from "../data/briefings";
@@ -255,15 +256,29 @@ function SaveRow({ b }: Section) {
   </section>;
 }
 
+const RUN_TERMINAL = ["delivered", "suppressed", "failed"];
+
 function StatusSection({ b }: Section) {
   const { t, lang } = useLanguage();
-  const { draft, state } = b;
+  const { draft, state, refreshState } = b;
   const [manual, setManual] = useState<BriefingRun | null>(null);
   const [running, setRunning] = useState(false);
   const [runFailed, setRunFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [clearFailed, setClearFailed] = useState(false);
+  // A requested manual run is followed while the window is visible until it
+  // settles; the run row and this line update without a page reload.
+  useEffect(() => {
+    if (!manual || RUN_TERMINAL.includes(manual.status)) return;
+    const runId = manual.id;
+    return pollWhileVisible(() => {
+      void refreshState().then((value) => {
+        const run = value?.recentRuns.find((item) => item.id === runId);
+        if (run) setManual((current) => current?.id === run.id && current.status === run.status ? current : run);
+      });
+    }, 2_000, false);
+  }, [manual?.id, manual?.status, refreshState]);
   if (!draft || !state) return null;
   const sendNow = async () => {
     setRunning(true);
@@ -285,7 +300,8 @@ function StatusSection({ b }: Section) {
       <span className="settings-row-action">{state.nextScheduledAt ? dateAndTime(state.nextScheduledAt, lang, draft.timezone) : "—"}</span>
     </div>
     <div className="briefing-save-row">
-      <button type="button" className="button" disabled={running} onClick={() => void sendNow()}>{t("briefingSendNow")}</button>
+      <button type="button" className="button" disabled={running || !state.settings.enabled || !state.settings.consentToModelProcessing}
+        onClick={() => void sendNow()}>{t("briefingSendNow")}</button>
       <button type="button" className="button danger" disabled={confirming} onClick={() => setConfirming(true)}>{t("briefingClear")}</button>
     </div>
     {manual && <p role="status"><span>{t(briefingKindKeys[manual.kind])}</span>{" "}<span>{t(briefingStatusKey(manual.status))}</span>{reasonNote(manual, t)}</p>}

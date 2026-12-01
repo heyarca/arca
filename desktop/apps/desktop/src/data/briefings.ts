@@ -93,11 +93,12 @@ export function useBriefings(api: BriefingsApi) {
   const [saveFailed, setSaveFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const revision = useRef<number | null>(null);
-  const revisionOf = (value: BriefingState) => { revision.current = value.revision; };
+  const serverSettings = useRef<BriefingSettings | null>(null);
 
   const apply = useCallback((value: BriefingState) => {
-    revisionOf(value);
+    revision.current = value.revision;
     setState(value);
+    serverSettings.current = value.settings;
     setDraft(value.settings);
   }, []);
 
@@ -131,6 +132,20 @@ export function useBriefings(api: BriefingsApi) {
   }, [api, apply, reload]);
 
   const runNow = useCallback(() => api.run(briefingCommandId()), [api]);
+
+  /// A background refresh (run-status polling): state and revision follow the
+  /// server, but the form draft only follows when it holds no unsaved edits.
+  const refreshState = useCallback(async (): Promise<BriefingState | null> => {
+    try {
+      const value = await api.state();
+      revision.current = value.revision;
+      setState(value);
+      const previous = serverSettings.current;
+      serverSettings.current = value.settings;
+      setDraft((current) => current !== null && JSON.stringify(current) === JSON.stringify(previous) ? value.settings : current);
+      return value;
+    } catch { return null; }
+  }, [api]);
   const clearHistory = useCallback(async (): Promise<boolean> => {
     if (revision.current === null) return false;
     try {
@@ -143,6 +158,6 @@ export function useBriefings(api: BriefingsApi) {
   return {
     state, draft, setDraft,
     loadFailed, conflict, saveFailed, saving,
-    reload, save, runNow, clearHistory, locations,
+    reload, save, runNow, refreshState, clearHistory, locations,
   };
 }
