@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MemoryWiki } from "../screens/MemoryWiki";
@@ -145,5 +146,16 @@ describe("World XP from real counts", () => {
     expect(within(earned).getByText(labels.worldSourceChats).nextElementSibling?.textContent).toBe("0");
     const repairs = screen.getByRole("region", { name: labels.worldRepairs });
     expect(within(repairs).getAllByText(labels.worldRepairDone)).toHaveLength(1);
+  });
+});
+
+describe("Insights readability", () => {
+  const css = readFileSync("src/styles/insights.css", "utf8");
+  it("never cuts a name with an ellipsis or sets text under 13px", () => {
+    expect(css).not.toMatch(/text-overflow:\s*ellipsis/);
+    expect([...css.matchAll(/font:\s*\d+\s+(\d+)px/g)].filter(([, size]) => Number(size) < 13)).toEqual([]);
+  });
+  it("reads Korean in Pretendard first", () => {
+    expect(css).toMatch(/\.insights:lang\(ko\)\s*\{[^}]*--font:\s*"Pretendard"/);
   });
 });
