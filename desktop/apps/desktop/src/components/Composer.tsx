@@ -29,6 +29,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const editor = useRef<HTMLTextAreaElement>(null);
   const voiceEditor = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
+  const editRevision = useRef(0);
   const commitFrame = useRef<number | null>(null);
   const [hasDraft, setHasDraft] = useState(() => initialDraft.trim().length > 0);
   const listId = useId();
@@ -77,6 +78,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
 
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     field.value = value;
+    editRevision.current += 1;
     grow(field);
     field.setSelectionRange(cursor, cursor);
     field.focus();
@@ -114,10 +116,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
     const raw = field.value;
+    const revision = editRevision.current;
     if (!raw.trim() && attachments.length === 0) return;
     const text = serializeMentions(raw, mentions);
     const clear = (accepted: void | boolean) => {
-      if (accepted === false || field.value !== raw) return;
+      if (accepted === false || field.value !== raw || editRevision.current !== revision) return;
       field.value = "";
       grow(field);
       setHasDraft(false);
@@ -182,8 +185,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         }}><Icon name="close" /></button>
       </li>)}
     </ul>}
-    {stop && <div className="composer-status-row" role="group" aria-label={t("chatTaskActions")}>
-      <button type="button" className="composer-stop-task" onClick={stop}><Icon name="stop" />{t("chatStopTask")}</button>
+    {(stop || (followUp && canSend && voiceDraft === undefined)) && <div className="composer-status-row" role="group" aria-label={t("chatTaskActions")}>
+      {stop && <button type="button" className="composer-stop-task" onClick={stop}><Icon name="stop" />{t("chatStopTask")}</button>}
       {followUp && canSend && voiceDraft === undefined && <div className="composer-follow-up">
         <button type="button" disabled={disabled} onClick={() => send()}>{t("queueSend")}</button>
         <button type="button" disabled={disabled} onClick={() => send(true)}>{t("queueSendNow")}</button>
@@ -204,6 +207,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         defaultValue={initialDraft}
         onInput={(event) => {
           const field = event.currentTarget;
+          editRevision.current += 1;
           setHasDraft(field.value.trim().length > 0);
           grow(field);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
@@ -212,11 +216,13 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onSelect={(event) => track(event.currentTarget)}
         onBlur={() => setTrigger(null)}
         onCompositionStart={() => {
+          editRevision.current += 1;
           clearBoundary();
           composing.current = true;
           setTrigger(null);
         }}
         onCompositionEnd={(event) => {
+          editRevision.current += 1;
           composing.current = false;
           clearBoundary();
           commitFrame.current = requestAnimationFrame(() => { commitFrame.current = null; });

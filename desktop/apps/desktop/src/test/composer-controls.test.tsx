@@ -178,7 +178,7 @@ describe("composer controls", () => {
 });
 
 describe("stop", () => {
-  it("turns Send into Stop while a reply streams and calls stopChatRun", async () => {
+  it("shows Stop task while a reply streams and calls stopChatRun", async () => {
     let finish!: () => void;
     const stopped: string[] = [];
     const data = fixtureData({

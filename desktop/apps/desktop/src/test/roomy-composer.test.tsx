@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Composer } from "../components/Composer";
 import { AttachMenu } from "../components/AttachMenu";
@@ -40,6 +40,28 @@ it("shows only Send when idle, then a separate persistent Stop task and explicit
   expect(send).toHaveBeenCalledWith("now", true);
   fireEvent.click(screen.getByRole("button", { name: t.chatStopTask }));
   expect(stop).toHaveBeenCalledOnce();
+});
+
+it("keeps an async accepted draft after the user edits away and returns to the same text", async () => {
+  let accept!: (accepted: boolean) => void;
+  const send = vi.fn(() => new Promise<boolean>((resolve) => { accept = resolve; }));
+  render(<Composer onSend={send} initialDraft="Original" />);
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+  fireEvent.input(field(), { target: { value: "Changed" } });
+  fireEvent.input(field(), { target: { value: "Original" } });
+  await act(async () => accept(true));
+  expect(field().value).toBe("Original");
+});
+
+it("offers follow-up actions without inventing Stop when stopping is unavailable", () => {
+  const send = vi.fn();
+  render(<Composer onSend={send} followUp initialDraft="Queue this" />);
+  expect(screen.queryByRole("button", { name: t.chatStopTask })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t.queueSend }));
+  expect(send).toHaveBeenCalledWith("Queue this");
+  fireEvent.input(field(), { target: { value: "Steer this" } });
+  fireEvent.click(screen.getByRole("button", { name: t.queueSendNow }));
+  expect(send).toHaveBeenCalledWith("Steer this", true);
 });
 
 it("keeps Stop task visible without follow-up support and hides unavailable Send", () => {

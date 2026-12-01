@@ -56,8 +56,8 @@ function clock(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/// The working row under a turn in flight: moving eyes, dots and elapsed time. Stop is the
-/// composer's Send button, which turns into Stop while a turn runs (T3).
+/// The working row under a turn in flight: moving eyes, dots and elapsed time.
+/// Stop task stays in the composer status row above the writing field.
 export function WorkingRow({ since }: { since: string }) {
   const { t } = useLanguage();
   const start = new Date(since).getTime();
