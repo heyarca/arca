@@ -13,6 +13,7 @@
 .model-popover { position: absolute; left: 0; bottom: calc(100% + 12px); z-index: 20; width: min(440px, calc(100cqw - 32px)); display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 20px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 12%); overflow: hidden; }
 .model-popover-main { display: grid; grid-template-columns: 52px minmax(0, 1fr); min-height: 0; max-height: 340px; overflow-y: auto; }
 @container (max-width: 500px) { .model-popover-main { grid-template-columns: 44px minmax(0, 1fr); } }
+@container (max-width: 300px) { .model-row-pick kbd { display: none; } }
 .model-rail { display: grid; align-content: start; justify-items: center; gap: 4px; padding: 10px 6px; border-inline-end: 1px solid var(--line); background: var(--surface); }
 .model-rail-item { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 12px; background: transparent; }
 .model-rail-item:hover { background: var(--surface3); }

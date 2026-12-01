@@ -81,14 +81,14 @@
 .world-streak-value { font: 700 17px/22px var(--font); letter-spacing: -.2px; font-variant-numeric: tabular-nums; }
 .world-streak .connect-note { font-size: 13px; line-height: 18px; }
 
-.world-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.world-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-bottom: 24px; }
 .world-earned { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .world-earned li { display: flex; align-items: baseline; gap: 10px; min-height: 34px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .world-earned li:last-child { border-bottom: 0; }
 .world-earned-name { flex: 1; min-width: 0; font: 500 15px/20px var(--font); }
 .world-earned-count { font: 600 15px/20px var(--font); font-variant-numeric: tabular-nums; }
 .world-earned-xp { min-width: 72px; text-align: end; font: 400 13px/18px var(--font); color: var(--mute); font-variant-numeric: tabular-nums; }
-.world-repairs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.world-repairs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 8px; }
 .world-repair { display: grid; gap: 4px; padding: 12px 14px; border-radius: 16px; background: var(--surface2); }
 .world-repair[data-locked] { background: transparent; border: 1px dashed var(--line2); }
 .world-repair-name { font: 500 14px/19px var(--font); }
@@ -98,7 +98,7 @@
 
 .world-section { display: grid; gap: 8px; margin-bottom: 24px; }
 .world-section h2 { font: 600 16px/20px var(--font); letter-spacing: -.16px; }
-.world-arcas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.world-arcas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 10px; }
 .world-arca { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; padding: 14px 16px; border-radius: 20px; background: var(--surface); }
 .world-arca .arca-pet { grid-row: span 2; width: 46px; height: 46px; }
 .world-arca-owner { font: 600 15px/20px var(--font); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -107,7 +107,7 @@
 .world-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 2px 0 0; padding: 0; }
 .world-chips li { padding: 3px 10px; border-radius: 999px; background: var(--surface2); font: 500 12px/16px var(--font); color: var(--dim); }
 
-.world-skills { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.world-skills { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 10px; }
 .world-skill { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 14px 16px; border-radius: 20px; background: var(--surface); }
 .world-skill h3 { font: 600 15px/20px var(--font); }
 .world-skill p { color: var(--dim); font: 400 14px/20px var(--font); }

@@ -19,7 +19,7 @@
 /* Insights control room: four real counts, then who/where/progress panels. */
 .insights > * { width: 100%; max-width: 980px; }
 .insights-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 980px; }
-.insights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.insights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-bottom: 24px; }
 .insights-grid:empty { display: none; }
 .insights-panel { display: grid; align-content: start; gap: 10px; padding: 16px 18px; border-radius: 22px; background: var(--surface); }
 .insights-panel h2 { font: 600 15px/20px var(--font); letter-spacing: -.15px; }
@@ -40,7 +40,7 @@
 @media (max-width: 560px) { .insights-stats { grid-template-columns: 1fr; } }
 
 /* The local meeting sections (promises this week, recent notes) as the same quiet panels. */
-.insights > .insights-list { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.insights > .insights-list { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-bottom: 24px; }
 .insights > .insights-list > section { display: grid; align-content: start; gap: 8px; padding: 16px 18px; border-radius: 22px; background: var(--surface); }
 .insights > .insights-list > section > h2 { font: 600 15px/20px var(--font); letter-spacing: -.15px; }
 .insights > .insights-list > section > p { color: var(--mute); font: 400 14px/20px var(--font); }

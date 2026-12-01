@@ -19,6 +19,8 @@
 @container (min-width: 1000px) {
   .actions-split { grid-template-columns: 374px minmax(0, 1fr); }
 }
+/* One pane at a time on narrow windows (actions.css hides the other): the visible one takes the width. */
+@media (max-width: 760px) { .actions-split { grid-template-columns: minmax(0, 1fr); } }
 
 .actions-split .split-list {
   display: flex;

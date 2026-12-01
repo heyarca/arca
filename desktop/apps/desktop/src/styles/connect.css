@@ -1,5 +1,5 @@
 /* Connect: people beside the forward list; Forward opens a small share sheet. */
-.connect-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.connect-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; align-items: start; }
 .connect-person { display: grid; min-width: 0; }
 .connect-note { color: var(--mute); font: 400 14px/20px var(--font); }
 .connect-empty { display: grid; justify-items: center; gap: 8px; padding: 16px 8px; text-align: center; color: var(--mute); font: 400 14px/20px var(--font); }
