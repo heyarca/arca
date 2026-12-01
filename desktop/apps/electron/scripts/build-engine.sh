@@ -12,13 +12,14 @@ git -C "$scratch" init -q
 git -C "$scratch" fetch -q --depth=1 https://github.com/pingdotgg/t3code.git "$pin"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$scratch" rev-parse HEAD)" == "$pin" ]]
-for patch in engine-git-card.patch engine-toolless.patch engine-heap.patch; do
+for patch in engine-git-card.patch engine-toolless.patch engine-heap.patch engine-modules.patch engine-idle-readers.patch; do
   git -C "$scratch" apply "$resources/../scripts/$patch"
 done
 cd "$scratch"
 pnpm --config.engine-strict=false install --frozen-lockfile
 pnpm -C apps/server test src/git/GitManager.test.ts -t "keeps unselected changes staged after a partial commit"
 pnpm -C apps/server test src/textGeneration/ToollessTurn.test.ts
+pnpm -C packages/shared exec vp test run src/nodeSqliteClient.test.ts
 pnpm exec vp run --filter t3 build
 node apps/server/scripts/cli.ts build-exe
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
@@ -26,11 +27,13 @@ mkdir -p apps/server/dist/resource-monitor
 cp native/resource-monitor/target/release/t3-resource-monitor apps/server/dist/resource-monitor/
 node scripts/build-cli-archive.ts --platform mac --arch arm64 --version 0.1.12 --output-dir "$scratch/archive"
 tar xzf "$scratch/archive/t3-0.1.12-darwin-arm64.tar.gz" --strip-components=1 -C "$staged"
+cp apps/server/dist-exe/modules/*.mjs "$staged/"
 cp LICENSE "$staged/"
 echo "$pin" > "$staged/REVISION"
 printf '1\n' > "$staged/ARCA_GIT_CARD"
 printf '2\n' > "$staged/ARCA_TOOLLESS"
 test -x "$staged/t3"
+test -s "$staged/binMain.mjs"
 test -f "$staged/node_modules/node-pty/package.json"
 rm -rf "$resources/engine"
 mv "$staged" "$resources/engine"

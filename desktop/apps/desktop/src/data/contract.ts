@@ -151,6 +151,15 @@ export type SkillEntry = {
   tryPromptKo: string | null; tryPromptEn: string | null;
 };
 
+/** Where the composer's `@` and `/` menus look: the open thread's folder, else the chosen project's. */
+export type ComposerScope = { threadId?: string | null; projectId?: string | null; provider?: string | null };
+export type ComposerFile = { path: string; kind: "file" | "directory" };
+/** A provider's `/` commands and the skills a person may invoke, as the engine scanned them for the folder. */
+export type ComposerCommands = {
+  commands: { name: string; description?: string | null; hint?: string | null }[];
+  skills: { name: string; label: string; description?: string | null }[];
+};
+
 export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
 export type SetupState = {
   phase: string; flowId?: string; authorizationUrl?: string; message?: string;
@@ -200,7 +209,8 @@ export interface DesktopData {
   /** Brings the Arca window to the front (after a sign-in finished in Terminal or the browser). */
   focusApp?(): Promise<void>;
   listChatProviders?(): Promise<ChatProvider[]>;
-  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[]): Promise<void>;
+  /** `messageId` is created at the first submit; a retry with the same id never queues it twice. */
+  sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[], messageId?: string): Promise<void>;
   /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
   attachmentUrl?(threadId: string, attachmentId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
@@ -217,10 +227,15 @@ export interface DesktopData {
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
   revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
+  /** GET /v3/chat/composer/files: files and folders inside the scope's folder matching an `@` query. */
+  composerFiles?(scope: ComposerScope, query: string, signal?: AbortSignal): Promise<{ entries: ComposerFile[]; truncated: boolean }>;
+  /** GET /v3/chat/composer/commands: the provider's slash commands and skills for `/`. */
+  composerCommands?(scope: ComposerScope, signal?: AbortSignal): Promise<ComposerCommands>;
   openInEditor?(threadId: string): Promise<void>;
   revealInFinder?(threadId: string): Promise<void>;
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
-  openTerminal?(threadId: string, size: { cols: number; rows: number }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
+  openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
+  closeTerminal?(threadId: string, slot: number): Promise<void>;
   /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
   readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */

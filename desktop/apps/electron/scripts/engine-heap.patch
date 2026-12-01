@@ -1,16 +1,28 @@
 diff --git a/apps/server/vite.config.ts b/apps/server/vite.config.ts
-index 2bec8830..037846f6 100644
+index 2bec8830..46e140f7 100644
 --- a/apps/server/vite.config.ts
 +++ b/apps/server/vite.config.ts
-@@ -130,8 +130,9 @@ export default mergeConfig(
+@@ -119,8 +119,9 @@ export default mergeConfig(
+       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
+       sourcemap: !packExecutable,
+       clean: true,
+-      // SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
+-      ...(packExecutable ? { outputOptions: { codeSplitting: false } } : {}),
++      // Only the SEA bootstrap must be a single chunk. The CLI runs as ordinary disk modules.
++      ...(packBootstrap ? { outputOptions: { codeSplitting: false } } : {}),
++      ...(packMode === "bundle" ? { minify: true } : {}),
+       ...(packMode === "1"
+         ? {
+             exe: {
+@@ -130,9 +131,8 @@ export default mergeConfig(
                // Node SEA useCodeCache breaks import(), which the server needs.
                seaConfig: {
                  useCodeCache: false,
 -                // The bootstrap loads the embedded CLI with require(esm).
 -                execArgv: ["--require-module"],
-+                // require(esm) loads the CLI. Limit the young generation in this executable
-+                // without capping the old generation or passing flags to provider CLIs.
-+                execArgv: ["--require-module", "--max-semi-space-size=2"],
-                 assets: { "binMain.mjs": NodePath.join(cliAssetDir, "binMain.mjs") },
+-                assets: { "binMain.mjs": NodePath.join(cliAssetDir, "binMain.mjs") },
++                // Keep idle heaps small without limiting the working set of a busy engine.
++                execArgv: ["--require-module", "--max-semi-space-size=2", "--memory-saver-mode"],
                },
              },
+           }

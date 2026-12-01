@@ -30,7 +30,7 @@ const QUEUE = "arcaQueuedMessage:local";
 afterEach(() => { vi.useRealTimers(); });
 
 describe("first message before an AI is connected", () => {
-  it("goes out on the provider the user clicked, subscription-only, not the picker's saved choice", async () => {
+  it("goes out on the provider the user clicked, not the picker's saved choice", async () => {
     // The picker remembers Claude; the user connects ChatGPT; both turn ready together.
     localStorage.setItem("arcaThreadModel:new", JSON.stringify({ provider: "claudeAgent", model: "claudeAgent-m" }));
     let rows = [ai("codex", "signIn"), ai("claudeAgent", "signIn")];
@@ -44,11 +44,11 @@ describe("first message before an AI is connected", () => {
     rows = [ai("codex", "ready"), ai("claudeAgent", "ready")];
     await act(async () => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
-    expect(createChatThread.mock.calls[0]![0]).toMatchObject({ provider: "codex", subscriptionOnly: true });
-    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex", model: "codex-m", subscriptionOnly: true });
+    expect(createChatThread.mock.calls[0]![0]).toMatchObject({ provider: "codex" });
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex", model: "codex-m" });
   });
 
-  it("never queues for or sends a suggestion on an API-key provider", async () => {
+  it("prefers a subscription for a suggestion when both are signed in", async () => {
     const sendChatMessage = reply();
     const createChatThread = vi.fn<(s?: ChatSelection) => Promise<ChatThread>>(async () => ({ id: "t1", title: "", createdAt: at, updatedAt: at, messages: [] }) as ChatThread);
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage, createChatThread,
@@ -57,8 +57,20 @@ describe("first message before an AI is connected", () => {
     await waitFor(() => expect(chip.disabled).toBe(false));
     fireEvent.click(chip);
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
-    expect(createChatThread.mock.calls[0]![0]).toMatchObject({ provider: "codex", subscriptionOnly: true });
-    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex", subscriptionOnly: true });
+    expect(createChatThread.mock.calls[0]![0]).toMatchObject({ provider: "codex" });
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
+  });
+
+  it("connects by itself to an AI the Mac already uses through an API key or gateway, like T3", async () => {
+    const sendChatMessage = reply();
+    render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
+      listChatProviders: async () => [ai("codex", "ready", { subscription: false })] })} />);
+    const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
+    await waitFor(() => expect(chip.disabled).toBe(false));
+    expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
+    fireEvent.click(chip);
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
   });
 
   it("goes out only in the project it was typed in, never in the folder open when the AI connects", async () => {

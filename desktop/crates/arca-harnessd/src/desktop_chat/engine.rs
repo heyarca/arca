@@ -175,7 +175,7 @@ impl Engine {
             .map_err(|_| Failure("invalid engine snapshot"))
     }
 }
-fn cli_path(home: &Path) -> std::ffi::OsString {
+pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = vec![home.join(".local/bin"), home.join(".npm-global/bin")];
     paths.extend(std::env::split_paths(&inherited));

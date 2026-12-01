@@ -9,8 +9,7 @@ export function ChatNotificationSetting({ api }: { api: NonNullable<DesktopData[
   const [error, setError] = useState(false);
   useEffect(() => { void api.enabled().then(setEnabled, () => setError(true)); }, [api]);
   return <section className="swift-profile-section">
-    <h2 className="swift-profile-section-header">{t("chatNotifications")}</h2>
-    <label className="swift-profile-picker">
+    <label className="settings-toggle">
       <span>{t("chatNotificationToggle")}</span>
       <input type="checkbox" role="switch" checked={enabled ?? false} disabled={saving || enabled === undefined}
         onChange={async e => {

@@ -13,9 +13,11 @@ export function QuestionCard({ request, onAnswer }: {
   const [custom, setCustom] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<"idle" | "saving" | "sent" | "error">("idle");
   const busy = status === "saving" || status === "sent";
+  // The daemon's rule (questions.rs `valid`): text may be empty only when `required: false`;
+  // a choice list may be empty unless `required: true`.
   const complete = request.questions.every(q => {
     const a = draft[q.id];
-    return Array.isArray(a) ? a.length > 0 || !q.required : Boolean(a?.trim()) || q.required === false;
+    return Array.isArray(a) ? a.length > 0 || q.required !== true : Boolean(a?.trim()) || q.required === false;
   });
   return <form className="chat-question" onSubmit={async event => {
     event.preventDefault();

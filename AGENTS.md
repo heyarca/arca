@@ -6,7 +6,7 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 
 ## Contributing
 
-- Never create Git commits using Arca <arca@xui-MacStudio.local> or any other default, placeholder, or system-generated identity. Before your first commit in a repository or session, inspect the user's configured user.name and user.email, memorize them for the remainder of the session, and use only that verified identity for all subsequent commits.
+- Never create Git commits using <arca@xui-MacStudio.local> or any other default, placeholder, or system-generated identity. Before your first commit in a repository or session, inspect the user's configured user.name and user.email, memorize them for the remainder of the session, and use only that verified identity for all subsequent commits.
 - Use a feature branch and a dedicated worktree for substantial changes.
   Other sessions may be working in the same checkout. Preserve their edits.
 - Write plain, professional American English. Avoid middle dots, em dashes,

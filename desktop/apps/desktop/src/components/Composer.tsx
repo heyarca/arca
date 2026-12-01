@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import type { ComposerAttachment } from "../data/attachments";
+import { detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
+import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment }: {
+export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu }: {
   onSend: (text: string, steer?: boolean) => void | boolean | Promise<void | boolean>;
   initialDraft?: string;
   followUp?: boolean;
@@ -20,12 +22,27 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   attachments?: ComposerAttachment[];
   onAttach?: (files: File[]) => void;
   onRemoveAttachment?: (key: string) => void;
+  /** `@` files and `/` commands; without it the field is plain text. */
+  menu?: ComposerMenuSource;
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const commitFrame = useRef<number | null>(null);
   const [hasDraft, setHasDraft] = useState(() => initialDraft.trim().length > 0);
+  const listId = useId();
+  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  // Files picked with `@`, while their `@path` is still in the field; they go out as file links,
+  // and only in the workspace they were picked from.
+  const [picked, setMentions] = useState<{ path: string; workspace: string }[]>([]);
+  const workspace = menu ? workspaceOf(menu.scope) : "";
+  const mentions = picked.filter((m) => m.workspace === workspace).map((m) => m.path);
+  const suggestions = useComposerMenu(menu, trigger);
+  const triggerKey = trigger ? `${trigger.kind}:${trigger.start}:${trigger.query}` : null;
+  const open = Boolean(menu && trigger && triggerKey !== dismissed && (suggestions.items.length || suggestions.status));
+  const current = Math.min(active, Math.max(0, suggestions.items.length - 1));
 
   function clearBoundary() {
     if (commitFrame.current !== null) {
@@ -36,30 +53,97 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
 
   useEffect(() => clearBoundary, []);
 
+  /** Reads the caret's `@` or `/` word. Nothing opens while an IME is composing. */
+  function track(field: HTMLTextAreaElement) {
+    if (!menu) return;
+    const next = composing.current || field.selectionStart !== field.selectionEnd ? null : detectTrigger(field.value, field.selectionStart);
+    setTrigger((was) => {
+      if (was?.kind !== next?.kind || was?.query !== next?.query) setActive(0);
+      return was && next && was.kind === next.kind && was.query === next.query && was.start === next.start && was.end === next.end ? was : next;
+    });
+    if (!next) setDismissed(null);
+  }
+
+  function write(field: HTMLTextAreaElement, value: string, cursor: number) {
+    field.value = value;
+    field.setSelectionRange(cursor, cursor);
+    field.focus();
+    setHasDraft(value.trim().length > 0);
+    setMentions((list) => list.filter((m) => hasMention(value, m.path)));
+    track(field);
+  }
+
+  function pick(item: ComposerMenuItem) {
+    const field = editor.current;
+    if (!field || !trigger) return;
+    const put = (replacement: string) => {
+      const next = replaceTrigger(field.value, trigger, replacement);
+      write(field, next.text, next.cursor);
+    };
+    switch (item.kind) {
+      case "file":
+        put(mentionToken(item.path) + " ");
+        setMentions((list) => list.some((m) => m.path === item.path && m.workspace === workspace) ? list : [...list, { path: item.path, workspace }]);
+        return;
+      case "builtin":
+        put("");
+        menu?.builtins?.[item.id]?.();
+        return;
+      case "command": put(`/${item.name} `); return;
+      case "skill": put(`$${item.name} `); return;
+      case "arca": put(item.prompt); return;
+    }
+  }
+
   const submitting = useRef(false);
   function send(steer = false) {
     const field = editor.current;
-    if (!field || disabled || (followUp && submitting.current)) return;
+    // One submit at a time: the draft stays in the field until the server accepts it.
+    if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
-    const text = field.value;
-    if (!text.trim() && attachments.length === 0) return;
+    const raw = field.value;
+    if (!raw.trim() && attachments.length === 0) return;
+    const text = serializeMentions(raw, mentions);
     const clear = (accepted: void | boolean) => {
-      if (accepted === false || field.value !== text) return;
+      if (accepted === false || field.value !== raw) return;
       field.value = "";
       setHasDraft(false);
+      setMentions([]);
+      setTrigger(null);
     };
     const accepted = steer ? onSend(text, true) : onSend(text);
     if (accepted instanceof Promise) {
-      submitting.current = followUp;
+      submitting.current = true;
       void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
     }
     else clear(accepted);
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter") return;
     const { isComposing, keyCode } = event.nativeEvent;
-    if (composing.current || isComposing || keyCode === 229 || commitFrame.current !== null) return;
+    const ime = composing.current || isComposing || keyCode === 229;
+    if (open && !ime) {
+      const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+      const count = suggestions.items.length;
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain && count) {
+        event.preventDefault();
+        setActive((current + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissed(triggerKey);
+        return;
+      }
+      // Enter right after a composition ends is the IME's own; only a fresh one picks.
+      if (((event.key === "Enter" && commitFrame.current === null && !event.repeat) || event.key === "Tab") && plain && count) {
+        event.preventDefault();
+        pick(suggestions.items[current]!);
+        return;
+      }
+    }
+    if (event.key !== "Enter") return;
+    if (ime || commitFrame.current !== null) return;
     if (event.shiftKey || event.altKey || event.ctrlKey || (event.metaKey && !followUp) || event.repeat) return;
     event.preventDefault();
     send(event.metaKey);
@@ -76,23 +160,46 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const canSend = hasDraft || attachments.length > 0;
   return (<>
     {attachments.length > 0 && <AttachmentStrip items={attachments} onRemove={onRemoveAttachment} />}
+    {mentions.length > 0 && <ul className="mention-chips" aria-label={t("mentionFiles")}>
+      {mentions.map((path) => <li key={path} className="mention-chip" title={path}>
+        <Icon name="note" /><span>{path.slice(path.lastIndexOf("/") + 1)}</span>
+        <button type="button" aria-label={t("mentionRemove").replace("{name}", path)} onClick={() => {
+          const field = editor.current;
+          if (field) { const next = removeMention(field.value, path); write(field, next, next.length); }
+        }}><Icon name="close" /></button>
+      </li>)}
+    </ul>}
     <div className="composer">
+      {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
+        onHover={setActive} onPick={pick} />}
       {leading}
       {voiceDraft !== undefined && <textarea aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
       <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
         ref={editor}
         aria-label={t("talkToArca")}
         placeholder={t("talkToArca")}
+        aria-autocomplete={menu ? "list" : undefined}
+        aria-controls={open && suggestions.items.length ? listId : undefined}
+        aria-activedescendant={open && suggestions.items.length ? `${listId}-${current}` : undefined}
         defaultValue={initialDraft}
-        onInput={(event) => setHasDraft(event.currentTarget.value.trim().length > 0)}
+        onInput={(event) => {
+          const field = event.currentTarget;
+          setHasDraft(field.value.trim().length > 0);
+          if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
+          track(field);
+        }}
+        onSelect={(event) => track(event.currentTarget)}
+        onBlur={() => setTrigger(null)}
         onCompositionStart={() => {
           clearBoundary();
           composing.current = true;
+          setTrigger(null);
         }}
-        onCompositionEnd={() => {
+        onCompositionEnd={(event) => {
           composing.current = false;
           clearBoundary();
           commitFrame.current = requestAnimationFrame(() => { commitFrame.current = null; });
+          track(event.currentTarget);
         }}
         onKeyDown={keyDown}
         onPaste={paste}

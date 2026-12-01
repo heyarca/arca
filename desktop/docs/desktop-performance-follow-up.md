@@ -70,3 +70,60 @@ pnpm --filter @arca/electron exec vitest run --maxWorkers=1
 **Rebuild and diagnostics.** Run three pairs per binary with the command above. For paint attribution, collect a separate CDP trace with categories `devtools.timeline,cc,blink` around the same scroll. For heap attribution, launch a separate disposable profile, instrument only the local engine with a Node preload that samples `process.memoryUsage()`, `v8.getHeapStatistics()` and worker thread IDs, and request the provider catalog. On the packaged engine PID use `vmmap -summary -resident`. For first launch timing, sample the Electron PID immediately after spawning a fresh copy of the app with `sample PID 2 5`. Tracing and heap instrumentation were excluded from the reported benchmark.
 
 **Drift and limits.** Local unsigned Electron packages on shared hardware. The OS file cache stayed intact. Each measurement is three observations. Provider turns with real credentials, peak heap under sustained provider load, OS-cache-cold/rebooted runs, signed/notarized distribution, and assistive technology were not measured. The procedure makes no changes to Gatekeeper. No provider behavior or authentication was changed.
+
+## Desktop idle memory on December 1, 2026
+
+Idle RSS fell from 902.3 to 789.3 MiB on the Studio. The median exceeds the 600 MiB budget by 189.3 MiB. After one chat and closing the panels, RSS fell from 999.3 to 901.3 MiB.
+
+| Process (MiB) | Before, idle | After, idle | Before, after chat | After, after chat |
+|---|---:|---:|---:|---:|
+| t3 | 424.2 | 300.4 | 426.5 | 317.5 |
+| Arca | 163.5 | 163.4 | 180.6 | 180.5 |
+| Renderer | 149.8 | 150.2 | 176.8 | 177.6 |
+| Chromium helper 1 | 90.0 | 100.6 | 94.8 | 105.4 |
+| Chromium helper 2 | 49.8 | 49.8 | 49.8 | 49.8 |
+| arca-harnessd | 17.7 | 17.7 | 20.0 | 19.8 |
+| t3-resource-monitor | 7.0 | 7.0 | 7.0 | 7.0 |
+| Local provider peer | 0.0 | 0.0 | 42.9 | 43.0 |
+| caffeinate | 0.0 | 0.0 | 0.0 | 0.0 |
+| Total | 902.3 | 789.3 | 999.3 | 901.3 |
+
+Each column reports the median of three fresh profiles. The total is the median of the three process-tree sums. Unused processes count as zero. The two anonymous Chromium helpers are ordered by RSS within each run. RSS counts shared pages in each process.
+
+| Measurement | Before runs | Median | After runs | Median |
+|---|---|---:|---|---:|
+| Cold composer (ms) | 602 / 9399 / 399 | 602 | 493 / 324 / 331 | 331 |
+| Cold engine catalog (ms) | 1968 / 10486 / 1876 | 1968 | 3846 / 1525 / 1496 | 1525 |
+| First visible reply (ms) | 518 / 511 / 517 | 517 | 512 / 504 / 515 | 512 |
+| Idle RSS (MiB) | 898.5 / 902.3 / 903.7 | 902.3 | 795.4 / 789.3 / 777.4 | 789.3 |
+| After chat RSS (MiB) | 991.4 / 999.3 / 1000.5 | 999.3 | 907.8 / 901.3 / 888.0 | 901.3 |
+
+The baseline was main at `58f738b5`. Both arms used the same release renderer, Electron main, release harnessd, Electron 45.5.0 runtime extracted from the distribution, and upstream T3 revision `8bbdd336`. The dedicated Studio clone ran on macOS 26.3, M4 Max, with 48 GiB of RAM. This measures locally assembled app runtimes. A signed installer, Electron Builder packaging and overnight behavior remain untested.
+
+A live catalog preceded each 60-second idle sample. The test sent a prompt through the React composer, private harnessd and T3. A local Codex protocol peer provided two deltas. The driver observed the first visible text, waited for the full response, opened and closed the terminal preview panel, closed the terminal tab, then sampled another 60 seconds. The peer stays in the post-chat total. Cold means an empty app profile. The OS cache was warm, and some study instances ran concurrently on the shared GUI. Both timing series show multi-second startup outliers. Their cause was not established.
+
+The SEA now embeds the bootstrap and reads the minified CLI from sibling ESM chunks. Dynamic import boundaries allow unused modules to stay off the startup path. V8 memory saver keeps the existing 2 MiB semi-space without capping busy conversations. The SQLite pool still admits four concurrent readers. A released reader exits after 15 idle seconds, and the next query can reopen it. The writer and checkpoint lifecycle stays intact. A regression test held a read snapshot across retirement of another reader, committed a write and reopened the retired slot.
+
+In the baseline engine, `vmmap -summary -resident` reported a 21.9 MiB resident SEA mapping and 77.4 MiB in empty small malloc regions. A candidate sample reported an 80 KiB SEA mapping and 27.2 MiB in empty small malloc regions. Each vmmap reading covers one process at one point in time. The candidate digest below identifies the bootstrap executable only. Its companion modules are required at runtime. The renderer already puts xterm, World and highlight.js common languages outside the initial HTML preloads. A loaded localhost preview served the fixture page and its guest renderer exited after close. An open terminal session intentionally survives hiding the panel.
+
+The candidate passed 358 desktop Vitest tests, 166 Electron Vitest tests, 107 harnessd tests, 38 upstream SQLite tests, 22 tool-free turn tests and the existing targeted Git partial-commit test. The engine also returned its version and extracted text from a synthetic DOCX using its worker subcommand. A separate run persisted the completed fixture turn in the local Brain and observed the Talk preparation request after opening Talk. Actual speech readiness, authenticated model latency, subscription-backed memory extraction, sustained large heaps and signed distribution remain unverified.
+
+Reproduce the study from `desktop/` with the current harness and each matching runtime. Supply the public wire fixture from a checkout of the pinned T3 revision. This optional argument selects the real-engine post-chat workload. Omitting it retains the historical cold/warm scroll benchmark.
+
+```sh
+wire="$T3_CHECKOUT/apps/server/src/provider/testFixtures/codexMultiAgentWire.json"
+node scripts/desktop-perf.mjs "$BASELINE_APP" "$wire" > before.jsonl
+node scripts/desktop-perf.mjs "$CANDIDATE_APP" "$wire" > after.jsonl
+```
+
+Baseline T3 SHA-256 was `6f81dedfe5e3709aade5ea537d5f83e178d645951c344074e088c3adab378aee`. Candidate T3 SHA-256 was `01817155135b7abe32a16357ad45cf3e6d8fc9f242f7d16e1cca17ceacf25b36`. The candidate stages 32 ESM files.
+
+An additional three latency-only launches per revision ran serially after the memory runs, in baseline/candidate, candidate/baseline, baseline/candidate order. Each used a fresh profile, the same catalog check and the same fixture, with a one-second pause before chat. The table excludes RSS from these short runs.
+
+| Serial check | Before runs | Median | After runs | Median |
+|---|---|---:|---|---:|
+| Composer (ms) | 301 / 5396 / 5363 | 5363 | 5376 / 5396 / 5358 | 5376 |
+| Engine catalog (ms) | 1370 / 6479 / 6436 | 6436 | 6596 / 6546 / 6526 | 6546 |
+| First visible reply (ms) | 508 / 506 / 515 | 508 | 529 / 519 / 510 | 519 |
+
+The serial check recorded a 13 ms higher composer median, a 110 ms higher catalog median and an 11 ms higher first-reply median. The two timing series disagree on the direction of these differences. The no-regression criterion remains open.

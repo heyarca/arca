@@ -3,7 +3,7 @@ import type { ChatProvider, ChatSelection, DesktopData } from "../data/contract"
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
-import { ProviderLogo } from "./ModelPicker";
+import { BILLING_KEYS, ProviderLogo } from "./ModelPicker";
 import "../styles/first-run.css";
 
 // A brand-new Mac with no AI connected: the chat itself asks for one subscription. ChatGPT (Codex)
@@ -29,17 +29,19 @@ export const canChat = (p: ChatProvider) => p.available && p.models.length > 0;
 /** Signed in to a subscription, not an API key. A host that does not say counts as one. */
 export const canChatOnSubscription = (p: ChatProvider) => canChat(p) && p.subscription !== false;
 
-/** What a first-run turn runs on: the picked model when it is a subscription, else the first
- * subscription's default. `only` binds it to one provider instance (or driver, before the engine
- * listed it). Always subscription-only, so the server refuses an API-key route too. */
+/** What a first-run turn runs on: whatever this Mac already chats with, like T3 (Min 12/01: an
+ * existing subscription, API key or gateway connects by itself; the user pays for their own AI).
+ * The picked model wins, then a subscription, then any working provider. `only` binds it to one
+ * provider instance (or driver, before the engine listed it). */
 export function subscriptionSelection(providers: ChatProvider[], picked?: ChatSelection, only?: { provider?: string; driver?: string }): ChatSelection | undefined {
-  const pool = providers.filter(p => canChatOnSubscription(p) && (!only || (only.provider ? p.id === only.provider : driverOf(p) === only.driver)));
-  const provider = pool.find(p => p.id === picked?.provider) ?? pool[0];
+  const pool = providers.filter(p => canChat(p) && (!only || (only.provider ? p.id === only.provider : driverOf(p) === only.driver)));
+  const chosen = pool.find(p => p.id === picked?.provider);
+  const provider = (chosen && canChatOnSubscription(chosen) ? chosen : undefined) ?? pool.find(canChatOnSubscription) ?? chosen ?? pool[0];
   if (!provider) return undefined;
   const model = picked?.provider === provider.id ? provider.models.find(m => m.id === picked.model) : undefined;
-  if (model) return { ...picked, subscriptionOnly: true };
+  if (model) return { ...picked };
   const fallback = provider.models.find(m => m.isDefault) ?? provider.models[0]!;
-  return { provider: provider.id, model: fallback.id, accessMode: provider.defaultMode, subscriptionOnly: true };
+  return { provider: provider.id, model: fallback.id, accessMode: provider.defaultMode };
 }
 
 export type SignInAttempt = { driver: string; provider?: string; name: StringKey; until: number };
@@ -70,7 +72,7 @@ export function useAiStatus(data: DesktopData): AiStatus {
     if (!list) return;
     try { setProviders(await list()); setFailed(false); } catch { setFailed(true); }
   }, [list]);
-  const anyReady = providers?.some(canChatOnSubscription) ?? false;
+  const anyReady = providers?.some(canChat) ?? false;
   useEffect(() => {
     void read();
     const again = () => void read();
@@ -102,7 +104,7 @@ export function useAiStatus(data: DesktopData): AiStatus {
     return () => { clearTimeout(timer); stop(); };
   }, [attempt, probeId, recheck]);
   // Only the provider this sign-in was for brings Arca back to the front.
-  const landed = attempt ? providers?.some(p => matches(p, attempt) && canChatOnSubscription(p)) ?? false : false;
+  const landed = attempt ? providers?.some(p => matches(p, attempt) && canChat(p)) ?? false : false;
   useEffect(() => {
     if (!landed) return;
     setAttempt(null);
@@ -149,8 +151,7 @@ export function FirstRunConnect({ data, ai, onConnect }: {
   }
   const hint = (provider?: ChatProvider): string | null => !provider ? null
     : provider.state === "checking" ? t("firstRunRowChecking")
-      : canChat(provider) && !canChatOnSubscription(provider) ? t("firstRunApiKey")
-        : provider.state === "attention" ? provider.message || t("firstRunRowAttention") : null;
+      : provider.state === "attention" ? provider.message || t("firstRunRowAttention") : null;
   const attempt = ai.attempt;
   const status = attempt ? t("firstRunWaiting").replace("{name}", t(attempt.name))
     : step?.kind === "install" ? t("firstRunInstall").replace("{name}", t(step.name))
@@ -223,13 +224,19 @@ export function useQueuedMessage(owner: string) {
 }
 
 /** The waiting message above the composer: send, edit, cancel, or confirm a replacement. */
-export function QueuedCard({ queued, failed, canSend, replacement, onSend, onEdit, onCancel, onReplace, onKeep }: {
+export function QueuedCard({ queued, failed, canSend, replacement, via, onSend, onEdit, onCancel, onReplace, onKeep }: {
   queued: QueuedMessage; failed: boolean; canSend: boolean; replacement: string | null;
+  /** The AI it goes out on and how that is paid for, once one is connected. */
+  via?: { name: string; billing: "subscription" | "metered" | null; connected: boolean } | null;
   onSend: () => void; onEdit: () => void; onCancel: () => void; onReplace: () => void; onKeep: () => void;
 }) {
   const { t } = useLanguage();
   return <div className="first-run-queued" role="group" aria-label={t("queuedTitle")}>
-    <p><span>{t(replacement ? "queuedReplaceAsk" : failed ? "queuedFailed" : canSend ? "queuedReady" : "firstRunQueued")}</span> <q>{queued.text}</q></p>
+    <div className="first-run-queued-text">
+      <p><span>{t(replacement ? "queuedReplaceAsk" : failed ? "queuedFailed" : canSend || via?.connected ? "queuedReady" : "firstRunQueued")}</span> <q>{queued.text}</q></p>
+      {via && <p className="first-run-via" data-billing={via.billing ?? undefined}>{via.billing
+        ? t("queuedVia").replace("{name}", via.name).replace("{billing}", t(BILLING_KEYS[via.billing])) : t("queuedViaName").replace("{name}", via.name)}</p>}
+    </div>
     <div className="first-run-actions">{replacement ? <>
       <button type="button" className="text-button" onClick={onReplace}>{t("queuedReplace")}</button>
       <button type="button" className="text-button" onClick={onKeep}>{t("queuedKeep")}</button>

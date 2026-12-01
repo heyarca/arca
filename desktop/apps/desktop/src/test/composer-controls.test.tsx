@@ -48,7 +48,7 @@ describe("composer controls", () => {
     render(<App data={withProviders({ sendChatMessage: async (_id, _text, onDelta, selection) => { sends.push(selection); onDelta("ok"); return { id: "r", role: "assistant", markdown: "ok", createdAt: at }; } })} />);
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
-    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` });
+    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
     fireEvent.click(picker.getByRole("button", { name: "Gemini" }));
@@ -61,7 +61,7 @@ describe("composer controls", () => {
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.modelPicker })).toBeNull());
     expect(screen.getByText("Keep the release notes short")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
     // The pick rides along with the next turn, as the contract's ChatSelection.
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
@@ -69,9 +69,9 @@ describe("composer controls", () => {
     // Closed, ⌘2 switches threads again; the other thread keeps its own default.
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(await screen.findByText("Second body")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` })).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
-    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"}` })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
   });
 
   it("localizes both service tiers in Korean", async () => {
@@ -287,6 +287,38 @@ describe("terminal and documents", () => {
     expect(opened).toEqual(["one"]);
     fireEvent.keyDown(window, { key: "j", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("region", { name: labels.terminal })).toBeNull());
+  });
+
+  it("creates, renames, restores and frees only the selected terminal tab", async () => {
+    const slots: number[] = [];
+    const closeTerminal = vi.fn(async () => {});
+    render(<App data={fixtureData({
+      openTerminal: (_id, size) => {
+        slots.push(size.slot!);
+        return { write() {}, resize() {}, close() {} };
+      }, closeTerminal,
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.terminalToggle }));
+    const panel = await screen.findByRole("region", { name: labels.terminal });
+    fireEvent.keyDown(panel, { key: "t", metaKey: true });
+    expect(slots).toEqual([0, 1]);
+    fireEvent.click(screen.getByRole("button", { name: labels.terminalRename }));
+    const rename = screen.getByRole("textbox", { name: labels.terminalRename });
+    fireEvent.change(rename, { target: { value: "Dev server" } });
+    fireEvent.submit(rename.closest("form")!);
+    expect(screen.getByRole("tab", { name: "Dev server" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    expect(await screen.findByRole("tab", { name: "Dev server" })).toBeTruthy();
+    expect(closeTerminal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: labels.terminalCloseTab }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Dev server" })).toBeNull());
+    expect(closeTerminal).toHaveBeenCalledWith("scratch", 1);
+    expect(slots.at(-1)).toBe(0);
+    const add = screen.getByRole("button", { name: labels.terminalNew });
+    for (let i = 1; i <= 8; i++) fireEvent.click(add);
+    expect(within(screen.getByRole("region", { name: labels.terminal })).getAllByRole("tab")).toHaveLength(8);
+    expect(add.hasAttribute("disabled")).toBe(true);
   });
 
   it("opens the selected project terminal before the first message", async () => {

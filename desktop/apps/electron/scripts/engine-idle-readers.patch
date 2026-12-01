@@ -1,0 +1,141 @@
+diff --git a/packages/shared/src/nodeSqliteClient.test.ts b/packages/shared/src/nodeSqliteClient.test.ts
+index 71a9897b..a1712922 100644
+--- a/packages/shared/src/nodeSqliteClient.test.ts
++++ b/packages/shared/src/nodeSqliteClient.test.ts
+@@ -504,6 +504,31 @@ it.effect("serves another read while a read-only transaction is open", () =>
+   ),
+ );
+
++it.effect("retires released readers and keeps an open snapshot alive", () =>
++  withReaderClient((sql) =>
++    Effect.gen(function* () {
++      const startedBefore = startedWorkers.length;
++      const opened = yield* Deferred.make<void>();
++      const release = yield* Deferred.make<void>();
++      const held = yield* sql.withTransaction(Effect.gen(function* () {
++        assert.equal(yield* countEntries(sql), 1);
++        yield* Deferred.succeed(opened, undefined);
++        yield* Deferred.await(release);
++        assert.equal(yield* countEntries(sql), 1);
++      })).pipe(SqliteClient.readOnly, Effect.forkChild);
++      yield* Deferred.await(opened);
++      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
++      const released = startedWorkers[startedBefore + 1]!;
++      yield* Effect.promise(() => workerExits.get(released)!);
++      yield* sql`INSERT INTO entries VALUES ('second')`;
++      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 2);
++      assert.equal(startedWorkers.length, startedBefore + 3);
++      yield* Deferred.succeed(release, undefined);
++      yield* Fiber.join(held);
++    }),
++  ), 30_000,
++);
++
+ it.effect("gives a queued read the first reader that frees up", () =>
+   withReaderClient((sql) =>
+     Effect.gen(function* () {
+diff --git a/packages/shared/src/nodeSqliteClient.ts b/packages/shared/src/nodeSqliteClient.ts
+index bb00de74..61e157e7 100644
+--- a/packages/shared/src/nodeSqliteClient.ts
++++ b/packages/shared/src/nodeSqliteClient.ts
+@@ -353,6 +353,7 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
+
+ // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
+ const READER_POOL_SIZE = 4;
++const READER_IDLE_MS = 15_000;
+ const READER_STARTUP_TIMEOUT = Duration.seconds(10);
+ const READER_RETRY_DELAY = Duration.seconds(1);
+ const READER_RETRY_MAX_DELAY = Duration.minutes(1);
+@@ -561,7 +562,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
+     void worker.terminate();
+   };
+
+-  return Effect.suspend((): Effect.Effect<Connection, SqlError> => {
++  const acquire = Effect.suspend((): Effect.Effect<Connection, SqlError> => {
+     if (current === undefined && writerStopped !== undefined) {
+       return Effect.fail(failedWith({ message: writerStopped }, "execute"));
+     }
+@@ -602,6 +603,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
+       },
+     );
+   });
++  const retireIdle = () => {
++    if (current && options.role === "reader") retire(current.worker);
++  };
++  return { acquire, retireIdle };
+ });
+
+ const startFailure = (error: SqlError) => {
+@@ -615,7 +620,16 @@ const startFailure = (error: SqlError) => {
+ // A reader that cannot start turns off the whole pool, so routing never picks a dead slot, until
+ // one background retry starts it again.
+ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavailable: boolean }) {
+-  const acquire = yield* makeWorkerConnection({ filename, role: "reader", readOnly: true });
++  const { acquire, retireIdle } = yield* makeWorkerConnection({
++    filename, role: "reader", readOnly: true,
++  });
++  let idle: ReturnType<typeof setTimeout> | undefined;
++  const cancelRetirement = () => clearTimeout(idle);
++  yield* Effect.addFinalizer(() => Effect.sync(cancelRetirement));
++  // Release is called by the slot owner only after its query or transaction scope closes.
++  const scheduleRetirement = () => {
++    idle = setTimeout(retireIdle, READER_IDLE_MS).unref();
++  };
+   const scope = yield* Effect.scope;
+   const context = yield* Effect.context<never>();
+
+@@ -642,7 +656,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
+       }),
+     );
+
+-  return Effect.suspend((): Effect.Effect<Connection | undefined> =>
++  const connection = Effect.suspend((): Effect.Effect<Connection | undefined> =>
+     pool.unavailable
+       ? Effect.undefined
+       : acquire.pipe(
+@@ -664,6 +678,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
+           }),
+         ),
+   );
++  return { acquire: connection, cancelRetirement, scheduleRetirement };
+ });
+
+ // A checkpoint copies WAL pages into the database and syncs it. On the writer's thread every
+@@ -930,12 +945,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
+   const writerWorker = options.writerWorker === true && isFileDatabase;
+   let checkpointAfterWrite: (() => void) | undefined;
+   const writerConnection: Effect.Effect<Connection, SqlError> = writerWorker
+-    ? yield* makeWorkerConnection({
++    ? (yield* makeWorkerConnection({
+         filename: options.filename,
+         role: "writer",
+         readOnly: options.readonly ?? false,
+         onReply: () => checkpointAfterWrite?.(),
+-      })
++      })).acquire
+     : Effect.succeed(yield* makeConnection);
+   // Opening now fails the layer for a file that is not a database, not its first query.
+   const opened = yield* writerConnection;
+@@ -956,8 +971,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
+       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
+           Effect.map(
+             Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+-            ([acquire, lock]) => ({
+-              acquire,
++            ([reader, lock]) => ({
++              ...reader,
+               lock,
+               claimed: false,
+             }),
+@@ -994,9 +1009,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
+           // Holding a permit leaves a slot idle; the lowest wins, so idle slots never start a worker.
+           const reader = readers.find((slot) => !slot.claimed)!;
+           reader.claimed = true;
++          reader.cancelRetirement();
+           const release = Effect.andThen(
+             Effect.sync(() => {
+               reader.claimed = false;
++              reader.scheduleRetirement();
+             }),
+             readerAdmission.release(1),
+           );

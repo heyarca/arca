@@ -4,11 +4,10 @@ import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, release, type ComposerAttachment } from "../data/attachments";
 import { HighlightBar } from "../components/HighlightBar";
-import { ModelPicker } from "../components/ModelPicker";
+import { billingOf, ModelPicker } from "../components/ModelPicker";
 import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
-import { PlanCard } from "../components/PlanCard";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -33,9 +32,11 @@ import { useLanguage } from "../strings/language";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
 
+const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => ({ default: m.PreviewPanel })));
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then(m => ({ default: m.MarkdownPanel })));
 const NO_WORK: ChatActivity[] = [];
+const NO_FILES: ComposerAttachment[] = [];
 
 function greeting(hour: number) {
   return hour >= 5 && hour < 11 ? "goodMorning" : hour < 17 && hour >= 11 ? "goodAfternoon"
@@ -99,33 +100,40 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const reactionWrites = useRef(new Set<string>());
   useEffect(() => { reactionWrites.current = new Set(); setReactionEdits({}); }, [chat.selectedId]);
   const reactions = { ...chat.detail?.reactions, ...reactionEdits };
-  // Plan mode follows the open thread until toggled here (⇧Tab); a new chat starts in Default.
-  const [planOverride, setPlanOverride] = useState<{ id: string | null; on: boolean } | null>(null);
-  const planMode = planOverride && planOverride.id === chat.selectedId ? planOverride.on : chat.detail?.interactionMode === "plan";
-  const setPlanMode = (on: boolean) => setPlanOverride({ id: chat.selectedId, on });
-  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default" });
+  // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: "default" });
   const [terminal, setTerminal] = useState(false);
-  // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat.
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
+  // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
+  // carries files into another conversation.
+  const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
+  const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
+  const attachments = drafts[draftScope] ?? NO_FILES;
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [dropping, setDropping] = useState(false);
   const canAttach = Boolean(data.attachmentUrl);
   const attach = useCallback((files: File[]) => {
     const { added, refusal } = admit(attachmentsRef.current, files);
-    if (added.length) setAttachments((current) => [...current, ...added]);
+    if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
     if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
-  }, [t]);
-  const removeAttachment = useCallback((key: string) => setAttachments((current) => {
-    release(current.filter((item) => item.key === key));
-    return current.filter((item) => item.key !== key);
-  }), []);
+  }, [t, draftScope]);
+  const removeAttachment = useCallback((key: string) => setDrafts((current) => {
+    const list = current[draftScope] ?? [];
+    release(list.filter((item) => item.key === key));
+    return { ...current, [draftScope]: list.filter((item) => item.key !== key) };
+  }), [draftScope]);
+  /** Drops sent files from whichever draft they were in (a new chat becomes a thread on send). */
+  const dropSent = useCallback((sent: Set<string>) => setDrafts((current) =>
+    Object.fromEntries(Object.entries(current).map(([scope, list]) => [scope, list.filter((item) => !sent.has(item.key))]))), []);
+  // One message id per draft from its first submit, so a retry of the same draft never posts twice.
+  const draftId = useRef<{ draft: string; id: string } | null>(null);
   const [mdFile, setMdFile] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
-  function showDiff(id: string, run: string | null) { setMdFile(null); setDiffPanel({ thread: id, run }); }
+  function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   function showMarkdown(path: string) { setDiffPanel(null); setMdFile(path); }
-  useEffect(() => { setMdFile(null); setDiffPanel(null); setRestore(null); }, [chat.selectedId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -194,6 +202,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
   const project = chat.projects.find((p) => p.id === projectId);
   const waitingForWorktree = !chat.selectedId && chat.target.workspace === "worktree";
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
+  const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
+  const terminalContext = JSON.stringify([owner, terminalId]);
+  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setPreview({ context: terminalContext, url }); };
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
   const live: ChatMessage[] = streaming && chat.pending && !chat.following
@@ -229,13 +240,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
     setReplied(true);
     try { localStorage.setItem(REPLIED, "1"); } catch { /* this session only */ }
   }, [hasReply, replied]);
-  // Suggestions and the waiting message always run on a subscription.
+  // Suggestions and the waiting message prefer a subscription, else whatever AI this Mac uses.
   const chipSelection = subscriptionSelection(ai.providers, selection);
+  const bindingOf = (item: QueuedMessage) => item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
   const queueSending = useRef<string | null>(null);
   const sendQueued = useCallback(async (item: QueuedMessage, explicit: boolean) => {
     if (queueSending.current) return;
-    const bound = item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
-    // On an explicit Send, any subscription will do (the user may have connected another one in Settings); never an API key.
+    const bound = bindingOf(item);
+    // On an explicit Send, any connected AI will do (the user may have connected another one in Settings).
     const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
     if (!chosen) return;
     queueSending.current = item.id;
@@ -251,6 +263,18 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (!ok) setQueueFailed(true);
     } finally { queueSending.current = null; }
   }, [ai.providers, selection, chat, setQueued]);
+  // Which AI the waiting message goes to, and how it is paid for, shown before it goes out.
+  const queuedVia = (() => {
+    if (!queued) return null;
+    const bound = bindingOf(queued);
+    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (bound ? undefined : subscriptionSelection(ai.providers, selection));
+    // Before the AI it waits for is signed in, the card names it; billing shows once the engine reports it.
+    const provider = chosen ? ai.providers.find((p) => p.id === chosen.provider)
+      : bound && ai.providers.find((p) => bound.provider ? p.id === bound.provider : (p.driver ?? p.id) === bound.driver);
+    if (!provider) return null;
+    const model = chosen ? provider.models.find((m) => m.id === chosen.model) : undefined;
+    return { name: provider.name, billing: chosen ? billingOf(provider, model?.name) : null, connected: Boolean(chosen) };
+  })();
   // Resume on its own only where it was typed: the same new-chat folder or worktree, or its thread.
   const here = queued ? queued.threadId ? chat.selectedId === queued.threadId
     : !chat.selectedId && chat.target.projectId === queued.projectId && chat.target.workspace === queued.workspace : false;
@@ -293,15 +317,42 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (!queued) { setQueued(item); setQueueFailed(false); }
       return Promise.resolve(true);
     }
+    const followUp: "steer" | "queue" | undefined = chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined;
+    const draft = JSON.stringify([draftScope, followUp ?? "send", text, files.map((item) => item.key)]);
+    if (draftId.current?.draft !== draft) draftId.current = { draft, id: crypto.randomUUID() };
+    const messageId = draftId.current.id;
     return new Promise<boolean>((resolve) => {
       // ponytail: sent previews stay as blob URLs until reload (the sending bubble shows them); revoke on send if memory matters.
       const sent = new Set(files.map((item) => item.key));
-      void chat.send(text, turnSelection(), undefined, { followUp: chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined, attachments: files,
-        onAccepted: () => { setAttachments((current) => current.filter((item) => !sent.has(item.key))); resolve(true); } })
+      void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
+        onAccepted: () => {
+          if (draftId.current?.id === messageId) draftId.current = null;
+          dropSent(sent);
+          resolve(true);
+        } })
         .then(() => resolve(false));
     });
   }
   const openThread = chat.openThread;
+  const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
+  // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
+  const press = (command: "diff" | "commit") => {
+    const button = threadRef.current?.querySelector<HTMLButtonElement>(`[data-command="${command}"]`);
+    if (!button || button.disabled) { setNotice({ ok: false, text: t(command === "diff" ? "cmdDiffEmpty" : "cmdCommitEmpty") }); return; }
+    button.scrollIntoView({ block: "nearest" });
+    if (button.getAttribute("aria-expanded") !== "true") button.click();
+  };
+  const composerMenu = {
+    data,
+    scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
+    builtins: {
+      new: chat.selectedId ? chat.newChat : undefined,
+      "clear-queue": chat.selectedId && queuedRuns.length ? () => { for (const run of queuedRuns) void chat.updateQueued(run, { type: "cancel" }); } : undefined,
+      terminal: () => setTerminal((was) => !was),
+      diff: thread && data.threadDiff ? () => press("diff") : undefined,
+      commit: thread && data.runGit ? () => press("commit") : undefined,
+    },
+  };
   return (<>
     <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)} data-dropping={dropping || undefined}
       onDragOver={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropping(true); } : undefined}
@@ -345,9 +396,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
-          {chat.detail?.id === thread.id && chat.detail.plan && !chat.busy && <PlanCard key={chat.detail.plan.id} plan={chat.detail.plan} data={data}
-            onRun={() => { const plan = chat.detail!.plan!; setPlanMode(false); void chat.send(t("planProceed"), { ...selection, interactionMode: "default", sourcePlanId: plan.id }); }}
-            onEdit={() => { const plan = chat.detail!.plan!; setPlanMode(true); setSeed(current => ({ key: (current?.key ?? 0) + 1, text: plan.markdown })); }} />}
           {replied && !streaming && welcomeExtra}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
@@ -370,40 +418,34 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div>}
-      <div className="chat-composer-area" onKeyDown={(event) => {
-        // ⇧Tab in the message field switches plan mode (T3).
-        if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLTextAreaElement)) return;
-        event.preventDefault();
-        setPlanMode(!planMode);
-      }}>
+      <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null}
+        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
           onCancel={() => { setQueued(null); setQueueFailed(false); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
-        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments}
+        <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
             <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
           trailing={<>
-            <button type="button" className="composer-plan" aria-pressed={planMode} title={t("planModeToggle")} onClick={() => setPlanMode(!planMode)}>{t("planMode")}</button>
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
-        {planMode && <small className="queue-shortcuts plan-hint">{t("planModeOn")}</small>}
         {chat.busy && data.sendFollowUp && <small className="queue-shortcuts">{t("queueShortcuts")}</small>}
-        {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
+        {chat.followUpError && <p role="alert" className="chat-send-error">{t(chat.followUpError === "ended" ? "steerEnded" : "queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>
-      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalId} data={data} threadId={terminalId} onClose={() => setTerminal(false)}
+      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
     {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
       <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} />}
+    {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }

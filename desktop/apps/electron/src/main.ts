@@ -15,6 +15,7 @@ import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
+import { guardPreviewWindow } from "./devPreview";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -158,10 +159,22 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown sign-in caller");
     return deviceRequest(operation, token);
   });
-  ipcMain.handle("arca:app-info", (): ArcaAppInfo => appInfo);
-  ipcMain.handle("arca:harness-endpoint", () => endpoint);
-  ipcMain.handle("arca:open-external", (_event, url: string) => shell.openExternal(assertWebUrl(url)));
-  ipcMain.handle("arca:sign-in-record:load", () => signInStore.load());
+  ipcMain.handle("arca:app-info", (event): ArcaAppInfo => {
+    trusted(event);
+    return appInfo;
+  });
+  ipcMain.handle("arca:harness-endpoint", (event) => {
+    trusted(event);
+    return endpoint;
+  });
+  ipcMain.handle("arca:open-external", (event, url: string) => {
+    trusted(event);
+    return shell.openExternal(assertWebUrl(url));
+  });
+  ipcMain.handle("arca:sign-in-record:load", (event) => {
+    trusted(event);
+    return signInStore.load();
+  });
   function changeOwner(update: () => void) {
     const before = JSON.stringify(chatOwner(signInStore.load()));
     update();
@@ -170,8 +183,14 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
       app.quit();
     }
   }
-  ipcMain.handle("arca:sign-in-record:save", (_event, record: string) => changeOwner(() => signInStore.save(record)));
-  ipcMain.handle("arca:sign-in-record:delete", () => changeOwner(() => signInStore.delete()));
+  ipcMain.handle("arca:sign-in-record:save", (event, record: string) => {
+    trusted(event);
+    return changeOwner(() => signInStore.save(record));
+  });
+  ipcMain.handle("arca:sign-in-record:delete", (event) => {
+    trusted(event);
+    return changeOwner(() => signInStore.delete());
+  });
   ipcMain.handle("arca:pick-folder", async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
     const picked = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
@@ -195,7 +214,10 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (typeof text !== "string" || text.length > 100_000 || !text.trim()) throw new Error("nothing to share");
     new ShareMenu({ texts: [text] }).popup({ window: mainWindow });
   });
-  ipcMain.handle("arca:browser-open", (_event, url: string) => browserManager.browserOpenUrl(url));
+  ipcMain.handle("arca:browser-open", (event, url: string) => {
+    trusted(event);
+    return browserManager.browserOpenUrl(url);
+  });
 }
 
 function createWindow(): BrowserWindow {
@@ -208,6 +230,7 @@ function createWindow(): BrowserWindow {
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#101113" : "#ffffff",
     webPreferences: {
+      webviewTag: true,
       preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -226,6 +249,7 @@ function createWindow(): BrowserWindow {
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
   guardShellWindow(window);
+  guardPreviewWindow(window);
   window.once("ready-to-show", () => void window.show());
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {

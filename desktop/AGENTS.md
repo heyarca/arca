@@ -52,10 +52,11 @@ Electron-only product decision.
   repositories and fake services in tests; do not push to a real remote as
   a smoke check.
 - [Talk](apps/desktop/src/components/talk/useTalk.ts) uses local speech
-  recognition and system speech synthesis. Conversational replies use a
-  separate [tool-free helper](apps/talk-model/src/main.rs) with the native
-  Codex ChatGPT subscription login. Project-work requests use ordinary project
-  chat. Response generation remains remote; do not claim fully offline operation.
+  recognition and system speech synthesis. Conversational replies use the
+  [native Codex helper](apps/talk-model/src/main.rs) or a warm
+  [Claude CLI session](crates/arca-harnessd/src/desktop_chat/talk/claude.rs)
+  with verified first-party subscription OAuth. Both run without tools.
+  Project-work requests use ordinary project chat. Response generation remains remote; do not claim fully offline operation.
 - Use the existing typography and design assets. Use persisted product
   settings for switchable behavior, not environment flags.
 

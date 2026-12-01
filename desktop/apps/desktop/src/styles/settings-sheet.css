@@ -1,0 +1,56 @@
+/* Settings sheet: section list on the left, the chosen section on the right, each scrolling on its own. */
+.account-sheet-body { container-type: inline-size; }
+.settings-sheet { display: grid; grid-template-columns: 208px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.settings-sheet:lang(ko) { font-family: "Pretendard", "Satoshi", var(--font); word-break: keep-all; }
+
+.settings-tabs { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 20px 10px; border-right: 1px solid var(--line); }
+.settings-nav-title { margin: 0 0 10px; padding: 0 10px; font: 600 13px/16px var(--font); letter-spacing: .02em; color: var(--mute); }
+.settings-nav-item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: 500 14px/18px var(--font); text-align: start; cursor: pointer; }
+.settings-nav-item .icon { flex: none; width: 16px; height: 16px; color: var(--mute); }
+.settings-nav-item span { min-width: 0; overflow-wrap: anywhere; }
+.settings-nav-item:hover { background: var(--surface); }
+.settings-nav-item[aria-selected="true"] { background: var(--surface3); }
+.settings-nav-item[aria-selected="true"] .icon { color: var(--agent); }
+.settings-nav-item:focus-visible { outline: 2px solid var(--agent); outline-offset: -2px; }
+
+.settings-pane { display: grid; align-content: start; gap: 14px; min-height: 0; overflow-y: auto; padding: 20px 64px 32px 28px; }
+.settings-pane > * { width: 100%; max-width: 640px; min-width: 0; }
+.settings-pane-title { margin: 6px 0 4px; font: 700 22px/28px var(--font); letter-spacing: -.02em; }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-pane { animation: settings-pane-in .18s ease-out; }
+}
+@keyframes settings-pane-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Shared components shaped like settings sections. */
+.settings-pane .ai-setup { padding: 18px; border-radius: var(--radius-lg); background: var(--surface); }
+.settings-pane .ai-setup h2 { margin: 0; font: 600 16px/20px var(--font); letter-spacing: -.16px; }
+.settings-pane .ai-setup header { margin-bottom: 12px; }
+.settings-pane .ai-setup header .arca-pet { width: 40px; height: 40px; }
+.settings-pane .ai-setup li { min-width: 0; }
+.settings-pane .ai-setup li div { min-width: 0; flex-wrap: wrap; }
+.settings-pane .meeting-setting { margin: 0; }
+.settings-pane .meeting-setting label { display: flex; align-items: flex-start; gap: 8px; font: 400 15px/20px var(--font); }
+.settings-pane .meeting-setting input, .settings-toggle input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--agent); }
+.settings-pane .meeting-setting small { padding-left: 24px; font: 400 13px/18px var(--font); }
+.settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); cursor: pointer; }
+
+.settings-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px; border: 0; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); text-align: start; cursor: pointer; }
+.settings-row > span:first-child { flex: 1; min-width: 0; }
+.settings-row-action { color: var(--mute); }
+.settings-row .icon { width: 11px; height: 11px; color: var(--mute); stroke-width: 2.4; }
+.settings-row:hover { background: var(--surface3); }
+.settings-device { display: flex; align-items: center; gap: 10px; font: 500 15px/20px var(--font); }
+.settings-device .icon { width: 18px; height: 18px; color: var(--mute); }
+.settings-note { margin: 0; color: var(--dim); font: 400 14px/20px var(--font); }
+.settings-about-name { margin: 0; font: 600 16px/20px var(--font); }
+.settings-pane .licenses { margin-top: 0; }
+.settings-pane .licenses pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Narrow sheets: the section list wraps above the pane instead of squeezing it. */
+@container (max-width: 560px) {
+  .settings-sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { padding: 16px 56px 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .settings-tabs { flex-direction: row; flex-wrap: wrap; }
+  .settings-pane { padding: 16px; }
+}

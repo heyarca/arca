@@ -147,7 +147,27 @@ describe("electronDesktopData", () => {
     // Without files the message body carries an empty list, as before.
     await data.sendFollowUp!("t", "hi", { type: "queue_after_active" });
     expect(calls.at(-1)!.body).toMatchObject({ text: "hi", attachments: [] });
+    // A retried follow-up goes out under the id of its first submit, so the daemon never queues it twice.
+    const id = "11111111-1111-4111-8111-111111111111";
+    await data.sendFollowUp!("t", "again", { type: "queue_after_active" }, undefined, undefined, id);
+    await data.sendFollowUp!("t", "again", { type: "queue_after_active" }, undefined, undefined, id);
+    expect(calls.slice(-2).map(c => (c.body as { messageId: string }).messageId)).toEqual([id, id]);
     expect(data.attachmentUrl!("t", "t-1")).toBe("http://127.0.0.1:9/v3/chat/threads/t/attachments/t-1");
+  });
+
+  it("asks the daemon for composer files and commands in the open thread, else the chosen project", async () => {
+    const urls: string[] = [];
+    const transport = vi.fn<typeof fetch>(async (url) => { urls.push(String(url)); return Response.json({ entries: [], truncated: false }); });
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    await data.composerFiles!({ threadId: "t", projectId: "ignored", provider: "codex" }, "src/a b");
+    await data.composerFiles!({ projectId: "p" }, "");
+    await data.composerCommands!({ threadId: null, projectId: null, provider: "claude" });
+    expect(urls).toEqual([
+      "http://127.0.0.1:1234/v3/chat/composer/files?threadId=t&provider=codex&query=src%2Fa+b",
+      "http://127.0.0.1:1234/v3/chat/composer/files?projectId=p&query=",
+      "http://127.0.0.1:1234/v3/chat/composer/commands?provider=claude",
+    ]);
   });
 
   it("keeps chat threads empty like the native implementation", async () => {

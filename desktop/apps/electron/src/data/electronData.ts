@@ -28,6 +28,7 @@ import type {
   ChatProject,
   ChatAttachment,
   ChatUpload,
+  ComposerScope,
 } from "../../../desktop/src/data/contract";
 import type { RelayError } from "../../../desktop/src/bindings";
 import type {
@@ -45,6 +46,16 @@ import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ElectronSignIn } from "./electronSignIn";
 
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
+
+/** The composer menus' scope as a query string; unset fields stay out. */
+function composerQuery(scope: ComposerScope, query?: string): string {
+  const q = new URLSearchParams();
+  if (scope.threadId) q.set("threadId", scope.threadId);
+  else if (scope.projectId) q.set("projectId", scope.projectId);
+  if (scope.provider) q.set("provider", scope.provider);
+  if (query !== undefined) q.set("query", query);
+  return q.toString();
+}
 
 function runPath(runId: string): string {
   return `/v3/runs/${encodeURIComponent(runId)}`;
@@ -327,8 +338,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),
     loginInTerminal: shell.loginInTerminal,
     focusApp: shell.focusApp,
-    sendFollowUp: async (id, text, dispatchMode, selection, attachments) => {
-      await daemon().json("POST", threadPath(id) + "/messages", { messageId: crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });
+    sendFollowUp: async (id, text, dispatchMode, selection, attachments, messageId) => {
+      await daemon().json("POST", threadPath(id) + "/messages", { messageId: messageId ?? crypto.randomUUID(), text, dispatchMode, selection, attachments: await upload(attachments) });
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
@@ -352,8 +363,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     revertStatus: (id, run, request) => daemon().json("GET", runPath(id, run) + "/revert/" + encodeURIComponent(request)),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
+    closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
     openTerminal: (id, size, onOutput, onEnd, onFolder) => {
       const path = "/v3/chat/terminal/" + encodeURIComponent(id);
+      const slot = size.slot ?? 0;
       const controller = new AbortController();
       const finish = (reason: "exit" | "error") => {
         if (controller.signal.aborted) return;
@@ -362,7 +375,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       };
       void (async () => {
         try {
-          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}`, null, controller.signal);
+          const response = await daemon().openEvents(`${path}/stream?cols=${size.cols}&rows=${size.rows}&slot=${slot}&resume=${size.resume === true}`, null, controller.signal);
           const reader = response.body?.getReader();
           if (!reader) { finish("error"); return; }
           const parser = createSseParser((event) => {
@@ -393,11 +406,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
           queue = queue.then(async () => {
             for (const data of terminalChunks(input)) {
               if (controller.signal.aborted) return;
-              await daemon().json("POST", path + "/write", { data }, controller.signal);
+              await daemon().json("POST", path + "/write", { data, slot }, controller.signal);
             }
           }).catch(() => finish("error"));
         },
-        resize: (cols, rows) => { if (!controller.signal.aborted) void daemon().json("POST", path + "/resize", { cols, rows }, controller.signal).catch(() => finish("error")); },
+        resize: (cols, rows) => { if (!controller.signal.aborted) void daemon().json("POST", path + "/resize", { cols, rows, slot }, controller.signal).catch(() => finish("error")); },
         close: () => controller.abort(),
       };
     },
@@ -414,6 +427,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
+    composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
+    composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
     sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });

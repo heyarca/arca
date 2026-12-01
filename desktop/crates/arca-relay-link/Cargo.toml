@@ -8,6 +8,8 @@ publish = false
 loopback-test = []
 
 [dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 tower = { version = "0.5", features = ["util"] }
 axum = "0.8"
 futures-util = "0.3"

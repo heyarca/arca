@@ -94,10 +94,14 @@ function useMessageSearch(search: Chat["searchMessages"], query: string) {
 }
 
 type Menu = { id: string; x: number; y: number };
+/** `count` is null when the thread could not be read. */
+type Archiving = { id: string; count: number | null };
 type RowState = {
   menu: Menu | null; setMenu: (menu: Menu | null) => void;
   renaming: string | null; setRenaming: (id: string | null) => void;
   confirming: string | null; setConfirming: (id: string | null) => void;
+  /** Archive asks first when it would stop runs: the thread and how many. */
+  archiving: Archiving | null; setArchiving: (value: Archiving | null) => void;
 };
 
 export function ThreadList({ chat, active, onOpen }: {
@@ -109,8 +113,9 @@ export function ThreadList({ chat, active, onOpen }: {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState<Archiving | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const rowState: RowState = { menu, setMenu, renaming, setRenaming, confirming, setConfirming };
+  const rowState: RowState = { menu, setMenu, renaming, setRenaming, confirming, setConfirming, archiving, setArchiving };
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (searching) searchInput.current?.focus(); }, [searching]);
   // ⌘F searches chats (T3), here and in message text.
@@ -256,7 +261,22 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         <button type="button" className="button danger" autoFocus onClick={() => { rowState.setConfirming(null); void chat.remove(thread.id); }}>{t("threadDelete")}</button>
       </div>
     </div>}
+    {rowState.archiving?.id === thread.id && <div className="thread-confirm" role="alertdialog" aria-label={t("threadArchive")}>
+      <p>{(rowState.archiving.count === null ? t("threadArchiveConfirmUnknown") : t("threadArchiveConfirm").replace("{count}", String(rowState.archiving.count))).replace("{title}", title)}</p>
+      <div>
+        <button type="button" className="button" onClick={() => rowState.setArchiving(null)}>{t("cancel")}</button>
+        <button type="button" className="button danger" autoFocus onClick={() => { rowState.setArchiving(null); void chat.manage?.(thread.id, { action: "archive" }); }}>{t("threadArchiveAnyway")}</button>
+      </div>
+    </div>}
   </li>;
+}
+
+/** Archiving cancels the thread's running and queued runs, so it asks first when there are any. */
+async function archive(chat: Chat, thread: ChatThread, rowState: RowState) {
+  // An unreadable thread is asked about too; a wrong "nothing runs" would lose work.
+  const count = await chat.runsToCancel(thread.id).catch(() => null);
+  if (count !== 0) rowState.setArchiving({ id: thread.id, count });
+  else void chat.manage?.(thread.id, { action: "archive" });
 }
 
 function RenameField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
@@ -294,7 +314,7 @@ function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; rowState
     : [
       { key: "threadRename" as const, run: () => rowState.setRenaming(thread.id) },
       { key: thread.pinned ? "threadUnpin" as const : "threadPin" as const, run: () => void chat.manage?.(thread.id, { action: thread.pinned ? "unpin" : "pin" }) },
-      { key: "threadArchive" as const, run: () => void chat.manage?.(thread.id, { action: "archive" }) },
+      { key: "threadArchive" as const, run: () => void archive(chat, thread, rowState) },
     ];
   // Arrow keys move between items (WAI-ARIA menu).
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

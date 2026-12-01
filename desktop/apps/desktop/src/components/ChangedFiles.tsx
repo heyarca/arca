@@ -32,7 +32,7 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, dif
         {files.length > 0 && <><span className="changed-count">{t("changedFilesCount").replace("{count}", String(files.length))}</span>
         <span className="add">{`+${add}`}</span><span className="del">{`−${del}`}</span></>}
         <span className="changed-actions">
-          {data.threadDiff && view && <button type="button" className="changed-action" aria-expanded={expanded} onClick={view}>{t(expanded ? "hideDiff" : "viewDiff")}</button>}
+          {data.threadDiff && view && <button type="button" className="changed-action" data-command="diff" aria-expanded={expanded} onClick={view}>{t(expanded ? "hideDiff" : "viewDiff")}</button>}
           {data.openInEditor && <button type="button" className="changed-action" onClick={() => { setError(false); data.openInEditor!(thread.id).catch(() => setError(true)); }}>{t("openInEditor")}</button>}
           {data.revealInFinder && <button type="button" className="changed-action" onClick={() => { setError(false); void data.revealInFinder!(thread.id).catch(() => setError(true)); }}>{t("revealInFinder")}</button>}
         </span>

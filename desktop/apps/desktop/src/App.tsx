@@ -207,7 +207,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />
-                : place === "world" ? <World data={data} chat={chat} onTry={props.onTry} />
+                : place === "world" ? <World data={data} chat={chat} harness={harness} seed={props.owner} onTry={props.onTry} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}

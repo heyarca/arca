@@ -79,7 +79,7 @@ describe("desktop shell navigation", () => {
     fireEvent.click(sheet.getByRole("button", { name: labels.closeSheet }));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.keyDown(window, { key: ",", metaKey: true });
-    expect(within(await screen.findByRole("dialog", { name: labels.account })).getByRole("heading", { name: labels.settings })).toBeTruthy();
+    expect(within(await screen.findByRole("dialog", { name: labels.account })).getByRole("heading", { name: labels.settings, level: 1 })).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -163,7 +163,7 @@ describe("desktop shell navigation", () => {
     expect(focusApp).toHaveBeenCalled();
     // The waiting message went out on the new provider.
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith("fixture-thread", "hello", expect.any(Function),
-      expect.objectContaining({ provider: "codex", subscriptionOnly: true }), expect.any(Function), expect.any(Function), expect.any(String)));
+      expect.objectContaining({ provider: "codex" }), expect.any(Function), expect.any(Function), expect.any(String)));
   });
 
   it("says it is checking while the engine probes, and offers nothing to click yet", async () => {

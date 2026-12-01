@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
 mod checkpoints;
+mod composer;
 mod engine;
 mod git;
 #[cfg(target_os = "macos")]
@@ -201,11 +202,14 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
             get(checkpoints::status),
         )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
+        .route("/v3/chat/composer/files", get(composer::files))
+        .route("/v3/chat/composer/commands", get(composer::commands))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
+        .route("/v3/chat/terminal/{id}/close", post(terminal::close))
         .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
         .route(
             "/v3/chat/threads/{id}/open-editor",
@@ -320,7 +324,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         };
     };
     let v = engine.read("/api/orchestration/shell").await?;
-    let rows = shell_rows(&v["threads"], s.memory.memory_thread().as_deref())?;
+    let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
     let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
     let tmp = cache.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
@@ -331,8 +335,14 @@ fn valid_thread_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 /// Sidebar rows from engine thread shells, without the private memory thread.
-fn shell_rows(threads: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
-    Ok(threads
+fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
+    let titles: std::collections::HashMap<_, _> = shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["id"].as_str()?, p["title"].as_str()?)))
+        .collect();
+    Ok(shell["threads"]
         .as_array()
         .ok_or(Failure("invalid thread list"))?
         .iter()
@@ -341,7 +351,13 @@ fn shell_rows(threads: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
                 .as_str()
                 .is_some_and(|id| id.len() == 64 && hidden != Some(id))
         })
-        .map(|t| thread(t, &Value::Null))
+        .map(|t| {
+            let mut row = thread(t, &Value::Null);
+            if let Some(title) = t["projectId"].as_str().and_then(|id| titles.get(id)) {
+                row["projectTitle"] = json!(title);
+            }
+            row
+        })
         .collect())
 }
 fn turn_status<'a>(t: &'a Value, p: &'a Value) -> &'a str {
