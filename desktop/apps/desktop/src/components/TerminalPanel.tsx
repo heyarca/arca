@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { useRegisterCommands } from "../data/commandPalette";
+import { imeActive, useRegisterCommands } from "../data/commandPalette";
 import type { DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
@@ -70,8 +70,9 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     setRename(null);
   };
   return <section className="terminal-panel" aria-label={t("terminal")} onKeyDownCapture={e => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "t") {
-      e.preventDefault(); e.stopPropagation(); if (!e.repeat) add();
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "t" || e.key.toLowerCase() === "n")) {
+      // ⌘T / ⌘N in the terminal add a tab (T3: terminal.new); mid-IME the key is swallowed, not passed on to ⌘N new chat.
+      e.preventDefault(); e.stopPropagation(); if (!e.repeat && !imeActive(e.nativeEvent)) add();
     }
   }}>
     <header className="terminal-head">

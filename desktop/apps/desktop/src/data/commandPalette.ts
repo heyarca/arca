@@ -30,6 +30,12 @@ export const imeActive = (event: { isComposing?: boolean; keyCode?: number }) =>
 export const isPaletteShortcut = (event: KeyboardEvent) =>
   (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && (event.key.toLowerCase() === "k" || event.code === "KeyK");
 
+/** The thread one step up (-1) or down (+1) the list; nothing at either end or when no thread is open. */
+export const neighbourThread = (ids: string[], selectedId: string | null, step: -1 | 1) => {
+  const at = selectedId ? ids.indexOf(selectedId) : -1;
+  return at < 0 ? undefined : ids[at + step];
+};
+
 // How the list reads top to bottom; anything not named sorts last.
 const ORDER = ["new-chat", "go-chat", "go-memory", "go-insights", "go-connect", "go-world", "settings",
   "thread-previous", "thread-next", "search-chats", "terminal", "terminal-new", "diff"];
@@ -44,17 +50,16 @@ export function shellCommands(input: {
   newChat: () => void; goTo: (place: typeof PLACES[number]) => void; openSettings: () => void; openThread: (id: string) => void;
 }): PaletteCommand[] {
   const { t, threadIds } = input;
-  const at = input.selectedId ? threadIds.indexOf(input.selectedId) : -1;
-  const previous = at > 0 ? threadIds[at - 1] : undefined;
-  const next = at >= 0 && at + 1 < threadIds.length ? threadIds[at + 1] : undefined;
+  const previous = neighbourThread(threadIds, input.selectedId, -1);
+  const next = neighbourThread(threadIds, input.selectedId, 1);
   const here = input.place === "library" ? "memory" : input.place;
   return [
     { id: "new-chat", label: t("newChat"), shortcut: t("newChatShortcut"), run: input.newChat },
     ...PLACES.filter((place) => place !== here).map((place): PaletteCommand =>
       ({ id: `go-${place}`, label: t("cpOpenPlace").replace("{place}", t(place)), run: () => input.goTo(place) })),
     { id: "settings", label: t("cpOpenSettings"), shortcut: "⌘,", run: input.openSettings },
-    ...(previous ? [{ id: "thread-previous", label: t("cpPreviousChat"), run: () => input.openThread(previous) }] : []),
-    ...(next ? [{ id: "thread-next", label: t("cpNextChat"), run: () => input.openThread(next) }] : []),
+    ...(previous ? [{ id: "thread-previous", label: t("cpPreviousChat"), shortcut: "⇧⌘[", run: () => input.openThread(previous) }] : []),
+    ...(next ? [{ id: "thread-next", label: t("cpNextChat"), shortcut: "⇧⌘]", run: () => input.openThread(next) }] : []),
   ];
 }
 
