@@ -31,9 +31,7 @@
 .starter-prompts button { background: var(--surface); border: 0; padding: 10px 16px; border-radius: 999px; font: 500 15px/20px var(--font); }
 .starter-prompts button:disabled { opacity: .7; }
 .chat-composer-area { width: min(100%, 728px); padding: 8px 24px 20px; margin-inline: auto; display: grid; gap: 7px; justify-items: stretch; }
-.chat-preview-composer, .composer { min-height: 52px; flex-wrap: nowrap; align-items: center; gap: 11px; padding: 8px 7px 8px 14px; border-radius: 26px; box-shadow: var(--panel-shadow); }
-.composer textarea { flex: 1; padding: 0 4px; border-radius: 0; font: 400 16px/20px var(--font); letter-spacing: -.16px; resize: none; max-height: 110px; }
-.composer textarea:disabled { color: var(--mute); -webkit-text-fill-color: var(--mute); opacity: 1; }
+.chat-preview-composer { min-height: 52px; align-items: center; gap: 11px; padding: 8px 7px 8px 14px; border-radius: 26px; box-shadow: var(--panel-shadow); }
 .composer .send-button { display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px; flex: 0 0 36px; padding: 0; border: 0; border-radius: 50%; color: var(--primaryGlyph); background: var(--primaryButton); }
 .composer .send-button .icon { width: 19px; height: 19px; }
 .chat-thinking { color: var(--mute); font: 400 14px/20px var(--font); }
@@ -85,14 +83,16 @@
 @keyframes popover-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 :root[data-appearance="dark"] .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); } }
-/* Composer controls: plus (attach) on the left; model picker and mic beside the round Send. */
+/* Composer controls live below the writing field. */
+.composer .composer-record { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 7px; border: 0; border-radius: 10px; background: transparent; color: var(--dim); font: 500 12px/18px var(--font); white-space: nowrap; }
+.composer .composer-record:hover { background: var(--surface); color: var(--ink); }
+.composer .composer-record .icon { width: 15px; height: 15px; }
+
 .composer .composer-round { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .composer .composer-round:hover { background: var(--surface); color: var(--ink); }
 .composer .composer-round:active { transform: scale(.92); }
 .composer .composer-round[aria-expanded="true"] { background: var(--surface3); color: var(--ink); }
 .composer .composer-round .icon { width: 19px; height: 19px; }
-.composer .composer-round .swift-glyph { width: 18px; height: 18px; }
-.chat-composer-area .composer { padding-left: 7px; }
 .attach-menu { position: relative; }
 .attach-popover { position: absolute; bottom: calc(100% + 10px); left: -4px; z-index: 20; min-width: 260px; padding: 6px; border-radius: 18px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 10%); }
 .attach-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 12px; background: transparent; text-align: start; }
@@ -140,7 +140,6 @@
 @media (prefers-reduced-motion: no-preference) { .attach-tile { animation: popover-in .22s cubic-bezier(.2, .9, .3, 1.15); } }
 
 /* Composer `@` and `/` menus (T3 ComposerCommandMenu): a list above the field, which keeps focus. */
-.composer { position: relative; }
 .composer-menu { position: absolute; inset-inline: 0; bottom: calc(100% + 10px); z-index: 20; display: flex; flex-direction: column; max-height: min(340px, 50vh);
   border-radius: 18px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 12%);
   overflow: hidden; animation: composer-menu-in .16s cubic-bezier(.2, .9, .3, 1.2); transform-origin: bottom center; }

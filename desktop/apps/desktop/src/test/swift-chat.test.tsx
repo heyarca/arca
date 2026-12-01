@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Chat } from "../screens/Chat";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
@@ -58,6 +58,36 @@ it("sends a message, streams the reply, and lists the thread in the history", as
   expect(await screen.findByRole("button", { name: "안녕" })).toBeTruthy();
   // The composer accepts the next message again.
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca }).disabled).toBe(false);
+});
+
+it("does not render an unchanged message when a reply streams", async () => {
+  const oldMessage = { ...threads[0]!.messages[0]!, get markdown() { return "Recorded decisions"; } };
+  const readMarkdown = vi.spyOn(oldMessage, "markdown", "get");
+  const thread = { ...threads[0]!, messages: [oldMessage] };
+  let emit!: (delta: string) => void;
+  let finish!: (reply: ChatMessage) => void;
+  const reply: ChatMessage = { ...oldMessage, id: "reply", markdown: "Final reply" };
+  const data = fixtureData({
+    listChatThreads: async () => [{ ...thread, messages: [] }],
+    readChatThread: async () => thread,
+    readMarkdownFile: async (path) => ({ path, markdown: "", mtimeMs: 0 }),
+    sendChatMessage: async (_id, _text, onDelta) => {
+      emit = onDelta;
+      return new Promise<ChatMessage>((resolve) => { finish = resolve; });
+    },
+  });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: thread.title }));
+  await screen.findByText("Recorded decisions");
+  fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Continue" } });
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  readMarkdown.mockClear();
+  emit("New reply");
+  await screen.findByText("New reply");
+  expect(readMarkdown).not.toHaveBeenCalled();
+  thread.messages = [...thread.messages, reply];
+  finish(reply);
+  await screen.findByText(reply.markdown);
 });
 
 it("keeps the saved message and answers again after a failed reply", async () => {

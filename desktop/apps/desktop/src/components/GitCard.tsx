@@ -37,7 +37,9 @@ export function GitCard({
   const [reading, setReading] = useState(true);
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState<GitAction["kind"] | null>(null);
-  const [notice, setNotice] = useState<{ key: StringKey; sha?: string; error?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ key: StringKey; sha?: string; error?: boolean; text?: string } | null>(null);
+  // null = closed; otherwise the local branches read when the chip was opened.
+  const [picker, setPicker] = useState<{ names: string[] | null; error: boolean } | null>(null);
   const [created, setCreated] = useState<{ branch: string; url: string } | null>(null);
   const [draft, setDraft] = useState<
     | { kind: "commit"; branch: string; message: string; featureBranch: boolean }
@@ -73,6 +75,14 @@ export function GitCard({
     );
     return () => controller.abort();
   }, [data, thread.id, turnBusy, updatedAt, replyId, revision]);
+  const toggleBranches = () => {
+    if (picker) return setPicker(null);
+    setPicker({ names: null, error: false });
+    data.threadBranches?.(thread.id).then(
+      (value) => setPicker((p) => p && { names: value.branches, error: false }),
+      () => setPicker((p) => p && { names: null, error: true }),
+    );
+  };
   const open = async (url: string) => {
     try {
       await data.openMarkdownLink(url);
@@ -88,9 +98,13 @@ export function GitCard({
     setNotice(null);
     try {
       const result = await data.runGit(thread.id, action);
-      if ("error" in result) setNotice({ key: issues[result.error] ?? "gitFailed", error: true });
-      else {
+      if ("error" in result) {
+        setNotice({ key: issues[result.error] ?? "gitFailed", error: true, text: result.message });
+      } else {
         setDraft(null);
+        setPicker(null);
+        if (result.kind === "pulled") setNotice({ key: result.upToDate ? "gitUpToDate" : "gitPulled" });
+        if (result.kind === "switched") setNotice({ key: "gitSwitched" });
         if (result.kind === "committed") setNotice({ key: "gitCommitted", sha: result.sha.slice(0, 8) });
         if (result.kind === "pushed") setNotice({ key: "gitPushed" });
         if (result.kind === "pr") {
@@ -129,7 +143,20 @@ export function GitCard({
       )}
       {status && (
         <div className="git-meta">
-          <b>{branch || t("gitDetached")}</b>
+          {branch && data.threadBranches ? (
+            <button
+              type="button"
+              className="git-branch"
+              aria-label={t("gitSwitchBranch")}
+              aria-expanded={!!picker}
+              disabled={disabled}
+              onClick={toggleBranches}
+            >
+              {branch}
+            </button>
+          ) : (
+            <b>{branch || t("gitDetached")}</b>
+          )}
           {status.head && <code>{status.head}</code>}
           {status.upstream ? (
             <span>
@@ -141,6 +168,25 @@ export function GitCard({
             <span>{t(status.remote ? "gitUnpublished" : "gitNoRemote")}</span>
           )}
         </div>
+      )}
+      {picker && branch && (
+        <ul className="git-branches" aria-label={t("gitBranchList")}>
+          {picker.error && <li role="alert">{t("gitBranchesError")}</li>}
+          {!picker.error && !picker.names && <li>{t("gitLoadingBranches")}</li>}
+          {picker.names?.map((name) => (
+            <li key={name}>
+              <button
+                type="button"
+                className="changed-action"
+                aria-current={name === branch || undefined}
+                disabled={disabled || name === branch}
+                onClick={() => void run({ kind: "switchBranch", branch, name })}
+              >
+                {name}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       {branch && status && (
         <div className="git-buttons">
@@ -170,6 +216,16 @@ export function GitCard({
             }}
           >
             {t(busy === "push" ? "gitPushing" : "gitPush")}
+          </button>
+          <button
+            type="button"
+            className="changed-action"
+            disabled={disabled || !status.remote || !status.upstream}
+            onClick={() => {
+              void run({ kind: "pull", branch });
+            }}
+          >
+            {t(busy === "pull" ? "gitPulling" : "gitPull")}
           </button>
           {pr ? (
             <a
@@ -296,7 +352,8 @@ export function GitCard({
       )}
       {notice && (!reading || notice.error) && (
         <p className="changed-note" role={notice.error ? "alert" : "status"}>
-          {t(notice.key)} {notice.sha && <code>{notice.sha}</code>}
+          {notice.text ? <span className="git-engine-text">{notice.text}</span> : t(notice.key)}{" "}
+          {notice.sha && <code>{notice.sha}</code>}
         </p>
       )}
     </>

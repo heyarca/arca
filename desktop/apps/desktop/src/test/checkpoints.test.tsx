@@ -1,0 +1,101 @@
+import { App } from "../App";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { CheckpointPanel } from "../components/CheckpointPanel";
+import { UndoTurn } from "../components/UndoTurn";
+import { parsePatch } from "../components/checkpointPatch";
+import { fixtureData } from "./fixtures";
+import { catalogs } from "../strings/catalog";
+
+const labels = catalogs.en;
+const thread = { id: "t", title: "Test", createdAt: "", updatedAt: "", messages: [], checkpointTurns: [
+  { runId: "a", ordinal: 1 }, { runId: "b", ordinal: 2 },
+] };
+const patch = (path: string, rows = "-old\n+const n = 2;") => ({
+  diff: "diff --git a/" + path + " b/" + path + "\n--- a/" + path + "\n+++ b/" + path + "\n@@ -9 +12 @@\n" + rows,
+  repositories: [],
+});
+
+it("shows the selected run, line numbers, syntax tokens, path copying and the whole thread", async () => {
+  const turnDiff = vi.fn(async (_thread: string, run: string) => patch("src/" + run + ".ts"));
+  const threadDiff = vi.fn(async () => patch("all.ts"));
+  const copy = vi.fn(async () => {});
+  const { container } = render(<CheckpointPanel data={fixtureData({ turnDiff, threadDiff, copyMarkdownCode: copy })} thread={thread} initialRun="a" onClose={() => {}} />);
+  expect(await screen.findByText("src/a.ts")).toBeTruthy();
+  expect(screen.getByText("9")).toBeTruthy();
+  expect(screen.getByText("12")).toBeTruthy();
+  await waitFor(() => expect(container.querySelector(".hljs-keyword")?.textContent).toBe("const"));
+  fireEvent.click(screen.getByText(labels.diffCopyPath));
+  await waitFor(() => expect(copy).toHaveBeenCalledWith("src/a.ts"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "b" } });
+  expect(await screen.findByText("src/b.ts")).toBeTruthy();
+  fireEvent.click(screen.getByText(labels.diffWholeThread));
+  expect(await screen.findByRole("button", { name: /all\.ts/ })).toBeTruthy();
+  expect(threadDiff).toHaveBeenCalledWith("t");
+});
+
+it("keeps large files collapsed and reads quoted paths, hunk counts and repository prefixes", async () => {
+  const large = patch("long.ts", Array.from({ length: 301 }, (_, i) => "+" + i).join("\n"));
+  render(<CheckpointPanel data={fixtureData({ threadDiff: async () => large })} thread={thread} initialRun={null} onClose={() => {}} />);
+  fireEvent.click(await screen.findByText(labels.diffExpand));
+  expect(screen.getByText("+300")).toBeTruthy();
+  fireEvent.click(screen.getByText(labels.hideDiff));
+  expect(screen.queryByText("+300")).toBeNull();
+  const nested = { diff: "", repositories: [{ name: "repo", relativePath: "packages/lib", diff:
+    'diff --git "a/\\355\\225\\234.ts" "b/\\355\\225\\234.ts"\n@@ -7 +2 @@\n---removed\n+++added\n\n[truncated]' }] };
+  const result = parsePatch(nested, "fallback");
+  expect(result.truncated).toBe(true);
+  expect(result.files[0]).toMatchObject({ path: "packages/lib/한.ts", additions: 1, deletions: 1 });
+});
+
+it("shows affected files before dispatch, cancels, disables during runs, and waits for the receipt", async () => {
+  const preview = { checkpointId: "parent", latestRunId: "b", files: ["later.ts", "src/a.ts"], possiblyCleaned: ["cache/"] };
+  const revertTurn = vi.fn(async () => ({ requestId: "request" }));
+  const done = vi.fn();
+  const data = fixtureData({ previewRevert: async () => preview, revertTurn,
+    revertStatus: vi.fn().mockResolvedValueOnce({ status: "pending" }).mockResolvedValue({ status: "restored" }) });
+  const view = (busy: boolean) => <UndoTurn thread="t" run="a" data={data} isolated busy={busy} onDone={done} />;
+  const { rerender } = render(view(false));
+  const open = () => fireEvent.click(screen.getByText(labels.undoTurn));
+  open();
+  expect(await screen.findByText("later.ts")).toBeTruthy();
+  expect(screen.getByText("src/a.ts")).toBeTruthy();
+  expect(screen.getByText("cache/")).toBeTruthy();
+  fireEvent.click(screen.getByText(labels.cancel));
+  expect(revertTurn).not.toHaveBeenCalled();
+  open();
+  await screen.findByRole("group");
+  rerender(view(true));
+  expect(screen.queryByRole("group")).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.undoTurn }).disabled).toBe(true);
+  rerender(view(false)); open();
+  fireEvent.click(within(await screen.findByRole("group")).getByText(labels.undoConfirm));
+  await waitFor(() => expect(revertTurn).toHaveBeenCalledWith("t", "a", preview));
+  expect(done).not.toHaveBeenCalled();
+  await waitFor(() => expect(done).toHaveBeenCalledWith(false));
+});
+
+it("refreshes the conversation, changed files and Git status after a confirmed rewind", async () => {
+  const stillHere = { id: "first", role: "assistant" as const, markdown: "Earlier answer", createdAt: "2026-12-01T09:00:00Z" };
+  const before = { ...thread, title: "Checkpoint chat", worktreePath: "/fixture/worktree", messages: [stillHere,
+    { ...stillHere, id: "last", runId: "b", markdown: "Latest answer" }], changes: [{ path: "later.ts", additions: 1, deletions: 0 }] };
+  const after = { ...before, updatedAt: "after", messages: [stillHere], changes: [], checkpointTurns: [] };
+  let restored = false;
+  const threadGit = vi.fn(async () => ({ branch: "task", head: "1234567", remote: false, upstream: false, ahead: 0, behind: 0,
+    isDefault: false, pr: null, prText: false, files: restored ? [] : ["later.ts"] }));
+  const data = fixtureData({ listChatThreads: async () => [before], readChatThread: async () => restored ? after : before, threadGit,
+    runGit: async () => ({ error: "nothing" }), previewRevert: async () => ({ checkpointId: "cp", latestRunId: "b", files: ["later.ts"] }),
+    revertTurn: async () => ({ requestId: "receipt" }), revertStatus: async () => { restored = true; return { status: "restored" }; } });
+  render(<App data={data} />);
+  fireEvent.click(await screen.findByRole("button", { name: before.title }));
+  expect(await screen.findByText("Latest answer")).toBeTruthy();
+  expect(await screen.findByText(labels.gitCommit)).toBeTruthy();
+  const previousReads = threadGit.mock.calls.length;
+  fireEvent.click(screen.getByText(labels.undoTurn));
+  fireEvent.click(within(await screen.findByRole("group", { name: labels.undoConfirm })).getByText(labels.undoConfirm));
+  expect(await screen.findByText(labels.undoDone)).toBeTruthy();
+  expect(screen.queryByText("Latest answer")).toBeNull();
+  expect(screen.getByText("Earlier answer")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
+  await waitFor(() => expect(threadGit.mock.calls.length).toBeGreaterThan(previousReads));
+});

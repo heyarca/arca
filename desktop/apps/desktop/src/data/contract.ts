@@ -54,6 +54,7 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   pendingQuestions?: PendingQuestion[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
+  checkpointTurns?: { runId: string; ordinal: number }[];
   projectId?: string;
   provider?: string;
   model?: string;
@@ -132,9 +133,15 @@ export type GitStatus = { prText: boolean; branch: string | null; head: string |
 export type GitAction =
   | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
   | { kind: "push"; branch: string }
+  | { kind: "pull"; branch: string }
+  | { kind: "switchBranch"; branch: string; name: string }
   | { kind: "createPr"; branch: string; title: string; body: string };
 export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitResult = { error: GitIssue } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type GitBranches = { current: string | null; branches: string[] };
+/** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
+export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
+export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
@@ -165,6 +172,8 @@ export type ChatSelection = {
   /** New chats only: the project folder to work in, and whether in the folder or a new worktree. */
   projectId?: string;
   workspace?: "folder" | "worktree";
+  /** A new worktree starts from this local branch; unset means the project's current branch. */
+  baseRef?: string;
   /** "plan" asks for a plan first; the thread keeps the mode until it changes. */
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
@@ -283,7 +292,14 @@ export interface DesktopData {
   addProject?(): Promise<ChatProject | null>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
+  threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
+  /** The local branches of a project's folder, for choosing where a new worktree starts. */
+  projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
+  turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
+  previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
+  revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
+  revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
   /** GET /v3/chat/composer/files: files and folders inside the scope's folder matching an `@` query. */
   composerFiles?(scope: ComposerScope, query: string, signal?: AbortSignal): Promise<{ entries: ComposerFile[]; truncated: boolean }>;
   /** GET /v3/chat/composer/commands: the provider's slash commands and skills for `/`. */
@@ -302,7 +318,8 @@ export interface DesktopData {
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
-  deleteChatThread(threadId: string): Promise<void>;
+  /** Names the worktree that stayed (it had unsaved changes); archiving never removes one. */
+  deleteChatThread(threadId: string): Promise<{ keptWorktree?: string } | null | void>;
   /** Rename, pin or archive a thread through the engine's thread commands. */
   manageChatThread?(threadId: string, action: ThreadAction): Promise<void>;
   listArchivedChatThreads?(): Promise<ChatThread[]>;

@@ -21,8 +21,17 @@ fn service(path: &FsPath) -> App {
         owner: "test".into(),
         binary: path.join("unused"),
         git_card_engine: false,
-        briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "test"),
-        memory,
+        checkpoint_writes: Default::default(),
+        briefing: super::super::briefing::Briefing::for_tests(
+            path,
+            Arc::new(
+                brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
+            ),
+            "test",
+        ),
+        memory: Arc::new(
+            brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
+        ),
     })
 }
 

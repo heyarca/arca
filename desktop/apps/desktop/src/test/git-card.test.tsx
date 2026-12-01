@@ -191,3 +191,58 @@ it("explains when the engine opened an existing PR", async () => {
   expect(await screen.findByText(/Your title and description were not applied/)).toBeTruthy();
   expect(openMarkdownLink).toHaveBeenCalledExactlyOnceWith(url);
 });
+
+describe("pull and switch branch", () => {
+  const branches = { current: "fix-save", branches: ["fix-save", "main", "dev"] };
+  const upstream = { ...initial, upstream: true, behind: 2 };
+
+  it("lists local branches, switches to the picked one and re-reads the status", async () => {
+    let status = upstream;
+    const runGit = vi.fn(async (_id: string, action: GitAction): Promise<GitResult> => {
+      if (action.kind === "switchBranch") status = { ...status, branch: action.name, isDefault: true };
+      return { kind: "switched", branch: "main" };
+    });
+    const threadBranches = vi.fn(async () => branches);
+    const data = fixtureData({ threadGit: async () => status, runGit, threadBranches });
+    render(<ChangedFiles thread={thread} folder="/work" data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch branch" }));
+    expect(threadBranches).toHaveBeenCalledWith("worktree");
+    expect(await screen.findByRole("button", { name: "dev" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "fix-save" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "main" }));
+    expect(await screen.findByText("Switched branch.")).toBeTruthy();
+    expect(runGit).toHaveBeenCalledExactlyOnceWith("worktree", { kind: "switchBranch", branch: "fix-save", name: "main" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch branch" }).textContent).toBe("main"));
+  });
+
+  it("shows the engine's own text when switching or pulling is refused", async () => {
+    const dirty = "Your local changes would be overwritten by checkout of main.";
+    const conflict = "CONFLICT (content): Merge conflict in app.ts";
+    const runGit = vi.fn(async (_id: string, action: GitAction): Promise<GitResult> => ({
+      error: "failed",
+      message: action.kind === "pull" ? conflict : dirty,
+    }));
+    const data = fixtureData({ threadGit: async () => upstream, runGit, threadBranches: async () => branches });
+    render(<ChangedFiles thread={thread} folder="/work" data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch branch" }));
+    fireEvent.click(await screen.findByRole("button", { name: "main" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(dirty);
+    expect(screen.getByRole("button", { name: "Switch branch" }).textContent).toBe("fix-save");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pull" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "Pull" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(conflict));
+    expect(runGit).toHaveBeenLastCalledWith("worktree", { kind: "pull", branch: "fix-save" });
+  });
+
+  it("pulls and reports the result; Pull needs an upstream", async () => {
+    const runGit = vi.fn(async (): Promise<GitResult> => ({ kind: "pulled", upToDate: false }));
+    const data = fixtureData({ threadGit: async () => upstream, runGit, threadBranches: async () => branches });
+    const view = render(<ChangedFiles thread={thread} folder="/work" data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pull" }));
+    expect(await screen.findByText("Pulled the latest changes.")).toBeTruthy();
+    view.unmount();
+    render(<ChangedFiles thread={thread} folder="/work" data={fixtureData({ threadGit: async () => initial, runGit, threadBranches: async () => branches })} />);
+    await screen.findByText("fix-save");
+    expect(screen.getByRole("button", { name: "Pull" })).toHaveProperty("disabled", true);
+  });
+});

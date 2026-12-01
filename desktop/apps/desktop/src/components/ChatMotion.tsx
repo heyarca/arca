@@ -1,6 +1,6 @@
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useEffect, useRef, useState } from "react";
-import characterBody from "../assets/character/arca-character-body.png";
+import { ArcaPet } from "./ArcaPet";
 import { useLanguage } from "../strings/language";
 import "../styles/chat-motion.css";
 
@@ -39,14 +39,11 @@ export function useSmoothText(target: string): string {
   return shown;
 }
 
-/// The orange character with its face replaced by two eyes that glance around and blink,
-/// the Telegram-style "typing" mark for Arca while a turn runs.
+/// The selected character with eyes that glance around and blink while a turn runs.
 export function TypingEyes({ size = 34 }: { size?: number }) {
   return (
     <span className="typing-eyes" style={{ width: size, height: size }} aria-hidden="true">
-      <img src={characterBody} alt="" draggable={false} />
-      <span className="typing-eye typing-eye--left" />
-      <span className="typing-eye typing-eye--right" />
+      <ArcaPet size="nav" typing />
     </span>
   );
 }
@@ -56,8 +53,8 @@ function clock(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/// The working row under a turn in flight: moving eyes, dots and elapsed time. Stop is the
-/// composer's Send button, which turns into Stop while a turn runs (T3).
+/// The working row under a turn in flight: moving eyes, dots and elapsed time.
+/// Stop task stays in the composer status row above the writing field.
 export function WorkingRow({ since }: { since: string }) {
   const { t } = useLanguage();
   const start = new Date(since).getTime();

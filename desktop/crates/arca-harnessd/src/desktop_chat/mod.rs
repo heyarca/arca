@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
 mod briefing;
+mod checkpoints;
 mod composer;
 mod engine;
 mod git;
@@ -73,6 +74,7 @@ struct Service {
     binary: PathBuf,
     git_card_engine: bool,
     voice_sessions: talk::Sessions,
+    checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
@@ -151,6 +153,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         owner: uid.0.clone(),
         git_card_engine: git::patched_engine(&binary),
         binary,
+        checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
         memory,
@@ -199,12 +202,26 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/brain/promises", get(promise_counts))
         .route("/v3/skills", get(skills))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
         )
-        .route("/v3/chat/threads/{id}/diff", get(projects::diff))
+        .route("/v3/chat/threads/{id}/diff", get(checkpoints::diff))
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/diff",
+            get(checkpoints::turn_diff),
+        )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/revert",
+            get(checkpoints::preview).post(checkpoints::revert),
+        )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/revert/{request}",
+            get(checkpoints::status),
+        )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
+        .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
@@ -436,6 +453,13 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
         .filter_map(|m| {
+            if m["runId"]
+                .as_str()
+                .and_then(|id| runs.get(id))
+                .is_some_and(|r| r["status"] == "rolled_back")
+            {
+                return None;
+            }
             let mut row = message(m);
             if m["role"] == "user" {
                 let run = m["runId"].as_str().and_then(|id| runs.get(id));
@@ -519,6 +543,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         .store
         .chat_reactions(&s.owner, &id)
         .map_err(|_| Failure("could not read reactions"))?;
+    view["checkpointTurns"] = checkpoints::turns(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
@@ -535,20 +560,28 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     );
     Ok(Json(view))
 }
-async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+/// Deletes the thread, then its worktree if that is clean and unshared. The reply names a
+/// worktree that stays (`keptWorktree`). Archiving never reaches this. The reserved
+/// Briefings conversation is read-only and never reaches the engine.
+async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
-    s.detail(&id).await?;
-    s.rpc()
-        .await?
-        .unary(
-            "orchestration.dispatchCommand",
-            &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
-        )
-        .await?;
+    let p = s.detail(&id).await?;
+    let rpc = s.rpc().await?;
+    rpc.unary(
+        "orchestration.dispatchCommand",
+        &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
+    )
+    .await?;
+    let kept = match p["thread"]["worktreePath"].as_str() {
+        Some(path) => projects::drop_worktree(&s, &rpc, &p["thread"]["projectId"], path).await,
+        None => None,
+    };
     let _rows = list(State(s)).await?;
-    Ok(Json(Value::Null).into_response())
+    Ok(Json(
+        kept.map_or(Value::Null, |path| json!({"keptWorktree":path})),
+    ))
 }
 async fn catalog(rpc: &T3Client) -> Result<Value> {
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
@@ -582,6 +615,9 @@ pub(super) struct Selection {
     project: Option<String>,
     /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
     workspace: Option<String>,
+    /// A new worktree starts from this local branch; unset means the project's current branch.
+    #[serde(default, rename = "baseRef")]
+    base_ref: Option<String>,
     /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
     #[serde(rename = "interactionMode")]
     interaction: Option<String>,
@@ -641,6 +677,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         &rpc,
         sel.project.as_deref(),
         sel.workspace.as_deref() == Some("worktree"),
+        sel.base_ref.as_deref(),
     )
     .await?;
     let id = random_id();

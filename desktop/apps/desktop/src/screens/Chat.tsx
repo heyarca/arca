@@ -1,3 +1,4 @@
+import { useRegisterCommands } from "../data/commandPalette";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
@@ -9,6 +10,8 @@ import { EmojiReactionBar } from "../components/EmojiReactionBar";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { QuestionCard } from "../components/QuestionCard";
 import { WorkLog } from "../components/WorkLog";
+import { UndoTurn } from "../components/UndoTurn";
+import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor, buildReactionRequest } from "../data/brain";
 import type { HighlightAction, HighlightSelection, MessageRef, ReactionEmoji, ReactionOperation } from "../data/brain";
@@ -23,7 +26,7 @@ import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
 import type { ReactNode } from "react";
-import type { ChatActivity, ChatMessage, ChatSelection, DesktopData } from "../data/contract";
+import type { ChatActivity, ChatMessage, ChatSelection, DesktopData, GitBranches } from "../data/contract";
 import { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -143,7 +146,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // One message id per draft from its first submit, so a retry of the same draft never posts twice.
   const draftId = useRef<{ draft: string; id: string } | null>(null);
   const [mdFile, setMdFile] = useState<string | null>(null);
-  useEffect(() => { setMdFile(null); setPreview(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
+  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
+  function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
+  const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -215,7 +222,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
   const terminalContext = JSON.stringify([owner, terminalId]);
-  const openPreview = (url: string) => { setMdFile(null); setPreview({ context: terminalContext, url }); };
+  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setPreview({ context: terminalContext, url }); };
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const smooth = useSmoothText(chat.pending?.markdown ?? "");
   const live: ChatMessage[] = streaming && chat.pending && !chat.following
@@ -267,7 +274,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       if (item.threadId && chat.selectedId !== item.threadId) await chat.openThread(item.threadId);
       const ok = await chat.send(item.text, chosen, undefined, {
         messageId: item.id,
-        where: { projectId: item.projectId, workspace: item.workspace, threadId: item.threadId },
+        where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
         onCreated: (threadId) => setQueued(current => current?.id === item.id ? { ...current, threadId } : current),
         onSaved: () => setQueued(current => current?.id === item.id ? null : current),
       });
@@ -314,6 +321,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
         id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
+        ...(chat.target.workspace === "worktree" && chat.target.baseRef ? { baseRef: chat.target.baseRef } : {}),
         ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
       };
       // A second message never silently replaces the first: ask, and keep it in the composer until answered.
@@ -357,6 +365,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     button.scrollIntoView({ block: "nearest" });
     if (button.getAttribute("aria-expanded") !== "true") button.click();
   };
+  // ⌘K lists what this chat can do now, the same actions the / menu runs.
+  useRegisterCommands("chat", [
+    { id: "terminal", label: t("cpTerminal"), shortcut: "⌘J", run: () => setTerminal((was) => !was) },
+    ...(thread && data.threadDiff ? [{ id: "diff", label: t("viewDiff"), run: () => press("diff"),
+      enabled: () => Boolean(threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]:not(:disabled)")) }] : []),
+  ]);
   const composerMenu = {
     data,
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
@@ -392,22 +406,37 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
+              checkpoint={lastOfRun && runId && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
+                <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
+                {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
+                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
+                    const result = partial ? "undoPartial" : "undoDone";
+                    const generation = chat.viewGeneration;
+                    void chat.refresh(thread.id).then(() => {
+                      if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
+                    }, () => {
+                      if (chat.isCurrentView(generation)) setRestore({ thread: thread.id, key: "undoRefreshError", revision: 0 });
+                    });
+                  }} />}
+              </div> : undefined}
               work={work} reaction={reactions[message.id] ?? null} data={data} onReact={onReact}
-              onOpenFile={data.readMarkdownFile ? setMdFile : undefined} openThread={openThread}
+              onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} />;
           })}</ol>
           {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
-          {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? setMdFile : undefined}
+          {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
+          {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
+            diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
           {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
           {ai.ready === true ? <>
-            <RunsIn chat={chat} />
+            <RunsIn data={data} chat={chat} />
             <div className="starter-prompts">
               {chat.addProject && <button type="button" disabled={!chipSelection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
               <button type="button" disabled={!chipSelection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), chipSelection); }}>{t("firstChipPlan")}</button>
@@ -429,11 +458,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
         <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
-          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
-            <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
+          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
+            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
           trailing={<>
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
-            {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
+            {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /><span>{t("composerRecord")}</span></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
@@ -444,12 +472,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
-    {preview?.context === terminalContext && !mdFile && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
+    {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
+      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} />}
+    {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread, briefingThread, onAskAbout }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, reaction, data, onReact, onOpenFile, openThread, briefingThread, onAskAbout }: {
+  checkpoint?: ReactNode;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; reaction: ReactionEmoji | null;
   data: DesktopData; onReact: (emoji: ReactionEmoji, operation: ReactionOperation, message: MessageRef) => void;
@@ -475,7 +506,8 @@ const MessageRow = memo(function MessageRow({ updateQueued, message, threadId, s
         {!briefingThread && message.role === "user" && !message.delivery && <span className="arca-reaction" data-fresh={fresh || undefined} role="img" aria-label={t("chatReacted").replace("{emoji}", arcaReaction(message.markdown))}>{arcaReaction(message.markdown)}</span>}
         {pendingReply && <WorkingRow since={message.createdAt} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
-        {!briefingThread && message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
+        {message.role === "assistant" && !pendingReply && <div className="assistant-actions"><EmojiReactionBar message={ref} active={reaction} visible={Boolean(reaction)} onReact={onReact} /></div>}
+        {checkpoint}
       </>}
   </li>;
 });
@@ -507,13 +539,53 @@ function QueueControls({ message, run, update }: { message: ChatMessage; run: st
 }
 
 /// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
-function RunsIn({ chat }: { chat: ChatState }) {
+function RunsIn({ data, chat }: { data: DesktopData; chat: ChatState }) {
   const { t } = useLanguage();
   const project = chat.projects.find(({ id }) => id === chat.target.projectId);
   if (!project) return chat.projects.length ? <p className="runs-in">{t("runsIn")} <b>{t("projectScratch")}</b></p> : null;
-  return <div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
+  return <div className="runs-in-block"><div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
     <span role="radiogroup" aria-label={t("runsIn")}>{(["folder", "worktree"] as const).map((w) =>
-      <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>;
+      <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>
+    {chat.target.workspace === "worktree" && data.projectBranches && <BaseBranch data={data} chat={chat} projectId={project.id} />}</div>;
+}
+
+/// The branch a new worktree starts from: the checked-out one unless another local branch is picked.
+function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatState; projectId: string }) {
+  const { t } = useLanguage();
+  const [found, setFound] = useState<GitBranches | "error" | null>(null);
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const { baseRef } = chat.target;
+  const setBaseRef = chat.setBaseRef;
+  useEffect(() => {
+    const abort = new AbortController();
+    setFound(null);
+    setOpen(false);
+    data.projectBranches!(projectId, abort.signal).then(
+      (value) => { if (!abort.signal.aborted) setFound(value); },
+      () => { if (!abort.signal.aborted) setFound("error"); });
+    return () => abort.abort();
+  }, [data, projectId]);
+  // A remembered pick that no longer exists falls back to the current branch.
+  useEffect(() => {
+    if (baseRef && found && found !== "error" && !found.branches.includes(baseRef)) setBaseRef(null);
+  }, [baseRef, found, setBaseRef]);
+  if (found === "error") return <p className="runs-in" role="alert">{t("baseBranchError")}</p>;
+  if (!found) return <p className="runs-in" role="status">{t("gitLoadingBranches")}</p>;
+  const shown = baseRef ?? found.current;
+  const needle = filter.trim().toLowerCase();
+  const names = found.branches.filter((name) => name.toLowerCase().includes(needle));
+  return <div className="base-branch">
+    <div className="runs-in"><span>{t("baseBranch")}</span>
+      <button type="button" className="git-branch" aria-label={t("baseBranchPick")} aria-expanded={open} disabled={found.branches.length < 2}
+        onClick={() => { setOpen(!open); setFilter(""); }}>{shown ?? t("gitDetached")}</button></div>
+    {open && <>
+      {found.branches.length > 8 && <input type="search" className="thread-search" aria-label={t("baseBranchFilter")} placeholder={t("baseBranchFilter")}
+        value={filter} onChange={(event) => setFilter(event.target.value)} />}
+      <ul className="git-branches" aria-label={t("gitBranchList")}>{names.length === 0 ? <li className="runs-in">{t("baseBranchNone")}</li> : names.map((name) =>
+        <li key={name}><button type="button" className="changed-action" aria-current={name === shown || undefined}
+          onClick={() => { setBaseRef(name === found.current ? null : name); setOpen(false); }}>{name}</button></li>)}</ul></>}
+  </div>;
 }
 
 /** The character at the top of the chat: pressing it opens the color editor anchored below it. */

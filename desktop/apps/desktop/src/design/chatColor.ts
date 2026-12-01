@@ -1,8 +1,6 @@
-// Chat color: one agent color per id; the user's bubble takes a softened version of it and every
-// other surface stays neutral. The 18 swatches and their order follow the reference Appearance
-// screen. The default id writes nothing: it keeps the tokens.css values. Minsung Park's rule: the
-// default is the Arca deep orange of the character (#e8572a), so tokens.css carries --agent #e8572a
-// and --userBubble bubbleFor(#e8572a) = #ec9478 instead of DESIGN.md's #FDB487.
+// Chat color supplies the shared primary-action accent and a softened user bubble.
+// Character color and semantic recording/status colors remain independent. The default id
+// keeps the tokens.css values: Arca deep orange and bubbleFor(#e8572a) = #ec9478.
 
 export interface ChatSwatch { readonly id: string; readonly hex: string }
 
@@ -80,10 +78,13 @@ export function contrast(a: string, b: string) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-// Ink on the bubble: the dark ink is the existing --userInk token; the light ink is the dark
-// scheme's --ink. Both are text colors the system already has.
+// Existing text colors provide readable ink on both the raw accent and softened bubble.
 const DARK_INK = "#101113";
 const LIGHT_INK = "#f4f5f7";
+
+function inkFor(hex: string) {
+  return contrast(hex, DARK_INK) >= contrast(hex, LIGHT_INK) ? DARK_INK : LIGHT_INK;
+}
 
 /**
  * The bubble the user sees: lighter and a touch less saturated, the way the reference softens
@@ -94,19 +95,18 @@ export function bubbleFor(hex: string) {
   const [h, s, l] = toHsl(parse(hex));
   const lift = l < 0.3 ? 0.12 : 0.35;
   const bg = toHex(fromHsl([h, s * 0.94, l + (1 - l) * lift]));
-  const fg = contrast(bg, DARK_INK) >= contrast(bg, LIGHT_INK) ? DARK_INK : LIGHT_INK;
-  return { bg, fg };
+  return { bg, fg: inkFor(bg) };
 }
 
 export function swatchById(id: string | null | undefined) {
   return SWATCHES.find((swatch) => swatch.id === id) ?? SWATCHES[0]!;
 }
 
-/** Writes --userBubble / --userInk / --agent on the root; the default id removes them. */
+/** Applies the shared accent and bubble before paint; the default restores the CSS tokens. */
 export function applyChatColor(id: string | null | undefined, root: HTMLElement = document.documentElement) {
   const swatch = swatchById(id);
   if (swatch.id === DEFAULT_COLOR_ID) {
-    for (const name of ["--userBubble", "--userInk", "--agent"]) root.style.removeProperty(name);
+    for (const name of ["--userBubble", "--userInk", "--accent", "--onAccent", "--onAccentFilter"]) root.style.removeProperty(name);
     delete root.dataset.chatColor;
     delete root.dataset.chatInk;
     return;
@@ -114,7 +114,10 @@ export function applyChatColor(id: string | null | undefined, root: HTMLElement 
   const { bg, fg } = bubbleFor(swatch.hex);
   root.style.setProperty("--userBubble", bg);
   root.style.setProperty("--userInk", fg);
-  root.style.setProperty("--agent", swatch.hex);
+  const onAccent = inkFor(swatch.hex);
+  root.style.setProperty("--accent", swatch.hex);
+  root.style.setProperty("--onAccent", onAccent);
+  root.style.setProperty("--onAccentFilter", onAccent === LIGHT_INK ? "brightness(0) invert(1)" : "brightness(0)");
   root.dataset.chatColor = swatch.id;
   root.dataset.chatInk = fg === LIGHT_INK ? "light" : "dark";
 }

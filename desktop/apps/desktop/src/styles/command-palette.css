@@ -1,0 +1,19 @@
+/* ⌘K command palette: the / menu's rows in a centered panel. The accent is only the selected row's edge (from .composer-menu-item). */
+.cp-scrim { position: fixed; inset: 0; z-index: 60; display: grid; justify-items: center; align-content: start; padding: 14vh 16px 16px;
+  background: color-mix(in srgb, var(--bg) 40%, transparent); }
+.cp { display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(460px, 72vh); overflow: hidden; border-radius: 18px;
+  background: var(--surface2); border: 1px solid var(--line2); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 32px rgb(0 0 0 / 12%); color: var(--ink); }
+.cp-input { flex: none; width: 100%; box-sizing: border-box; margin: 0; padding: 16px 18px; border: 0; border-bottom: 1px solid var(--line); outline: 0;
+  background: transparent; color: var(--ink); font: 500 16px/22px var(--font); }
+.cp-input::placeholder { color: var(--placeholder); }
+.cp-list { flex: 1 1 auto; list-style: none; margin: 0; padding: 6px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+.cp-item { cursor: pointer; }
+.cp-label { flex: 1 1 auto; }
+.cp-key { flex: none; margin-inline-start: auto; padding: 2px 7px; border-radius: 6px; background: var(--surface); color: var(--mute); font: 500 12px/16px var(--font); }
+.cp-item[aria-selected="true"] .cp-key { background: var(--surface3); }
+@media (prefers-reduced-motion: no-preference) {
+  .cp { animation: composer-menu-in .16s cubic-bezier(.2, .9, .3, 1.2); }
+  .cp-scrim { animation: cp-scrim-in .2s ease-out; }
+}
+@keyframes cp-scrim-in { from { opacity: 0; } }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .cp { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); } }

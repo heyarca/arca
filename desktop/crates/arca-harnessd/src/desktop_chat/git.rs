@@ -14,6 +14,13 @@ pub(super) enum Action {
     Push {
         branch: String,
     },
+    Pull {
+        branch: String,
+    },
+    SwitchBranch {
+        branch: String,
+        name: String,
+    },
     CreatePr {
         branch: String,
         title: String,
@@ -126,6 +133,8 @@ fn input(
         Action::Commit { branch, .. }
         | Action::Push { branch }
         | Action::CreatePr { branch, .. } => branch,
+        // Handled by `act` through the engine's own pull and switch calls.
+        Action::Pull { .. } | Action::SwitchBranch { .. } => return Err("failed"),
     };
     if state["isRepo"] != true || branch.is_empty() || state["refName"] != branch.as_str() {
         return Err("branchChanged");
@@ -162,6 +171,7 @@ fn input(
         Action::Push { .. } => {
             input["action"] = json!("push");
         }
+        Action::Pull { .. } | Action::SwitchBranch { .. } => return Err("failed"),
         Action::CreatePr { title, body, .. } => {
             if !patched {
                 return Err("updateRequired");
@@ -265,6 +275,115 @@ fn action_result(event: &Value) -> Value {
     }
 }
 
+pub(super) async fn local_refs(rpc: &T3Client, cwd: &str) -> Result<Value> {
+    Ok(rpc
+        .unary(
+            "vcs.listRefs",
+            &json!({"cwd":cwd,"refKind":"local","limit":200}),
+        )
+        .await?)
+}
+
+pub(super) fn local_names(refs: &Value) -> Vec<&str> {
+    refs["refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["isRemote"] != true)
+        .filter_map(|r| r["name"].as_str())
+        .collect()
+}
+
+/// `{current, branches}` from an engine ref list; no branches outside a repository.
+pub(super) fn branch_list(refs: &Value) -> Value {
+    let current = refs["refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["current"] == true)
+        .map(|r| r["name"].clone());
+    json!({"current":current,"branches":if refs["isRepo"] == true { local_names(refs) } else { vec![] }})
+}
+
+pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let refs = local_refs(&s.rpc().await?, &cwd).await?;
+    Ok(Json(branch_list(&refs)))
+}
+
+/// The engine call for a pull (`target` None) or a switch, after checking the UI's view is still current.
+fn local_call(
+    state: &Value,
+    branch: &str,
+    refs: Option<&Value>,
+    target: Option<&str>,
+) -> std::result::Result<(&'static str, Value), &'static str> {
+    if state["isRepo"] != true || branch.is_empty() || state["refName"] != branch {
+        return Err("branchChanged");
+    }
+    match target {
+        None if state["hasPrimaryRemote"] == false => Err("noRemote"),
+        None => Ok(("vcs.pull", json!({}))),
+        Some(name) if refs.is_some_and(|r| local_names(r).contains(&name)) => {
+            Ok(("vcs.switchRef", json!({"refName":name})))
+        }
+        Some(_) => Err("branchChanged"),
+    }
+}
+
+/// The engine's own words for a refused pull or switch (dirty tree, conflicts), never a generic failure.
+fn engine_failure(e: &T3Error) -> Value {
+    let T3Error::Rejected { summary, .. } = e else {
+        return json!({"error":"failed"});
+    };
+    let text = e
+        .first_error_payload()
+        .and_then(|p| p["detail"].as_str())
+        .unwrap_or(summary);
+    let text: String = text.trim().chars().take(400).collect();
+    if text.is_empty() {
+        json!({"error":"failed"})
+    } else {
+        json!({"error":"failed","message":text})
+    }
+}
+
+fn local_result(call: &str, done: &Value, name: Option<&str>) -> Value {
+    match (call, done["status"].as_str()) {
+        ("vcs.pull", Some(status @ ("pulled" | "skipped_up_to_date"))) => {
+            json!({"kind":"pulled","upToDate":status == "skipped_up_to_date"})
+        }
+        ("vcs.switchRef", _) => {
+            json!({"kind":"switched","branch":done["refName"].as_str().or(name)})
+        }
+        _ => json!({"error":"failed"}),
+    }
+}
+
+async fn local(
+    rpc: &T3Client,
+    cwd: &str,
+    state: &Value,
+    branch: &str,
+    target: Option<&str>,
+) -> Result<Value> {
+    let refs = match target {
+        Some(_) => Some(local_refs(rpc, cwd).await?),
+        None => None,
+    };
+    let (call, mut payload) = match local_call(state, branch, refs.as_ref(), target) {
+        Ok(v) => v,
+        Err(code) => return Ok(json!({"error":code})),
+    };
+    payload["cwd"] = json!(cwd);
+    match rpc.unary(call, &payload).await {
+        Ok(done) => Ok(local_result(call, &done, target)),
+        Err(e @ T3Error::Rejected { .. }) => Ok(engine_failure(&e)),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(super) async fn act(
     State(s): State<App>,
     Path(id): Path<String>,
@@ -277,6 +396,15 @@ pub(super) async fn act(
     let cwd = projects::folder(&s, &p).await?;
     let rpc = s.rpc().await?;
     let state = read(&rpc, &cwd, true).await?;
+    let action = match action {
+        Action::Pull { branch } => {
+            return Ok(Json(local(&rpc, &cwd, &state, &branch, None).await?));
+        }
+        Action::SwitchBranch { branch, name } => {
+            return Ok(Json(local(&rpc, &cwd, &state, &branch, Some(&name)).await?));
+        }
+        other => other,
+    };
     let prefix = if matches!(action, Action::Commit { .. }) && state["isRepo"] == true {
         repo_prefix(&cwd).await?
     } else {
@@ -377,6 +505,69 @@ mod tests {
             json!({"kind":"pr","status":"created","url":null})
         );
     }
+    #[test]
+    fn pull_and_switch_only_run_on_the_displayed_branch_and_a_listed_local_branch() {
+        let state = json!({"isRepo":true,"refName":"work","hasPrimaryRemote":true});
+        let refs = json!({"refs":[
+            {"name":"work","current":true},{"name":"main","current":false},
+            {"name":"origin/main","isRemote":true,"current":false}]});
+        assert_eq!(
+            local_call(&state, "work", None, None).unwrap().0,
+            "vcs.pull"
+        );
+        assert_eq!(local_call(&state, "main", None, None), Err("branchChanged"));
+        let no_remote = json!({"isRepo":true,"refName":"work","hasPrimaryRemote":false});
+        assert_eq!(local_call(&no_remote, "work", None, None), Err("noRemote"));
+        let (call, payload) = local_call(&state, "work", Some(&refs), Some("main")).unwrap();
+        assert_eq!(
+            (call, payload),
+            ("vcs.switchRef", json!({"refName":"main"}))
+        );
+        for bad in ["origin/main", "--detach", "gone"] {
+            assert_eq!(
+                local_call(&state, "work", Some(&refs), Some(bad)),
+                Err("branchChanged")
+            );
+        }
+        assert_eq!(
+            local_call(&state, "stale", Some(&refs), Some("main")),
+            Err("branchChanged")
+        );
+    }
+
+    #[test]
+    fn pull_and_switch_results_and_engine_text_reach_the_card() {
+        let done = |s: &str| json!({"status":s,"refName":"work"});
+        assert_eq!(
+            local_result("vcs.pull", &done("pulled"), None),
+            json!({"kind":"pulled","upToDate":false})
+        );
+        assert_eq!(
+            local_result("vcs.pull", &done("skipped_up_to_date"), None),
+            json!({"kind":"pulled","upToDate":true})
+        );
+        assert_eq!(
+            local_result("vcs.pull", &done("other"), None),
+            json!({"error":"failed"})
+        );
+        assert_eq!(
+            local_result("vcs.switchRef", &json!({"refName":"main"}), Some("main")),
+            json!({"kind":"switched","branch":"main"})
+        );
+        let failure = T3Error::Rejected {
+            summary: "summary".into(),
+            failure: Default::default(),
+        };
+        assert_eq!(
+            engine_failure(&failure),
+            json!({"error":"failed","message":"summary"})
+        );
+        assert_eq!(
+            engine_failure(&T3Error::Closed("x".into())),
+            json!({"error":"failed"})
+        );
+    }
+
     #[test]
     fn provider_rejection_is_not_a_push_rejection() {
         assert_eq!(issue("Provider rejected generation"), "failed");

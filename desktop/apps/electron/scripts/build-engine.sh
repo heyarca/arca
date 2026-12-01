@@ -16,6 +16,8 @@ for patch in engine-git-card.patch engine-toolless.patch engine-heap.patch engin
   git -C "$scratch" apply "$resources/../scripts/$patch"
 done
 cd "$scratch"
+# cli.ts build-exe spawns bare `vp pack`; expose the workspace bin dir for direct node invocations.
+export PATH="$PWD/node_modules/.bin:$PATH"
 pnpm --config.engine-strict=false install --frozen-lockfile
 pnpm -C apps/server test src/git/GitManager.test.ts -t "keeps unselected changes staged after a partial commit"
 pnpm -C apps/server test src/textGeneration/ToollessTurn.test.ts
