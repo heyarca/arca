@@ -18,8 +18,10 @@
 //!   source, never followed. The owner approves the final URL.
 //! - Bodies are size-capped (header and streamed bytes), content-type-capped per kind, must be
 //!   UTF-8, and are parsed as data. RSS/Atom/HTML text becomes opaque excerpt strings; nothing
-//!   from a document is executed, followed, or rendered as a link. Entry links inside feeds are
-//!   untrusted data and are never rendered; only the approved snapshot URL is.
+//!   from a document is executed. A feed entry's own link is rendered only after it passes the
+//!   same URL policy (HTTPS, no credentials, public host), with the approved feed URL as the
+//!   fallback. Model prose may never contribute a link: markdown link syntax in prose is
+//!   rejected outright.
 //! - The generator reply must cite source ids from the supplied snapshots and quote their
 //!   excerpts exactly. `validate_and_render` rejects unknown citations, altered quotes, stale
 //!   evidence, numbers or dates the cited excerpt does not contain, URLs in model prose, wrong
@@ -92,7 +94,11 @@ pub enum SourceKind {
 }
 
 /// One citable piece of evidence: a local record or a fetched external snapshot.
-/// `excerpt` is the exact string the generator must quote back.
+/// `excerpt` is the exact string the generator must quote back. For local promise/memory
+/// records `url` is null and `fetched_at` is the pack-assembly time the backend stamps when
+/// it reads the record; web entries carry the safely validated entry link (HTTPS, no
+/// credentials, public host) with the approved feed URL as fallback, and weather carries no
+/// URL at all.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BriefingSource {
@@ -435,6 +441,7 @@ impl RawResponse for ReqwestResponse {
 struct RawEntry {
     title: String,
     summary: String,
+    link: String,
     date_ms: Option<i64>,
 }
 
@@ -451,20 +458,50 @@ fn parse_feed(xml: &str) -> Result<Vec<RawEntry>, ()> {
         Title,
         Summary,
         Date,
+        Link,
     }
 
-    fn append(f: Field, raw: &str, title: &mut String, summary: &mut String, date: &mut String) {
+    fn append(
+        f: Field,
+        raw: &str,
+        title: &mut String,
+        summary: &mut String,
+        date: &mut String,
+        link: &mut String,
+    ) {
         match f {
             Field::Title => title.push_str(raw),
             Field::Summary => summary.push_str(raw),
             Field::Date => date.push_str(raw),
+            Field::Link => link.push_str(raw),
         }
     }
 
-    fn reset_entry(title: &mut String, summary: &mut String, date: &mut String) {
+    fn reset_entry(title: &mut String, summary: &mut String, date: &mut String, link: &mut String) {
         title.clear();
         summary.clear();
         date.clear();
+        link.clear();
+    }
+
+    /// The href of an Atom `<link>` element and its `rel`, if present.
+    fn atom_link_href(e: &quick_xml::events::BytesStart<'_>) -> Option<(Option<String>, String)> {
+        let mut rel = None;
+        let mut href = None;
+        for attr in e.attributes() {
+            let Ok(attr) = attr else { return None };
+            let key = attr.key.local_name().as_ref().to_ascii_lowercase();
+            let raw: &str = attr.value.as_ref();
+            let value = quick_xml::escape::unescape(raw)
+                .map(|cow| cow.into_owned())
+                .unwrap_or_else(|_| raw.to_string());
+            match key.as_str() {
+                "href" => href = Some(value),
+                "rel" => rel = Some(value),
+                _ => {}
+            }
+        }
+        href.map(|h| (rel, h))
     }
 
     let mut reader = Reader::from_str(xml);
@@ -477,6 +514,7 @@ fn parse_feed(xml: &str) -> Result<Vec<RawEntry>, ()> {
     let mut title = String::new();
     let mut summary = String::new();
     let mut date = String::new();
+    let mut link = String::new();
     let mut field: Option<Field> = None;
     let mut entries: Vec<RawEntry> = Vec::new();
 
@@ -499,21 +537,47 @@ fn parse_feed(xml: &str) -> Result<Vec<RawEntry>, ()> {
                 if Some(local.as_str()) == Some(want) && entry_name.is_none() {
                     entry_name = Some(local.clone());
                     entry_depth = stack.len();
-                    reset_entry(&mut title, &mut summary, &mut date);
+                    reset_entry(&mut title, &mut summary, &mut date, &mut link);
                 } else if entry_name.is_some() && stack.len() == entry_depth + 1 {
                     field = match local.as_str() {
                         "title" => Some(Field::Title),
                         "description" | "summary" | "content" => Some(Field::Summary),
                         "pubdate" | "date" | "published" | "updated" | "issued" => Some(Field::Date),
+                        "link" => Some(Field::Link),
                         _ => field,
                     };
+                    if local == "link" && matches!(kind, Some(2)) {
+                        // Atom: the URL lives in the href attribute; prefer rel=alternate.
+                        if let Some((rel, href)) = atom_link_href(&e) {
+                            let preferred = rel.as_deref().map(|r| r == "alternate").unwrap_or(true);
+                            if preferred && link.trim().is_empty() {
+                                link.push_str(href.trim());
+                            }
+                            field = None; // Atom link elements carry no quotable text
+                        }
+                    }
                 }
                 stack.push(local);
             }
-            Event::Empty(_) => {}
+            Event::Empty(e) => {
+                let local = local_name_lower(&e);
+                if entry_name.is_some()
+                    && stack.len() == entry_depth + 1
+                    && local == "link"
+                    && matches!(kind, Some(2))
+                {
+                    // Atom: the URL lives in the href attribute; prefer rel=alternate.
+                    if let Some((rel, href)) = atom_link_href(&e) {
+                        let preferred = rel.as_deref().map(|r| r == "alternate").unwrap_or(true);
+                        if preferred && link.trim().is_empty() {
+                            link.push_str(href.trim());
+                        }
+                    }
+                }
+            }
             Event::Text(t) => {
                 if let Some(f) = field {
-                    append(f, t.as_ref(), &mut title, &mut summary, &mut date);
+                    append(f, t.as_ref(), &mut title, &mut summary, &mut date, &mut link);
                 }
             }
             Event::GeneralRef(r) => {
@@ -523,12 +587,12 @@ fn parse_feed(xml: &str) -> Result<Vec<RawEntry>, ()> {
                     let decoded = quick_xml::escape::unescape(&wrapped)
                         .map(|cow| cow.into_owned())
                         .unwrap_or(wrapped);
-                    append(f, &decoded, &mut title, &mut summary, &mut date);
+                    append(f, &decoded, &mut title, &mut summary, &mut date, &mut link);
                 }
             }
             Event::CData(c) => {
                 if let Some(f) = field {
-                    append(f, c.as_ref(), &mut title, &mut summary, &mut date);
+                    append(f, c.as_ref(), &mut title, &mut summary, &mut date, &mut link);
                 }
             }
             Event::End(e) => {
@@ -538,8 +602,14 @@ fn parse_feed(xml: &str) -> Result<Vec<RawEntry>, ()> {
                     let t = clean_text(std::mem::take(&mut title));
                     let s = clean_text(std::mem::take(&mut summary));
                     let d = std::mem::take(&mut date);
+                    let l = std::mem::take(&mut link);
                     if !t.is_empty() || !s.is_empty() {
-                        entries.push(RawEntry { date_ms: parse_date_ms(&d), title: t, summary: s });
+                        entries.push(RawEntry {
+                            date_ms: parse_date_ms(&d),
+                            title: t,
+                            summary: s,
+                            link: l.trim().to_owned(),
+                        });
                     }
                     entry_name = None;
                     field = None;
@@ -1012,6 +1082,12 @@ pub(crate) async fn collect_external_with<F: Fetcher>(
                             if excerpt.is_empty() {
                                 continue;
                             }
+                            // Prefer the entry's own link once it passes the same URL
+                            // policy; fall back to the approved feed URL. Never a model URL.
+                            let url = match checked_url(&entry.link) {
+                                Ok(target) => Some(target.url.to_string()),
+                                Err(_) => Some(target.url.to_string()),
+                            };
                             out.sources.push(BriefingSource {
                                 id: format!("{}#{}", key, n + 1),
                                 kind: SourceChannel::Web,
@@ -1021,7 +1097,7 @@ pub(crate) async fn collect_external_with<F: Fetcher>(
                                     title
                                 },
                                 excerpt,
-                                url: None,
+                                url,
                                 fetched_at: fetched_at.clone(),
                                 record_id: None,
                             });
@@ -1236,9 +1312,12 @@ fn has_hangul(s: &str) -> bool {
         .any(|c| matches!(c as u32, 0xAC00..=0xD7A3 | 0x1100..=0x11FF | 0x3130..=0x318F))
 }
 
+/// Prose fields must stay prose. URLs and markdown link syntax are renderer-owned: the model
+/// may not smuggle absolute links, bare hosts, or relative/`javascript:` markdown links like
+/// `](/path)` past the validator.
 fn contains_unsafe_text(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
-    lower.contains("://") || lower.contains("www.") || lower.contains("http")
+    lower.contains("://") || lower.contains("www.") || lower.contains("http") || lower.contains("](")
 }
 
 fn normalize_for_numbers(s: &str) -> String {
@@ -1317,17 +1396,25 @@ fn checked_prose(raw: &str, ko: bool) -> Result<String, EvidenceError> {
     Ok(line)
 }
 
+/// Web and weather evidence carries a freshness TTL. Local promise/memory snapshots are reads
+/// of the owner's own store stamped at pack-assembly time: they never age-expire here -
+/// revalidating current record state before publication is the backend's job - so only
+/// timestamp sanity (parseable, not meaningfully in the future) is checked.
 fn is_fresh(source: &BriefingSource, now_ms: i64) -> bool {
     let Some(fetched_ms) = rfc3339_ms(&source.fetched_at) else {
         return false;
     };
-    let ttl = match source.kind {
-        SourceChannel::Weather => WEATHER_TTL_MINUTES,
-        _ => WEB_TTL_MINUTES,
-    } * 60
-        * 1000;
     let age = now_ms - fetched_ms;
-    (-FUTURE_CLOCK_SKEW_MS..=ttl).contains(&age)
+    let max_age = match source.kind {
+        SourceChannel::Weather => Some(WEATHER_TTL_MINUTES * 60 * 1000),
+        SourceChannel::Web => Some(WEB_TTL_MINUTES * 60 * 1000),
+        SourceChannel::Promise | SourceChannel::Memory => None,
+    };
+    match max_age {
+        Some(ttl) => (-FUTURE_CLOCK_SKEW_MS..=ttl).contains(&age),
+        // No TTL: any past timestamp is fine, only meaningful future skew is insane.
+        None => age >= -FUTURE_CLOCK_SKEW_MS,
+    }
 }
 
 fn link_label(title: &str) -> String {
@@ -1765,6 +1852,39 @@ mod evidence_tests {
     }
 
     #[tokio::test]
+    async fn feed_entry_links_prefer_validated_links_and_fall_back_to_approved() {
+        let xml = "<rss><channel><item><title>A</title>            <link>https://notes.example/article-1</link><description>body one</description></item>            <item><title>B</title><link>http://insecure.example/x</link><description>body two</description></item>            <item><title>C</title><description>body three</description></item>            </channel></rss>";
+        let entries = parse_feed(xml).unwrap();
+        assert_eq!(entries[0].link, "https://notes.example/article-1");
+        assert_eq!(entries[1].link, "http://insecure.example/x");
+
+        let fetcher = fetcher_with(vec![(
+            "https://notes.example/feed.xml",
+            Ok(MockResponse::ok("application/rss+xml", xml)),
+        )]);
+        let sources = vec![feed_source("f1", "https://notes.example/feed.xml")];
+        let evidence = collect_external_with(&fetcher, &sources, None, NOW).await;
+        assert!(evidence.failures.is_empty(), "{:?}", evidence.failures);
+        // A genuine entry link wins once it passes the same URL policy.
+        assert_eq!(evidence.sources[0].url.as_deref(), Some("https://notes.example/article-1"));
+        // A cleartext entry link falls back to the approved feed URL.
+        assert_eq!(evidence.sources[1].url.as_deref(), Some("https://notes.example/feed.xml"));
+        // A missing entry link falls back to the approved feed URL.
+        assert_eq!(evidence.sources[2].url.as_deref(), Some("https://notes.example/feed.xml"));
+    }
+
+    #[tokio::test]
+    async fn atom_links_pick_alternate_over_self() {
+        let xml = "<feed xmlns=\"http://www.w3.org/2005/Atom\">\
+            <entry><title>Post</title><summary>text</summary>\
+            <link rel=\"self\" href=\"https://mmca.example/feed.atom\"/>\
+            <link rel=\"alternate\" href=\"https://mmca.example/post-9\"/>\
+            <updated>2026-02-18T10:00:00Z</updated></entry></feed>";
+        let entries = parse_feed(xml).unwrap();
+        assert_eq!(entries[0].link, "https://mmca.example/post-9");
+    }
+
+    #[tokio::test]
     async fn parse_feed_survives_dangling_ampersands() {
         let xml = "<rss><channel><item><title>Fish &amp; Chips & co</title><description>A & B & alone</description></item></channel></rss>";
         let entries = parse_feed(xml).unwrap();
@@ -1898,7 +2018,8 @@ mod evidence_tests {
         assert_eq!(evidence.sources[0].id, "weather:open-meteo");
         assert_eq!(evidence.sources[1].id, "f1#1");
         assert_eq!(evidence.sources[1].kind, SourceChannel::Web);
-        assert_eq!(evidence.sources[1].url, None);
+        // No entry link in this feed: the validated approved feed URL is the fallback.
+        assert_eq!(evidence.sources[1].url.as_deref(), Some("https://notes.example/feed.xml"));
         assert_eq!(evidence.sources[2].id, "p1");
         // Fragment stripped: only the validated snapshot URL is kept.
         assert_eq!(evidence.sources[2].url.as_deref(), Some("https://events.example/page"));
@@ -2150,6 +2271,41 @@ mod evidence_tests {
     }
 
     #[test]
+    fn local_records_never_age_expire_but_stay_sane() {
+        // Ten hours old: fine for promise/memory snapshots (the backend revalidates current
+        // record state at publication); the same age fails for web evidence.
+        let promise = snapshot(
+            "promise:p-1",
+            "Promise",
+            "Submit the form by 2026-02-28.",
+            600,
+            SourceChannel::Promise,
+            None,
+        );
+        let memory = snapshot(
+            "memory:m-1",
+            "Memory",
+            "Owner prefers meetings at 10시.",
+            600,
+            SourceChannel::Memory,
+            None,
+        );
+        let preply = reply_json("", "promise:p-1", "Submit the form by 2026-02-28.", "Deadline is 2026-02-28.", "");
+        assert!(validate_and_render(&preply, "en", std::slice::from_ref(&promise), NOW).is_ok());
+        let mreply = reply_json("", "memory:m-1", "Owner prefers meetings at 10시.", "Meetings at 10시 are preferred.", "");
+        assert!(validate_and_render(&mreply, "en", std::slice::from_ref(&memory), NOW).is_ok());
+        // Timestamp sanity still applies: next week is refused.
+        let future = vec![BriefingSource {
+            fetched_at: rfc3339(NOW + FUTURE_CLOCK_SKEW_MS * 2),
+            ..promise.clone()
+        }];
+        assert_eq!(
+            validate_and_render(&preply, "en", &future, NOW).unwrap_err(),
+            EvidenceError::reason(REASON_STALE_EVIDENCE)
+        );
+    }
+
+    #[test]
     fn validate_rejects_invented_deadlines_prices_and_dates() {
         // Adversarial: valid citation, altered facts — the invented 12월 25일 and 10000원 are
         // not in the excerpt.
@@ -2218,6 +2374,49 @@ mod evidence_tests {
             validate_and_render(&url_in_greeting, "en", &sources, NOW).unwrap_err(),
             EvidenceError::reason(REASON_UNSAFE_CONTENT)
         );
+    }
+
+    #[test]
+    fn validate_rejects_relative_and_javascript_markdown_links_in_prose() {
+        let sources = vec![snapshot(
+            "f1#1",
+            "T",
+            "text with 2026-02-28 deadline.",
+            10,
+            SourceChannel::Web,
+            None,
+        )];
+        let relative = reply_json(
+            "",
+            "f1#1",
+            "text with 2026-02-28 deadline.",
+            "Details at [the page](/admin/dispatch) about the 2026-02-28 deadline.",
+            "",
+        );
+        assert_eq!(
+            validate_and_render(&relative, "en", &sources, NOW).unwrap_err(),
+            EvidenceError::reason(REASON_UNSAFE_CONTENT)
+        );
+        let javascript = reply_json(
+            "",
+            "f1#1",
+            "text with 2026-02-28 deadline.",
+            "Click [run](javascript:alert(1)) before the 2026-02-28 deadline.",
+            "",
+        );
+        assert_eq!(
+            validate_and_render(&javascript, "en", &sources, NOW).unwrap_err(),
+            EvidenceError::reason(REASON_UNSAFE_CONTENT)
+        );
+        // Ordinary parentheses in prose are fine; only link syntax is renderer-owned.
+        let parens = reply_json(
+            "",
+            "f1#1",
+            "text with 2026-02-28 deadline.",
+            "Tickets are free (with ID) until the 2026-02-28 deadline.",
+            "",
+        );
+        assert!(validate_and_render(&parens, "en", &sources, NOW).is_ok());
     }
 
     #[test]
