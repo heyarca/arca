@@ -390,15 +390,15 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       onDragLeave={canAttach ? (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); } : undefined}
       onDrop={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach([...event.dataTransfer.files]); } : undefined}>
       {dropping && <div className="chat-drop" aria-hidden="true"><span>{t("attachDrop")}</span></div>}
-      <header className="chat-canvas-header">
-        <div className="chat-header-leading">{thread && <button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button>}</div>
-        {thread && <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>}
-        <div className="chat-header-tools">
-          {thread && <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button>}
-        </div>
-      </header>
+      {!thread && <header className="chat-canvas-header" />}
       {chat.messages === "error" ? <div className="chat-welcome" role="alert"><p>{t("loadError")}</p><button className="button" type="button" onClick={() => { if (chat.selectedId) void chat.openThread(chat.selectedId); }}>{t("tryAgain")}</button></div>
-        : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}><h2 className="visually-hidden">{thread.title}</h2>
+        : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
+          <header className="chat-canvas-header">
+            <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
+            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>
+            <div className="chat-header-tools"><button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
+          </header>
+          <h2 className="visually-hidden">{thread.title}</h2>
           <ol className="thread-messages">{thread.messages.map((message, i) => {
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
