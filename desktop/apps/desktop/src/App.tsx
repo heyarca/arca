@@ -10,7 +10,7 @@ import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider } from "./design/appearance";
-import { CommandRegistryContext, isPaletteShortcut, shellCommands, threadEntries } from "./data/commandPalette";
+import { CommandRegistryContext, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
 import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
@@ -135,6 +135,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
       if (palette) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
+      // ⇧⌘[ / ⇧⌘] step through the thread list (T3's thread.previous / thread.next); `code` because Shift changes `key`.
+      if (event.shiftKey && (event.code === "BracketLeft" || event.code === "BracketRight")) {
+        const target = imeActive(event) ? undefined : neighbourThread(order, chat.selectedId, event.code === "BracketLeft" ? -1 : 1);
+        if (target === undefined) return;
+        event.preventDefault();
+        openChat(target);
+        return;
+      }
       if (event.shiftKey) return;
       // ⌘N is a new chat (T3 Code); recording moved to ⇧⌘N (RecordControl).
       if (event.key.toLowerCase() === "n") { event.preventDefault(); openChat(null); return; }
@@ -148,7 +156,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order, palette]);
+  }, [openSettings, openProfile, openChat, sheet, order, palette, chat.selectedId]);
   const closePalette = useCallback(() => setPalette(false), []);
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (

@@ -1,4 +1,4 @@
-import { useRegisterCommands } from "../data/commandPalette";
+import { imeActive, useRegisterCommands } from "../data/commandPalette";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
@@ -356,9 +356,23 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   // ⌘K lists what this chat can do now, the same actions the / menu runs.
   useRegisterCommands("chat", [
     { id: "terminal", label: t("cpTerminal"), shortcut: "⌘J", run: () => setTerminal((was) => !was) },
-    ...(thread && data.threadDiff ? [{ id: "diff", label: t("viewDiff"), run: () => press("diff"),
+    ...(thread && data.threadDiff ? [{ id: "diff", label: t("viewDiff"), shortcut: "⌘D", run: () => press("diff"),
       enabled: () => Boolean(threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]:not(:disabled)")) }] : []),
   ]);
+  // ⌘D toggles the diff panel (T3's diff.toggle) by pressing the changed-files button; the terminal keeps its own keys, the palette and an IME keep theirs.
+  useEffect(() => {
+    if (briefing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat || event.key.toLowerCase() !== "d") return;
+      if (imeActive(event) || document.querySelector("[data-testid=\"command-palette\"]") || (event.target as Element | null)?.closest?.(".terminal-panel")) return;
+      const button = threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]");
+      if (!button || button.disabled) return;
+      event.preventDefault();
+      button.click();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [briefing]);
   const composerMenu = {
     data,
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
