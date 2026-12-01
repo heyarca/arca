@@ -1091,5 +1091,18 @@
   "cpEmpty": "Nothing matches.",
   "sidebarResizeLabel": "Resize sidebar",
   "sidebarResizeHint": "Double-click or press Enter to reset width",
-  "cpHint": "↑↓ to move · Enter to run · Esc to close"
+  "cpHint": "↑↓ to move · Enter to run · Esc to close",
+  "memoryObsidianTitle": "Connect your Obsidian vault",
+  "memoryObsidianHint": "Arca reads your notes on this Mac to fill People, Projects, Writings and Biography. Read-only, and nothing leaves this Mac.",
+  "memoryObsidianConnect": "Connect {name}",
+  "memoryObsidianPick": "Choose a folder…",
+  "memoryObsidianFrom": "From Obsidian · {name}",
+  "memoryObsidianConnected": "Obsidian · {name} · {count} notes",
+  "memoryObsidianDisconnect": "Disconnect",
+  "memoryObsidianTruncated": "This vault is large, so only the first notes of each section are shown. Search still covers all of it.",
+  "memoryNotes": "Notes",
+  "memoryShowMore": "Show more",
+  "memoryDailyNote": "Daily note",
+  "memoryArcaMemories": "Arca memories",
+  "memoryNoteLoadError": "This note couldn't be opened. It may have moved or been removed."
 }

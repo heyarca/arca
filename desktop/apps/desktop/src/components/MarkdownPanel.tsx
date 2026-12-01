@@ -18,8 +18,16 @@ const RELOAD_MS = 1500;
 
 /// A Markdown file the agent linked or wrote, read like a document (Notion/Obsidian), never as a
 /// raw editor. Source shows the text; the file reloads when it changes on disk.
-export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
+export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile, read, title, errorText, prepare, embedded }: {
   data: DesktopData; path: string; threadId: string; onClose: () => void; onOpenFile: (path: string) => void;
+  /** Reads the document from somewhere other than a chat folder (Memory's local notes). */
+  read?: (path: string) => Promise<{ path: string; markdown: string; mtimeMs: number }>;
+  title?: string;
+  errorText?: string;
+  /** Applied to the text for the rendered view only; Source keeps the file as written. */
+  prepare?: (markdown: string) => string;
+  /** Fills the page it sits in instead of docking as a side panel. */
+  embedded?: boolean;
 }) {
   const { t } = useLanguage();
   const [file, setFile] = useState<{ path: string; markdown: string; mtimeMs: number } | "error" | null>(null);
@@ -28,13 +36,13 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
   const [updated, setUpdated] = useState(false);
   useEffect(() => { void highlighter().then(setEngine, () => undefined); }, []);
   useEffect(() => {
-    if (!data.readMarkdownFile) { setFile("error"); return; }
+    if (!read && !data.readMarkdownFile) { setFile("error"); return; }
     let alive = true;
     let last = -1;
     setFile(null);
     const load = async () => {
       try {
-        const next = await data.readMarkdownFile!(path, threadId);
+        const next = await (read ? read(path) : data.readMarkdownFile!(path, threadId));
         if (!alive || next.mtimeMs === last) return;
         if (last !== -1) { setUpdated(true); setTimeout(() => setUpdated(false), 2000); }
         last = next.mtimeMs;
@@ -43,10 +51,10 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
     };
     const stop = pollWhileVisible(load, RELOAD_MS);
     return () => { alive = false; stop(); };
-  }, [data, path, threadId]);
-  const doc = useMemo(() => file && typeof file === "object" ? parse(file.markdown, { profile: "arca" }) : null, [file]);
+  }, [data, path, threadId, read]);
+  const doc = useMemo(() => file && typeof file === "object" ? parse(prepare ? prepare(file.markdown) : file.markdown, { profile: "arca" }) : null, [file, prepare]);
   const resolved = file && typeof file === "object" ? file.path : path;
-  const name = resolved.split("/").filter(Boolean).at(-1) ?? resolved;
+  const name = title ?? resolved.split("/").filter(Boolean).at(-1) ?? resolved;
   const highlightCode = (code: string, language: string | null): ReactNode | null => {
     if (!engine) return null;
     const lang = language?.trim().split(/\s/)[0]?.toLowerCase();
@@ -55,7 +63,7 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
     return <span className="hljs" dangerouslySetInnerHTML={{ __html: html }} />;
   };
   return (
-    <aside className="md-panel" aria-label={`${t("mdPanel")}: ${name}`}>
+    <aside className="md-panel" data-embedded={embedded || undefined} aria-label={`${t("mdPanel")}: ${name}`}>
       <header className="md-panel-head">
         <Icon name="note" />
         <b title={resolved}>{name}</b>
@@ -65,12 +73,12 @@ export function MarkdownPanel({ data, path, threadId, onClose, onOpenFile }: {
             <button type="button" role="radio" aria-checked={!source} onClick={() => setSource(false)}>{t("mdRendered")}</button>
             <button type="button" role="radio" aria-checked={source} onClick={() => setSource(true)}>{t("mdSource")}</button>
           </span>
-          {data.openFileInEditor && typeof file === "object" && file && <button type="button" className="changed-action" onClick={() => { void data.openFileInEditor!(file.path, threadId).catch(() => undefined); }}>{t("openInEditor")}</button>}
+          {!read && data.openFileInEditor && typeof file === "object" && file && <button type="button" className="changed-action" onClick={() => { void data.openFileInEditor!(file.path, threadId).catch(() => undefined); }}>{t("openInEditor")}</button>}
           <button type="button" className="icon-button subtle" aria-label={t("mdClose")} title={t("mdClose")} onClick={onClose}><Icon name="close" /></button>
         </span>
       </header>
       <div className="md-panel-body">
-        {file === "error" ? <p className="md-note" role="alert">{t("mdLoadError")}</p>
+        {file === "error" ? <p className="md-note" role="alert">{errorText ?? t("mdLoadError")}</p>
           : !file || !doc ? <p className="md-note" role="status">{t("loading")}</p>
             : source ? <pre className="md-source">{file.markdown}</pre>
               : <article className="md-document">{render(doc, "wiki", {

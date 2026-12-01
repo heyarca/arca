@@ -45,6 +45,13 @@ contextBridge.exposeInMainWorld(
     saveSignInRecord: (record: string) => ipcRenderer.invoke("arca:sign-in-record:save", record),
     deleteSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:delete"),
     pickFolder: () => ipcRenderer.invoke("arca:pick-folder"),
+    notes: {
+      snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
+      connect: (vaultId?: string) => ipcRenderer.invoke("arca:notes", "connect", vaultId),
+      disconnect: () => ipcRenderer.invoke("arca:notes", "disconnect"),
+      search: (query: string) => ipcRenderer.invoke("arca:notes", "search", query),
+      read: (id: string) => ipcRenderer.invoke("arca:notes", "read", id),
+    },
     revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
     shareText: (text: string) => ipcRenderer.invoke("arca:share-text", text),
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),

@@ -21,6 +21,7 @@ import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type Har
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
+import { createNotesService } from "./notes";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -194,10 +195,29 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     trusted(event);
     return changeOwner(() => signInStore.delete());
   });
+  const pickFolder = async () => {
+    const picked = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory", "createDirectory"] });
+    return picked.canceled ? null : picked.filePaths[0] ?? null;
+  };
   ipcMain.handle("arca:pick-folder", async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
-    const picked = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
-    return picked.canceled ? null : picked.filePaths[0] ?? null;
+    return pickFolder();
+  });
+  // Memory's local notes: an Obsidian vault read-only, plus Arca's own memories file. Never uploaded.
+  const notes = createNotesService({
+    configPath: join(app.getPath("home"), "Library", "Application Support", "obsidian", "obsidian.json"),
+    statePath: join(app.getPath("userData"), "obsidian-vault.json"),
+    memoriesPath: join(app.getPath("home"), ".arca", "local-memories.json"),
+    pickFolder,
+  });
+  ipcMain.handle("arca:notes", async (event, op: unknown, arg: unknown) => {
+    trusted(event);
+    if (op === "snapshot") return notes.snapshot();
+    if (op === "connect" && (arg === undefined || typeof arg === "string")) return notes.connect(arg);
+    if (op === "disconnect") return notes.disconnect();
+    if (op === "search" && typeof arg === "string" && arg.length <= 200) return notes.search(arg);
+    if (op === "read" && typeof arg === "string" && arg.length <= 1024) return notes.read(arg);
+    throw new Error("invalid notes request");
   });
   ipcMain.handle("arca:reveal-path", async (event, threadId: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
