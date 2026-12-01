@@ -35,7 +35,7 @@
 
 /* Projects: folders the chat works in, each with its threads (T3's sidebar). */
 .project-head, .thread-group-head { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-inline: 10px 6px; }
-.project-head h3 { flex: 1; margin: 0; color: var(--mute); font: 600 11px/16px var(--font); letter-spacing: .04em; text-transform: uppercase; }
+.project-head h3 { flex: 1; margin: 0; color: var(--mute); font: 600 12px/16px var(--font); }
 .thread-groups { display: grid; gap: 6px; }
 .thread-group-head { color: var(--dim); font: 600 12px/16px var(--font); }
 .thread-group-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -59,7 +59,7 @@
 .thread-scroll .thread-rows { overflow: visible; }
 .thread-pinned { margin-bottom: 6px; }
 .thread-archived { margin-top: 6px; }
-.thread-archived-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; padding-inline: 10px 6px; border: 0; background: transparent; color: var(--mute); font: 600 11px/16px var(--font); letter-spacing: .04em; text-transform: uppercase; text-align: start; }
+.thread-archived-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; padding-inline: 10px 6px; border: 0; background: transparent; color: var(--mute); font: 600 12px/16px var(--font); text-align: start; }
 .thread-archived-toggle .icon { width: 11px; height: 11px; transition: transform .18s ease; }
 .thread-archived-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .thread-archived-toggle .icon { transition: none; } }
