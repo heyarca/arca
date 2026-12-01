@@ -19,8 +19,13 @@ fn root_turns(p: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     })
 }
 
+/// The turns the chat offers "View diff" and "Undo" for. A turn whose snapshot was read and is
+/// empty (a reply that touched nothing) has nothing to show or restore; one whose snapshot is
+/// missing stays, because files may have changed.
 pub(super) fn turns(p: &Value) -> Value {
-    let mut turns: Vec<_> = root_turns(p).collect();
+    let mut turns: Vec<_> = root_turns(p)
+        .filter(|c| c["status"] != "ready" || c["files"].as_array().is_some_and(|f| !f.is_empty()))
+        .collect();
     turns.sort_by_key(|c| c["appRunOrdinal"].as_u64());
     json!(
         turns
@@ -404,6 +409,22 @@ pub(super) async fn revert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_turns_that_changed_files_are_offered_for_diff_and_undo() {
+        let run = |id: &str, ordinal: u64, status: &str, files: Value| json!({"status":status,"runId":id,"appRunOrdinal":ordinal,"scopeId":"root","files":files});
+        let p = json!({
+            "runs":[{"id":"chat","status":"completed"},{"id":"gone","status":"completed"},{"id":"edit","status":"completed"}],
+            "checkpointScopes":[{"kind":"root_run","id":"root"}],
+            "checkpoints":[
+                run("chat", 1, "ready", json!([])),
+                run("gone", 2, "missing", json!([])),
+                run("edit", 3, "ready", json!([{"path":"a.rs","additions":1,"deletions":0}]))]});
+        assert_eq!(
+            turns(&p),
+            json!([{"runId":"gone","ordinal":2},{"runId":"edit","ordinal":3}])
+        );
+    }
 
     #[test]
     fn a_persisted_rewind_blocks_new_turns_until_the_engine_settles() {

@@ -246,6 +246,12 @@ pub(super) fn last_turn(p: &Value) -> Option<u64> {
         .max()
 }
 
+/// Whether the thread lives in the scratch project behind plain chats (`scratch` is the engine's
+/// `projects.ensureScratch` answer, or None when it could not be read).
+pub(super) fn in_scratch(p: &Value, scratch: Option<&Value>) -> bool {
+    scratch.is_some_and(|s| !s["projectId"].is_null() && s["projectId"] == p["thread"]["projectId"])
+}
+
 pub(super) fn missing_changes(p: &Value) -> bool {
     let ready = last_turn(p);
     p["checkpoints"].as_array().into_iter().flatten().any(|c| {
@@ -342,6 +348,15 @@ mod tests {
         assert!(!worktree_clean(
             tmp.path().join("missing").to_str().unwrap()
         ));
+    }
+
+    #[test]
+    fn plain_chats_are_recognised_by_the_scratch_project() {
+        let p = json!({"thread":{"projectId":"s"}});
+        assert!(in_scratch(&p, Some(&json!({"projectId":"s"}))));
+        assert!(!in_scratch(&p, Some(&json!({"projectId":"r"}))));
+        assert!(!in_scratch(&p, None));
+        assert!(!in_scratch(&json!({"thread":{}}), Some(&json!({}))));
     }
 
     #[test]

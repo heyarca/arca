@@ -73,6 +73,10 @@ export function useAiStatus(data: DesktopData): AiStatus {
     try { setProviders(await list()); setFailed(false); } catch { setFailed(true); }
   }, [list]);
   const anyReady = providers?.some(canChat) ?? false;
+  // A read that fails right after launch is the engine still starting, not "no AI": stay quiet and
+  // keep retrying (below) until the engine has had PATIENCE_MS to answer.
+  const [grace, setGrace] = useState(true);
+  useEffect(() => { const timer = setTimeout(() => setGrace(false), PATIENCE_MS); return () => clearTimeout(timer); }, []);
   useEffect(() => {
     void read();
     const again = () => void read();
@@ -112,7 +116,7 @@ export function useAiStatus(data: DesktopData): AiStatus {
     void data.focusApp?.().catch(() => undefined);
   }, [landed, data]);
   // Without a provider list (a host that cannot tell), the chat behaves as before.
-  const ready = !list ? true : anyReady ? true : providers === null && !failed ? null : false;
+  const ready = !list ? true : anyReady ? true : providers === null && (!failed || grace) ? null : false;
   return { ready, providers: providers ?? [], failed, recheck, attempt, expired, startSignIn, cancelSignIn };
 }
 
@@ -132,7 +136,7 @@ export function FirstRunConnect({ data, ai, onConnect }: {
   // Buttons work without the engine's word (Terminal sign-in needs only the driver); a short
   // first probe shows one calm line instead, and a probe that hangs never hides them.
   const allChecking = ai.ready === null || (ai.providers.length > 0 && ai.providers.every(p => p.state === "checking"));
-  const checking = patient && allChecking && !ai.failed;
+  const checking = patient && allChecking;
   async function connect(row: typeof rows[number]) {
     const { provider, driver, name } = row;
     if (provider?.state === "install") {
@@ -170,7 +174,7 @@ export function FirstRunConnect({ data, ai, onConnect }: {
     })}</div>}
     {status && <p className="first-run-status" role="status">{status}</p>}
     {step?.kind === "failed" && <p className="first-run-status" role="alert">{t("firstRunFailed")}</p>}
-    {ai.failed && <p className="first-run-status" role="alert">{t("firstRunListError")}{" "}
+    {ai.failed && !checking && <p className="first-run-status" role="alert">{t("firstRunListError")}{" "}
       <button type="button" className="text-button" onClick={() => void ai.recheck()}>{t("tryAgain")}</button></p>}
     {attempt && <div className="first-run-actions">
       <button type="button" className="text-button" onClick={() => void ai.recheck(attempt.provider ?? ai.providers.find(p => matches(p, attempt))?.id)}>{t("aiRefresh")}</button>

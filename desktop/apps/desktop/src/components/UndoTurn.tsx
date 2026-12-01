@@ -61,7 +61,7 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
   return <div className="checkpoint-undo"><button className="changed-action" title={!isolated ? t("undoShared") : undefined}
     disabled={!isolated || busy || (step.type !== "idle" && step.type !== "notice")} onClick={() => void preview()}>{t("undoTurn")}</button>
     {step.type === "loading" && <small role="status">{t("diffLoading")}</small>}
-    {step.type === "notice" && <p role="alert">{t(step.key)}</p>}
+    {step.type === "notice" && <small className="changed-note" role="status">{t(step.key)}</small>}
     {step.type === "confirm" && !busy && <section className="checkpoint-confirm" role="group" aria-label={t("undoConfirm")}>
       <p>{t("undoExplain")}</p>{step.preview.files.length ? <ul>{step.preview.files.map(path => <li key={path}><code>{path}</code></li>)}</ul> : <p>{t("undoNoFiles")}</p>}
       {!!step.preview.possiblyCleaned?.length && <><p>{t("undoIgnored")}</p>

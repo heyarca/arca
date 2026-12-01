@@ -209,6 +209,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     } finally { writes.delete(message.messageId); }
   }, [data, t]);
   const stored = Array.isArray(chat.messages) ? chat.messages : [];
+  // The folder a turn can change: the thread's worktree or its project. A plain chat has neither.
+  const threadFolder = chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === chat.detail?.projectId)?.workspaceRoot ?? null;
   const lastReplies = useMemo(() => {
     const replies = new Map<string, string>();
     if (Array.isArray(chat.messages)) for (const message of chat.messages) {
@@ -410,7 +412,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const lastOfRun = runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
-              checkpoint={lastOfRun && runId && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
+              checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
                   busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
@@ -434,7 +436,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
-            folder={chat.detail.worktreePath ?? chat.projects.find((p) => p.id === chat.detail!.projectId)?.workspaceRoot ?? null} />}
+            folder={threadFolder} />}
           {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
         </article> : <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
