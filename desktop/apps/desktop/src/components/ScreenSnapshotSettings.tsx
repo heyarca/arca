@@ -40,8 +40,8 @@ export function ScreenSnapshotSettings({ api }: { api: SnapshotData }) {
   const on = status.mode === "on";
   const off = status.mode === "off";
   const requiresPermission = status.permission === "required" && (!off || asked);
-  const size = new Intl.NumberFormat(lang, { style: "unit", unit: status.bytes < 1024 ? "byte" : "kilobyte", maximumFractionDigits: 1 })
-    .format(status.bytes < 1024 ? status.bytes : status.bytes / 1024);
+  const mb = status.bytes >= 1024 * 1024;
+  const size = ;
 
   return <>
     {off ? <section className="swift-profile-section snapshot-section" aria-label={t("snapshots.permissionTitle")}>
