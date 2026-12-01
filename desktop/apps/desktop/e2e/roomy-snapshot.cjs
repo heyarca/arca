@@ -11,9 +11,15 @@ async function ready(win, thread) {
 }
 async function screenshot(win, name) {
   await new Promise(resolve => setTimeout(resolve, 300));
-  const geometry = await js(win, `(() => { const composer=document.querySelector('.composer'); const controls=[...composer.querySelectorAll('button')]; const box=x=>{const r=x.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right}};return {viewport:innerWidth,composer:box(composer),field:box(composer.querySelector('textarea:not([hidden])')),controls:controls.map(x=>({name:x.getAttribute('aria-label')||x.textContent.trim(),...box(x)})),status:document.querySelector('.composer-status-row')?.textContent,statusControls:[...document.querySelectorAll('.composer-status-row button')].map(x=>({name:x.textContent,...box(x)})),overflow:document.documentElement.scrollWidth>innerWidth,clipped:[...controls,...document.querySelectorAll('.composer-status-row button')].some(x=>{const r=x.getBoundingClientRect();return r.left<0||r.right>innerWidth})};})()`);
+  const geometry = await js(win, `(() => { const composer=document.querySelector('.composer'); const controls=[...composer.querySelectorAll('button')]; const box=x=>{const r=x.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right}};return {viewport:innerWidth,composer:box(composer),field:box(composer.querySelector('textarea:not([hidden])')),fieldStyle:{resize:getComputedStyle(composer.querySelector('textarea:not([hidden])')).resize,fontSize:getComputedStyle(composer.querySelector('textarea:not([hidden])')).fontSize},controls:controls.map(x=>({name:x.getAttribute('aria-label')||x.textContent.trim(),...box(x)})),status:document.querySelector('.composer-status-row')?.textContent,statusControls:[...document.querySelectorAll('.composer-status-row button')].map(x=>({name:x.textContent,...box(x)})),overflow:document.documentElement.scrollWidth>innerWidth,clipped:[...controls,...document.querySelectorAll('.composer-status-row button')].some(x=>{const r=x.getBoundingClientRect();return r.left<0||r.right>innerWidth})};})()`);
   const image=await win.webContents.capturePage(); await fs.writeFile(`${root}/${name}.png`, image.toPNG());
   console.log(name, JSON.stringify(geometry));
+  if (geometry.clipped || geometry.overflow || geometry.fieldStyle.resize !== "none" || geometry.fieldStyle.fontSize !== "16px") {
+    throw new Error(`${name}: composer layout, grip, or typography regression`);
+  }
+  if (name.includes("running-draft") && !["Stop task", "Queue message", "Send now"].every(label => geometry.statusControls.some(item => item.name === label))) {
+    throw new Error(`${name}: missing running task action`);
+  }
 }
 app.whenReady().then(async () => {
   await fs.mkdir(root, { recursive: true });
