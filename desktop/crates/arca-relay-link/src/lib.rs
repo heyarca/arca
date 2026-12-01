@@ -30,6 +30,8 @@ const MIN_BACKOFF: Duration = Duration::from_secs(3);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const REVISION_INTERVAL: Duration = Duration::from_secs(2);
 const CHANGED_FILES_CAP: usize = 50;
+const WORK_STEPS_CAP: usize = 30;
+const WORK_STEP_CHARS: usize = 120;
 // The relay closes frames over 256 KiB, so only the newest turns carry a file list.
 const CHANGED_FILES_TURNS: usize = 10;
 // The engine captures a turn's checkpoint just after the run settles.
@@ -332,6 +334,20 @@ fn phone_message(m: &Value, details: bool) -> Value {
     message
 }
 
+/// The newest turns (by their last assistant message) that may carry a summary, as (run id, index).
+fn newest_turns(row: &Value) -> Vec<(&str, usize)> {
+    let mut last = HashMap::<&str, usize>::new();
+    for (i, m) in row["messages"].as_array().into_iter().flatten().enumerate() {
+        if let (true, Some(run)) = (m["role"] == "assistant", m["runId"].as_str()) {
+            last.insert(run, i);
+        }
+    }
+    let mut newest: Vec<_> = last.into_iter().collect();
+    newest.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
+    newest.truncate(CHANGED_FILES_TURNS);
+    newest
+}
+
 /// Adds the turn's changed-file summary to the last assistant message of each run that
 /// changed files (`checkpointTurns` comes from the desktop chat view). Read-only: paths and
 /// line counts only, never file contents.
@@ -346,15 +362,7 @@ fn attach_changed_files(row: &Value, messages: &mut [Value]) {
     if turns.is_empty() {
         return;
     }
-    let mut last = HashMap::<&str, usize>::new();
-    for (i, m) in row["messages"].as_array().into_iter().flatten().enumerate() {
-        if let (true, Some(run)) = (m["role"] == "assistant", m["runId"].as_str()) {
-            last.insert(run, i);
-        }
-    }
-    let mut newest: Vec<_> = last.into_iter().collect();
-    newest.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
-    for (run, i) in newest.into_iter().take(CHANGED_FILES_TURNS) {
+    for (run, i) in newest_turns(row) {
         if let (Some(turn), Some(message)) = (turns.get(run), messages.get_mut(i)) {
             let files: Vec<_> = turn["files"]
                 .as_array()
@@ -365,6 +373,35 @@ fn attach_changed_files(row: &Value, messages: &mut [Value]) {
                 .collect();
             message["changedFiles"] = json!({"count": turn["fileCount"], "files": files});
         }
+    }
+}
+
+/// Adds the tool steps a finished turn ran (`activity` comes from the desktop chat view) to its
+/// last assistant message: a type and one clipped line each, never command output. The run still
+/// in progress gets none.
+fn attach_work_steps(row: &Value, messages: &mut [Value]) {
+    let mut by_run = HashMap::<&str, Vec<&Value>>::new();
+    for a in row["activity"].as_array().into_iter().flatten() {
+        if let Some(run) = a["runId"].as_str() {
+            by_run.entry(run).or_default().push(a);
+        }
+    }
+    for (run, i) in newest_turns(row) {
+        let (Some(items), Some(message)) = (by_run.get(run), messages.get_mut(i)) else {
+            continue;
+        };
+        if row["activeRunId"] == run {
+            continue;
+        }
+        let steps: Vec<_> = items
+            .iter()
+            .take(WORK_STEPS_CAP)
+            .map(|a| {
+                let line = a["detail"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+                json!({"type": a["type"], "detail": line.chars().take(WORK_STEP_CHARS).collect::<String>()})
+            })
+            .collect();
+        message["workSteps"] = json!({"count": items.len(), "steps": steps});
     }
 }
 
@@ -450,6 +487,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
                     .collect();
                 if details {
                     attach_changed_files(row, &mut messages);
+                    attach_work_steps(row, &mut messages);
                 }
                 let mut value = frame("snapshot", json!({"messages":messages}));
                 if details {
@@ -717,6 +755,36 @@ mod tests {
             &mut none,
         );
         assert!(none[0].get("changedFiles").is_none());
+    }
+
+    #[test]
+    fn detailed_snapshots_list_a_finished_turns_tool_steps_capped_and_clipped() {
+        let step = |id: &str, run: &str, kind: &str, detail: &str| json!({"id":id,"runId":run,"type":kind,"detail":detail,"output":"SECRET"});
+        let mut activity: Vec<_> = (0..WORK_STEPS_CAP + 4).map(|i| step(&format!("s{i}"), "r1", "command_execution", &format!("pnpm  test\n{i}"))).collect();
+        activity.push(step("e", "r1", "file_change", &"x".repeat(500)));
+        activity.push(step("live", "r3", "file_search", "todo"));
+        let row = json!({
+            "activeRunId":"r3",
+            "messages":[
+                {"id":"a1","role":"assistant","markdown":"done","runId":"r1"},
+                {"id":"a2","role":"assistant","markdown":"chat only","runId":"r2"},
+                {"id":"a3","role":"assistant","markdown":"working","runId":"r3"}],
+            "activity":activity});
+        let mut m: Vec<_> = row["messages"].as_array().unwrap().iter().map(|m| phone_message(m, true)).collect();
+        attach_work_steps(&row, &mut m);
+        let w = &m[0]["workSteps"];
+        assert_eq!(w["count"], WORK_STEPS_CAP + 5);
+        assert_eq!(w["steps"].as_array().unwrap().len(), WORK_STEPS_CAP);
+        assert_eq!(w["steps"][2], json!({"type":"command_execution","detail":"pnpm test 2"}));
+        // Output never leaves the Mac; turns with no steps and the running turn carry nothing.
+        assert!(!w.to_string().contains("SECRET"));
+        assert!(m[1].get("workSteps").is_none() && m[2].get("workSteps").is_none());
+        let long = row["activity"].as_array().unwrap().iter().position(|a| a["type"] == "file_change").unwrap();
+        let mut tail = vec![phone_message(&row["messages"][0], true)];
+        attach_work_steps(&json!({"messages":[row["messages"][0]],"activity":[row["activity"][long]]}), &mut tail);
+        assert_eq!(tail[0]["workSteps"]["steps"][0]["detail"].as_str().unwrap().len(), WORK_STEP_CHARS);
+        // Older clients never see the new field.
+        assert!(phone_message(&row["messages"][0], false).get("workSteps").is_none());
     }
 
     #[tokio::test]

@@ -127,6 +127,25 @@ targets:
       testTargets:
         - PhoneChangedFilesTests
 
+  # The phone's "작업 N단계" row: decoding the relay payload and its copy.
+  PhoneWorkStepsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PhoneWorkStepsTests
+      - path: ArcaVoice/Features/Chat/PhoneWorkSteps.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - PhoneWorkStepsTests
+
   # Arca's reaction under the person's message on the phone: same rules as the desktop.
   PhoneReactionTests:
     type: bundle.unit-test
