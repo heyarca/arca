@@ -14,6 +14,7 @@ import "@arca/desktop/src/design/tokens.css";
 import "@arca/desktop/src/design/base.css";
 import "@arca/desktop/src/design/screens.css";
 import "@arca/desktop/src/design/content.css";
+import "./shell.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("The application root is missing.");

@@ -1,0 +1,3 @@
+/* Electron has a native title bar outside the renderer. */
+:root .swift-shell .sidebar { padding-top: 8px; }
+.window-drag-strip { display: none; }
