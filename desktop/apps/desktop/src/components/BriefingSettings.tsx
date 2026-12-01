@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { Icon } from "./Icon";
 import type { ApprovedSource, BriefingRun, WeatherLocation } from "../data/contract";
-import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, thisMacTimezone, useBriefings } from "../data/briefings";
+import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, isValidTimezone, thisMacTimezone, useBriefings } from "../data/briefings";
 import type { BriefingsApi } from "../data/briefings";
 import type { StringKey } from "../strings/catalog";
 import { dateAndTime } from "../strings/format";
@@ -14,6 +14,11 @@ type Translate = (key: StringKey) => string;
 
 function coordsOf(location: WeatherLocation): string {
   return `${location.latitude.toFixed(2)}, ${location.longitude.toFixed(2)}`;
+}
+
+/** The draft timezone is typed by hand; rendering falls back to local time while it is invalid. */
+function safeZone(zone: string): string | undefined {
+  return isValidTimezone(zone) ? zone : undefined;
 }
 
 function reasonNote(run: BriefingRun, t: Translate): ReactNode {
@@ -91,6 +96,7 @@ function ScheduleSection({ b }: Section) {
       <input type="text" className="briefing-zone" aria-label={t("briefingTimezone")} value={draft.timezone} spellCheck={false} disabled={b.saving}
         onChange={(event) => setDraft({ ...draft, timezone: event.currentTarget.value })} />
     </label>
+    {!isValidTimezone(draft.timezone) && <p className="settings-note" role="alert">{t("briefingInvalidTimezone")}</p>}
     <div><button type="button" className="button" disabled={b.saving}
       onClick={() => setDraft({ ...draft, timezone: thisMacTimezone() })}>{t("briefingUseMacTimezone")}</button></div>
   </section>;
@@ -243,7 +249,7 @@ function SaveRow({ b }: Section) {
   const { t } = useLanguage();
   const { draft } = b;
   if (!draft) return null;
-  const valid = isHhMm(draft.morningTime) && isHhMm(draft.quietStart) && isHhMm(draft.quietEnd) && draft.timezone.trim() !== "";
+  const valid = isHhMm(draft.morningTime) && isHhMm(draft.quietStart) && isHhMm(draft.quietEnd) && isValidTimezone(draft.timezone);
   const dirty = b.state !== null && JSON.stringify(b.state.settings) !== JSON.stringify(draft);
   return <section className="swift-profile-section">
     <div className="briefing-save-row">
@@ -297,7 +303,7 @@ function StatusSection({ b }: Section) {
     <h3 className="swift-profile-section-header">{t("briefingStatus")}</h3>
     <div className="settings-row briefing-weather-row">
       <span>{t("briefingNext")}</span>
-      <span className="settings-row-action">{state.nextScheduledAt ? dateAndTime(state.nextScheduledAt, lang, draft.timezone) : "—"}</span>
+      <span className="settings-row-action">{state.nextScheduledAt ? dateAndTime(state.nextScheduledAt, lang, safeZone(draft.timezone)) : "—"}</span>
     </div>
     <div className="briefing-save-row">
       <button type="button" className="button" disabled={running || !state.settings.enabled || !state.settings.consentToModelProcessing}
@@ -321,7 +327,7 @@ function StatusSection({ b }: Section) {
         {state.recentRuns.map((run) => <li key={run.id} className="briefing-run-row">
           <span>{t(briefingKindKeys[run.kind])}</span>
           <span className="briefing-result-detail"><span>{t(briefingStatusKey(run.status))}</span>{reasonNote(run, t)}</span>
-          <time>{dateAndTime(run.updatedAt, lang, draft.timezone)}</time>
+          <time>{dateAndTime(run.updatedAt, lang, safeZone(draft.timezone))}</time>
         </li>)}
       </ul>}
   </section>;

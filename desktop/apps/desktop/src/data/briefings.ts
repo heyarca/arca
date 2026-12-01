@@ -71,6 +71,16 @@ export function isHhMm(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+/** An IANA zone the local Intl can schedule in (the daemon validates with jiff). */
+export function isValidTimezone(zone: string): boolean {
+  const candidate = zone.trim();
+  if (!candidate) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: candidate }).format(new Date());
+    return true;
+  } catch { return false; }
+}
+
 const DEFAULT_SETTINGS: BriefingSettings = {
   enabled: false, consentToModelProcessing: false, language: "en", timezone: "UTC",
   morningTime: "08:00", quietStart: "22:00", quietEnd: "07:00",

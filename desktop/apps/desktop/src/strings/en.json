@@ -957,6 +957,7 @@
   "briefingSchedule": "Schedule",
   "briefingMorningTime": "Morning time",
   "briefingTimezone": "Timezone",
+  "briefingInvalidTimezone": "Set a timezone like Asia/Seoul.",
   "briefingUseMacTimezone": "Use this Mac’s",
   "briefingQuietStart": "Quiet from",
   "briefingQuietEnd": "Quiet until",

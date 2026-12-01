@@ -104,10 +104,24 @@ describe("briefing settings section", () => {
     expect(api.run.mock.calls[1]?.[0]).not.toBe(firstId);
   });
 
+  it("shows a concise timezone error and blocks save until the zone is valid", async () => {
+    const { api, data } = briefingData();
+    openBriefings(data);
+    fireEvent.change(await screen.findByLabelText(labels.briefingTimezone), { target: { value: "Not/AZone" } });
+    expect(screen.getByText(labels.briefingInvalidTimezone)).toBeTruthy();
+    const save = screen.getByRole("button", { name: labels.briefingSave }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: labels["briefingUseMacTimezone"] }));
+    expect((screen.getByLabelText(labels.briefingTimezone) as HTMLInputElement).value).not.toBe("Not/AZone");
+    expect(screen.queryByText(labels.briefingInvalidTimezone)).toBeNull();
+  });
+
   it("keeps send now disabled until the saved settings enable and consent to briefings", async () => {
     const { api, data } = briefingData();
     openBriefings(data);
-    const send = await screen.findByRole("button", { name: labels.briefingSendNow });
+    const send = await screen.findByRole("button", { name: labels.briefingSendNow }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     fireEvent.click(send);
     expect(api.run).not.toHaveBeenCalled();

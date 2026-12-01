@@ -957,6 +957,7 @@
   "briefingSchedule": "일정",
   "briefingMorningTime": "아침 시간",
   "briefingTimezone": "시간대",
+  "briefingInvalidTimezone": "시간대를 Asia/Seoul처럼 정하세요.",
   "briefingUseMacTimezone": "이 Mac 시간대 사용",
   "briefingQuietStart": "방해 금지 시작",
   "briefingQuietEnd": "방해 금지 종료",
