@@ -317,7 +317,8 @@ final class RelaySync {
         guard let listing = try? await relay.listDirectory(path: "chats"), center.isCurrent(access),
               let all = try? context.fetch(FetchDescriptor<ChatLogEntry>()) else { return nil }
         var remoteShaByName = Dictionary(listing.map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
-        var byConversation = Dictionary(grouping: all, by: \.conversationId)
+        var byConversation = Dictionary(grouping: all.filter { !PhoneChatStorage.isLocal($0.conversationId) },
+                                        by: \.conversationId)
         var sharedIDs = Set<String>()
         var pulledWires: [String: ChatWire] = [:]
 
@@ -325,6 +326,7 @@ final class RelaySync {
         for (name, sha) in listing where name.hasSuffix(".json") {
             guard center.isCurrent(access) else { return nil }
             let id = String(name.dropLast(".json".count))
+            guard !PhoneChatStorage.isLocal(id) else { continue }
             if pulledShas[name] != sha {
                 guard let remote = try? await relay.pull(ChatWire.self, path: "chats/\(name)"),
                       remote.sha == sha, let wire = remote.value, wire.conversationId == id else { continue }
@@ -341,7 +343,8 @@ final class RelaySync {
             sharedIDs.insert(id)
         }
         guard let merged = try? context.fetch(FetchDescriptor<ChatLogEntry>()) else { return nil }
-        byConversation = Dictionary(grouping: merged, by: \.conversationId)
+        byConversation = Dictionary(grouping: merged.filter { !PhoneChatStorage.isLocal($0.conversationId) },
+                                    by: \.conversationId)
         let cutoff = Date.now.addingTimeInterval(-Double(Self.chatWindowDays) * 86_400)
         let recent = byConversation
             .map { (id: $0.key, entries: $0.value, last: $0.value.map(\.createdAt).max() ?? .distantPast) }

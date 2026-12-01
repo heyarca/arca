@@ -15,6 +15,7 @@ struct RootView: View {
     #if os(iOS)
     @AppStorage("onboarded") private var onboarded = false
     @State private var phoneRelay = PhoneRelay.shared
+    @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
     @State private var selectedTab: ArcaPhoneTab = .chat
     @State private var contextItem: SharedInbox.Item?
@@ -31,7 +32,7 @@ struct RootView: View {
         GeometryReader { geometry in
             TabView(selection: $selectedTab) {
                 Tab(value: ArcaPhoneTab.chat) {
-                    ChatTabView().analyticsScreen("채팅")
+                    ChatTabView(fallbackDraft: $iPhoneChatDraft).analyticsScreen("채팅")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
@@ -70,7 +71,13 @@ struct RootView: View {
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
         .environment(\.isReadingScreenshot, readingShot)
-        .sheet(item: $phoneRelay.destination) { route in PhoneRelayChat(route: route).id(route.id) }
+        .sheet(item: $phoneRelay.destination) { route in
+            PhoneRelayChat(route: route) { draft in
+                selectedTab = .chat
+                iPhoneChatDraft = draft
+            }
+            .id(route.id)
+        }
         .task(id: relayAccount) { if !SidebarFixtureMode.isActive { await phoneRelay.refresh() } }
         .fullScreenCover(isPresented: Binding(get: { !SidebarFixtureMode.isActive && !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }

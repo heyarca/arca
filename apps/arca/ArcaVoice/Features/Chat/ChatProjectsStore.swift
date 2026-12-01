@@ -312,7 +312,7 @@ struct ChatSidebarLogSnapshot: Equatable {
 
     init(_ entry: ChatLogEntry) {
         conversationID = entry.conversationId
-        role = entry.roleRaw
+        role = PhoneChatStorage.isUserRole(entry.roleRaw) ? "user" : entry.roleRaw
         text = entry.text
         createdAt = entry.createdAt
         project = entry.projectName

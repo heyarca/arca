@@ -181,6 +181,23 @@ targets:
       testTargets:
         - PhoneThreadSectionsTests
 
+  # On-device (Apple Intelligence) chat fallback when no Mac is reachable.
+  OnDeviceChatTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: OnDeviceChatTests
+      - path: ArcaVoice/Features/Chat/OnDeviceChat.swift
+      - path: ArcaVoice/Features/Chat/PhoneChatStorage.swift
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - OnDeviceChatTests
+
   # Drives the iPhone chat drawer on a simulator; fixtures are local-only.
   ArcaSidebarUITests:
     type: bundle.ui-testing
