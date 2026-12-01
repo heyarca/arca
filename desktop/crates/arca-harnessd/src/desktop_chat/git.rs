@@ -275,7 +275,7 @@ fn action_result(event: &Value) -> Value {
     }
 }
 
-async fn local_refs(rpc: &T3Client, cwd: &str) -> Result<Value> {
+pub(super) async fn local_refs(rpc: &T3Client, cwd: &str) -> Result<Value> {
     Ok(rpc
         .unary(
             "vcs.listRefs",
@@ -284,7 +284,7 @@ async fn local_refs(rpc: &T3Client, cwd: &str) -> Result<Value> {
         .await?)
 }
 
-fn local_names(refs: &Value) -> Vec<&str> {
+pub(super) fn local_names(refs: &Value) -> Vec<&str> {
     refs["refs"]
         .as_array()
         .into_iter()
@@ -294,19 +294,22 @@ fn local_names(refs: &Value) -> Vec<&str> {
         .collect()
 }
 
-pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    let p = s.detail(&id).await?;
-    let cwd = projects::folder(&s, &p).await?;
-    let refs = local_refs(&s.rpc().await?, &cwd).await?;
+/// `{current, branches}` from an engine ref list; no branches outside a repository.
+pub(super) fn branch_list(refs: &Value) -> Value {
     let current = refs["refs"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|r| r["current"] == true)
         .map(|r| r["name"].clone());
-    Ok(Json(
-        json!({"current":current,"branches":if refs["isRepo"] == true { local_names(&refs) } else { vec![] }}),
-    ))
+    json!({"current":current,"branches":if refs["isRepo"] == true { local_names(refs) } else { vec![] }})
+}
+
+pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let refs = local_refs(&s.rpc().await?, &cwd).await?;
+    Ok(Json(branch_list(&refs)))
 }
 
 /// The engine call for a pull (`target` None) or a switch, after checking the UI's view is still current.

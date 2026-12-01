@@ -26,7 +26,7 @@ import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
 import type { ReactNode } from "react";
-import type { ChatActivity, ChatMessage, ChatSelection, DesktopData } from "../data/contract";
+import type { ChatActivity, ChatMessage, ChatSelection, DesktopData, GitBranches } from "../data/contract";
 import { useChat } from "../data/useChat";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -257,7 +257,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (item.threadId && chat.selectedId !== item.threadId) await chat.openThread(item.threadId);
       const ok = await chat.send(item.text, chosen, undefined, {
         messageId: item.id,
-        where: { projectId: item.projectId, workspace: item.workspace, threadId: item.threadId },
+        where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
         onCreated: (threadId) => setQueued(current => current?.id === item.id ? { ...current, threadId } : current),
         onSaved: () => setQueued(current => current?.id === item.id ? null : current),
       });
@@ -304,6 +304,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
       if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
         id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
+        ...(chat.target.workspace === "worktree" && chat.target.baseRef ? { baseRef: chat.target.baseRef } : {}),
         ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
       };
       // A second message never silently replaces the first: ask, and keep it in the composer until answered.
@@ -413,7 +414,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
           {ai.ready === true ? <>
-            <RunsIn chat={chat} />
+            <RunsIn data={data} chat={chat} />
             <div className="starter-prompts">
               {chat.addProject && <button type="button" disabled={!chipSelection} onClick={() => void fixInFolder()}>{t("firstChipFix")}</button>}
               <button type="button" disabled={!chipSelection} onClick={() => { void chat.send(t("firstChipPlanPrompt"), chipSelection); }}>{t("firstChipPlan")}</button>
@@ -514,13 +515,53 @@ function QueueControls({ message, run, update }: { message: ChatMessage; run: st
 }
 
 /// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
-function RunsIn({ chat }: { chat: ChatState }) {
+function RunsIn({ data, chat }: { data: DesktopData; chat: ChatState }) {
   const { t } = useLanguage();
   const project = chat.projects.find(({ id }) => id === chat.target.projectId);
   if (!project) return chat.projects.length ? <p className="runs-in">{t("runsIn")} <b>{t("projectScratch")}</b></p> : null;
-  return <div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
+  return <div className="runs-in-block"><div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
     <span role="radiogroup" aria-label={t("runsIn")}>{(["folder", "worktree"] as const).map((w) =>
-      <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>;
+      <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>
+    {chat.target.workspace === "worktree" && data.projectBranches && <BaseBranch data={data} chat={chat} projectId={project.id} />}</div>;
+}
+
+/// The branch a new worktree starts from: the checked-out one unless another local branch is picked.
+function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatState; projectId: string }) {
+  const { t } = useLanguage();
+  const [found, setFound] = useState<GitBranches | "error" | null>(null);
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const { baseRef } = chat.target;
+  const setBaseRef = chat.setBaseRef;
+  useEffect(() => {
+    const abort = new AbortController();
+    setFound(null);
+    setOpen(false);
+    data.projectBranches!(projectId, abort.signal).then(
+      (value) => { if (!abort.signal.aborted) setFound(value); },
+      () => { if (!abort.signal.aborted) setFound("error"); });
+    return () => abort.abort();
+  }, [data, projectId]);
+  // A remembered pick that no longer exists falls back to the current branch.
+  useEffect(() => {
+    if (baseRef && found && found !== "error" && !found.branches.includes(baseRef)) setBaseRef(null);
+  }, [baseRef, found, setBaseRef]);
+  if (found === "error") return <p className="runs-in" role="alert">{t("baseBranchError")}</p>;
+  if (!found) return <p className="runs-in" role="status">{t("gitLoadingBranches")}</p>;
+  const shown = baseRef ?? found.current;
+  const needle = filter.trim().toLowerCase();
+  const names = found.branches.filter((name) => name.toLowerCase().includes(needle));
+  return <div className="base-branch">
+    <div className="runs-in"><span>{t("baseBranch")}</span>
+      <button type="button" className="git-branch" aria-label={t("baseBranchPick")} aria-expanded={open} disabled={found.branches.length < 2}
+        onClick={() => { setOpen(!open); setFilter(""); }}>{shown ?? t("gitDetached")}</button></div>
+    {open && <>
+      {found.branches.length > 8 && <input type="search" className="thread-search" aria-label={t("baseBranchFilter")} placeholder={t("baseBranchFilter")}
+        value={filter} onChange={(event) => setFilter(event.target.value)} />}
+      <ul className="git-branches" aria-label={t("gitBranchList")}>{names.length === 0 ? <li className="runs-in">{t("baseBranchNone")}</li> : names.map((name) =>
+        <li key={name}><button type="button" className="changed-action" aria-current={name === shown || undefined}
+          onClick={() => { setBaseRef(name === found.current ? null : name); setOpen(false); }}>{name}</button></li>)}</ul></>}
+  </div>;
 }
 
 /** The character at the top of the chat: pressing it opens the color editor anchored below it. */

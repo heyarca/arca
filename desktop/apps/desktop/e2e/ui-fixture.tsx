@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { App } from "../src/App";
 import type { LocalViewData } from "../src/App";
 import type { ChatThread, Meeting } from "../src/data/contract";
@@ -46,6 +46,13 @@ function fixture() {
     prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
     speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
   };
+  // `?worktree-picker`: one project with local branches, for the new-chat base-branch picker.
+  if (new URLSearchParams(window.location.search).has("worktree-picker")) {
+    const lang = new URLSearchParams(window.location.search).get("lang");
+    if (lang) localStorage.setItem("appLanguage", lang);
+    data.listProjects = async () => [{ id: "arca-app", title: "arca-app", workspaceRoot: "/synthetic/arca-app", canWorktree: true }];
+    data.projectBranches = async () => ({ current: "main", branches: ["main", "release", "feat/recording-fixes", "feat/worktree-base", "fix/sidebar-width", "fix/draft-reset", "chore/deps", "docs/readme", "hotfix/login"] });
+  }
   // Synthetic provider list in the shape GET /v3/chat/providers reports (listChatProviders).
   data.listChatProviders = async () => [
     { id: "claude", name: "Claude", available: true, subscription: false, authStatus: "authenticated", accessModes: ["approval-required"], models: [
@@ -105,5 +112,16 @@ function fixture() {
 
 export function UiFixture() {
   const values = useMemo(fixture, []);
+  // For the screenshot only: opens a new chat in the project, picks "new worktree" and opens the branch list.
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("worktree-picker")) return;
+    const press = (selector: string, text?: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+      .find((el) => !text || el.getAttribute("aria-label")?.includes(text) || el.textContent === text)?.click();
+    const steps = [() => press("button[aria-label^='New chat in'], button[aria-label$='에서 새 채팅']"), () => press(".runs-in [role=radio]:not([aria-checked=true]):not([disabled])"),
+      () => press("button.git-branch")];
+    let step = 0;
+    const timer = setInterval(() => { if (step < steps.length) steps[step++]!(); else clearInterval(timer); }, 600);
+    return () => clearInterval(timer);
+  }, []);
   return <div data-fixture="arca-e2e-ui-fixture" className="ui-fixture-root"><App {...values} /></div>;
 }

@@ -356,6 +356,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     } } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
+    projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
     threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
     turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),

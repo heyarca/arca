@@ -184,6 +184,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .route("/v3/brain/promises", get(promise_counts))
         .route("/v3/skills", get(skills))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
@@ -510,17 +511,24 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     );
     Ok(Json(view))
 }
+/// Deletes the thread, then its worktree if that is clean and unshared. The reply names a
+/// worktree that stays (`keptWorktree`). Archiving never reaches this.
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    s.detail(&id).await?;
-    s.rpc()
-        .await?
-        .unary(
-            "orchestration.dispatchCommand",
-            &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
-        )
-        .await?;
+    let p = s.detail(&id).await?;
+    let rpc = s.rpc().await?;
+    rpc.unary(
+        "orchestration.dispatchCommand",
+        &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
+    )
+    .await?;
+    let kept = match p["thread"]["worktreePath"].as_str() {
+        Some(path) => projects::drop_worktree(&s, &rpc, &p["thread"]["projectId"], path).await,
+        None => None,
+    };
     let _rows = list(State(s)).await?;
-    Ok(Json(Value::Null))
+    Ok(Json(
+        kept.map_or(Value::Null, |path| json!({"keptWorktree":path})),
+    ))
 }
 async fn catalog(rpc: &T3Client) -> Result<Value> {
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
@@ -554,6 +562,9 @@ pub(super) struct Selection {
     project: Option<String>,
     /// "worktree" runs a new chat in a new worktree of its project; anything else, the folder.
     workspace: Option<String>,
+    /// A new worktree starts from this local branch; unset means the project's current branch.
+    #[serde(default, rename = "baseRef")]
+    base_ref: Option<String>,
     /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
     #[serde(rename = "interactionMode")]
     interaction: Option<String>,
@@ -613,6 +624,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         &rpc,
         sel.project.as_deref(),
         sel.workspace.as_deref() == Some("worktree"),
+        sel.base_ref.as_deref(),
     )
     .await?;
     let id = random_id();

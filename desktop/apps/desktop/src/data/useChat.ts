@@ -27,7 +27,7 @@ export function useChat(data: DesktopData) {
   const [detail, setDetail] = useState<ChatThread | null>(null);
   const [projects, setProjects] = useState<ChatProject[]>([]);
   /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
-  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree" }>({ projectId: null, workspace: "folder" });
+  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
   const targetRef = useRef(target);
   targetRef.current = target;
   const mounted = useRef(true);
@@ -43,6 +43,7 @@ export function useChat(data: DesktopData) {
   const [following, setFollowing] = useState(false);
   const [archived, setArchived] = useState<ChatThread[] | "error" | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
+  const [keptWorktree, setKeptWorktree] = useState<string | null>(null);
   const refresh = useCallback(async (id: string) => {
     if (id !== selectedRef.current) throw new Error("chat view changed");
     const generation = viewGeneration.current;
@@ -88,7 +89,7 @@ export function useChat(data: DesktopData) {
             setProjects(value);
             setTarget((current) => current.workspace === "worktree" &&
               !value.some((project) => project.id === current.projectId && project.canWorktree)
-              ? { ...current, workspace: "folder" } : current);
+              ? { ...current, workspace: "folder", baseRef: null } : current);
           }
           return;
         } catch {
@@ -118,7 +119,7 @@ export function useChat(data: DesktopData) {
     projectRequest.current = null;
     await loadProjects();
     // The ref too, so a send right after picking the folder already runs there.
-    targetRef.current = { projectId: added.id, workspace: "folder" };
+    targetRef.current = { projectId: added.id, workspace: "folder", baseRef: null };
     if (mounted.current) setTarget(targetRef.current);
     return added;
   }, [data, loadProjects]);
@@ -128,7 +129,7 @@ export function useChat(data: DesktopData) {
     projectRequest.current?.controller.abort();
     projectRequest.current = null;
     setProjects([]);
-    setTarget({ projectId: null, workspace: "folder" });
+    setTarget({ projectId: null, workspace: "folder", baseRef: null });
     void loadProjects();
     void loadThreads();
   }, [loadThreads, loadProjects]);
@@ -185,7 +186,13 @@ export function useChat(data: DesktopData) {
   }, [loadThreads, loadArchived, archived, newChat]);
   const manage = useCallback((id: string, action: ThreadAction) =>
     changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive"), [data, changeThread]);
-  const remove = useCallback((id: string) => changeThread(id, () => data.deleteChatThread(id), true), [data, changeThread]);
+  const remove = useCallback((id: string) => {
+    setKeptWorktree(null);
+    return changeThread(id, async () => {
+      const result = await data.deleteChatThread(id);
+      if (mounted.current && result?.keptWorktree) setKeptWorktree(result.keptWorktree);
+    }, true);
+  }, [data, changeThread]);
   /** How many runs archiving this thread cancels: the active one and every queued message. */
   const runsToCancel = useCallback(async (id: string) => {
     const thread = await data.readChatThread(id);
@@ -201,7 +208,7 @@ export function useChat(data: DesktopData) {
       /** The id the server stores the message under; the same id on a retry never posts it twice. */
       messageId?: string;
       /** Where it was typed, fixed at submit: this thread, else a new chat in this project and workspace. */
-      where?: { projectId: string | null; workspace: "folder" | "worktree"; threadId: string | null };
+      where?: { projectId: string | null; workspace: "folder" | "worktree"; baseRef?: string | null; threadId: string | null };
       /** The new chat exists (called even after the view moved on). */
       onCreated?: (threadId: string) => void;
       /** The server took the message (called even after the view moved on). */
@@ -267,7 +274,7 @@ export function useChat(data: DesktopData) {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace });
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}) });
         options?.onCreated?.(created.id);
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
@@ -398,8 +405,12 @@ export function useChat(data: DesktopData) {
     addProject: data.addProject ? addProject : undefined,
     target,
     /// Opens a new chat in this project (null: Scratch).
-    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder" }); },
-    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace })),
+    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder", baseRef: null }); },
+    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null })),
+    /// The branch a new worktree starts from (null: the project's current branch).
+    setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef })),
+    /// The worktree a deleted chat left behind because it held unsaved changes.
+    keptWorktree, dismissKeptWorktree: () => setKeptWorktree(null),
     pending,
     following, followUpError, updateQueued,
     send,

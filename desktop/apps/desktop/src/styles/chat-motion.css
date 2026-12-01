@@ -84,6 +84,8 @@
 .diff-view [data-line="del"] { color: #d64545; background: color-mix(in srgb, #d64545 10%, transparent); }
 .diff-view [data-line="hunk"] { color: var(--mute); }
 .runs-in { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font: 500 13px/18px var(--font); }
+.runs-in-block, .base-branch { display: grid; justify-items: center; gap: 8px; }
+.base-branch .git-branches { justify-content: center; max-height: 132px; overflow: auto; }
 .runs-in b { color: var(--ink); font-weight: 600; }
 .runs-in [role="radiogroup"] { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
 .runs-in [role="radio"] { padding: 3px 10px; border: 0; border-radius: 999px; background: none; color: var(--dim); font: inherit; }

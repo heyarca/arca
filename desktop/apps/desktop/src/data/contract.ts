@@ -120,6 +120,8 @@ export type ChatSelection = {
   /** New chats only: the project folder to work in, and whether in the folder or a new worktree. */
   projectId?: string;
   workspace?: "folder" | "worktree";
+  /** A new worktree starts from this local branch; unset means the project's current branch. */
+  baseRef?: string;
   /** "plan" asks for a plan first; the thread keeps the mode until it changes. */
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
@@ -227,6 +229,8 @@ export interface DesktopData {
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
+  /** The local branches of a project's folder, for choosing where a new worktree starts. */
+  projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
   threadDiff?(threadId: string): Promise<ChatDiff>;
   turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
@@ -250,7 +254,8 @@ export interface DesktopData {
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
-  deleteChatThread(threadId: string): Promise<void>;
+  /** Names the worktree that stayed (it had unsaved changes); archiving never removes one. */
+  deleteChatThread(threadId: string): Promise<{ keptWorktree?: string } | null | void>;
   /** Rename, pin or archive a thread through the engine's thread commands. */
   manageChatThread?(threadId: string, action: ThreadAction): Promise<void>;
   listArchivedChatThreads?(): Promise<ChatThread[]>;

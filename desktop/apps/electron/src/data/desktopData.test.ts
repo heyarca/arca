@@ -38,12 +38,14 @@ describe("electronDesktopData", () => {
     await data.runGit!("a/b", { kind: "push", branch: "fix" });
     await data.threadBranches!("a/b");
     await data.runGit!("a/b", { kind: "switchBranch", branch: "fix", name: "main" });
+    await data.projectBranches!("p/1");
     const calls = transport.mock.calls;
     expect(calls.map(([url, init]) => [String(url), init?.method])).toEqual([
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "GET"],
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "POST"],
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git/branches", "GET"],
       ["http://127.0.0.1:1234/v3/chat/threads/a%2Fb/git", "POST"],
+      ["http://127.0.0.1:1234/v3/chat/projects/p%2F1/branches", "GET"],
     ]);
     expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ kind: "push", branch: "fix" });
     expect(JSON.parse(String(calls[3]?.[1]?.body))).toEqual({ kind: "switchBranch", branch: "fix", name: "main" });

@@ -78,12 +78,14 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
 }
 
 /// The project a new chat runs in and how: the project folder itself, or a new worktree of it
-/// off its current branch. Without a project the chat runs in the scratch folder.
+/// off a local branch (the checked-out one unless `base_ref` names another). Without a project
+/// the chat runs in the scratch folder.
 pub(super) async fn workspace(
     s: &App,
     rpc: &T3Client,
     project: Option<&str>,
     worktree: bool,
+    base_ref: Option<&str>,
 ) -> Result<(Value, Value)> {
     let Some(id) = project else {
         let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
@@ -102,9 +104,92 @@ pub(super) async fn workspace(
     let root = p["workspaceRoot"]
         .as_str()
         .ok_or(Failure("unknown project"))?;
-    let branch =
-        worktree_branch(root).ok_or(Failure("a worktree needs a Git folder on a branch"))?;
+    let branch = match base_ref {
+        None => {
+            worktree_branch(root).ok_or(Failure("a worktree needs a Git folder on a branch"))?
+        }
+        Some(want) => {
+            let refs = super::git::local_refs(rpc, root).await?;
+            listed_branch(&refs, want)
+                .ok_or(Failure("choose a local branch of this project"))?
+                .to_owned()
+        }
+    };
     Ok((p["id"].clone(), json!({"type":"worktree","baseRef":branch})))
+}
+
+/// `want` only if the engine listed it as a local branch, so caller text never reaches git.
+fn listed_branch<'a>(refs: &'a Value, want: &str) -> Option<&'a str> {
+    super::git::local_names(refs)
+        .into_iter()
+        .find(|name| *name == want)
+}
+
+/// The local branches a new worktree can start from, and the checked-out one.
+pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    let root = shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == id)
+        .and_then(|p| p["workspaceRoot"].as_str())
+        .ok_or(Failure("unknown project"))?;
+    let refs = super::git::local_refs(&s.rpc().await?, root).await?;
+    Ok(Json(super::git::branch_list(&refs)))
+}
+
+/// Whether `git status` shows nothing to lose in the worktree. Unreadable counts as not clean.
+fn worktree_clean(path: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["-C", path, "status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.is_empty())
+}
+
+/// After a thread is deleted: takes down the worktree it owned unless it holds uncommitted work
+/// or another thread still uses it. Returns the path when the worktree stays.
+pub(super) async fn drop_worktree(
+    s: &App,
+    rpc: &T3Client,
+    project: &Value,
+    path: &str,
+) -> Option<String> {
+    let keep = || Some(path.to_owned());
+    if !std::path::Path::new(path).exists() {
+        return None;
+    }
+    let shell = match s.engine().await {
+        Ok(engine) => engine.read("/api/orchestration/shell").await.ok(),
+        Err(_) => None,
+    };
+    let Some(shell) = shell else {
+        return keep();
+    };
+    let in_use = shell["threads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|t| t["worktreePath"] == path);
+    let root = shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == *project)
+        .and_then(|p| p["workspaceRoot"].as_str());
+    let (Some(root), false) = (root, in_use) else {
+        return keep();
+    };
+    if root == path || !worktree_clean(path) {
+        return keep();
+    }
+    match rpc
+        .unary("vcs.removeWorktree", &json!({"cwd":root,"path":path}))
+        .await
+    {
+        Ok(_) => None,
+        Err(_) => keep(),
+    }
 }
 
 /// Files the agent changed in this thread, summed over its checkpoints.
@@ -210,6 +295,54 @@ pub(super) async fn open_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_base_branch_must_be_one_the_engine_listed_as_local() {
+        let refs = json!({"refs":[
+            {"name":"work","current":true},{"name":"main","current":false},
+            {"name":"origin/main","isRemote":true,"current":false}]});
+        assert_eq!(listed_branch(&refs, "main"), Some("main"));
+        assert_eq!(listed_branch(&refs, "work"), Some("work"));
+        for bad in ["origin/main", "--detach", "gone", "main;ls", "", "HEAD"] {
+            assert_eq!(listed_branch(&refs, bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_worktree_with_changes_is_not_clean() {
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "{args:?}");
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let wt = tmp.path().join("wt");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+        );
+        let path = wt.to_str().unwrap();
+        assert!(worktree_clean(path));
+        std::fs::write(wt.join("new.txt"), "unsaved").unwrap();
+        assert!(!worktree_clean(path), "untracked file");
+        git(&wt, &["add", "new.txt"]);
+        assert!(!worktree_clean(path), "staged file");
+        git(&wt, &["commit", "-q", "-m", "save"]);
+        assert!(worktree_clean(path), "committed work is safe");
+        assert!(!worktree_clean(
+            tmp.path().join("missing").to_str().unwrap()
+        ));
+    }
 
     #[test]
     fn changes_sum_ready_checkpoints_and_rows_skip_scratch() {

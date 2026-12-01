@@ -188,6 +188,8 @@ export type QueuedMessage = {
   /** Where it was typed: a new chat in this project folder or worktree, or this thread once created. */
   projectId: string | null;
   workspace: "folder" | "worktree";
+  /** The local branch a new worktree starts from; unset: the project's current branch. */
+  baseRef?: string;
   threadId: string | null;
   /** The provider the user clicked Connect for; it goes out only on that one. */
   driver?: string;
@@ -203,7 +205,7 @@ function readQueued(owner: string): QueuedMessage | null {
     if (typeof q.id !== "string" || typeof q.text !== "string" || !q.text.trim()) return null;
     return {
       id: q.id, text: q.text, projectId: typeof q.projectId === "string" ? q.projectId : null,
-      workspace: q.workspace === "worktree" ? "worktree" : "folder", threadId: typeof q.threadId === "string" ? q.threadId : null,
+      workspace: q.workspace === "worktree" ? "worktree" : "folder", ...(q.workspace === "worktree" && typeof q.baseRef === "string" ? { baseRef: q.baseRef } : {}), threadId: typeof q.threadId === "string" ? q.threadId : null,
       ...(typeof q.driver === "string" ? { driver: q.driver } : {}), ...(typeof q.provider === "string" ? { provider: q.provider } : {}),
     };
   } catch { return null; }

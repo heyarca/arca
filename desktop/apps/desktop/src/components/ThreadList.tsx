@@ -172,6 +172,8 @@ export function ThreadList({ chat, active, onOpen }: {
         onKeyDown={(event) => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} />}
       {searching && messageSearch.searching && <p className="thread-note" role="status">{t("searchMessagesHint")}</p>}
       {chat.actionFailed && <p className="thread-note" role="alert">{t("threadActionError")}</p>}
+      {chat.keptWorktree && <div className="thread-note" role="status"><p>{t("worktreeKept").replace("{path}", chat.keptWorktree)}</p>
+        <button className="button" type="button" onClick={chat.dismissKeptWorktree}>{t("closeSheet")}</button></div>}
       {chat.threads === null ? <p className="thread-note" role="status">{t("loading")}</p>
         : chat.threads === "error" ? <div className="thread-note" role="alert"><p>{t("loadError")}</p>
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
