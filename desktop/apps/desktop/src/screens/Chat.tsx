@@ -435,11 +435,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, welcomeEx
         <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
-          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} />
-            <button type="button" className="composer-round" aria-label={t("terminalToggle")} title={t("terminalToggle")} aria-pressed={terminal} onClick={() => setTerminal(!terminal)}><Icon name="terminal" /></button></>}
+          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
+            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
           trailing={<>
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
-            {onRecord && <button type="button" className="composer-round" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
+            {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /><span>{t("composerRecord")}</span></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />

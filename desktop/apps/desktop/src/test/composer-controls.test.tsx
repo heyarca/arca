@@ -7,6 +7,10 @@ import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
+async function openTerminalFromMenu() {
+  fireEvent.click(await screen.findByRole("button", { name: labels.attachMenu }));
+  fireEvent.click(within(screen.getByRole("menu", { name: labels.attachMenu })).getByRole("menuitemcheckbox", { name: /terminal/i }));
+}
 const at = "2026-11-30T09:00:00Z";
 const threads: ChatThread[] = [
   { id: "one", title: "First", createdAt: at, updatedAt: at, messages: [{ id: "m1", role: "assistant", markdown: "Keep the release notes short", createdAt: at }] },
@@ -48,7 +52,7 @@ describe("composer controls", () => {
     render(<App data={withProviders({ sendChatMessage: async (_id, _text, onDelta, selection) => { sends.push(selection); onDelta("ok"); return { id: "r", role: "assistant", markdown: "ok", createdAt: at }; } })} />);
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
-    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` });
+    const button = await screen.findByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude · ${labels.modelBillingUnknown}` });
     fireEvent.click(button);
     const picker = within(screen.getByRole("dialog", { name: labels.modelPicker }));
     fireEvent.click(picker.getByRole("button", { name: "Gemini" }));
@@ -61,7 +65,7 @@ describe("composer controls", () => {
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: labels.modelPicker })).toBeNull());
     expect(screen.getByText("Keep the release notes short")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude · ${labels.modelBillingUnknown}` })).toBeTruthy();
     // The pick rides along with the next turn, as the contract's ChatSelection.
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
@@ -69,9 +73,9 @@ describe("composer controls", () => {
     // Closed, ⌘2 switches threads again; the other thread keeps its own default.
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(await screen.findByText("Second body")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `${labels.modelPicker}: Fable 5.2 ${"Medium"} · Claude · ${labels.modelBillingUnknown}` })).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
-    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude` })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `${labels.modelPicker}: Opus 5.5 ${"High"} · Claude · ${labels.modelBillingUnknown}` })).toBeTruthy();
   });
 
   it("localizes both service tiers in Korean", async () => {
@@ -81,6 +85,36 @@ describe("composer controls", () => {
     const speed = within(screen.getByRole("radiogroup", { name: catalogs.ko.modelSpeed }));
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedStandard })).toBeTruthy();
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
+  });
+
+  it("keeps the model's full name accessible, distinguishes billing, and separates Record from Talk", async () => {
+    const data = withProviders({ talk: {
+      prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
+      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
+    } });
+    render(<App data={data} />);
+    const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable 5.2 Medium · Claude · ${labels.modelBillingUnknown}$`) });
+    expect(model.getAttribute("title")).toContain("Fable 5.2 Medium");
+    expect(screen.getByText(labels.modelBillingUnknownShort)).toBeTruthy();
+    const composer = within(screen.getByRole("textbox", { name: labels.talkToArca }).closest(".composer") as HTMLElement);
+    const record = composer.getByRole("button", { name: labels.composerRecord });
+    const talk = composer.getByRole("button", { name: labels.talkStart });
+    expect(record.querySelector("svg path")?.getAttribute("d")).not.toBe(talk.querySelector("svg path")?.getAttribute("d"));
+    expect(record.textContent).toBe(labels.composerRecord);
+    expect(talk.textContent).toBe(labels.talkStart);
+  });
+
+  it("keeps terminal's pressed state in the plus menu and keyboard shortcut", async () => {
+    render(<App data={fixtureData()} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.attachMenu }));
+    const item = within(screen.getByRole("menu", { name: labels.attachMenu })).getByRole("menuitemcheckbox", { name: /terminal/i });
+    expect(item.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(item);
+    expect(await screen.findByRole("region", { name: labels.terminal })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: labels.attachMenu }));
+    expect(within(screen.getByRole("menu", { name: labels.attachMenu })).getByRole("menuitemcheckbox", { name: /terminal/i }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    await waitFor(() => expect(screen.queryByRole("region", { name: labels.terminal })).toBeNull());
   });
 
   it("opens the plus menu and says attachments are not connected yet", async () => {
@@ -157,7 +191,7 @@ describe("stop", () => {
     await screen.findByText("Keep the release notes short");
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "Go" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
-    fireEvent.click(await screen.findByRole("button", { name: labels.chatStop }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.chatStopTask }));
     await waitFor(() => expect(stopped).toEqual(["one"]));
     expect(await screen.findByRole("button", { name: labels.send })).toBeTruthy();
   });
@@ -282,7 +316,7 @@ describe("terminal and documents", () => {
     render(<App data={data} />);
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
-    fireEvent.click(screen.getByRole("button", { name: labels.terminalToggle }));
+    await openTerminalFromMenu();
     expect(await screen.findByRole("region", { name: labels.terminal })).toBeTruthy();
     expect(opened).toEqual(["one"]);
     fireEvent.keyDown(window, { key: "j", metaKey: true });
@@ -298,7 +332,7 @@ describe("terminal and documents", () => {
         return { write() {}, resize() {}, close() {} };
       }, closeTerminal,
     })} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.terminalToggle }));
+    await openTerminalFromMenu();
     const panel = await screen.findByRole("region", { name: labels.terminal });
     fireEvent.keyDown(panel, { key: "t", metaKey: true });
     expect(slots).toEqual([0, 1]);
@@ -341,7 +375,7 @@ describe("terminal and documents", () => {
         return { write() {}, resize() {}, close() {} };
       },
     })} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.terminalToggle }));
+    await openTerminalFromMenu();
     act(() => sessions[0]!("error"));
     expect(await screen.findByText(labels.terminalDisconnected)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: labels.terminalReconnect }));
