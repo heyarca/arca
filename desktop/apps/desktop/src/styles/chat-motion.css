@@ -12,6 +12,7 @@
 .typing-bubble i { width: 6px; height: 6px; border-radius: 50%; background: var(--mute); opacity: .5; }
 
 .working-row { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--mute); font: 500 13px/18px var(--font); }
+.swift-chat-thread > .working-row { width: min(100%, 680px); margin-inline: auto; }
 .working-label { color: var(--dim); }
 .working-clock { font-variant-numeric: tabular-nums; }
 
