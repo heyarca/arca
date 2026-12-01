@@ -236,6 +236,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Narrow panes: the centered title would sit under the back and Stop buttons. */
+@container (max-width: 640px) {
+  .swift-actions .run-header { gap: 8px; align-items: flex-start; }
+  .swift-actions .run-title { position: static; flex: 1 1 0; justify-content: flex-start; padding-inline: 0; pointer-events: auto; }
+  .swift-actions .run-title { flex-wrap: wrap; }
+  .swift-actions .run-title .detail-title-pill { display: block; flex: 1 1 auto; min-width: 0; line-height: 40px; }
+}
 .swift-actions .detail-back,
 .swift-actions .detail-stop {
   display: inline-flex;

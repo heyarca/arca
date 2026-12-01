@@ -16,6 +16,7 @@ import { RunTimeline } from "../../components/runs/RunTimeline";
 import { WorkflowGraph } from "../../components/runs/WorkflowGraph";
 import { errorKey, runStateKey } from "../../components/runs/labels";
 import { useCurrentOwnerGeneration } from "../../data/ownerGeneration";
+import { deriveTaskTitle } from "../../data/taskTitle";
 
 type Desktop = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
 
@@ -136,7 +137,7 @@ export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
   data: HarnessData; desktop: Desktop; runId: string; onBack: () => void;
   // Presentation-only notification of the applied run state for the list pane;
   // the reducer, requests and epoch fences are unaffected.
-  onRunChange?: (summary: RunSummary) => void;
+  onRunChange?: (summary: RunSummary, title: string | null) => void;
 }) {
   const { t } = useLanguage();
   const [view, dispatch] = useReducer(runViewReducer, null, emptyRunView);
@@ -198,15 +199,21 @@ export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
     const steps = new Map<WorkflowStep, StepStatus>();
     let files: DiffFile[] | null = null;
     let approval: ApprovalSummary | null = null;
-    let title: string | null = null;
+    let prompt: string | null = null;
+    let reply: string | null = null;
+    let prTitle: string | null = null;
     const resolutions = new Map<string, ApprovalState>();
     for (const event of view.events) {
       const kind = event.kind;
       switch (kind.type) {
         case "workflowStep": steps.set(kind.step, kind.status); break;
         case "diffAvailable": files = kind.files; break;
-        case "userMessage": title ??= kind.text; break;
-        case "approvalRequested": approval = kind.approval; break;
+        case "userMessage": if (deriveTaskTitle(kind.text)) prompt ??= kind.text; break;
+        case "agentMessage": if (deriveTaskTitle(kind.text)) reply ??= kind.text; break;
+        case "approvalRequested":
+          approval = kind.approval;
+          if (kind.approval.action.type === "draftPullRequest") prTitle ??= kind.approval.action.title;
+          break;
         case "approvalResolved": resolutions.set(kind.approvalId, kind.state); break;
         default: break;
       }
@@ -215,7 +222,7 @@ export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
       const resolved = resolutions.get(approval.approvalId);
       if (resolved !== undefined) approval = { ...approval, state: resolved };
     }
-    return { steps, files, approval, title };
+    return { steps, files, approval, title: deriveTaskTitle(prompt, prTitle, reply) };
   }, [view.events]);
   const approval = useMemo(() => {
     if (!derived.approval) return null;
@@ -230,8 +237,8 @@ export function RunDetail({ data, desktop, runId, onBack, onRunChange }: {
   const liveRun = view.run;
   useEffect(() => {
     if (!onRunChange || liveRun === null) return;
-    onRunChange({ ...liveRun.summary, state: liveRun.state, lastEventSequence: view.sequence });
-  }, [onRunChange, liveRun, view.sequence]);
+    onRunChange({ ...liveRun.summary, state: liveRun.state, lastEventSequence: view.sequence }, derived.title);
+  }, [onRunChange, liveRun, view.sequence, derived.title]);
 
   async function respond(decision: ApprovalDecision) {
     if (!approval || view.pending !== null) return;

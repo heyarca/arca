@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { DesktopData } from "../data/contract";
 import type {
@@ -601,6 +601,25 @@ describe("Workflow graph", () => {
     expect(steps.find((step) => step.getAttribute("data-step") === "intake")?.textContent).toContain(labels.stateSucceeded);
     expect(steps.find((step) => step.getAttribute("data-step") === "edit")?.textContent).toContain(labels.stateRunning);
     expect(steps.find((step) => step.getAttribute("data-step") === "worktree")?.textContent).toContain(labels.stepPending);
+  });
+});
+
+describe("Untitled runs", () => {
+  it("derives the title from the run text and falls back to the generic label only when there is none", async () => {
+    const fx = harnessFixture({ runs: [{ run: summary(), title: null }], events: baseEvents() });
+    renderActions(fx);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.untitledRun) }));
+    const article = await screen.findByRole("article");
+    expect(await within(article).findByRole("heading", { name: title })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(labels.untitledRun)).toBeNull());
+
+    cleanup();
+    const empty = harnessFixture({ runs: [{ run: summary(), title: null }], events: [event(1, { type: "stateChanged", from: "queued", to: "running" })] });
+    renderActions(empty);
+    fireEvent.click(screen.getByRole("button", { name: segmentNames.running }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.untitledRun) }));
+    expect(await screen.findByRole("heading", { name: labels.untitledRun })).toBeTruthy();
   });
 });
 

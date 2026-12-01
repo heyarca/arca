@@ -15,6 +15,7 @@ import { useLanguage } from "../../strings/language";
 import type { StringKey } from "../../strings/catalog";
 import { errorKey, runStateKey } from "../../components/runs/labels";
 import { NewRunForm } from "./NewRunForm";
+import { deriveTaskTitle } from "../../data/taskTitle";
 import { RunDetail } from "./RunDetail";
 import "../../styles/actions.css";
 import "../../styles/swift-actions.css";
@@ -120,18 +121,19 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   // The open run's applied state feeds its own list row; older replies never
   // move a row backwards. The callback stays stable so RunDetail notifies once
   // per applied change.
-  const handleRunChange = useCallback((changed: RunSummary) => {
+  const handleRunChange = useCallback((changed: RunSummary, derivedTitle: string | null) => {
     setRuns((current) => {
       if (current === null) return current;
       const index = current.findIndex(({ run }) => run.runId === changed.runId);
       if (index === -1) return current;
       const row = current[index]!;
       if (changed.lastEventSequence < row.run.lastEventSequence) return current;
-      if (changed.state === row.run.state && changed.lastEventSequence === row.run.lastEventSequence) return current;
+      const title = deriveTaskTitle(row.title) ?? derivedTitle;
+      if (changed.state === row.run.state && changed.lastEventSequence === row.run.lastEventSequence && title === row.title) return current;
       const next = current.slice();
       next[index] = {
         run: { ...row.run, state: changed.state, lastEventSequence: changed.lastEventSequence },
-        title: row.title,
+        title,
       };
       return next;
     });
@@ -249,7 +251,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
                     onClick={() => { setSelectedId(run.runId); setFormOpen(false); }}>
                     <span className="swift-caption">
                       <SwiftGlyph name={cardGlyph[run.state]} />
-                      <span className="swift-caption-label">{title ?? t("untitledRun")}</span>
+                      <span className="swift-caption-label">{deriveTaskTitle(title) ?? t("untitledRun")}</span>
                       <span className="swift-caption-trailing">{run.projectId}{t("actionsUi.separator")}<time dateTime={run.updatedAt}>{dateAndTime(run.updatedAt, lang)}</time></span>
                     </span>
                     <span className="swift-pill">

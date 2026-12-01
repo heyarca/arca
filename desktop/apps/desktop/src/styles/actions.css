@@ -18,20 +18,59 @@
   margin: 0;
   padding: 0;
 }
+/* One chip per step: a state mark and a single label. The status word stays
+   in the DOM (visually hidden) for screen readers. */
 .workflow-step {
-  display: flex;
+  --step-tone: var(--line2);
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-md);
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 12px 5px 8px;
   border: solid 1px var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--surface2);
-  font: var(--type-caption);
+  color: var(--mute);
+  font: 500 0.8125rem / 1.25 var(--font);
 }
-.workflow-step[data-status="running"] { border-color: var(--line2); background: var(--surface3); }
-.workflow-step[data-status="succeeded"] strong { color: var(--dim); }
-.workflow-step[data-status="failed"] { border-color: var(--rec); }
-.workflow-step[data-status="skipped"] { color: var(--mute); }
+.workflow-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--step-tone);
+  border-radius: 50%;
+  color: #fff;
+}
+.workflow-mark .icon { width: 11px; height: 11px; stroke-width: 2.4; }
+.workflow-step[data-status="running"] {
+  --step-tone: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface2));
+  color: var(--ink);
+}
+.workflow-step[data-status="running"] .workflow-mark::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: workflow-pulse 1.4s ease-in-out infinite;
+}
+.workflow-step[data-status="succeeded"] { --step-tone: var(--accent); color: var(--dim); }
+.workflow-step[data-status="succeeded"] .workflow-mark { background: var(--accent); }
+.workflow-step[data-status="failed"] { --step-tone: var(--rec); border-color: var(--rec); color: var(--ink); }
+.workflow-step[data-status="failed"] .workflow-mark { background: var(--rec); }
+.workflow-step[data-status="skipped"] .workflow-mark { border-style: dashed; }
+.workflow-step[data-status="skipped"] .workflow-label { text-decoration: line-through; }
+@keyframes workflow-pulse { 50% { transform: scale(.55); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  .workflow-step[data-status="running"] .workflow-mark::after { animation: none; }
+}
 
 .run-timeline { max-width: 46rem; }
 .timeline-item[data-role="agent"] { justify-self: start; }
