@@ -251,6 +251,7 @@ mod http_tests {
             binary: dir.join("t3"),
             git_card_engine: false,
             voice_sessions: Default::default(),
+            checkpoint_writes: Default::default(),
             turns: Default::default(),
             engine: tokio::sync::Mutex::new(None),
             memory,
@@ -535,10 +536,11 @@ mod http_tests {
             .post("/v3/chat/threads/arca-briefings/stop", json!({}))
             .await;
         assert_eq!(status, 400);
+        // main's delete handler now answers Json (200) after the guard refuses the engine call.
         let (status, _) = server
             .post("/v3/chat/threads/arca-briefings/delete", json!({}))
             .await;
-        assert_eq!(status, 400);
+        assert_eq!(status, 200);
         let (status, _) = server
             .post(
                 "/v3/chat/threads/arca-briefings/manage",

@@ -565,7 +565,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
 /// Briefings conversation is read-only and never reaches the engine.
 async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     if briefing::is_reserved(&id) {
-        return Ok(readonly_thread());
+        return Ok(Json(Value::Null));
     }
     let p = s.detail(&id).await?;
     let rpc = s.rpc().await?;

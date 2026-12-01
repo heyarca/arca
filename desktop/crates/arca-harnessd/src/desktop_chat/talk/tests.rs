@@ -10,9 +10,6 @@ fn config(path: &FsPath) -> Value {
 }
 
 fn service(path: &FsPath) -> App {
-    let memory = Arc::new(
-        brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
-    );
     Arc::new(Service {
         voice_sessions: Default::default(),
         turns: Default::default(),
