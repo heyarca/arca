@@ -100,8 +100,10 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
     setIssue(null);
     try {
       await action();
+      return command.current === requested;
     } catch (error) {
       if (command.current === requested) setIssue(recordingIssue(error));
+      return false;
     } finally {
       if (command.current === requested) setPending(null);
     }
@@ -115,9 +117,9 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
   return {
     state: visible, issue, busy, isCurrent,
     start: () => run(() => data.start(true)),
-    pause: () => run(data.pause),
-    resume: () => run(data.resume),
-    stop: () => run(data.stop),
-    recover: () => run(data.recover),
+    pause: async () => { await run(data.pause); },
+    resume: async () => { await run(data.resume); },
+    stop: async () => { await run(data.stop); },
+    recover: async () => { await run(data.recover); },
   };
 }

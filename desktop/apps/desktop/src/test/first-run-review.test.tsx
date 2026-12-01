@@ -77,12 +77,19 @@ describe("first message before an AI is connected", () => {
     let rows = [ai("codex", "signIn")];
     const createChatThread = vi.fn<(s?: ChatSelection) => Promise<ChatThread>>(async () => ({ id: "t1", title: "", createdAt: at, updatedAt: at, messages: [] }) as ChatThread);
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage: reply(), createChatThread, listChatProviders: async () => rows,
-      listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a" }, { id: "b", title: "Beta", workspaceRoot: "/b" }] })} />);
+      listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a" }, { id: "b", title: "Beta", workspaceRoot: "/b" }, { id: "c", title: "Gamma", workspaceRoot: "/c" }] })} />);
     fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
     await screen.findByRole("region", { name: labels.firstRunTitle });
     type("fix alpha");
     expect(await card().findByText("fix alpha")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New chat in Beta" }));
+    expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
+    type("fix beta");
+    expect(await card().findByText("fix beta")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    expect(await card().findByText("fix alpha")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New chat in Gamma" }));
+    expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
     rows = [ai("codex", "ready")];
     await act(async () => window.dispatchEvent(new Event("focus")));
     await screen.findByRole("button", { name: labels.firstChipPlan });

@@ -84,9 +84,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const ai = useAiStatus(data);
   // A first message typed before any AI is connected waits here, for this owner and where it was
   // typed, and goes out once an AI that can take it is ready. It is cleared only once the server has it.
-  const [queued, setQueued] = useQueuedMessage(owner);
-  const [queueFailed, setQueueFailed] = useState(false);
-  const [replacement, setReplacement] = useState<{ text: string; resolve: (accepted: boolean) => void } | null>(null);
+  const [queued, setQueued] = useQueuedMessage(owner, { ...chat.target, threadId: chat.selectedId });
+  const [failedQueueId, setFailedQueueId] = useState<string | null>(null);
+  const queueFailed = Boolean(queued && queued.id === failedQueueId);
+  const [replacement, setReplacement] = useState<{ id: string; text: string; resolve: (accepted: boolean) => void } | null>(null);
   const [seed, setSeed] = useState<{ key: number; text: string } | null>(null);
   const [folderFailed, setFolderFailed] = useState(false);
   const [replied, setReplied] = useState(readReplied);
@@ -251,16 +252,20 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
     if (!chosen) return;
     queueSending.current = item.id;
-    setQueueFailed(false);
+    setFailedQueueId(null);
     try {
-      if (item.threadId && chat.selectedId !== item.threadId) await chat.openThread(item.threadId);
+      let createdThread: string | undefined;
       const ok = await chat.send(item.text, chosen, undefined, {
         messageId: item.id,
         where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
-        onCreated: (threadId) => setQueued(current => current?.id === item.id ? { ...current, threadId } : current),
-        onSaved: () => setQueued(current => current?.id === item.id ? null : current),
+        onCreated: (threadId) => {
+          createdThread = threadId;
+          setQueued({ ...item, threadId }, threadId);
+          setQueued(current => current?.id === item.id ? null : current);
+        },
+        onSaved: () => setQueued(current => current?.id === item.id ? null : current, createdThread),
       });
-      if (!ok) setQueueFailed(true);
+      if (!ok) setFailedQueueId(item.id);
     } finally { queueSending.current = null; }
   }, [ai.providers, selection, chat, setQueued]);
   // Which AI the waiting message goes to, and how it is paid for, shown before it goes out.
@@ -275,13 +280,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     const model = chosen ? provider.models.find((m) => m.id === chosen.model) : undefined;
     return { name: provider.name, billing: chosen ? billingOf(provider, model?.name) : null, connected: Boolean(chosen) };
   })();
-  // Resume on its own only where it was typed: the same new-chat folder or worktree, or its thread.
-  const here = queued ? queued.threadId ? chat.selectedId === queued.threadId
-    : !chat.selectedId && chat.target.projectId === queued.projectId && chat.target.workspace === queued.workspace : false;
   useEffect(() => {
-    if (!queued || !here || queueFailed || ai.ready !== true || chat.busy) return;
+    if (!queued || queueFailed || ai.ready !== true || chat.busy) return;
     void sendQueued(queued, false);
-  }, [queued, here, queueFailed, ai.ready, chat.busy, sendQueued]);
+  }, [queued, queueFailed, ai.ready, chat.busy, sendQueued]);
   async function fixInFolder() {
     setFolderFailed(false);
     let project;
@@ -293,29 +295,29 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     if (!queued) return;
     setSeed(current => ({ key: (current?.key ?? 0) + 1, text: queued.text }));
     setQueued(null);
-    setQueueFailed(false);
+    setFailedQueueId(null);
   }
   function submitDraft(text: string, steer = false) {
     pinned.current = true;
     const files = attachmentsRef.current;
-    if (ai.ready !== true && !chat.selectedId && !chat.busy) {
+    if (ai.ready !== true && !chat.busy) {
       // The waiting first message is kept across reloads as text; files cannot wait with it.
       if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
-        id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: null,
+        id: crypto.randomUUID(), text: text.trim(), projectId: chat.target.projectId, workspace: chat.target.workspace, threadId: chat.selectedId,
         ...(chat.target.workspace === "worktree" && chat.target.baseRef ? { baseRef: chat.target.baseRef } : {}),
         ...(ai.attempt ? { driver: ai.attempt.driver, ...(ai.attempt.provider ? { provider: ai.attempt.provider } : {}) } : {}),
       };
       // A second message never silently replaces the first: ask, and keep it in the composer until answered.
       if (queued && queued.text !== item.text) {
         replacement?.resolve(false);
-        return new Promise<boolean>((resolve) => setReplacement({ text: item.text, resolve: (accepted) => {
+        return new Promise<boolean>((resolve) => setReplacement({ id: queued.id, text: item.text, resolve: (accepted) => {
           setReplacement(null);
-          if (accepted) { setQueued(item); setQueueFailed(false); }
+          if (accepted) { setQueued(item); setFailedQueueId(null); }
           resolve(accepted);
         } }));
       }
-      if (!queued) { setQueued(item); setQueueFailed(false); }
+      if (!queued) { setQueued(item); setFailedQueueId(null); }
       return Promise.resolve(true);
     }
     const followUp: "steer" | "queue" | undefined = chat.busy && data.sendFollowUp ? (steer ? "steer" : "queue") : undefined;
@@ -436,11 +438,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         </div>}
       {!briefing && <div className="chat-composer-area">
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-        {queued && (here || !chat.selectedId) && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.text ?? null} via={queuedVia}
+        {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
-          onCancel={() => { setQueued(null); setQueueFailed(false); }}
+          onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
-        {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError" } as const)[talk.error])}</p>}
+        {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         <Composer key={seed?.key} initialDraft={seed?.text ?? initialDraft} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}

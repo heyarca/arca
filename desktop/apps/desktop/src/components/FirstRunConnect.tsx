@@ -202,10 +202,19 @@ export type QueuedMessage = {
   provider?: string;
 };
 
-const queueKey = (owner: string) => `arcaQueuedMessage:${owner}`;
-function readQueued(owner: string): QueuedMessage | null {
+type QueueTarget = Pick<QueuedMessage, "threadId" | "projectId" | "workspace"> & { baseRef?: string | null };
+
+function queueKey(owner: string, target: QueueTarget) {
+  const legacy = `arcaQueuedMessage:${owner}`;
+  if (!target.threadId && !target.projectId && target.workspace === "folder") return legacy;
+  return legacy + ":" + JSON.stringify(target.threadId
+    ? ["thread", target.threadId]
+    : ["draft", target.projectId, target.workspace, target.baseRef ?? null]);
+}
+
+function readQueued(key: string): QueuedMessage | null {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(queueKey(owner)) ?? "null");
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!value || typeof value !== "object") return null;
     const q = value as Partial<QueuedMessage>;
     if (typeof q.id !== "string" || typeof q.text !== "string" || !q.text.trim()) return null;
@@ -217,18 +226,36 @@ function readQueued(owner: string): QueuedMessage | null {
   } catch { return null; }
 }
 
-/** The one waiting first message of this owner, persisted across navigation and reloads. */
-export function useQueuedMessage(owner: string) {
-  const [queued, setQueued] = useState(() => readQueued(owner));
-  useEffect(() => { setQueued(readQueued(owner)); }, [owner]);
-  const update = useCallback((next: QueuedMessage | null | ((current: QueuedMessage | null) => QueuedMessage | null)) => {
-    setQueued(current => {
-      const value = typeof next === "function" ? next(current) : next;
-      try { if (value) localStorage.setItem(queueKey(owner), JSON.stringify(value)); else localStorage.removeItem(queueKey(owner)); } catch { /* kept for this session only */ }
-      return value;
-    });
-  }, [owner]);
-  return [queued, update] as const;
+export function useQueuedMessage(owner: string, target: QueueTarget) {
+  const [, render] = useState(0);
+  const memory = useRef<Record<string, QueuedMessage | null>>({});
+  const key = queueKey(owner, target);
+  const legacy = `arcaQueuedMessage:${owner}`;
+  const read = useCallback((scope: string) => {
+    if (scope in memory.current) return memory.current[scope] ?? null;
+    const item = readQueued(scope);
+    if (item && queueKey(owner, item) === scope) return item;
+    const previous = readQueued(legacy);
+    return previous && queueKey(owner, previous) === scope ? previous : null;
+  }, [owner, legacy]);
+  const write = useCallback((scope: string, value: QueuedMessage | null) => {
+    memory.current = { ...memory.current, [scope]: value };
+    try {
+      const previous = readQueued(legacy);
+      const previousScope = previous && queueKey(owner, previous);
+      if (previous && previousScope && previousScope !== legacy) {
+        if (previousScope !== scope && !readQueued(previousScope)) localStorage.setItem(previousScope, JSON.stringify(previous));
+        localStorage.removeItem(legacy);
+      }
+      if (value) localStorage.setItem(scope, JSON.stringify(value)); else localStorage.removeItem(scope);
+    } catch { /* kept for this session only */ }
+    render(revision => revision + 1);
+  }, [owner, legacy]);
+  const update = useCallback((next: QueuedMessage | null | ((current: QueuedMessage | null) => QueuedMessage | null), threadId?: string) => {
+    const scope = threadId ? queueKey(owner, { projectId: null, workspace: "folder", threadId }) : key;
+    write(scope, typeof next === "function" ? next(read(scope)) : next);
+  }, [owner, key, read, write]);
+  return [read(key), update] as const;
 }
 
 /** The waiting message above the composer: send, edit, cancel, or confirm a replacement. */

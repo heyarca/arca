@@ -111,14 +111,20 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     openChat(null);
     setDraft(text);
   }
-  const startRecording = () => {
+  const startRecording = async () => {
     if (!identity && !data.localMeetings) { openProfile(); return; }
+    setRecordRequested(true);
+    if (["idle", "finished", "failed"].includes(capture.state.phase)) {
+      if (data.localMeetings) {
+        if (!(await capture.start())) return;
+      } else {
+        void capture.start();
+      }
+    }
     setLibraryFocus(null);
     setPlace("library");
     setSheet(null);
-    setRecordRequested(true);
     setRecordingRequest((request) => request + 1);
-    if (["idle", "finished", "failed"].includes(capture.state.phase)) void capture.start();
   };
   const order = threadOrder(chat.threads);
   useEffect(() => {

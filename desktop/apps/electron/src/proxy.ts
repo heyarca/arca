@@ -151,8 +151,13 @@ function pumpResponse(
   );
   // Streams (the run events SSE endpoint) flow chunk by chunk; never buffer.
   upstreamResponse.pipe(clientResponse);
-  // A broken upstream ends the client stream; the UI surfaces it as unavailable.
-  upstreamResponse.on("error", () => clientResponse.destroy());
+  // SSE consumers handle an unexpected EOF as a disconnect. Finish the HTTP
+  // framing so Chromium receives the buffered events and then a clean EOF.
+  const events = upstreamResponse.headers["content-type"]?.startsWith("text/event-stream");
+  upstreamResponse.on("error", () => {
+    if (events) clientResponse.end();
+    else clientResponse.destroy();
+  });
   // A client that walks away must not keep the upstream stream alive.
   clientResponse.on("close", () => upstreamResponse.destroy());
 }

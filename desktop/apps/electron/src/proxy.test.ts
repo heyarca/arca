@@ -84,3 +84,19 @@ describe("harness proxy CORS for the briefing settings PUT", () => {
     expect(up.seen[0]?.authorization).toBe("Bearer caller-secret");
   });
 });
+
+
+it("delivers buffered terminal events before EOF when the daemon disconnects", async () => {
+  upstream = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write('event: terminal\ndata: {"type":"output"}\n\n');
+  });
+  await once(upstream.listen(0, "127.0.0.1"), "listening");
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("missing upstream port");
+  const response = await fetch(await startProxy(address.port) + "/v3/chat/terminal/scratch/stream");
+  const reader = response.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: terminal");
+  upstream.closeAllConnections();
+  await expect(reader.read()).resolves.toMatchObject({ done: true });
+});

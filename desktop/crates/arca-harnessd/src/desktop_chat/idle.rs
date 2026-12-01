@@ -3,7 +3,7 @@ use axum::{extract::Request, middleware::Next};
 use std::sync::Mutex as SyncMutex;
 use tokio::{sync::OwnedRwLockReadGuard, time::Instant};
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -76,10 +76,13 @@ pub(super) struct Turn {
 }
 
 pub(super) async fn request(State(s): State<App>, request: Request, next: Next) -> Response {
-    if request.uri().path() == "/v3/chat/providers"
-        && axum::extract::Query::<CatalogQuery>::try_from_uri(request.uri())
-            .is_ok_and(|query| query.background)
-    {
+    let path = request.uri().path();
+    let background = request.method() == axum::http::Method::GET
+        && (path == "/v3/chat/threads"
+            || path == "/v3/chat/providers"
+                && axum::extract::Query::<CatalogQuery>::try_from_uri(request.uri())
+                    .is_ok_and(|query| query.background));
+    if background {
         return next.run(request).await;
     }
     let _activity = s.idle.track();

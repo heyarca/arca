@@ -33,9 +33,11 @@ pub(super) async fn command(
         let mut recording = recorder(true);
         if recording.start(&dir).is_err() {
             recording = recorder(false);
-            recording
-                .start(&dir)
-                .map_err(|_| Failure("microphone could not start"))?;
+            if recording.start(&dir).is_err() {
+                drop(recording);
+                sessions.remove_empty_session(&id.to_string())?;
+                return Err(Failure("microphone could not start"));
+            }
         }
         *slot = Some(Active { id, recording });
         let app = s.clone();
@@ -57,8 +59,7 @@ pub(super) async fn command(
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
-            let c = sessions
-                .candidates()?
+            let c = recoverable_sessions(&sessions)?
                 .into_iter()
                 .find(|c| {
                     !c.finished
@@ -96,11 +97,35 @@ pub(super) async fn command(
         let snap = a.recording.snapshot();
         json!({"phase":format!("{:?}",snap.phase).to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false})
     } else {
-        let recoverable = sessions
-            .candidates()?
+        let recoverable = recoverable_sessions(&sessions)?
             .iter()
             .any(|c| !c.finished || !s.dir.join(&c.session_id).join("meeting.json").exists());
         json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable})
     };
     Ok(Json(state))
+}
+
+fn recoverable_sessions(sessions: &OwnerSessions) -> Result<Vec<arca_audio::SessionCandidate>> {
+    let mut recoverable = Vec::new();
+    for candidate in sessions.candidates()? {
+        if !sessions.remove_empty_session(&candidate.session_id)? {
+            recoverable.push(candidate);
+        }
+    }
+    Ok(recoverable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_failed_captures_do_not_offer_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let sessions = OwnerSessions::open(temp.path(), "desktop").unwrap();
+        let id = Uuid::new_v4().to_string();
+        sessions.create(&id).unwrap();
+        assert!(recoverable_sessions(&sessions).unwrap().is_empty());
+        assert!(sessions.candidates().unwrap().is_empty());
+    }
 }

@@ -85,8 +85,7 @@ export interface ElectronHarnessOptions {
   /// followed by one final error page. Production uses the default.
   reconnectDelaysMs?: number[];
   /// Startup found no harnessd config, so only the bundled chat daemon runs
-  /// and it has no run routes: a 404 there means no runs. Anywhere else a
-  /// 404 is a real failure the panel shows with its retry.
+  /// and it has no run routes.
   chatOnly?: boolean;
 }
 
@@ -95,13 +94,8 @@ export function electronHarnessData(options: ElectronHarnessOptions): HarnessDat
   const reconnectDelaysMs = options.reconnectDelaysMs ?? RECONNECT_DELAYS_MS;
 
   const listRuns = async (): Promise<RunListItem[]> => {
-    try {
-      return (await client.json<RunListWire>("GET", "/v3/runs")).runs;
-    } catch (error) {
-      // The bundled chat daemon alone (a Mac without a harnessd config) has no run routes: no runs, not a failure.
-      if (options.chatOnly && typeof error === "object" && error && "code" in error && error.code === "notFound") return [];
-      throw error;
-    }
+    if (options.chatOnly) return [];
+    return (await client.json<RunListWire>("GET", "/v3/runs")).runs;
   };
 
   // The daemon answers 201 for a new run and 200 for the same idempotency key

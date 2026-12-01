@@ -74,7 +74,7 @@ export function Insights({ data, memory, chat, harness }: {
     <div className="insights">
       <header className="insights-header"><h1>{t("insights")}</h1></header>
       <dl className="insights-stats">
-        {stats.filter(({ value }) => value !== null).map(({ label, value }) => <div key={label} className="insights-stat">
+        {stats.map(({ label, value }) => <div key={label} className="insights-stat">
           <dt>{label}</dt><dd>{format(value)}</dd>
         </div>)}
       </dl>
