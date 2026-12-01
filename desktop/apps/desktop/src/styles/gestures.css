@@ -1,4 +1,4 @@
-/* Highlight-to-Memory bar, emoji reaction row, and ARCA status badges
+/* Highlight-to-Memory bar and ARCA status badges
    (docs/architecture/v3/RELATIONSHIP-OS.md). Floating overlay near the
    selection, not a fixed panel. Honors reduced motion; color is never the
    only carrier of state — every control carries text or an accessible label. */
@@ -19,33 +19,6 @@
 .gesture-highlight-action:hover { background: var(--surface3); }
 .gesture-highlight-action .gesture-emoji { font-size: 15px; }
 
-.gesture-reaction-anchor { position: relative; }
-
-.gesture-reaction-bar {
-  display: flex; align-items: center; gap: 2px; padding: 2px 4px;
-  border-radius: 999px; background: var(--control);
-  border: 1px solid var(--line); box-shadow: var(--panel-shadow);
-  opacity: 0; pointer-events: none;
-}
-
-/* Reveal on keyboard focus, on direct hover, when the surrounding message row
-   is hovered (bar placed as its direct child), or from the anchor wrapper. */
-.gesture-reaction-bar:focus-within,
-.gesture-reaction-bar:hover,
-*:hover > .gesture-reaction-bar,
-.gesture-reaction-anchor:hover .gesture-reaction-bar { opacity: 1; pointer-events: auto; }
-
-@media (prefers-reduced-motion: no-preference) {
-  .gesture-reaction-bar { transition: opacity .15s ease; }
-}
-
-.gesture-reaction {
-  display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
-  border: 0; border-radius: 50%; background: none; font-size: 15px; line-height: 1;
-}
-.gesture-reaction:hover { background: var(--surface3); }
-.gesture-reaction[aria-pressed="true"] { background: var(--surface3); box-shadow: inset 0 0 0 1px var(--line2); }
-
 .gesture-badge {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px;
   border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
@@ -54,5 +27,4 @@
 .gesture-badge[data-status="awaitingApproval"] { border-color: var(--line2); }
 
 .gesture-highlight-action:focus-visible,
-.gesture-reaction:focus-visible,
-.dossier-cite-button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.dossier-cite-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

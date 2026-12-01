@@ -73,7 +73,8 @@ function relative(iso: string, lang: string) {
   if (!Number.isFinite(ms)) return null;
   const format = new Intl.RelativeTimeFormat(lang, { numeric: "auto", style: "narrow" });
   const minutes = Math.round(ms / 60000);
-  if (minutes < 60) return format.format(-Math.max(minutes, 0), "minute");
+  if (minutes < 1) return format.format(0, "second");
+  if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.round(minutes / 60);
   if (hours < 24) return format.format(-hours, "hour");
   return format.format(-Math.round(hours / 24), "day");

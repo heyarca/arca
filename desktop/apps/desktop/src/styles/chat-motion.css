@@ -15,14 +15,8 @@
 .working-label { color: var(--dim); }
 .working-clock { font-variant-numeric: tabular-nums; }
 
-/* Arca's reaction on the person's message, tucked under the bubble's corner. */
-.arca-reaction { justify-self: end; margin-top: -18px; margin-inline-end: 10px; display: inline-grid; place-items: center; min-width: 28px; height: 26px; padding: 0 6px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); font-size: 14px; line-height: 1; z-index: 1; }
-
 /* The last line of a streaming reply fades in, so new words arrive softly. */
 .chat-bubble[data-streaming="true"] .arca-markdown { mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), rgb(0 0 0 / 45%)); }
-
-.assistant-actions { display: flex; min-height: 0; }
-.assistant-actions .gesture-reaction-bar { margin-top: -6px; }
 
 /* Work log (T3 style): compact rows between a request and its reply. */
 .work-log { display: grid; gap: 2px; width: min(100%, 640px); padding: 6px 10px; border-radius: 14px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
@@ -54,7 +48,6 @@
   .thread-messages > li[data-fresh="true"] { animation: bubble-in .42s cubic-bezier(.34, 1.36, .64, 1) both; }
   .thread-messages > li[data-fresh="true"][data-role="user"] { transform-origin: 100% 100%; }
   .thread-messages > li[data-fresh="true"][data-role="assistant"] { transform-origin: 0 100%; }
-  .arca-reaction[data-fresh="true"] { animation: reaction-pop .5s cubic-bezier(.34, 1.8, .64, 1) .25s both; }
   .working-row, .work-row { animation: fade-up .28s ease-out both; }
   .chat-notice { animation: fade-up .24s ease-out both; }
 }
@@ -64,7 +57,6 @@
 @keyframes eye-blink { 0%, 86%, 100% { scale: 1 1; } 90% { scale: 1.08 .12; } 94% { scale: 1 1; } }
 @keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
 @keyframes bubble-in { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
-@keyframes reaction-pop { from { opacity: 0; transform: scale(.2); } to { opacity: 1; transform: none; } }
 @keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 /* Changed files and diff (T3's diff panel, inline). */

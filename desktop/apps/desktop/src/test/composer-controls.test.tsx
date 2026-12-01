@@ -100,8 +100,12 @@ describe("composer controls", () => {
     const record = composer.getByRole("button", { name: labels.composerRecord });
     const talk = composer.getByRole("button", { name: labels.talkStart });
     expect(record.querySelector("svg path")?.getAttribute("d")).not.toBe(talk.querySelector("svg path")?.getAttribute("d"));
-    expect(record.textContent).toBe(labels.composerRecord);
-    expect(talk.textContent).toBe(labels.talkStart);
+    // Icon-only: the label lives in aria-label and the tooltip, not as visible text.
+    expect(record.textContent).toBe("");
+    expect(record.getAttribute("title")).toBe(labels.composerRecord);
+    expect(talk.getAttribute("title")).toContain(labels.talkStart);
+    expect(talk.querySelector(".visually-hidden")?.textContent).toBe(labels.talkStart);
+    expect(talk.querySelector("svg")).not.toBeNull();
   });
 
   it("keeps terminal's pressed state in the plus menu and keyboard shortcut", async () => {
@@ -212,7 +216,7 @@ describe("chat motion and work", () => {
     await screen.findByText("Keep the release notes short");
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "yo" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
-    expect(await screen.findByRole("img", { name: labels.chatReacted.replace("{emoji}", "👋") })).toBeTruthy();
+    expect(await screen.findByRole("img", { name: labels.chatReacted.replace("{reaction}", labels.reactionWave) })).toBeTruthy();
     expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
     expect(document.querySelector(".typing-eyes")).toBeTruthy();
     expect(await screen.findByText("ls -la")).toBeTruthy();

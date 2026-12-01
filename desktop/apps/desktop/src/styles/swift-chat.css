@@ -72,7 +72,7 @@
 .character-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 28px; background: none; transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
 .character-button:hover .arca-pet { transform: translateY(-3px); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
 .character-button:active { transform: scale(.94); }
-.character-button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.character-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .character-anchor[data-size="avatar"] .character-button { padding: 2px; border-radius: 20px; }
 .character-popover { position: fixed; z-index: 20; overflow-y: auto; overscroll-behavior: contain; width: min(440px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 12px; padding: 14px 16px 16px; border-radius: 22px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 10%); text-align: start; }
 .character-popover-header { display: flex; align-items: center; gap: 8px; }
@@ -84,9 +84,10 @@
 :root[data-appearance="dark"] .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); } }
 /* Composer controls live below the writing field. */
-.composer .composer-record { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 7px; border: 0; border-radius: 10px; background: transparent; color: var(--dim); font: 500 12px/18px var(--font); white-space: nowrap; }
+.composer .composer-record { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .composer .composer-record:hover { background: var(--surface); color: var(--ink); }
-.composer .composer-record .icon { width: 15px; height: 15px; }
+.composer .composer-record:active, .composer .composer-talk:active { transform: scale(.92); }
+.composer .composer-record .icon { width: 19px; height: 19px; }
 
 .composer .composer-round { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .composer .composer-round:hover { background: var(--surface); color: var(--ink); }
@@ -104,7 +105,7 @@
 .chat-notice { justify-self: center; padding: 6px 14px; border-radius: 999px; background: var(--surface); color: var(--dim); font: 500 13px/18px var(--font); }
 .chat-notice--failed { color: var(--o1); }
 .chat-canvas .gesture-highlight-layer { position: fixed; }
-@media (prefers-reduced-motion: reduce) { .composer .composer-round { transition: none; } .composer .composer-round:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .composer .composer-round, .composer .composer-record, .composer .composer-talk { transition: none; } .composer .composer-round:active, .composer .composer-record:active, .composer .composer-talk:active { transform: none; } }
 
 .queue-shortcuts { display: block; text-align: center; color: var(--mute); font-size: 12px; }
 .queue-controls { justify-self: end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--mute); font: 400 12px/18px var(--font); }
