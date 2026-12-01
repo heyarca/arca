@@ -184,7 +184,7 @@ describe("desktop shell navigation", () => {
     const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
     expect(await recent.findByText("Design sync")).toBeTruthy();
     fireEvent.click(recent.getByRole("button", { name: labels.memorySeeAll }));
-    expect(await screen.findByRole("heading", { name: labels.library })).toBeTruthy();
+    expect(await screen.findByPlaceholderText(labels.libraryUiSearchLibrary)).toBeTruthy();
     expect(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 

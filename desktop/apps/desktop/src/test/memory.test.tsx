@@ -203,7 +203,8 @@ describe("Memory spec 2026-12-01", () => {
     expect(rows[1]!.textContent).toContain(labels.memoryProcessing);
     expect(within(strip).queryByText("Old one")).toBeNull();
     fireEvent.click(within(strip).getByRole("button", { name: labels.memorySeeAll }));
-    expect(await screen.findByRole("heading", { name: labels.library })).toBeTruthy();
+    // See all lands on the Library search field, not the bare list.
+    expect(await screen.findByPlaceholderText(labels.libraryUiSearchLibrary)).toBeTruthy();
   });
 
   it("reports a failed recent list and distinguishes failed recordings", async () => {
