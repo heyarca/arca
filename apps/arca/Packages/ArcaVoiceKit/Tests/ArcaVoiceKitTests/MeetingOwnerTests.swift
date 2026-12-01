@@ -30,6 +30,11 @@ import ArcaVoiceCore
         #expect(mine("박지님", "박지님"))
         #expect(mine("김은씨 대표", "김은씨"))
         #expect(mine("박지님 님", "박지님"))
+        #expect(mine("김은씨", "은씨"))          // given-name-only owner whose name ends in 씨
+        #expect(mine("박지님", "지님"))
+        #expect(mine("은씨님", "김은씨"))
+        #expect(mine("Lee, Dana", "Lee, Dana"))  // owner typed with a comma
+        #expect(mine("lee,  dana", "Lee, Dana"))
     }
 
     @Test func theOwnersNameInEveryUsualFormIsMine() {

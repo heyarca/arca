@@ -20,9 +20,11 @@ public enum MeetingOwner {
         let raw = assignee?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if raw.isEmpty { return true }
         // Not blank but no name in it ("," / "/"): nobody we can tell, not the owner.
+        let owner = normalize(ownerName)
+        // The whole assignee is the owner's name, even one with a comma ("Lee, Dana").
+        if !owner.isEmpty, normalize(raw) == owner { return true }
         let parts = names(in: raw)
         if parts.isEmpty { return false }
-        let owner = normalize(ownerName)
         return parts.contains { matches($0, owner: owner) }
     }
 
@@ -52,12 +54,18 @@ public enum MeetingOwner {
         // "민성 대표", "서연 팀장님" → the name before the title.
         while tokens.count > 1, let last = tokens.last, titles.contains(last) { tokens.removeLast() }
         if tokens.joined(separator: " ") == owner { return true }  // "김은씨 대표" for owner 김은씨
-        // "민성님", "민성씨".
+        let ownerTokens = owner.split(separator: " ").map(String.init)
+        if matchesName(tokens, owner: owner, ownerTokens: ownerTokens) { return true }
+        // "민성님", "민성씨" — tried after the name as written, which may end in 님/씨 itself.
         if tokens.count == 1, isHangul(tokens[0]), tokens[0].count >= 3,
            let last = tokens[0].last, last == "님" || last == "씨" {
             tokens[0].removeLast()
+            return matchesName(tokens, owner: owner, ownerTokens: ownerTokens)
         }
-        let ownerTokens = owner.split(separator: " ").map(String.init)
+        return false
+    }
+
+    static func matchesName(_ tokens: [String], owner: String, ownerTokens: [String]) -> Bool {
         // The whole name, in either order: "Dana Lee" / "lee dana".
         if tokens.sorted() == ownerTokens.sorted() { return true }
         if tokens.count == 1, ownerTokens.count == 1, isHangul(owner), isHangul(tokens[0]) {
