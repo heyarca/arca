@@ -179,10 +179,15 @@ export function createLoginController(deps: LoginDeps): LoginController {
 }
 
 /** The real thing: spawn the CLI, open the system browser for Codex. */
-export function createSystemLogin(openUrl: (url: string) => Promise<void>): LoginController {
+export function createSystemLogin(openUrl: (url: string) => Promise<void>, resources?: string): LoginController {
   return createLoginController({
     env: process.env, openUrl,
-    resolve: command => findBinary(command, process.env),
+    resolve: command => {
+      const installed = findBinary(command, process.env);
+      if (installed || command !== "codex" || !resources) return installed;
+      const bundled = join(resources, "codex", "bin", command);
+      return isExecutable(bundled) ? bundled : null;
+    },
     spawn: (file, args, env) => spawn(file, args, { env, stdio: ["pipe", "pipe", "pipe"] }) as unknown as ChildLike,
     run: (file, args, env) => new Promise(resolve => {
       execFile(file, args, { env, timeout: 15_000 }, (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: String(stdout) }));

@@ -157,7 +157,8 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     await promisify(execFile)("/usr/bin/osascript", ["-e", `tell application "Terminal" to do script "${command}"`, "-e", 'tell application "Terminal" to activate']);
   });
   // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
-  const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)));
+  const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)),
+    app.isPackaged ? process.resourcesPath : undefined);
   ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
     trusted(event);
     if (typeof driver !== "string") throw new Error("invalid driver");
