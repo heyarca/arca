@@ -15,7 +15,7 @@ vi.mock("electron", () => ({
     getVersion: () => "test",
     getPath: () => "/unused",
     getAppPath: () => "/unused",
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: () => true, commandLine: { appendSwitch: vi.fn() },
     setAsDefaultProtocolClient: vi.fn(),
   },
   BrowserWindow: class {

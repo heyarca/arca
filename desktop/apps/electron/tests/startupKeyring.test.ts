@@ -21,7 +21,7 @@ const { loadFile, startBundledChat, decrypt } = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   app: {
     on: vi.fn(), whenReady: () => Promise.resolve(), isPackaged: true, getVersion: () => "test",
-    getPath: () => userData, getAppPath: () => "/unused", requestSingleInstanceLock: () => true,
+    getPath: () => userData, getAppPath: () => "/unused", requestSingleInstanceLock: () => true, commandLine: { appendSwitch: vi.fn() },
     setAsDefaultProtocolClient: vi.fn(),
   },
   BrowserWindow: class {
