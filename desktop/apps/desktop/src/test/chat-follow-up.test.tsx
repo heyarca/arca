@@ -32,12 +32,14 @@ it("queues and edits a follow-up, steers the active run, and cancels only the qu
   };
   enter("Run tests next");
   const queued = within(await screen.findByRole("group", { name: labels.queueBadge }));
+  await waitFor(() => expect(editor.value).toBe(""));
   fireEvent.click(queued.getByRole("button", { name: labels.queuedEdit }));
   fireEvent.change(queued.getByRole("textbox"), { target: { value: "Run all tests" } });
   fireEvent.click(queued.getByRole("button", { name: labels.queueSave }));
   await screen.findByText("Run all tests");
   enter("Focus on concurrency", true);
   await screen.findByText(labels.queueSteered);
+  await waitFor(() => expect(editor.value).toBe(""));
   expect(sendFollowUp.mock.calls.map(c => c[2])).toEqual([{ type: "queue_after_active" }, { type: "steer_active", targetRunId: "active" }]);
   fireEvent.click(queued.getByRole("button", { name: labels.cancel }));
   await waitFor(() => expect(screen.queryByText("Run all tests")).toBeNull());

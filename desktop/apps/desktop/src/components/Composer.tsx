@@ -28,6 +28,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
+  const editRevision = useRef(0);
   const commitFrame = useRef<number | null>(null);
   const [hasDraft, setHasDraft] = useState(() => initialDraft.trim().length > 0);
   const listId = useId();
@@ -65,6 +66,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   }
 
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
+    editRevision.current++;
     field.value = value;
     field.setSelectionRange(cursor, cursor);
     field.focus();
@@ -103,9 +105,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (composing.current) field.blur();
     const raw = field.value;
     if (!raw.trim() && attachments.length === 0) return;
+    const revision = editRevision.current;
     const text = serializeMentions(raw, mentions);
     const clear = (accepted: void | boolean) => {
-      if (accepted === false || field.value !== raw) return;
+      if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
       setHasDraft(false);
       setMentions([]);
@@ -184,6 +187,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         defaultValue={initialDraft}
         onInput={(event) => {
           const field = event.currentTarget;
+          editRevision.current++;
           setHasDraft(field.value.trim().length > 0);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
           track(field);
@@ -193,6 +197,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onCompositionStart={() => {
           clearBoundary();
           composing.current = true;
+          editRevision.current++;
           setTrigger(null);
         }}
         onCompositionEnd={(event) => {
