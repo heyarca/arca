@@ -1,0 +1,8 @@
+{
+  "images" : [
+    { "filename" : "TodayPetWorryCard.png", "idiom" : "universal", "scale" : "1x" },
+    { "filename" : "TodayPetWorryCard@2x.png", "idiom" : "universal", "scale" : "2x" },
+    { "filename" : "TodayPetWorryCard@3x.png", "idiom" : "universal", "scale" : "3x" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}

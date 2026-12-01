@@ -51,6 +51,7 @@ struct TodayQueueTests {
 
     @Test func failuresThatNameAConnectionPointToSettings() {
         #expect(TodayText.fixRoute(for: "Gmail 연결이 필요해요") == "settings")
+        #expect(TodayText.fixRoute(for: "Gmail이 끊겨서 못 보냈어요") == "settings")
         #expect(TodayText.fixRoute(for: "보낸 걸 확인 못 했어요") == nil)
     }
 
@@ -116,6 +117,21 @@ struct TodayFlowTests {
 
     @Test func emptyQueueStartsDoneWithZeroHandled() {
         #expect(TodayFlow(items: []).phase == .allDone(handled: 0, handedOff: 0))
+    }
+}
+
+struct TodayFactsTests {
+    @Test func factsOnlyWhenPlainlyPresent() {
+        let items = TodayQueue.build(TodayInputs(
+            replies: [.init(id: UUID(), author: "A", question: nil, failed: false, to: "a@example.com", attachment: "form.pdf")],
+            tasks: [.init(id: UUID(), title: "Pay sample bill", isSend: true, dueAt: nil, macMini: false,
+                          draft: "To: b@example.com\nTotal ₩42,000 due")]))
+        #expect(items[0].facts.map(\.kind) == [.to, .attachment])
+        #expect(items[0].facts.first?.value == "a@example.com")
+        #expect(items[1].facts.map(\.kind) == [.to, .amount])
+        #expect(items[1].facts.last?.value == "₩42,000")
+        #expect(TodayFacts.amount(in: "no money here 2026") == nil)
+        #expect(TodayFacts.email(in: nil) == nil)
     }
 }
 

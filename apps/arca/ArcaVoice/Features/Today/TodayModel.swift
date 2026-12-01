@@ -37,15 +37,18 @@ final class TodayModel {
         inputs.replies = replies
             .filter { $0.stateRaw == "proposed" || $0.stateRaw == "failed" }
             .sorted { $0.createdAt > $1.createdAt }
-            .map { .init(id: $0.uid, author: $0.author, question: $0.question, failed: $0.stateRaw == "failed") }
+            .map { .init(id: $0.uid, author: $0.author, question: $0.question, failed: $0.stateRaw == "failed",
+                         to: $0.sourceRaw == "gmail" ? $0.channel : nil, attachment: $0.attachmentName) }
         inputs.tasks = tasks
             .filter { $0.state == .needsUser && TaskDesk.isExternal($0.actionKind) && !ActionsTaskInfo.hasUnconfirmedDelivery($0) }
             .sorted { $0.updatedAt > $1.updatedAt }
-            .map { .init(id: $0.uid, title: $0.title, isSend: $0.actionKind == .send, dueAt: $0.dueAt, macMini: $0.isMacMiniHandoff) }
+            .map { .init(id: $0.uid, title: $0.title, isSend: $0.actionKind == .send, dueAt: $0.dueAt,
+                         macMini: $0.isMacMiniHandoff, draft: $0.resultMarkdown) }
         inputs.proposals = proposals
             .filter { $0.stateRaw == "proposed" }
             .sorted { $0.createdAt > $1.createdAt }
-            .map { .init(id: $0.uid, isCalendar: $0.kindRaw == "calendar", question: $0.question, summary: $0.summary) }
+            .map { .init(id: $0.uid, isCalendar: $0.kindRaw == "calendar", question: $0.question, summary: $0.summary,
+                         start: ($0.payload["start"] as? String).flatMap(TodayModel.parseISO)) }
         lastLocal = inputs
         apply()
     }
@@ -89,6 +92,13 @@ final class TodayModel {
             if nowCards.isEmpty { nowStatus = .unreachable }
         }
         apply()
+    }
+
+    nonisolated static func parseISO(_ s: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: s)
     }
 
     nonisolated static func liveFetchNow() async -> (Int, Data)? {

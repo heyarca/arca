@@ -42,6 +42,23 @@ enum TodayAction: Sendable, Equatable {
     case open(String)
 }
 
+/// One labelled fact on the decision area: recipient, attachment, amount, deadline.
+struct TodayFact: Sendable, Equatable {
+    enum Kind: String, Sendable { case to, attachment, amount, due, when }
+    var kind: Kind
+    var value: String
+
+    var label: String {
+        switch kind {
+        case .to: return L("받는 사람", "To")
+        case .attachment: return L("첨부", "Attachment")
+        case .amount: return L("금액", "Amount")
+        case .due: return L("마감", "Due")
+        case .when: return L("일시", "When")
+        }
+    }
+}
+
 struct TodayItem: Sendable, Equatable, Identifiable {
     var id: String
     var source: TodaySource
@@ -56,6 +73,8 @@ struct TodayItem: Sendable, Equatable, Identifiable {
     var dueAt: Date?
     /// One word printed on the prop as its wink ("답장", "청구", "마감").
     var stamp: String? = nil
+    /// Key facts for deciding without opening anything (Mac decision area).
+    var facts: [TodayFact] = []
 
     var needsApproval: Bool { action == .approve }
 }
@@ -68,6 +87,8 @@ struct TodayInputs: Sendable {
         var author: String
         var question: String?
         var failed: Bool
+        var to: String? = nil
+        var attachment: String? = nil
     }
     struct Task: Sendable {
         var id: UUID
@@ -75,12 +96,15 @@ struct TodayInputs: Sendable {
         var isSend: Bool
         var dueAt: Date?
         var macMini: Bool
+        /// The draft text, only scanned for a recipient and an amount.
+        var draft: String? = nil
     }
     struct Proposal: Sendable {
         var id: UUID
         var isCalendar: Bool
         var question: String
         var summary: String
+        var start: Date? = nil
     }
     struct Now: Sendable {
         var title: String
@@ -108,7 +132,8 @@ enum TodayQueue {
                 id: "reply:\(reply.id)", source: .reply(reply.id),
                 title: TodayText.ready(L("\(who)님 답장", "Reply to \(who)")),
                 buttonTitle: reply.failed ? L("다시 보내기", "Send again") : L("답장 보내기", "Send reply"),
-                action: .approve, object: .letter, rank: 10, dueAt: nil, stamp: L("답장", "Reply")))
+                action: .approve, object: .letter, rank: 10, dueAt: nil, stamp: L("답장", "Reply"),
+                facts: TodayFacts.make(to: reply.to, attachment: reply.attachment)))
         }
         for task in inputs.tasks where !task.macMini {
             items.append(TodayItem(
@@ -117,14 +142,17 @@ enum TodayQueue {
                 buttonTitle: task.isSend ? L("이대로 보내기", "Send as drafted") : L("이대로 진행", "Go ahead"),
                 action: .approve,
                 object: TodayText.object(for: task.title, fallback: task.isSend ? .letter : .documents),
-                rank: task.dueAt == nil ? 20 : 5, dueAt: task.dueAt, stamp: TodayText.stampWord(task.title)))
+                rank: task.dueAt == nil ? 20 : 5, dueAt: task.dueAt, stamp: TodayText.stampWord(task.title),
+                facts: TodayFacts.make(to: TodayFacts.email(in: task.draft), amount: TodayFacts.amount(in: task.title + " " + (task.draft ?? "")),
+                                       due: task.dueAt)))
         }
         for proposal in inputs.proposals {
             items.append(TodayItem(
                 id: "proposal:\(proposal.id)", source: .proposal(proposal.id),
                 title: TodayText.headline(proposal.summary.isEmpty ? proposal.question : proposal.summary),
                 buttonTitle: proposal.isCalendar ? L("캘린더에 넣기", "Add to calendar") : L("할 일에 넣기", "Add to tasks"),
-                action: .approve, object: proposal.isCalendar ? .calendar : .documents, rank: 30, dueAt: nil))
+                action: .approve, object: proposal.isCalendar ? .calendar : .documents, rank: 30, dueAt: proposal.start,
+                facts: TodayFacts.make(when: proposal.start)))
         }
         for (index, card) in inputs.now.enumerated() where card.kind != "calm" {
             let title = TodayText.headline(card.title)
@@ -138,7 +166,8 @@ enum TodayQueue {
                 action: .open(TodayText.route(card.deeplink, kind: card.kind)),
                 object: TodayText.object(for: card.title, fallback: TodayText.object(forKind: card.kind)),
                 // The Mac mini already ranked these; keep its order behind cards that are ready to approve.
-                rank: (urgent ? 1 : 40) + index, dueAt: card.dueAt, stamp: TodayText.stampWord(card.title)))
+                rank: (urgent ? 1 : 40) + index, dueAt: card.dueAt, stamp: TodayText.stampWord(card.title),
+                facts: TodayFacts.make(due: card.dueAt)))
         }
         return Array(items.enumerated().sorted { a, b in
             a.element.rank != b.element.rank ? a.element.rank < b.element.rank : a.offset < b.offset
@@ -291,7 +320,7 @@ enum TodayText {
     /// The fix a failure points to, when the reason names a missing connection.
     static func fixRoute(for reason: String) -> String? {
         let r = reason.lowercased()
-        return ["연결", "connect", "gmail", "slack", "로그인", "sign in"].contains(where: r.contains) ? "settings" : nil
+        return ["연결", "끊", "connect", "gmail", "slack", "로그인", "sign in"].contains(where: r.contains) ? "settings" : nil
     }
 
     static func shortName(_ raw: String) -> String {
@@ -336,5 +365,42 @@ enum TodayText {
         let known = ["chat", "tasks", "actions", "library", "profile"]
         if let deeplink, let host = URL(string: deeplink)?.host, known.contains(host) { return host }
         return kind == "reply" ? "chat" : "tasks"
+    }
+}
+
+/// Pulls decision facts out of fields the sources already hold. Never guesses:
+/// a fact only appears when the text plainly contains it.
+enum TodayFacts {
+    static func make(to: String? = nil, attachment: String? = nil, amount: String? = nil,
+                     due: Date? = nil, when: Date? = nil) -> [TodayFact] {
+        var out: [TodayFact] = []
+        if let to, !to.isEmpty { out.append(.init(kind: .to, value: to)) }
+        if let attachment, !attachment.isEmpty { out.append(.init(kind: .attachment, value: attachment)) }
+        if let amount { out.append(.init(kind: .amount, value: amount)) }
+        if let due { out.append(.init(kind: .due, value: day(due))) }
+        if let when { out.append(.init(kind: .when, value: day(when, time: true))) }
+        return out
+    }
+
+    static func email(in text: String?) -> String? {
+        guard let text, let r = text.range(of: #"[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, options: .regularExpression)
+        else { return nil }
+        return String(text[r])
+    }
+
+    /// "$25.18", "฿90,314", "₩42,000", "12,000원". The first plain money token only.
+    static func amount(in text: String) -> String? {
+        for pattern in [#"[$₩฿€£]\s?[0-9][0-9,]*(\.[0-9]+)?"#, #"[0-9][0-9,]*(\.[0-9]+)?\s?(원|달러|바트)"#] {
+            if let r = text.range(of: pattern, options: .regularExpression) { return String(text[r]) }
+        }
+        return nil
+    }
+
+    static func day(_ d: Date, time: Bool = false) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: L("ko_KR", "en_US"))
+        f.timeZone = .current
+        f.setLocalizedDateFormatFromTemplate(time ? "MMMdEEEjm" : "MMMdEEE")
+        return f.string(from: d)
     }
 }

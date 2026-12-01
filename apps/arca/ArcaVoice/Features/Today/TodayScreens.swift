@@ -1,35 +1,37 @@
 import SwiftUI
 import ArcaVoiceKit
 
-/// What one Today screen shows. Built from `TodayFlow` + `TodayLoad`, so the
-/// three layout directions render identical content.
+/// What one Today screen shows. Built from `TodayFlow` + `TodayLoad`.
 struct TodayFace: Equatable {
     enum Kind: Equatable { case card, done, empty, offline, notLinked, loading }
     var kind: Kind
     var title: String
     var button: String?
     var object: TodayObject?
-    var stamp: String?
     var pose: TodayPetPose
-    /// Shown only when the source reported a problem. Orange.
+    /// Set only when the source reported a problem. The title already says it.
     var problem: String?
     var busy = false
     /// Cards still waiting after this one; only decides whether "later" shows.
     var remaining = 0
+    /// Decision facts for the Mac panel (recipient, attachment, amount, deadline).
+    var facts: [TodayFact] = []
 
     static func make(flow: TodayFlow, load: TodayLoad) -> TodayFace {
         if let item = flow.current {
             var face = TodayFace(kind: .card, title: item.title, button: item.buttonTitle, object: item.object,
-                                 stamp: item.object == .calendar ? item.dueAt.map(dayStamp) : item.stamp, pose: .offering)
+                                 pose: .offering, facts: item.facts)
             face.remaining = flow.remaining - 1
             switch flow.phase {
-            case .working: face.busy = true; face.pose = .working
+            case .working:
+                face.busy = true; face.pose = .working
             case .failed(let reason):
-                // The problem becomes the one message; the button becomes the fix.
+                // The problem becomes the one message; the button becomes the fix,
+                // never a blind retry of the failed send.
                 face.title = reason; face.problem = reason; face.pose = .worried
-                // The one action becomes the fix, never a blind retry of the failed send.
                 face.button = TodayText.fixRoute(for: reason) != nil ? L("연결 설정 열기", "Open connections") : L("다시 해 볼게요", "Try again")
-            default: break
+            default:
+                break
             }
             return face
         }
@@ -50,51 +52,27 @@ struct TodayFace: Equatable {
         }
     }
 
-    private static func dayStamp(_ d: Date) -> String {
-        String(Calendar(identifier: .gregorian).component(.day, from: d))
-    }
-
-    /// Visible words on the screen, excluding the button. The script check reads this.
-    var visibleWords: Int { TodayText.words(title) + 1 /* "Arca" */ }
+    /// Visible words on the phone screen, excluding the button: the title plus "Arca".
+    var visibleWords: Int { TodayText.words(title) + 1 }
+    /// The Mac panel also shows the fact labels and values.
+    var visibleWordsMac: Int { visibleWords + facts.reduce(0) { $0 + TodayText.words($1.label) + TodayText.words($1.value) } }
 }
 
-enum TodayDirection: String, CaseIterable, Identifiable {
-    /// Pet center stage, holding the object up to you.
-    case hold
-    /// The object rests large and tilted; the pet leans in from the side.
-    case desk
-    /// Big headline on top, the object floats as the hero, pet small beside it.
-    case stage
-    var id: String { rawValue }
-}
-
-/// One screen. `compact` = iPhone; otherwise the Mac layout (message column
-/// plus object stage, not a stretched phone).
+/// One Today screen. `compact` = iPhone full screen. Otherwise the Mac panel,
+/// which sits inside the Actions pane (sidebar and toolbar stay visible).
 struct TodayScreen: View {
     let face: TodayFace
-    var direction: TodayDirection = .hold
     var compact = true
     var still = false
     var onPrimary: () -> Void = {}
     var onLater: (() -> Void)?
+    var onClose: (() -> Void)?
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                TodayBackdrop(focus: glowFocus, glow: face.kind == .done ? 1.35 : face.problem != nil ? 0.7 : 1, frozen: still)
-                if compact { phone(geo.size) } else { mac(geo.size) }
-            }
+        Group {
+            if compact { phone } else { mac }
         }
         .environment(\.colorScheme, .dark)
-    }
-
-    private var glowFocus: UnitPoint {
-        if !compact { return UnitPoint(x: 0.68, y: 0.5) }
-        switch direction {
-        case .hold: return UnitPoint(x: 0.5, y: 0.4)
-        case .desk: return UnitPoint(x: 0.5, y: 0.6)
-        case .stage: return UnitPoint(x: 0.45, y: 0.62)
-        }
     }
 
     // MARK: Pieces
@@ -105,6 +83,7 @@ struct TodayScreen: View {
             .tracking(-size * 0.02)
             .foregroundStyle(face.problem == nil ? TodayStyle.paper : TodayStyle.orange)
             .multilineTextAlignment(align)
+            .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("today.title")
@@ -114,101 +93,139 @@ struct TodayScreen: View {
         Text("Arca").font(TodayStyle.font(17, heavy: true)).foregroundStyle(TodayStyle.paper.opacity(0.85))
     }
 
-    @ViewBuilder private func actions(maxWidth: CGFloat = .infinity, align: HorizontalAlignment = .center) -> some View {
-        VStack(alignment: align, spacing: 4) {
-            if let button = face.button {
-                Button(action: onPrimary) {
-                    HStack(spacing: 10) {
-                        if face.busy { ProgressView().controlSize(.small).tint(TodayStyle.onOrange) }
-                        Text(face.busy ? L("확인하는 중", "Checking") : button)
-                    }
+    private var showsLater: Bool { onLater != nil && face.kind == .card && face.remaining > 0 }
+
+    @ViewBuilder private var primary: some View {
+        if let button = face.button {
+            Button(action: onPrimary) {
+                HStack(spacing: 10) {
+                    if face.busy { ProgressView().controlSize(.small).tint(TodayStyle.onOrange) }
+                    Text(face.busy ? L("확인하는 중", "Checking") : button)
                 }
-                .buttonStyle(TodayButtonStyle(busy: face.busy))
-                .disabled(face.busy)
-                .accessibilityIdentifier("today.primary")
             }
-            if let onLater, face.kind == .card, face.remaining > 0 {
-                Button(L("나중에", "Later"), action: onLater)
-                    .buttonStyle(TodayQuietButtonStyle(leading: align == .leading))
-                    .disabled(face.busy)
-                    .accessibilityIdentifier("today.later")
-            }
+            .buttonStyle(TodayButtonStyle(busy: face.busy))
+            .disabled(face.busy)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("today.primary")
         }
-        .frame(maxWidth: maxWidth)
     }
 
-    private var heldObject: TodayObject? { face.kind == .card ? face.object : nil }
+    @ViewBuilder private func later(leading: Bool) -> some View {
+        if showsLater, let onLater {
+            Button(L("나중에", "Later"), action: onLater)
+                .buttonStyle(TodayQuietButtonStyle(leading: leading))
+                .disabled(face.busy)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("today.later")
+        }
+    }
+
+    private func closeButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                .foregroundStyle(TodayStyle.mute)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("닫기", "Close"))
+        .accessibilityIdentifier("today.close")
+    }
 
     // MARK: Phone 390×844
 
-    @ViewBuilder private func phone(_ size: CGSize) -> some View {
-        let petMax = min(size.width * 0.8, 320)
-        VStack(alignment: direction == .desk ? .center : .leading, spacing: 0) {
-            HStack { brand; Spacer() }.frame(height: 44)
-            switch direction {
-            case .hold:
-                Spacer(minLength: 8)
-                TodayPet(size: petMax, pose: face.pose, object: heldObject, stamp: face.stamp, still: still)
-                    .frame(maxWidth: .infinity)
-                Spacer(minLength: 20)
-                title(38)
-            case .desk:
-                Spacer(minLength: 8)
-                title(36, align: .center).frame(maxWidth: .infinity)
-                Spacer(minLength: 12)
-                TodayPet(size: heldObject == nil ? petMax : petMax * 0.82, pose: face.pose, object: heldObject,
-                         stamp: face.stamp, hold: .peek, still: still)
-                    .padding(.bottom, heldObject == nil ? 0 : petMax * 0.32)
-                    .frame(maxWidth: .infinity)
-            case .stage:
-                title(48).padding(.top, 20)
-                Spacer(minLength: 0)
-                TodayPet(size: heldObject == nil ? petMax : petMax * 0.86, pose: face.pose, object: heldObject,
-                         stamp: face.stamp, hold: .overhead, still: still)
-                    .padding(.top, heldObject == nil ? 0 : petMax * 0.4)
-                    .frame(maxWidth: .infinity)
+    /// The hero (pet with its object) and the one line form a single group
+    /// that sits just above the CTA; empty space goes to the top only.
+    private var phone: some View {
+        GeometryReader { geo in
+            let pet = min(geo.size.width - 40, 370)
+            ZStack {
+                TodayBackdrop(focus: UnitPoint(x: 0.5, y: 0.5),
+                              glow: face.kind == .done ? 1.3 : face.problem != nil ? 0.6 : 1, frozen: still)
+                VStack(alignment: .center, spacing: 0) {
+                    HStack {
+                        brand
+                        Spacer()
+                        if let onClose { closeButton(onClose).padding(.trailing, -10) }
+                    }
+                    .frame(height: 44)
+                    Spacer(minLength: 0)
+                    // One group: the hero and its line, centred in the space above the CTA.
+                    VStack(alignment: .center, spacing: 4) {
+                        TodayPet(size: pet, pose: face.pose, object: face.kind == .card ? face.object : nil, still: still)
+                        title(34, align: .center).frame(maxWidth: .infinity)
+                    }
+                    Spacer(minLength: 24).frame(maxHeight: 56)
+                    primary
+                    later(leading: false).frame(maxWidth: .infinity).padding(.top, 4)
+                    if !showsLater { Color.clear.frame(height: 52) }
+                }
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 20)
+                .frame(width: geo.size.width)
             }
-            Spacer(minLength: 24)
-            actions()
         }
-        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 12)
     }
 
-    // MARK: Mac 1280×800: message column plus object stage
+    // MARK: Mac panel inside the Actions pane
 
-    /// One composition: the message column and the pet share a centre line,
-    /// with equal outer margins. The CTA is capped to the headline measure.
-    private func mac(_ size: CGSize) -> some View {
-        let margin: CGFloat = 96
-        let textW: CGFloat = 420
-        let pet = min(size.height * 0.72, size.width - margin * 2 - textW - 40)
-        return ZStack(alignment: .topLeading) {
-            HStack { brand; Spacer() }.frame(height: 44).padding(.horizontal, margin).padding(.top, 24)
-            HStack(alignment: .center, spacing: 40) {
-                VStack(alignment: .leading, spacing: 0) {
-                    title(direction == .stage ? 64 : 58)
-                    actions(maxWidth: 340, align: .leading).padding(.top, 36)
-                }
-                .frame(width: textW, alignment: .leading)
-                Spacer(minLength: 0)
-                Group {
-                    switch direction {
-                    case .hold:
-                        TodayPet(size: pet * 0.86, pose: face.pose, object: heldObject, stamp: face.stamp, still: still)
-                    case .desk:
-                        TodayPet(size: heldObject == nil ? pet * 0.86 : pet * 0.7, pose: face.pose, object: heldObject,
-                                 stamp: face.stamp, hold: .peek, still: still)
-                            .padding(.bottom, heldObject == nil ? 0 : pet * 0.26)
-                    case .stage:
-                        TodayPet(size: heldObject == nil ? pet * 0.86 : pet * 0.64, pose: face.pose, object: heldObject,
-                                 stamp: face.stamp, hold: .overhead, still: still)
-                            .padding(.top, heldObject == nil ? 0 : pet * 0.36)
+    /// A Mac surface inside the Tasks pane: no card-in-card. The pane itself
+    /// is the canvas; the pet stands on the left of a centred row, the message,
+    /// facts and actions on the right. Return = primary, Esc = later; the
+    /// close button only leaves Today (it never skips a card).
+    private var mac: some View {
+        GeometryReader { geo in
+            let w = min(geo.size.width - 96, 920)
+            let pet = min(w * 0.42, geo.size.height * 0.6, 380)
+            ZStack {
+                TodayBackdrop(focus: UnitPoint(x: 0.36, y: 0.5),
+                              glow: face.kind == .done ? 1.25 : face.problem != nil ? 0.6 : 1, frozen: still)
+                HStack(alignment: .center, spacing: 48) {
+                    TodayPet(size: pet, pose: face.pose, object: face.kind == .card ? face.object : nil, still: still)
+                    VStack(alignment: .leading, spacing: 0) {
+                        title(40)
+                        if !face.facts.isEmpty && face.problem == nil {
+                            factsList.padding(.top, 22)
+                        }
+                        HStack(spacing: 16) {
+                            primary.frame(width: 260)
+                            later(leading: true)
+                        }
+                        .padding(.top, 30)
+                        if face.button != nil {
+                            Text(showsLater ? L("Return 승인 · Esc 나중에", "Return to approve · Esc for later")
+                                            : L("Return 승인", "Return to approve"))
+                                .font(TodayStyle.font(12)).foregroundStyle(TodayStyle.paper.opacity(0.45))
+                                .padding(.top, 10)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(width: pet, height: pet)
+                .frame(width: w)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let onClose {
+                    closeButton(onClose)
+                        .keyboardShortcut("w", modifiers: .command)
+                        .help(L("할 일 목록으로", "Back to the task list"))
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
             }
-            .padding(.horizontal, margin)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var factsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(face.facts.enumerated()), id: \.offset) { _, fact in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(fact.label).font(TodayStyle.font(13)).foregroundStyle(TodayStyle.paper.opacity(0.5))
+                        .frame(width: 72, alignment: .leading)
+                    Text(fact.value).font(TodayStyle.font(15)).foregroundStyle(TodayStyle.paper.opacity(0.9))
+                        .lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityIdentifier("today.facts")
     }
 }

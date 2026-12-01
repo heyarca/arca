@@ -137,8 +137,8 @@ struct TodayQuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(TodayStyle.font(16))
-            .foregroundStyle(TodayStyle.mute)
-            .frame(minWidth: 88, minHeight: 44, alignment: leading ? .leading : .center)
+            .foregroundStyle(TodayStyle.paper.opacity(0.78))
+            .frame(minWidth: 88, minHeight: 48, alignment: leading ? .leading : .center)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.5 : 1)
     }

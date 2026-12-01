@@ -22,7 +22,7 @@ struct MacActionsPane: View {
             .overlay(alignment: .bottomTrailing) {
                 if !showToday {
                     Button { showToday = true } label: {
-                        Image("PetBody").resizable().scaledToFit().frame(width: 34, height: 34)
+                        Image("TodayPetDone").resizable().scaledToFit().frame(width: 40, height: 40)
                             .frame(width: 48, height: 48).contentShape(Circle())
                     }
                     .buttonStyle(.plain)
