@@ -35,7 +35,10 @@ pub(super) async fn manage(
     State(s): State<App>,
     Path(id): Path<String>,
     Json(action): Json<Manage>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
     s.require_visible(&id)?;
     if !valid_thread_id(&id) {
         return Err(Failure("unknown chat thread"));
@@ -46,7 +49,7 @@ pub(super) async fn manage(
         .unary("orchestration.dispatchCommand", &command)
         .await?;
     let _rows = list(State(s)).await?;
-    Ok(Json(Value::Null))
+    Ok(Json(Value::Null).into_response())
 }
 
 /// Archived threads, newest first as the engine returns them.

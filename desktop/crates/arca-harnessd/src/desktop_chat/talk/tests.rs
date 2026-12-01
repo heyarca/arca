@@ -10,6 +10,9 @@ fn config(path: &FsPath) -> Value {
 }
 
 fn service(path: &FsPath) -> App {
+    let memory = Arc::new(
+        brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
+    );
     Arc::new(Service {
         voice_sessions: Default::default(),
         turns: Default::default(),
@@ -18,9 +21,8 @@ fn service(path: &FsPath) -> App {
         owner: "test".into(),
         binary: path.join("unused"),
         git_card_engine: false,
-        memory: Arc::new(
-            brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
-        ),
+        briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "test"),
+        memory,
     })
 }
 

@@ -396,6 +396,13 @@ mod tests {
     use tempfile::tempdir;
 
     fn service(path: &FsPath) -> MeetingsApp {
+        let memory = Arc::new(
+            super::super::brain::Memory::open(
+                &path.join("brain.sqlite3"),
+                path.join("memory-thread"),
+            )
+            .unwrap(),
+        );
         let chat = Arc::new(Service {
             voice_sessions: Default::default(),
             state: path.to_owned(),
@@ -404,13 +411,8 @@ mod tests {
             git_card_engine: false,
             turns: Default::default(),
             engine: Mutex::new(None),
-            memory: Arc::new(
-                super::super::brain::Memory::open(
-                    &path.join("brain.sqlite3"),
-                    path.join("memory-thread"),
-                )
-                .unwrap(),
-            ),
+            briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "local"),
+            memory,
         });
         Arc::new(Meetings {
             chat,

@@ -1,5 +1,6 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
+mod briefing;
 mod composer;
 mod engine;
 mod git;
@@ -32,6 +33,16 @@ use tokio::sync::Mutex;
 type Result<T> = std::result::Result<T, Failure>;
 #[derive(Debug)]
 struct Failure(&'static str);
+
+/// The 400 response for actions the reserved Briefings conversation refuses;
+/// `Failure` alone would read as an engine outage.
+fn readonly_thread() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"code":"badRequest","message":"the Briefings conversation is read-only"})),
+    )
+        .into_response()
+}
 impl From<std::io::Error> for Failure {
     fn from(_: std::io::Error) -> Self {
         Self("engine I/O failed")
@@ -65,6 +76,7 @@ struct Service {
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
     memory: Arc<brain::Memory>,
+    briefing: briefing::BriefingApp,
 }
 type App = Arc<Service>;
 impl Service {
@@ -132,6 +144,8 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .and_then(|store| brain::Memory::with_store(store, state.join("memory-thread")))
         .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
     let binary = PathBuf::from(binary);
+    let memory = Arc::new(memory);
+    let briefing = briefing::Briefing::open(&state, memory.clone(), &uid.0)?;
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
@@ -139,11 +153,15 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         binary,
         turns: Default::default(),
         engine: Mutex::new(None),
-        memory: Arc::new(memory),
+        memory,
         voice_sessions: Mutex::default(),
+        briefing: briefing.clone(),
     });
+    briefing.attach(app.clone());
+    let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
     let update_state = app.clone();
     let routes = Router::new()
+        .merge(briefing::routes::router())
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/chat/talk/sessions", post(talk::open))
@@ -232,6 +250,10 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     println!("listening {}", listener.local_addr()?.port());
     tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{}}
+    // Stop the briefing loop before the process exits so a in-flight publication
+    // finishes or the flag stops the next one from starting.
+    let _ = briefing_shutdown.send(true);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), briefing_loop).await;
     Ok(())
 }
 async fn reserve_update(State(s): State<App>) -> Result<Response> {
@@ -287,33 +309,57 @@ async fn activity_days(State(s): State<App>) -> Result<Json<Vec<String>>> {
 }
 
 async fn list(State(s): State<App>) -> Result<Json<Value>> {
+    // The reserved conversation projects from the briefing store alone, so it
+    // stays visible whenever the engine cannot answer. Normal history is never
+    // invented in that case: the row list holds exactly what was readable.
+    let briefing_row = briefing::list_row(&s.briefing)?;
     let mut guard = s.engine.lock().await;
     let cache = s.state.join("thread-list.json");
     if guard.is_none() && !cache.exists() && s.state.join("engine/userdata/statev2.sqlite").exists()
     {
         // Upgrade a desktop profile with pre-cache history once.
-        *guard = Some(Engine::start(&s.binary, &s.state).await?);
+        match Engine::start(&s.binary, &s.state).await {
+            Ok(engine) => *guard = Some(engine),
+            Err(e) => {
+                return match briefing_row {
+                    Some(row) => Ok(Json(json!([row]))),
+                    None => Err(e),
+                };
+            }
+        }
     }
-    let Some(engine) = guard.as_mut() else {
-        return match std::fs::read(cache) {
+    let rows = match guard.as_mut() {
+        Some(engine) => {
+            let v = engine.read("/api/orchestration/shell").await?;
+            let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
+            let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
+            let tmp = cache.with_extension("tmp");
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(tmp, cache)?;
+            rows
+        }
+        None => match std::fs::read(&cache) {
             Ok(bytes) => {
                 let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
                     .map_err(|_| Failure("invalid thread list cache"))?;
                 if let Some(hidden) = s.memory.memory_thread() {
                     rows.retain(|row| row["id"].as_str() != Some(hidden.as_str()));
                 }
-                Ok(Json(json!(rows)))
+                rows
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Json(json!([]))),
-            Err(e) => Err(e.into()),
-        };
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                return match briefing_row {
+                    Some(row) => Ok(Json(json!([row]))),
+                    None => Err(e.into()),
+                };
+            }
+        },
     };
-    let v = engine.read("/api/orchestration/shell").await?;
-    let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
-    let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
-    let tmp = cache.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, cache)?;
+    let mut rows = rows;
+    if let Some(row) = briefing_row {
+        rows.push(row);
+    }
     Ok(Json(json!(rows)))
 }
 fn valid_thread_id(id: &str) -> bool {
@@ -462,6 +508,9 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
     }))
 }
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+    if briefing::is_reserved(&id) {
+        return Ok(Json(briefing::detail_view(&s.briefing)?));
+    }
     s.require_visible(&id)?;
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
@@ -486,7 +535,10 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     );
     Ok(Json(view))
 }
-async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
+async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
     s.detail(&id).await?;
     s.rpc()
         .await?
@@ -496,7 +548,7 @@ async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         )
         .await?;
     let _rows = list(State(s)).await?;
-    Ok(Json(Value::Null))
+    Ok(Json(Value::Null).into_response())
 }
 async fn catalog(rpc: &T3Client) -> Result<Value> {
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;

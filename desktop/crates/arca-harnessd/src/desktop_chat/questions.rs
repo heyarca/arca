@@ -87,12 +87,15 @@ pub(super) async fn answer(
     State(s): State<App>,
     Path((thread, request)): Path<(String, String)>,
     Json(input): Json<Answer>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
+    if briefing::is_reserved(&thread) {
+        return Ok(readonly_thread());
+    }
     s.require_visible(&thread)?;
     let p = s.detail(&thread).await?;
     let rpc = s.rpc().await?;
     respond(&rpc, &thread, &request, &p, input).await?;
-    Ok(Json(Value::Null))
+    Ok(Json(Value::Null).into_response())
 }
 
 pub(super) async fn respond(
