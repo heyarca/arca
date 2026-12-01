@@ -47,7 +47,7 @@ export type ProposedPlan = { id: string; runId?: string | null; markdown: string
 export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[] };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
   activeRunId?: string | null;
@@ -72,7 +72,59 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   archived?: boolean;
   /** The newest proposed plan still waiting to run (thread detail only). */
   plan?: ProposedPlan | null;
+  /** The reserved read-only Briefings conversation (`arca-briefings`); the daemon owns its content. */
+  briefing?: boolean;
 };
+
+/// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
+/// `/v3/briefings*`; reason codes are stable technical identifiers the UI maps
+/// to strings in ./briefings.ts.
+export type WeatherLocation = { name: string; latitude: number; longitude: number };
+export type ApprovedSource = { id: string; label: string; url: string; kind: "feed" | "page" };
+export type BriefingSettings = {
+  enabled: boolean;
+  consentToModelProcessing: boolean;
+  language: "en" | "ko";
+  timezone: string;
+  morningTime: string;
+  quietStart: string;
+  quietEnd: string;
+  deadlineNudges: boolean;
+  notifications: boolean;
+  interests: string;
+  displayName: string;
+  weather: WeatherLocation | null;
+  sources: ApprovedSource[];
+};
+export type BriefingRun = {
+  id: string;
+  kind: "morning" | "deadline" | "manual";
+  status: "queued" | "collecting" | "generating" | "delivered" | "suppressed" | "failed";
+  createdAt: string;
+  updatedAt: string;
+  deliveredAt: string | null;
+  /** Stable technical reason for suppressed/failed/deferred runs; never a provider error. */
+  reason: string | null;
+  messageId: string | null;
+};
+export type BriefingState = {
+  revision: number;
+  settings: BriefingSettings;
+  nextScheduledAt: string | null;
+  recentRuns: BriefingRun[];
+  settingsAudit: { at: string; revision: number; fields: string[] }[];
+};
+export type BriefingSource = {
+  id: string;
+  kind: "promise" | "memory" | "weather" | "web";
+  title: string;
+  excerpt: string;
+  /** null for local records: the quote and date are the evidence, never a fabricated link. */
+  url: string | null;
+  fetchedAt: string;
+  recordId: string | null;
+};
+export type BriefingMessageMeta = { id: string; kind: "morning" | "deadline" | "manual"; sources: BriefingSource[] };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
@@ -198,6 +250,18 @@ export interface DesktopData {
     setEnabled(value: boolean): Promise<void>;
     onOpen(listener: (thread: string) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
+  };
+  /** The daemon's briefing store; absent where the host has no briefing routes. */
+  briefings?: {
+    state(): Promise<BriefingState>;
+    /** Whole-settings write; the daemon rejects a stale `expectedRevision` with 409. */
+    saveSettings(expectedRevision: number, settings: BriefingSettings): Promise<BriefingState>;
+    /** Explicit location lookup (`GET /v3/briefings/locations?q=`); never called on the user's behalf alone. */
+    locations(query: string): Promise<WeatherLocation[]>;
+    /** Idempotent by `commandId`; a deferred or quiet run comes back queued, never as a false success. */
+    run(commandId: string): Promise<BriefingRun>;
+    /** Hides delivered bodies; the daemon keeps the dedup ledger and audit. */
+    clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
   chatActivityDays?(): Promise<string[]>;
   listChatThreads(): Promise<ChatThread[]>;
