@@ -63,7 +63,7 @@ export function Connect({ data, chat }: { data: DesktopData; chat: ReturnType<ty
             : people === "error" ? <div className="quest-note" role="alert"><p>{t("connectPeopleError")}</p>
               <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>{t("tryAgain")}</button></div>
             : people.length === 0 ? <Sample hint={t("connectSamplePeople")} label={t("connectPeople")}>
-              <ul className="insights-rows">{example.people.map((person) => <li key={person.name}>
+              <ul className="insights-rows">{example.contacts.map((person) => <li key={person.name}>
                 <span className="insights-avatar" aria-hidden="true">{person.name.slice(0, 1)}</span>
                 <span className="connect-person"><span className="insights-row-name">{person.name}</span>
                   <span className="insights-row-meta">{person.detail}</span></span>
@@ -80,7 +80,7 @@ export function Connect({ data, chat }: { data: DesktopData; chat: ReturnType<ty
         <section className="insights-panel" aria-label={t("connectNews")}>
           <h2>{t("connectNews")}</h2>
           <Sample hint={t("sampleArcasConnect")} label={t("connectNews")}>
-            <ul className="connect-news">{example.people.map((person) => <li key={person.name}>
+            <ul className="connect-news">{example.contacts.map((person) => <li key={person.name}>
               <ArcaPet size="nav" />
               <span className="connect-thread-text"><span className="insights-row-name">{person.name}</span>
                 <span className="insights-row-meta">{person.news}</span></span>

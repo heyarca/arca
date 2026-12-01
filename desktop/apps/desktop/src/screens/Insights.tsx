@@ -103,7 +103,7 @@ export function Insights({ data, memory, chat, harness }: {
         {sampleWho && <section className="insights-panel">
           <h2>{t("insightsWhoMet")}</h2>
           <Sample hint={t("insightsSampleWho")} label={t("insightsWhoMet")}>
-            <ul className="insights-rows">{example.people.map((person) => <li key={person.name}>
+            <ul className="insights-rows">{example.met.map((person) => <li key={person.name}>
               <span className="insights-avatar" aria-hidden="true">{person.name.slice(0, 1)}</span>
               <span className="insights-row-name">{person.name}</span>
               {person.promises > 0 && <span className="insights-row-meta">{t("connectOpenPromises").replace("{count}", format(person.promises))}</span>}
