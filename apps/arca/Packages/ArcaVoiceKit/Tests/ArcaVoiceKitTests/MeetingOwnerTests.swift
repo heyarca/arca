@@ -14,6 +14,22 @@ import ArcaVoiceCore
         #expect(mine("  ", "박민성"))
         #expect(mine("나", "박민성"))
         #expect(mine("Me", ""))
+        #expect(mine("본인", "박민성"))
+    }
+
+    /// First person in a transcript can be any speaker; only the words main
+    /// already took count as the owner.
+    @Test func noNewSelfWords() {
+        #expect(!mine("myself", "Dana"))
+        #expect(!mine("제가", "박민성"))
+        #expect(!mine("내가", "박민성"))
+    }
+
+    @Test func anOwnerNameEndingInAnHonorificSyllableStillMatchesExactly() {
+        #expect(mine("김은씨", "김은씨"))
+        #expect(mine("박지님", "박지님"))
+        #expect(mine("김은씨 대표", "김은씨"))
+        #expect(mine("박지님 님", "박지님"))
     }
 
     @Test func theOwnersNameInEveryUsualFormIsMine() {

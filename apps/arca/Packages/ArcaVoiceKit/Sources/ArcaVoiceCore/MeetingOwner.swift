@@ -7,7 +7,8 @@ import Foundation
 /// "박", "Lee" or "박민성호" the owner of 박민성 / Dana Lee, and dropped "민성님",
 /// "민성 대표" or "민성, 지현" — tasks the owner did take on.
 public enum MeetingOwner {
-    static let selfWords: Set<String> = ["me", "myself", "owner", "나", "저", "본인", "제가", "내가"]
+    // The same words main always took as the owner; no new ones.
+    static let selfWords: Set<String> = ["me", "owner", "나", "저", "본인"]
     static let titles: Set<String> = [
         "님", "씨", "대표", "대표님", "팀장", "팀장님", "매니저", "매니저님", "이사", "이사님",
         "실장", "실장님", "과장", "과장님", "부장", "부장님", "선배", "선배님", "pm", "ceo",
@@ -45,9 +46,12 @@ public enum MeetingOwner {
     static func matches(_ name: String, owner: String) -> Bool {
         if selfWords.contains(name) { return true }
         guard !owner.isEmpty else { return false }
+        // Exactly the owner, before any honorific is stripped ("김은씨" is a name).
+        if name == owner { return true }
         var tokens = name.split(separator: " ").map(String.init)
         // "민성 대표", "서연 팀장님" → the name before the title.
         while tokens.count > 1, let last = tokens.last, titles.contains(last) { tokens.removeLast() }
+        if tokens.joined(separator: " ") == owner { return true }  // "김은씨 대표" for owner 김은씨
         // "민성님", "민성씨".
         if tokens.count == 1, isHangul(tokens[0]), tokens[0].count >= 3,
            let last = tokens[0].last, last == "님" || last == "씨" {
