@@ -111,6 +111,11 @@ impl Service {
         Ok(())
     }
     async fn detail(&self, id: &str) -> Result<Value> {
+        let projection = self.projection(id).await?;
+        projects::require_worktree(&self.state, id, &projection["thread"])?;
+        Ok(projection)
+    }
+    async fn projection(&self, id: &str) -> Result<Value> {
         if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
@@ -387,6 +392,11 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         },
     };
     let mut rows = rows;
+    rows.retain(|row| {
+        row["id"]
+            .as_str()
+            .is_some_and(|id| projects::require_worktree(&s.state, id, row).is_ok())
+    });
     if let Some(row) = briefing_row {
         rows.push(row);
     }
@@ -784,6 +794,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     }))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
+    let _turn = s.admit_turn()?;
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
@@ -796,9 +807,35 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     )
     .await?;
     let id = random_id();
-    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
+    let isolated = strategy["type"] == "worktree";
+    if isolated {
+        projects::record_worktree(&s.state, &id, "")?;
+    }
+    let launched=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await;
+    let projection = if isolated {
+        let prepared = async {
+            launched?;
+            let projection = projects::await_worktree(&s, &rpc, &id).await?;
+            let path = projection["thread"]["worktreePath"]
+                .as_str()
+                .ok_or(Failure("worktree is not attached to the thread"))?;
+            projects::record_worktree(&s.state, &id, path)?;
+            Ok(projection)
+        }
+        .await;
+        match prepared {
+            Ok(projection) => projection,
+            Err(error) => {
+                // The durable pending record still blocks access if cleanup fails or is interrupted.
+                projects::retire_unprepared(&rpc, &id).await;
+                return Err(error);
+            }
+        }
+    } else {
+        launched?["projection"].clone()
+    };
     let _rows = list(State(s)).await?;
-    Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
+    Ok(Json(thread(&projection["thread"], &projection)))
 }
 
 fn gesture_hash(body: &Value) -> String {
