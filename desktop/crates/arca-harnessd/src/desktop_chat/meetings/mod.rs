@@ -18,6 +18,13 @@ struct Preferences {
     #[serde(default)]
     disabled: bool,
 }
+#[derive(Clone, Serialize, Deserialize)]
+struct NoteModel {
+    provider: String,
+    model: String,
+}
+const DEFAULT_NOTE_MODEL: &str = "claude-opus-5-5";
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Choice {
     provider: Option<String>,
@@ -120,6 +127,25 @@ fn meeting_row(m: &Meeting) -> Value {
     json!({"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
 }
 impl Meetings {
+    fn note_model(&self) -> Result<Option<NoteModel>> {
+        let path = self.dir.join("note-model.json");
+        if path.try_exists()? {
+            Ok(Some(read(&path)?))
+        } else {
+            Ok(None)
+        }
+    }
+    fn apply_note_model(&self, choice: &mut Choice) -> Result<()> {
+        if choice.model.is_none() {
+            if let Some(model) = self.note_model()? {
+                choice.provider = Some(model.provider);
+                choice.model = Some(model.model);
+            } else {
+                choice.model = Some(DEFAULT_NOTE_MODEL.into());
+            }
+        }
+        Ok(())
+    }
     fn folder(&self, id: Uuid) -> PathBuf {
         self.dir.join(id.to_string())
     }
@@ -253,11 +279,25 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/import",
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
         )
+        .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
         .route("/v3/meetings/{id}/retry", post(retry))
         .route("/v3/meetings/capture/{action}", post(capture::command))
         .with_state(app))
+}
+async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteModel>>> {
+    Ok(Json(s.note_model()?))
+}
+async fn set_note_model(
+    State(s): State<MeetingsApp>,
+    Json(model): Json<NoteModel>,
+) -> Result<Json<NoteModel>> {
+    if model.provider.trim().is_empty() || model.model.trim().is_empty() {
+        return Err(Failure("missing meeting provider or model"));
+    }
+    write(&s.dir.join("note-model.json"), &model)?;
+    Ok(Json(model))
 }
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Preferences>> {
     Ok(Json(s.prefs()?))
@@ -377,6 +417,7 @@ async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             m.phase = Phase::TranscriptReady;
             return s.save(m);
         }
+        s.apply_note_model(&mut m.choice)?;
         m.phase = Phase::Writing;
         s.save(m)?;
         let started = std::time::Instant::now();
@@ -506,6 +547,31 @@ mod tests {
         assert!(saved.phase == Phase::TranscriptReady);
         assert_eq!(saved.segments.len(), 1);
         assert!(s.chat.engine.lock().await.is_none());
+    }
+    #[tokio::test]
+    async fn meeting_model_defaults_to_opus_and_restores_the_selected_account_after_restart() {
+        let dir = tempdir().unwrap();
+        let app = service(dir.path());
+        let mut default = Choice::default();
+        app.apply_note_model(&mut default).unwrap();
+        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
+        assert!(default.provider.is_none());
+        let _ = set_note_model(
+            State(app),
+            Json(NoteModel {
+                provider: "personal-codex".into(),
+                model: "gpt-6.1-terra".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let reopened = service(dir.path());
+        let mut next = Choice::default();
+        reopened.apply_note_model(&mut next).unwrap();
+        assert_eq!(next.provider.as_deref(), Some("personal-codex"));
+        assert_eq!(next.model.as_deref(), Some("gpt-6.1-terra"));
+        reopened.apply_note_model(&mut default).unwrap();
+        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
     }
     #[test]
     fn only_import_mono_pcm16_wav_with_complete_data() {

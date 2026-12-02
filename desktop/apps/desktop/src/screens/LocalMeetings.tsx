@@ -6,6 +6,8 @@ import {
   type LocalMeetings,
   type MeetingPhase,
 } from "../data/localMeetings";
+import type { DesktopData } from "../data/contract";
+import type { MeetingModel } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
@@ -46,7 +48,37 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean) {
   }, [read, repeat]);
   return state;
 }
-export function MeetingPreferences({ api }: { api: LocalMeetings }) {
+function MeetingModelSetting({ read, save, providers }: {
+  read: NonNullable<LocalMeetings["model"]>;
+  save: NonNullable<LocalMeetings["setModel"]>;
+  providers: NonNullable<DesktopData["listChatProviders"]>;
+}) {
+  const { t } = useLanguage();
+  const settings = useRead(read, false);
+  const catalog = useRead(providers, false);
+  const [updated, setUpdated] = useState<MeetingModel>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const selected = updated ?? settings.value;
+  const options = (catalog.value ?? []).filter(p => p.available && p.subscription).flatMap(p =>
+    p.models.map(m => ({ label: p.name + " · " + m.name, choice: { provider: p.id, model: m.id } })));
+  const id = (item: MeetingModel) => JSON.stringify([item.provider, item.model]);
+  return <label>{t("meetingModel")}
+    <select disabled={busy || settings.value === undefined || !catalog.value} value={selected ? id(selected) : ""} onChange={async e => {
+      const choice = options.find(o => id(o.choice) === e.currentTarget.value)?.choice;
+      if (!choice) return;
+      setBusy(true); setFailed(false);
+      try { setUpdated(await save(choice)); } catch { setFailed(true); } finally { setBusy(false); }
+    }}>
+      {!selected && <option value="">{t("meetingModelDefault")}</option>}
+      {selected && !options.some(o => id(o.choice) === id(selected)) &&
+        <option value={id(selected)}>{selected.provider} · {selected.model} ({t("aiAttention")})</option>}
+      {options.map(o => <option key={id(o.choice)} value={id(o.choice)}>{o.label}</option>)}
+    </select>
+    {(settings.error || catalog.error || failed) && <small role="alert">{t("meetingLoadError")}</small>}
+  </label>;
+}
+export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
   const [updated, setUpdated] = useState<boolean>();
@@ -74,6 +106,7 @@ export function MeetingPreferences({ api }: { api: LocalMeetings }) {
         />{" "}
         {t("meetingAuto")}
       </label>
+      {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} />}
       <small>{t("meetingPrivacy")}</small>
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>

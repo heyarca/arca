@@ -37,7 +37,10 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
 }
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number };
+export type MeetingModel = { provider: string; model: string };
 export interface LocalMeetings {
+  model?(): Promise<MeetingModel | null>;
+  setModel?(choice: MeetingModel): Promise<MeetingModel>;
   list(): Promise<LocalIndex>;
   recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;

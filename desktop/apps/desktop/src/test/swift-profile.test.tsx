@@ -121,6 +121,39 @@ describe("Settings sections", () => {
     expect(document.querySelector(".settings-sheet")?.textContent).not.toMatch(/Level —|XP to level|Skills|Coats/);
   });
 
+  it("imports T3 connections and remembers the exact subscription for meeting notes", async () => {
+    let imported = false;
+    let saved: Awaited<ReturnType<NonNullable<LocalMeetings["model"]>>> = null;
+    const data = fullData({
+      importT3Providers: async () => { imported = true; return { imported: ["home", "work", "metered"] }; },
+      listChatProviders: async () => imported ? ["home", "work", "metered"].map(id => ({
+        id, driver: "codex", name: id, available: true, authStatus: "authenticated", state: "ready",
+        subscription: id !== "metered", accessModes: [],
+        models: [{ id: "gpt-6.1-terra", name: "Terra", reasoningLevels: [], speedTiers: [] }],
+      })) : [],
+      localMeetings: {
+        ...fullData().localMeetings!,
+        model: async () => saved,
+        setModel: async choice => { saved = choice; return choice; },
+      },
+    });
+    const first = renderProfile({ data, initialSection: "settings" });
+    fireEvent.click(await screen.findByRole("button", { name: labels.aiImportT3 }));
+    await screen.findByText("work");
+    open(labels["settingsUi.recording"]);
+    await screen.findByRole("option", { name: "work · Terra" });
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toBe(labels.meetingModelDefault);
+    expect(screen.queryByRole("option", { name: "metered · Terra" })).toBeNull();
+    fireEvent.change(select, { target: { value: JSON.stringify(["work", "gpt-6.1-terra"]) } });
+    expect(saved).toEqual({ provider: "work", model: "gpt-6.1-terra" });
+    first.unmount();
+    renderProfile({ data });
+    open(labels["settingsUi.recording"]);
+    await screen.findByRole("option", { name: "home · Terra" });
+    expect((screen.getByRole("combobox") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("work · Terra");
+  });
+
   it("keeps the native sign-in flow in Account", async () => {
     renderProfile();
     fireEvent.click(await screen.findByRole("button", { name: labels.signIn }));

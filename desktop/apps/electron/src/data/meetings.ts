@@ -4,7 +4,7 @@ import type { DaemonClient } from "./daemon";
 
 function choice() {
   const today = new Date();
-  const result = {
+  return {
     date: [
       today.getFullYear(),
       String(today.getMonth() + 1).padStart(2, "0"),
@@ -12,25 +12,12 @@ function choice() {
     ].join("-"),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  try {
-    const selected: unknown = JSON.parse(localStorage.getItem("arcaThreadModel:new") ?? "null");
-    if (
-      selected &&
-      typeof selected === "object" &&
-      "provider" in selected &&
-      typeof selected.provider === "string" &&
-      "model" in selected &&
-      typeof selected.model === "string"
-    )
-      return { ...result, provider: selected.provider, model: selected.model };
-  } catch {
-    /* A missing preference uses the engine's signed-in subscription. */
-  }
-  return result;
 }
 export function localMeetings(client: DaemonClient): LocalMeetings {
   const base = "/v3/meetings";
   return {
+    model: () => client.json("GET", base + "/model"),
+    setModel: (choice) => client.json("POST", base + "/model", choice),
     list: () => client.json("GET", base),
     recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),

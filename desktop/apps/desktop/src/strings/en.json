@@ -1,4 +1,8 @@
 {
+  "aiImportT3": "Import T3 connections",
+  "aiImportedT3": "Imported {count} T3 connections.",
+  "meetingModel": "Meeting notes model",
+  "meetingModelDefault": "Claude Opus 5.5 (default)",
   "questionOther": "Other",
   "questionSend": "Send answer",
   "questionAnswered": "Answer sent",
