@@ -436,6 +436,7 @@ struct SessionListView: View {
                 ArcaClipboard.copy(SessionClipboardText.transcript(for: session))
             } label: { Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft") }
             .disabled(session.segments.isEmpty)
+            ItemLinkCopyButton(kind: .note, id: session.directoryName)
             Button(role: .destructive) { delete(session) } label: {
                 Label(L("삭제", "Delete"), systemImage: "trash")
             }
@@ -580,6 +581,7 @@ struct SessionListView: View {
                 Label(L("받아쓰기 복사", "Copy transcript"), systemImage: "text.alignleft")
             }
             .disabled(session.segments.isEmpty)
+            ItemLinkCopyButton(kind: .note, id: session.directoryName)
             Button(role: .destructive) { delete(session) } label: {
                 Label(L("삭제", "Delete"), systemImage: "trash")
             }

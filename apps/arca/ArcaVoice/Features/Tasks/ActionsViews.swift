@@ -146,6 +146,7 @@ struct ActionsNeedsYouCard: View {
             Button { onEvent(.reviewProposal(p)) } label: {
                 Label(L("검토하기", "Review"), systemImage: "envelope.open")
             }
+            ItemLinkCopyButton(kind: .approval, id: p.uid.uuidString)
         case .draftTask(let t), .failedTask(let t), .manualTask(let t):
             ActionsTaskMenu(task: t, onEvent: onEvent)
         }
@@ -189,6 +190,7 @@ struct ActionsTaskMenu: View {
                 Label(L("완료", "Complete"), systemImage: "checkmark")
             }
         }
+        ItemLinkCopyButton(kind: .task, id: task.uid.uuidString)
         Button(role: .destructive) { finish(as: .trashed) } label: {
             Label(L("삭제", "Delete"), systemImage: "trash")
         }
