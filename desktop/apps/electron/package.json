@@ -2,7 +2,7 @@
   "name": "@arca/electron",
   "private": true,
   "author": "Junho Yeo <i@junho.io>",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Electron shell of the Arca desktop app: hosts the shared React UI and runs arca-harnessd as a sidecar.",
   "main": "dist/electron/main.js",

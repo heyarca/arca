@@ -54,7 +54,16 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let stopVoice = () => {};
 
-const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
+declare const __ARCA_BUILD_SHA__: string;
+declare const __ARCA_BUILD_DATE__: string;
+
+const appInfo: ArcaAppInfo = {
+  version: app.getVersion(),
+  platform: process.platform,
+  ...(typeof __ARCA_BUILD_SHA__ === "string" && typeof __ARCA_BUILD_DATE__ === "string"
+    ? { buildSha: __ARCA_BUILD_SHA__, buildDate: __ARCA_BUILD_DATE__ }
+    : {}),
+};
 
 // One app instance per daemon port: a second shell would spawn a second
 // daemon that cannot bind the same endpoint.

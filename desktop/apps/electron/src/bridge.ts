@@ -1,7 +1,7 @@
 import type { DeviceOperation, DeviceResponse } from "./deviceRequest";
 // The only API surface the renderer sees across the context bridge; everything
 // else stays behind the isolation boundary. No Node.js APIs cross it.
-export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
+export type ArcaAppInfo = { version: string; platform: NodeJS.Platform; buildSha?: string; buildDate?: string };
 
 // The renderer calls the Harness v3 API with plain fetch against this base URL;
 // the paths after it are exactly the daemon's /v3 routes. The base URL points

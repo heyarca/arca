@@ -32,6 +32,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  appInfo?: ArcaBridge["appInfo"];
   snapshots?: ArcaBridge["snapshots"];
   chatAlerts?: ArcaBridge["chatAlerts"];
   speak?: ArcaBridge["speak"];
@@ -92,6 +93,7 @@ export async function createElectronRuntime(
   config?: { cloudOrigin?: string },
 ): Promise<ElectronRuntime> {
   const resolved = bridgeOf(bridge);
+  const appInfo = await resolved.appInfo?.().catch(() => undefined);
   const snapshots = resolved.snapshots;
   const snapshotStatus = snapshots?.status().catch(() => null);
   const endpoint = await resolved.harnessEndpoint();
@@ -147,6 +149,7 @@ export async function createElectronRuntime(
     signIn,
     data: {
       ...desktop,
+      ...(appInfo ? { appInfo } : {}),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
         const receipt = await desktop.dispatchGesture!(request);
