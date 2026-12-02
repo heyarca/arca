@@ -70,9 +70,7 @@
 /* The character at the top of the chat is a button: press feedback, a focus ring, and a popover
    with the chat and character colors anchored under it. */
 .character-anchor { position: relative; display: grid; justify-items: center; }
-.character-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 28px; background: none; transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
-.character-button:hover .arca-pet { transform: translateY(-3px); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
-.character-button:active { transform: scale(.94); }
+.character-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 28px; background: none; }
 .character-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .character-anchor[data-size="avatar"] .character-button { padding: 2px; border-radius: 20px; }
 .character-popover { position: fixed; z-index: 20; overflow-y: auto; overscroll-behavior: contain; width: min(440px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 12px; padding: 14px 16px 16px; border-radius: 22px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 10%); text-align: start; }
@@ -80,7 +78,6 @@
 .character-popover-header h2 { flex: 1; font: 600 16px/20px var(--font); letter-spacing: -.16px; }
 .character-popover .swift-profile-section { padding: 0; background: transparent; }
 @media (prefers-reduced-motion: no-preference) { .character-popover { animation: popover-in .22s cubic-bezier(.2, .9, .3, 1.15); transform-origin: 50% 0; } }
-@media (prefers-reduced-motion: reduce) { .character-button, .character-button:hover .arca-pet { transition: none; } .character-button:active { transform: none; } }
 @keyframes popover-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 :root[data-appearance="dark"] .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .character-popover { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 34%); } }
