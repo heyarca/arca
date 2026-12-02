@@ -5,10 +5,9 @@ import characterFace from "../assets/character/arca-character-face.png";
 import { useCharacterId } from "../design/appearance";
 import { swatchById } from "../design/chatColor";
 import { characterTables, DEFAULT_CHARACTER_ID } from "../design/characterColor";
+import { usePetLife } from "./usePetLife";
 import "../styles/pet.css";
 
-// The current Arca character (matte orange, two ears, white >| face). The art carries its own
-// face, so mood is motion on the whole figure (styles/pet.css), never an overlay.
 const LUMINANCE = ".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0";
 
 /** One layer of the art. If its file fails to load, the browser's broken-image icon never shows:
@@ -33,13 +32,15 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
   const swatch = swatchById(colorId ?? saved);
   const filterId = `arca-tint-${useId().replace(/[^\w-]/g, "")}`;
   const tables = useMemo(() => swatch.id === DEFAULT_CHARACTER_ID ? null : characterTables(swatch.hex), [swatch]);
-  // The faceless body is only drawn while typing; if it is missing, the finished character stands in
-  // (with its own face) and the animated eyes are skipped so the two faces never stack.
   const [bodyMissing, setBodyMissing] = useState(false);
+  const [faceMissing, setFaceMissing] = useState(false);
+  const live = size !== "nav" || colorId === undefined;
+  const { root, face, reaction, gestures } = usePetLife({ live, idle: mood === "idle", typing });
   return (
-    <span className={`arca-pet arca-pet--${size}`} data-mood={mood} data-character={swatch.id} aria-hidden="true">
+    <span ref={root} className={`arca-pet arca-pet--${size}`} data-mood={mood} data-character={swatch.id}
+      data-reaction={reaction} aria-hidden="true" {...gestures}>
       <span className="arca-pet-art">
-        {tables ? <>
+        {tables && (
           <svg className="arca-pet-defs" width="0" height="0" focusable="false">
             <filter id={filterId} colorInterpolationFilters="sRGB">
               <feColorMatrix type="matrix" values={LUMINANCE} />
@@ -50,10 +51,25 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
               </feComponentTransfer>
             </filter>
           </svg>
-          <Layer src={characterBody} fallback={character} filter={`url(#${filterId})`} onFallback={() => setBodyMissing(true)} />
-          {!typing && !bodyMissing && <Layer src={characterFace} />}
-        </> : typing ? <Layer src={characterBody} fallback={character} onFallback={() => setBodyMissing(true)} /> : <Layer src={character} />}
+        )}
+        {faceMissing || (!live && !tables && !typing) ? <Layer key="finished" src={character} /> :
+          <Layer key="body" src={characterBody} fallback={character} filter={tables ? `url(#${filterId})` : undefined}
+            onFallback={() => setBodyMissing(true)} />}
         {typing && !bodyMissing && <><span className="typing-eye typing-eye--left" /><span className="typing-eye typing-eye--right" /></>}
+        {!typing && !bodyMissing && !faceMissing && (live || tables) && (
+          <span className="arca-pet-look" ref={face}>
+            <span className="arca-pet-lids">
+              <Layer src={characterFace} onFallback={() => setFaceMissing(true)} />
+              {live && <svg className="arca-pet-smile" viewBox="0 0 100 100" focusable="false">
+                <path d="M32 53 Q38.5 43 45 53 M61 53 Q67.5 43 74 53" />
+              </svg>}
+            </span>
+          </span>
+        )}
+        {live && !typing && <>
+          <span className="arca-pet-blush" />
+          <span className="arca-pet-z" />
+        </>}
       </span>
     </span>
   );
