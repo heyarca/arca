@@ -382,7 +382,7 @@ index d5344eca..edccb57b 100644
 
    return CheckpointDiffQuery.of({
 -    getTurnDiff,
-+    getTurnDiff: (input) => diffForRange(input),
++    getTurnDiff: Effect.fn("CheckpointDiffQuery.getTurnDiff")((input) => diffForRange(input)),
      getFullThreadDiff,
    });
  });
