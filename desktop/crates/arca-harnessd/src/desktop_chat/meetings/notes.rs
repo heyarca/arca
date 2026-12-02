@@ -39,7 +39,13 @@ fn prompt(segments: &[Segment], offset: usize, date: &str) -> String {
 
 pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let _turn = s.chat.admit_turn()?;
+    let reasoning = match m.choice.model.as_deref() {
+        Some(DEFAULT_NOTE_MODEL) => Some("low".into()),
+        Some("gpt-6.1-terra") => Some("medium".into()),
+        _ => None,
+    };
     let selection = Selection {
+        reasoning: reasoning.clone(),
         subscription_only: true,
         provider: m.choice.provider.clone(),
         model: m.choice.model.clone(),
@@ -75,6 +81,7 @@ pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             end = offset + (end - offset) / 2;
         };
         let selected = Selection {
+            reasoning: reasoning.clone(),
             subscription_only: true,
             provider: Some(provider.clone()),
             model: m.model.clone(),

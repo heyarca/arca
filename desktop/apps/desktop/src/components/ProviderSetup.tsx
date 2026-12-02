@@ -39,6 +39,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const { t } = useLanguage();
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [error, setError] = useState(false);
+  const [importCount, setImportCount] = useState<number>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<{ id: string; kind: "auth-status" | "install-status" } | null>(null);
@@ -46,7 +47,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const form = useRef<HTMLFormElement>(null);
   const login = useProviderLogin(data, finished => {
     if (finished.phase === "succeeded") {
-      const row = providersRef.current.find(p => (p.driver ?? p.id) === finished.driver);
+      const row = providersRef.current.find(p => p.id === finished.driver);
       if (row) void data.providerAction?.(row.id, "refresh", { models: true }).catch(() => null).finally(() => { setRevision(v => v + 1); window.dispatchEvent(new Event("arca:providers-changed")); });
     }
   });
@@ -113,16 +114,16 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const connected = providers.filter(p => stateOf(p) === "ready" || (stateOf(p) !== "disabled" && stateOf(p) !== "install" && stateOf(p) !== "checking" && (p.authStatus === "authenticated" || friendlyProviderError(p.message)?.kind === "expired"))
     || (IN_APP_LOGIN_DRIVERS.includes(p.driver ?? p.id) && stateOf(p) !== "disabled"));
   const others = providers.filter(p => !connected.includes(p));
-  const loginRow = login.state ? providers.find(p => (p.driver ?? p.id) === login.state?.driver) : undefined;
+  const loginRow = login.state ? providers.find(p => p.id === login.state?.driver) : undefined;
   const row = (p: ChatProvider) => {
       const driver = p.driver ?? p.id;
       const state = stateOf(p);
-      const inApp = login.available && IN_APP_LOGIN_DRIVERS.includes(driver);
+      const inApp = login.available && p.id === driver && IN_APP_LOGIN_DRIVERS.includes(driver);
       const err = state === "ready" || state === "disabled" ? null : friendlyProviderError(p.message);
       const action = state === "disabled" ? "enable" : state === "install" ? p.setup?.canInstall ? "install" : "guide"
         : inApp ? "login" : p.setup?.canAuthenticate ? "sign-in" : "terminal";
       const hasAction = action === "guide" ? !!(p.setup?.documentationUrl || installGuides[driver])
-        : action === "terminal" ? !!data.loginInTerminal && (Object.hasOwn(installGuides, driver) || driver === "muse") : action === "login" ? true : !!data.providerAction;
+        : action === "terminal" ? p.id === driver && !!data.loginInTerminal && (Object.hasOwn(installGuides, driver) || driver === "muse") : action === "login" ? true : !!data.providerAction;
       const label = action === "enable" ? "aiEnable" : action === "install" || action === "guide" ? "aiInstall" : err?.kind === "expired" ? "aiRelogin" : "aiLogin";
       return <li key={p.id}><ProviderLogo mark={markFor(driver)} size={22} />
         <div><strong>{p.name}</strong><span title={err ? undefined : p.message} data-ready={state === "ready"}>{err?.kind === "expired" ? t("aiExpired") : t(stateLabels[state])}</span>
@@ -137,6 +138,16 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   };
   return <section className="ai-setup" aria-label={t("aiConnect")}>
     <header><ArcaPet size="card" colorId="arca" /><div><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></div></header>
+    {data.importT3Providers && <button type="button" disabled={locked} onClick={async () => {
+      setBusy(true); setError(false); setImportCount(undefined);
+      try {
+        const result = await data.importT3Providers!();
+        setImportCount(result.imported.length);
+        setRevision(value => value + 1);
+        window.dispatchEvent(new Event("arca:providers-changed"));
+      } catch { setError(true); } finally { setBusy(false); }
+    }}>{t("aiImportT3")}</button>}
+    {importCount !== undefined && <p role="status">{t("aiImportedT3").replace("{count}", String(importCount))}</p>}
     {!providers.length && !error && <p role="status">{t("aiChecking")}</p>}
     {loginRow && <ProviderLoginPanel login={login} name={loginRow.name} onRetry={() => void run(loginRow, "login")}
       onOpenLink={url => data.openMarkdownLink(url).catch(() => undefined)}

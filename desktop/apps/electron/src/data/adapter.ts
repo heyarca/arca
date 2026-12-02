@@ -185,7 +185,9 @@ export async function createElectronRuntime(
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
-      ...(local ? { localMeetings: localMeetings(local) } : {}),
+      ...(local ? { localMeetings: localMeetings(local),
+        importT3Providers: () => local.json<{ imported: string[] }>("POST", "/v3/chat/providers/t3/import", {}),
+      } : {}),
       // Briefings live in the bundled private-chat daemon's own store: the
       // capability attaches only when that endpoint exists, and a configured
       // general daemon without it answers real errors (no 404 probing).
