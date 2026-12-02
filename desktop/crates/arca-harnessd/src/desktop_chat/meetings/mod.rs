@@ -91,7 +91,7 @@ struct Meetings {
     chat: App,
     dir: PathBuf,
     model_dir: PathBuf,
-    recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), Value>>,
+    recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), IndexedMeeting>>,
     unreadable: std::sync::atomic::AtomicBool,
     worker: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
@@ -116,8 +116,49 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     fs::rename(temp, path)?;
     Ok(())
 }
+struct IndexedMeeting {
+    row: Value,
+    text: String,
+}
+impl IndexedMeeting {
+    fn new(m: &Meeting) -> Self {
+        let row = meeting_row(m);
+        let mut text = String::new();
+        if let Some(notes) = &m.notes {
+            for value in [&notes.title, &notes.tldr]
+                .into_iter()
+                .chain(notes.topics.iter().flat_map(|t| [&t.title, &t.body]))
+                .chain(notes.decisions.iter())
+                .chain(notes.promises.iter().flat_map(|p| [&p.who, &p.what]))
+            {
+                text.push_str(value);
+                text.push('\n');
+            }
+        }
+        for segment in &m.segments {
+            text.push_str(&segment.text);
+            text.push('\n');
+        }
+        Self {
+            row,
+            text: text.to_lowercase(),
+        }
+    }
+}
 fn meeting_row(m: &Meeting) -> Value {
-    json!({"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
+    let mut people = std::collections::BTreeSet::new();
+    let mut projects = std::collections::BTreeSet::new();
+    if let Some(notes) = &m.notes {
+        for topic in &notes.topics {
+            let names = match topic.title.trim() {
+                "참석자" | "Participants" => &mut people,
+                "프로젝트" | "Projects" => &mut projects,
+                _ => continue,
+            };
+            names.extend(topic.body.lines().map(str::trim).filter(|s| !s.is_empty()));
+        }
+    }
+    json!({"people":people,"projects":projects,"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
 }
 impl Meetings {
     fn folder(&self, id: Uuid) -> PathBuf {
@@ -129,7 +170,7 @@ impl Meetings {
             .write()
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
-        rows.insert((m.created_at, m.id), meeting_row(m));
+        rows.insert((m.created_at, m.id), IndexedMeeting::new(m));
         Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
@@ -218,7 +259,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 app.recent
                     .write()
                     .map_err(|_| Error::Config("could not index local meetings".into()))?
-                    .insert((m.created_at, m.id), meeting_row(&m));
+                    .insert((m.created_at, m.id), IndexedMeeting::new(&m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error=Some("Notes interrupted. Check the saved AI thread before requesting another run.".into());
@@ -249,6 +290,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/recent", get(recent))
+        .route("/v3/meetings/library", get(library))
         .route(
             "/v3/meetings/import",
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
@@ -270,6 +312,20 @@ async fn set_settings(
     Ok(Json(p))
 }
 async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
+    indexed_rows(&s, 3, "")
+}
+#[derive(Default, Deserialize)]
+struct LibraryQuery {
+    #[serde(default)]
+    q: String,
+}
+async fn library(
+    State(s): State<MeetingsApp>,
+    Query(query): Query<LibraryQuery>,
+) -> Result<Json<Vec<Value>>> {
+    indexed_rows(&s, usize::MAX, &query.q.trim().to_lowercase())
+}
+fn indexed_rows(s: &MeetingsApp, limit: usize, query: &str) -> Result<Json<Vec<Value>>> {
     if s.unreadable.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(Failure("could not read local meetings"));
     }
@@ -279,8 +335,9 @@ async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
             .map_err(|_| Failure("could not read local meetings"))?
             .values()
             .rev()
-            .take(3)
-            .cloned()
+            .filter(|entry| entry.text.contains(query))
+            .take(limit)
+            .map(|entry| entry.row.clone())
             .collect(),
     ))
 }

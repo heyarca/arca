@@ -28,7 +28,7 @@ export function localWeekStart(day: Date) {
 }
 
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
-export interface MeetingRow { id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
+export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   segments: { startMs: number; endMs: number; text: string; channel: string | null }[];
@@ -39,6 +39,7 @@ export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; creat
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number };
 export interface LocalMeetings {
   list(): Promise<LocalIndex>;
+  library?(query?: string): Promise<MeetingRow[]>;
   recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
   import(file: File): Promise<string>;

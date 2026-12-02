@@ -670,6 +670,7 @@
   "meetingLoadError": "Could not load local meeting data.",
   "meetingImport": "Import WAV",
   "meetingImportError": "Choose a mono 16 kHz PCM16 WAV under 128 MB.",
+  "meetingRecordings": "Meeting recordings",
   "meetingUntitled": "Meeting recording",
   "meetingNoRecordings": "Record a meeting or import a WAV file.",
   "meetingRetry": "Try again",

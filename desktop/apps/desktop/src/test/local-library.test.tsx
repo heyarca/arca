@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalIndex, LocalMeetings } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
@@ -59,4 +59,26 @@ it("shows an unmatched-search message without re-reading recordings or hiding li
   expect(screen.getByRole("button", { name: /Juniper planning/ })).toBeTruthy();
   expect(screen.queryByText(labels.libraryUiNoMatch)).toBeNull();
   expect(list).toHaveBeenCalledTimes(reads);
+});
+
+it("opens a participant's recordings and returns to the original meeting", async () => {
+  const rows = ["Juniper", "Cedar"].map((title, i) => ({
+    id: String(i), title, people: ["Synthetic Ada"], projects: ["Synthetic Orchard"],
+    tldr: "", phase: "complete" as const, createdAt: 0, model: null, provider: null,
+  }));
+  const api = apiWith(async () => ({ meetings: rows, promises: [] }));
+  api.detail = async (id) => ({
+    downloaded: 0, total: 0,
+    meeting: { ...rows[Number(id)], durationMs: 0, transcriptionMs: 0, notesMs: 0, error: null, segments: [],
+      notes: { title: rows[Number(id)].title, tldr: "", topics: [], decisions: [], promises: [] } },
+  });
+  render(<LocalLibrary api={api} chrome={null} query="" liveStage={null} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Ada" }));
+  const detail = within(screen.getByRole("article"));
+  fireEvent.click(detail.getByRole("button", { name: /Cedar/ }));
+  expect(await screen.findByRole("heading", { name: "Cedar" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: labels.memoryBack }));
+  expect(screen.getByRole("heading", { name: "Synthetic Ada" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: labels.memoryBack }));
+  expect(await screen.findByRole("heading", { name: "Juniper" })).toBeTruthy();
 });

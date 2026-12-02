@@ -68,9 +68,9 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false }: {
+export function Library({ data, relay, openProfile, openWiki, onRecord, recording, recordingRequest, focus = null, startSearching = false }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
-  onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
+  openWiki?: () => void; onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
   /** A local recording to open first (Memory's recent recordings). */
   focus?: string | null;
   /** Open with the search field ready (Memory's "See all"). */
@@ -124,10 +124,8 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
         </button>
       </header>
       <div className="swiftLib-segments swiftLib-glass">
-        <button type="button" className="swiftLib-segment" aria-current="true">{t("recordings")}</button>
-        {/* The wiki corpus has no desktop backend yet, so the Swift segment
-            stays visible but inert instead of pretending to work. */}
-        <button type="button" className="swiftLib-segment" disabled aria-disabled="true">{t("libraryUiWiki")}</button>
+        <button type="button" className="swiftLib-segment" aria-current="true">{t(data.localMeetings ? "meetingRecordings" : "recordings")}</button>
+        <button type="button" className="swiftLib-segment" disabled={!openWiki} onClick={openWiki}>{t("libraryUiWiki")}</button>
       </div>
     </>
   );

@@ -5,6 +5,7 @@ import {
   type LocalIndex,
   type LocalMeetings,
   type MeetingPhase,
+  type MeetingRow,
 } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -79,6 +80,8 @@ export function MeetingPreferences({ api }: { api: LocalMeetings }) {
     </div>
   );
 }
+type RecordingPage = { kind: "recording"; id: string } | { kind: "people" | "projects"; name: string };
+
 export function LocalLibrary({
   api,
   chrome,
@@ -93,16 +96,35 @@ export function LocalLibrary({
   initial?: string | null;
 }) {
   const { t, lang } = useLanguage();
-  const { value, error } = useRead(api.list, true);
-  const [selected, select] = useState<string | null>(initial);
+  const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
+  const { value, error } = useRead(readRows, true);
+  const [history, navigate] = useState<RecordingPage[]>(initial ? [{ kind: "recording", id: initial }] : []);
   const [failed, setFailed] = useState(false);
-  const rows = value?.meetings ?? [];
-  const filtered = rows.filter((r) =>
-    (r.title || t("meetingUntitled")).toLowerCase().includes(query.toLowerCase()),
+  const rows = value ?? [];
+  const needle = query.trim().toLocaleLowerCase();
+  const [hits, setHits] = useState<{ needle: string; rows: MeetingRow[] }>();
+  const [searchError, setSearchError] = useState("");
+  useEffect(() => {
+    if (!needle || !api.library) return;
+    let active = true;
+    const search = api.library;
+    const timer = setTimeout(() => {
+      search(needle).then((rows) => {
+        if (active) { setHits({ needle, rows }); setSearchError(""); }
+      }, () => { if (active) setSearchError(needle); });
+    }, 180);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, needle, value]);
+  const filtered = needle && hits?.needle === needle ? hits.rows : rows.filter((r) =>
+    [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
+      .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
-  const id = selected ?? rows[0]?.id;
+  const page = history.at(-1) ?? (filtered[0] && { kind: "recording", id: filtered[0].id } satisfies RecordingPage);
+  const id = page?.kind === "recording" ? page.id : undefined;
+  const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
+  const select = (id: string) => navigate([{ kind: "recording", id }]);
   return (
-    <div className="swiftLib">
+    <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
         {chrome}
         <label className="button meeting-import">
@@ -124,7 +146,7 @@ export function LocalLibrary({
           />
         </label>
         {failed && <p role="alert">{t("meetingImportError")}</p>}
-        {error && <p role="alert">{t("meetingLoadError")}</p>}
+        {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
         {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
         <div className="meeting-list">
           {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
@@ -139,17 +161,28 @@ export function LocalLibrary({
         </div>
       </aside>
       <section className="swiftLib-detail">
+        {!liveStage && history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
         {liveStage ||
           (id ? (
-            <MeetingPage key={id} id={id} api={api} />
+            <MeetingPage key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
+          ) : page && page.kind !== "recording" ? (
+            <article className="meeting-document">
+              <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
+              <h2>{page.name}</h2>
+              <h3>{t("meetingRecordings")}</h3>
+              <div className="meeting-list">{rows.filter((r) => r[page.kind]?.includes(page.name)).map((r) =>
+                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })}>
+                  <strong>{r.title || t("meetingUntitled")}</strong><small>{new Date(r.createdAt).toLocaleDateString(lang)}</small>
+                </button>)}</div>
+            </article>
           ) : value ? (
-            <div className="meeting-empty">{t("meetingNoRecordings")}</div>
+            <div className="meeting-empty">{t(rows.length ? "libraryUiNoMatch" : "meetingNoRecordings")}</div>
           ) : null)}
       </section>
     </div>
   );
 }
-function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
+function MeetingPage({ api, id, row, open }: { api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
   const { t, lang } = useLanguage();
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
@@ -166,6 +199,12 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
+      {(["people", "projects"] as const).map((kind) => row?.[kind]?.length ? (
+        <section className="meeting-links" key={kind}>
+          <strong>{t(kind === "people" ? "memoryPeople" : "memoryProjects")}</strong>
+          {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
+        </section>
+      ) : null)}
       <div className="swiftLib-tabs swiftLib-glass" role="tablist">
         {(["notes", "transcript"] as const).map((item) => (
           <button
@@ -276,7 +315,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                 })}
               </section>
             )}
-            {notes.topics.map((topic, i) => (
+            {notes.topics.filter((topic) => !["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) || !row).map((topic, i) => (
               <section key={i} className="swiftLib-card">
                 <h3>{topic.title}</h3>
                 <p>{topic.body}</p>

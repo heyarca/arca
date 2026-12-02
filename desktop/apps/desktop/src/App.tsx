@@ -172,7 +172,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {places.map((location) => (
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
-                className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => selectPlace(location)}>
+                className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => { if (location === "memory" && data.localMeetings) openLibrary(null); else selectPlace(location); }}>
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
                   : <Icon name={location === "insights" ? "insights" : location === "connect" ? "people" : "globe"} />}</span>
                 <span>{t(location)}</span>
@@ -247,7 +247,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} />
+          openWiki={props.openPeople} recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />

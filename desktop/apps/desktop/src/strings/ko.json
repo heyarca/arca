@@ -670,6 +670,7 @@
   "meetingLoadError": "로컬 회의 데이터를 읽지 못했습니다.",
   "meetingImport": "WAV 가져오기",
   "meetingImportError": "128MB 이하의 모노 16kHz PCM16 WAV를 선택해 주세요.",
+  "meetingRecordings": "회의 녹음",
   "meetingUntitled": "회의 녹음",
   "meetingNoRecordings": "회의를 녹음하거나 WAV 파일을 가져오세요.",
   "meetingRetry": "다시 시도",
