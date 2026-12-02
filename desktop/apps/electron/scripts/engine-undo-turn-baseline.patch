@@ -387,7 +387,7 @@ index d5344eca..edccb57b 100644
    });
  });
 diff --git a/apps/server/src/checkpointing/CheckpointStore.test.ts b/apps/server/src/checkpointing/CheckpointStore.test.ts
-index 7b2667be..757b113b 100644
+index 7b2667be..002017da 100644
 --- a/apps/server/src/checkpointing/CheckpointStore.test.ts
 +++ b/apps/server/src/checkpointing/CheckpointStore.test.ts
 @@ -4,8 +4,17 @@ import * as NodePath from "node:path";
@@ -419,7 +419,7 @@ index 7b2667be..757b113b 100644
 
  function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
    return CheckpointRef.make(`refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`);
-@@ -794,3 +806,81 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
+@@ -794,3 +806,92 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
      );
    });
  });
@@ -442,6 +442,10 @@ index 7b2667be..757b113b 100644
 +    Effect.gen(function* () {
 +      const gitRoot = yield* makeTmpDir();
 +      yield* initRepoWithCommit(gitRoot);
++      yield* writeTextFile(NodePath.join(gitRoot, "manual.txt"), "original manual\n");
++      yield* writeTextFile(NodePath.join(gitRoot, "target.txt"), "original target\n");
++      yield* git(gitRoot, ["add", "manual.txt", "target.txt"]);
++      yield* git(gitRoot, ["commit", "-m", "add tracked fixture files"]);
 +      const cwd = NodePath.join(gitRoot, "isolated");
 +      yield* git(gitRoot, ["worktree", "add", "-b", "chat", cwd]);
 +      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
@@ -459,7 +463,7 @@ index 7b2667be..757b113b 100644
 +        cwd,
 +        createdAt: now,
 +      };
-+      yield* checkpoints.capture({
++      const previous = yield* checkpoints.capture({
 +        scope,
 +        runId: scope.runId,
 +        nodeId: scope.nodeId,
@@ -467,15 +471,15 @@ index 7b2667be..757b113b 100644
 +        appRunOrdinal: 1,
 +        capturedAt: now,
 +      });
-+      yield* writeTextFile(NodePath.join(cwd, "README.md"), "user edit\n");
-+      yield* writeTextFile(NodePath.join(cwd, "notes.md"), "user notes\n");
++      yield* writeTextFile(NodePath.join(cwd, "manual.txt"), "user edit\n");
++      yield* writeTextFile(NodePath.join(cwd, "notes.txt"), "user notes\n");
 +      yield* checkpoints.captureBaseline({
 +        scope,
 +        ordinalWithinScope: 1,
 +        captureTurnStart: true,
 +      });
 +      // A retry of the same turn must keep the original start snapshot.
-+      yield* writeTextFile(NodePath.join(cwd, "reply.md"), "agent output\n");
++      yield* writeTextFile(NodePath.join(cwd, "target.txt"), "agent output\n");
 +      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1, captureTurnStart: true });
 +      const after = yield* checkpoints.capture({
 +        scope,
@@ -486,18 +490,25 @@ index 7b2667be..757b113b 100644
 +        capturedAt: now,
 +        useTurnStart: true,
 +      });
-+      expect(after.files.map((file) => file.path)).toEqual(["reply.md"]);
-+      expect(after.turnStartRef).toBeDefined();
-+      if (after.turnStartRef === undefined) throw new Error("Missing turn-start snapshot");
 +      yield* checkpoints.restore({
-+        targets: [{ scope, checkpoint: { ...after, ref: after.turnStartRef } }],
++        targets: [{ scope, checkpoint: { ...after, ref: after.turnStartRef ?? previous.ref } }],
 +        scopes: [scope],
 +      });
 +      const fs = yield* FileSystem.FileSystem;
-+      expect(yield* fs.readFileString(NodePath.join(cwd, "README.md"))).toBe("user edit\n");
-+      expect(yield* fs.readFileString(NodePath.join(cwd, "notes.md"))).toBe("user notes\n");
-+      expect(yield* fs.exists(NodePath.join(cwd, "reply.md"))).toBe(false);
-+      expect(yield* git(cwd, ["status", "--porcelain"])).toBe("M README.md\n?? notes.md");
++      const notesPath = NodePath.join(cwd, "notes.txt");
++      const notesExist = yield* fs.exists(notesPath);
++      expect({
++        target: yield* fs.readFileString(NodePath.join(cwd, "target.txt")),
++        manual: yield* fs.readFileString(NodePath.join(cwd, "manual.txt")),
++        notes: notesExist ? yield* fs.readFileString(notesPath) : null,
++      }).toEqual({
++        target: "original target\n",
++        manual: "user edit\n",
++        notes: "user notes\n",
++      });
++      expect(yield* git(cwd, ["status", "--porcelain"])).toBe("M manual.txt\n?? notes.txt");
++      expect(after.files.map((file) => file.path)).toEqual(["target.txt"]);
++      expect(after.turnStartRef).toBeDefined();
 +    }),
 +  );
 +});
