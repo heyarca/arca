@@ -212,6 +212,28 @@ final class ArcaTapSweepTests: XCTestCase {
 }
 
 final class ArcaLibrarySearchUITests: XCTestCase {
+    func testLargeLibraryOpensFirstPageAndFindsOldestRecording() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaFixtureLargeLibrary"]
+        app.launch()
+        let memory = app.buttons["tab-library"]
+        XCTAssertTrue(memory.waitForExistence(timeout: 8))
+        let newest = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "#1999#")).firstMatch
+        let clock = ContinuousClock.now
+        memory.tap()
+        XCTAssertTrue(newest.waitForExistence(timeout: 5))
+        let measurement = XCTAttachment(string: "Memory tap to first recording in accessibility tree: \(clock.duration(to: .now))")
+        measurement.lifetime = .keepAlways
+        add(measurement)
+        let oldest = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "#0#")).firstMatch
+        XCTAssertFalse(oldest.exists)
+        app.buttons["Search recordings"].tap()
+        app.textFields["Search recordings"].typeText("#0#")
+        XCTAssertTrue(oldest.waitForExistence(timeout: 5))
+        oldest.tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
+    }
+
     func testSummaryMatchAndClearingSearch() {
         let app = XCUIApplication()
         app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaLibraryPreview", "list"]

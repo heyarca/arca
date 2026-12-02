@@ -160,22 +160,24 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
 
 /// The iPhone navigation bar. Desktop sections retain their existing destinations.
 enum ArcaPhoneTab: String, CaseIterable, Identifiable {
-    case chat, library, actions, profile
+    case chat, memory, insights, connect, world
     var id: String { rawValue }
     var title: String {
         switch self {
         case .chat: L("채팅", "Chat")
-        case .library: L("라이브러리", "Library")
-        case .actions: L("액션", "Actions")
-        case .profile: L("프로필", "Profile")
+        case .memory: L("메모리", "Memory")
+        case .insights: L("인사이트", "Insights")
+        case .connect: L("연결", "Connect")
+        case .world: L("월드", "World")
         }
     }
-    var asset: String? {
+    var symbol: String {
         switch self {
-        case .chat: nil
-        case .library: "TabLibrary"
-        case .actions: "TabTasks"
-        case .profile: "TabProfile"
+        case .chat: "bubble.left"
+        case .memory: "books.vertical"
+        case .insights: "chart.bar"
+        case .connect: "person.2"
+        case .world: "globe"
         }
     }
 }

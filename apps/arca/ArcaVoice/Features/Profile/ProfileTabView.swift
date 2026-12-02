@@ -18,6 +18,7 @@ private var profileDesktopGlass: Bool {
 }
 
 struct ProfileTabView: View {
+    var onOpenActions: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("ownerName") private var ownerName = ""
     @State private var profile = ArcaProfileClient.Profile()
@@ -51,6 +52,10 @@ struct ProfileTabView: View {
                     ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
                 }
             } content: {
+                if let onOpenActions {
+                    Button(L("액션", "Actions"), action: onOpenActions)
+                        .accessibilityIdentifier("tab-actions")
+                }
                 if !profile.headline.isEmpty || !profile.company.isEmpty {
                     Text([profile.headline, profile.company].filter { !$0.isEmpty }.joined(separator: " · "))
                         .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
@@ -1393,7 +1398,7 @@ enum ProfileCraftPreviews {
                 let renderer = ImageRenderer(content: view
                     .environment(\.profileSnapshot, true)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        ArcaFloatingTabBar(selection: .constant(.profile)).padding(.bottom, 21)
+                        ArcaFloatingTabBar(selection: .constant(.connect)).padding(.bottom, 21)
                             .frame(maxWidth: .infinity).background(ArcaTheme.bg)
                     }
                     .padding(.top, 60).background(ArcaTheme.bg)

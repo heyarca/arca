@@ -23,7 +23,26 @@ struct SessionListView: View {
     @Query(sort: \RecordingSession.createdAt, order: .reverse)
     private var sessions: [RecordingSession]
 
-    #if os(macOS)
+    #if os(iOS)
+    // Fetch one extra row so the oldest page needs no separate count query.
+    init(selection: Binding<RecordingSession?>, embedded: Bool = false, searchText: String = "",
+         isSearching: Bool = false, pageSize: Int = 50, loadMore: (() -> Void)? = nil) {
+        _selection = selection
+        self.embedded = embedded
+        self.searchText = searchText
+        self.isSearching = isSearching
+        self.pageSize = pageSize
+        self.loadMore = loadMore
+        var request = FetchDescriptor<RecordingSession>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && loadMore != nil {
+            request.fetchLimit = pageSize + 1
+        }
+        _sessions = Query(request)
+    }
+
+    private let pageSize: Int
+    private let loadMore: (() -> Void)?
+    #else
     init(selection: Binding<RecordingSession?>, embedded: Bool = false,
          searchText: String = "", isSearching: Bool = false,
          showRecorder: Binding<Bool> = .constant(false)) {
@@ -137,12 +156,17 @@ struct SessionListView: View {
         }
         #else
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = summarySearch.filter(sessions, query: query, id: \.persistentModelID, title: {
+        let hasMore = query.isEmpty && loadMore != nil && sessions.count > pageSize
+        let visible = hasMore ? Array(sessions.prefix(pageSize)) : sessions
+        let results = summarySearch.filter(visible, query: query, id: \.persistentModelID, title: {
             SessionTitle.display($0.title, createdAt: $0.createdAt)
         }, markdown: { $0.note?.summaryMarkdown })
         let work = SearchWork(sessionIDs: query.isEmpty ? [] : sessions.map(\.persistentModelID), pending: results.pending)
         embeddedList(results.matches, isSearchPending: !work.pending.isEmpty)
             .task(id: work) { await projectSearchSummaries(work) }
+        if hasMore, let loadMore {
+            Button(L("이전 녹음 더 보기", "Show older recordings"), action: loadMore)
+        }
         #endif
     }
 
@@ -477,7 +501,7 @@ struct SessionListView: View {
     }
     #endif
 
-    private struct DayGroup { let day: Date; let items: [RecordingSession] }
+    private struct DayGroup { let day: Date; var items: [RecordingSession] }
 
     /// Newest day first; sessions already arrive newest-first from the query.
     private static func days(_ sessions: [RecordingSession]) -> [DayGroup] {
@@ -485,8 +509,8 @@ struct SessionListView: View {
         var out: [DayGroup] = []
         for session in sessions {
             let day = cal.startOfDay(for: session.createdAt)
-            if let last = out.last, last.day == day {
-                out[out.count - 1] = DayGroup(day: day, items: last.items + [session])
+            if out.last?.day == day {
+                out[out.count - 1].items.append(session)
             } else {
                 out.append(DayGroup(day: day, items: [session]))
             }
@@ -603,45 +627,62 @@ struct SessionListView: View {
 
 #if os(iOS)
 struct LibraryRecordingWarnings: View, Equatable {
-    struct Inputs: Equatable {
-        let engine: TranscriptionEngine
-        let hasFinalPassKey: Bool
-        let revision: Int
-    }
+    let revision: Int
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
 
-    let inputs: Inputs?
-
-    // Without this boundary, a typed character caused 21 file checks in the
-    // 300-recording fixture. Compare the inputs that actually change the notices.
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
-
-    @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
     @Environment(\.modelContext) private var modelContext
+    @State private var warnings = FinalPassRunner.LibraryWarnings()
+    @State private var engine: TranscriptionEngine = .localFree
+    @State private var hasFinalPassKey = false
+    @State private var saveRevision = 0
 
     var body: some View {
-        if let inputs {
-            let warnings = FinalPassRunner.libraryWarnings(for: sessions)
-            if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
-                VStack(alignment: .leading, spacing: 12) {
-                    if warnings.recoverableCount > 0 {
-                        let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
-                        recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: inputs.engine,
-                                       hasFinalPassKey: inputs.hasFinalPassKey, modelContext: modelContext)
-                    }
-                    if warnings.silentCount > 0 {
-                        let count = warnings.silentCount
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
-                                  systemImage: "speaker.slash")
-                                .arcaText(.headline)
-                            Text(FinalPassRunner.silentRecordingMessage)
-                                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
-                                .accessibilityIdentifier("library-silent-recording-guidance")
-                        }
+        notices
+            .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { notification in
+                guard let context = notification.object as? ModelContext,
+                      context.container === modelContext.container else { return }
+                saveRevision += 1
+            }
+            .task(id: [revision, saveRevision]) {
+                guard revision > 0 else { return }
+                let container = modelContext.container
+                let root = SessionPaths.sessionsRoot
+                let worker = Task.detached(priority: .utility) {
+                    try FinalPassRunner.libraryWarnings(in: container, audioRoot: root)
+                }
+                let updated = await withTaskCancellationHandler {
+                    try? await worker.value
+                } onCancel: { worker.cancel() }
+                guard let updated, !Task.isCancelled else { return }
+                if updated.recoverableCount > 0 {
+                    engine = EngineFactory.transcriptionEngine
+                    hasFinalPassKey = engine == .localFree && EngineFactory.hasFinalPassKey
+                }
+                warnings = updated
+            }
+    }
+
+    @ViewBuilder private var notices: some View {
+        if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                if warnings.recoverableCount > 0 {
+                    let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                    recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: engine,
+                                   hasFinalPassKey: hasFinalPassKey, modelContext: modelContext)
+                }
+                if warnings.silentCount > 0 {
+                    let count = warnings.silentCount
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L("소리가 녹음되지 않은 녹음 \(count)개", count == 1 ? "1 recording has no sound" : "\(count) recordings have no sound"),
+                              systemImage: "speaker.slash")
+                            .arcaText(.headline)
+                        Text(FinalPassRunner.silentRecordingMessage)
+                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                            .accessibilityIdentifier("library-silent-recording-guidance")
                     }
                 }
-                .padding(.bottom, 12)
             }
+            .padding(.bottom, 12)
         }
     }
 }

@@ -426,34 +426,30 @@ struct ArcaPrimaryRoundButton: View {
 struct ArcaFloatingTabBar: View {
     @Binding var selection: ArcaPhoneTab
     var body: some View {
-        GeometryReader { geometry in
-            let selectedWidth = min(107, (geometry.size.width - 8) * 107 / 391)
-            HStack(spacing: 0) {
-                ForEach(ArcaPhoneTab.allCases) { tab in
-                    Button { selection = tab } label: {
-                        Group {
-                            if tab == .chat {
-                                ArcaPetFrame(size: 30, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
-                            } else if let asset = tab.asset {
-                                Image(asset).resizable().renderingMode(.template).scaledToFit()
-                                    .frame(width: 24, height: 24)
-                            }
+        HStack(spacing: 0) {
+            ForEach(ArcaPhoneTab.allCases) { tab in
+                Button { selection = tab } label: {
+                    VStack(spacing: 2) {
+                        if tab == .chat {
+                            ArcaPetFrame(size: 24, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+                        } else {
+                            Image(systemName: tab.symbol).frame(height: 24)
                         }
-                        .frame(maxWidth: .infinity).frame(height: 54)
-                        .contentShape(Rectangle())
-                        .foregroundStyle(ArcaTheme.ink)
-                        .background {
-                            if selection == tab { Capsule().fill(ArcaTheme.selectedTab) }
-                        }
+                        Text(tab.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .frame(width: selection == tab ? selectedWidth : (geometry.size.width - 8 - selectedWidth) / 3)
-                    .accessibilityLabel(tab.title)
-                    .accessibilityIdentifier("tab-\(tab.rawValue)")
-                    .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                    .frame(maxWidth: .infinity).frame(height: 54)
+                    .contentShape(Rectangle())
+                    .foregroundStyle(ArcaTheme.ink)
+                    .background {
+                        if selection == tab { Capsule().fill(ArcaTheme.selectedTab) }
+                    }
                 }
+                .accessibilityLabel(tab.title)
+                .accessibilityIdentifier(tab == .memory ? "tab-library" : tab == .connect ? "tab-profile" : "tab-\(tab.rawValue)")
+                .accessibilityAddTraits(selection == tab ? .isSelected : [])
             }
-            .padding(4).buttonStyle(.plain)
         }
+        .padding(4).buttonStyle(.plain)
         .frame(maxWidth: 399).frame(height: 62)
         .arcaGlass(radius: 31, floating: true, fill: ArcaTheme.tabBar)
         .accessibilityElement(children: .contain)

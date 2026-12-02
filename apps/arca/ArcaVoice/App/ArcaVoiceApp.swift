@@ -170,6 +170,17 @@ struct ArcaVoiceApp: App {
             MainActor.assumeIsolated { SyncFixture.seedLibrary(in: container.mainContext) }
         }
         #if os(iOS) && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureLargeLibrary") {
+            try MainActor.assumeIsolated {
+                for index in 0..<2_000 {
+                    let record = RecordingSession(title: "Fixture recording #\(index)#", source: .imported,
+                                                  createdAt: Date(timeIntervalSince1970: Double(index)))
+                    record.state = .ready
+                    container.mainContext.insert(record)
+                }
+                try container.mainContext.save()
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureSyncedRecording") {
             try MainActor.assumeIsolated {
                 let source = RecordingSession(title: "Fictional synced audio meeting", source: .macMeeting)

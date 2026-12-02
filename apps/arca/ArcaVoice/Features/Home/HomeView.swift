@@ -11,7 +11,8 @@ struct HomeView: View {
 
     let searchText: String
     let isSearching: Bool
-    @State private var warningInputs: LibraryRecordingWarnings.Inputs?
+    @State private var visibleRecordingCount = 50
+    @State private var warningRevision = 0
 
     init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool) {
         _selection = selection
@@ -31,9 +32,15 @@ struct HomeView: View {
     /// Brief happy bounce after a recording is wrapped up.
     @State private var doneUntil: Date?
     @Query(Self.recentSessions) private var recentSessions: [RecordingSession]
-    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "done" },
-           sort: \TodoTask.updatedAt, order: .reverse)
+    @Query(Self.recentDoneTasks)
     private var doneTasks: [TodoTask]
+
+    private static var recentDoneTasks: FetchDescriptor<TodoTask> {
+        var request = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.stateRaw == "done" },
+                                               sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        request.fetchLimit = 50
+        return request
+    }
 
     private static var recentSessions: FetchDescriptor<RecordingSession> {
         var d = FetchDescriptor<RecordingSession>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
@@ -170,8 +177,9 @@ struct HomeView: View {
                 }
                 if isSearching || pane == .meetings {
                     VStack(alignment: .leading, spacing: 0) {
-                        LibraryRecordingWarnings(inputs: warningInputs).equatable()
-                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                        LibraryRecordingWarnings(revision: warningRevision).equatable()
+                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching,
+                                        pageSize: visibleRecordingCount, loadMore: { visibleRecordingCount += 50 })
                             .padding(.top, isSearching ? 0 : -8)
                     }
                 } else {
@@ -221,9 +229,7 @@ struct HomeView: View {
     }
 
     private func refreshWarnings() {
-        warningInputs = .init(engine: EngineFactory.transcriptionEngine,
-                              hasFinalPassKey: EngineFactory.hasFinalPassKey,
-                              revision: (warningInputs?.revision ?? 0) + 1)
+        warningRevision += 1
     }
 
     var body: some View {

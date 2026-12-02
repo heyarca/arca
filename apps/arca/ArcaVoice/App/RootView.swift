@@ -17,6 +17,8 @@ struct RootView: View {
     @State private var phoneRelay = PhoneRelay.shared
     @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
+    @State private var showingActions = false
+    @State private var insightSession: RecordingSession?
     @State private var selectedTab: ArcaPhoneTab = .chat
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
@@ -36,25 +38,53 @@ struct RootView: View {
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
-                Tab(value: ArcaPhoneTab.library) {
+                Tab(value: ArcaPhoneTab.memory) {
                     LibraryTabView().analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
-                Tab(value: ArcaPhoneTab.actions) {
-                    TaskListView().analyticsScreen("할 일")
+                } label: { Label(ArcaPhoneTab.memory.title, systemImage: ArcaPhoneTab.memory.symbol) }
+                Tab(value: ArcaPhoneTab.insights) {
+                    Group {
+                        if showingActions {
+                            TaskListView()
+                        } else {
+                            NavigationStack {
+                                DayLogView { insightSession = $0 }
+                                    .navigationTitle(ArcaPhoneTab.insights.title)
+                                    .toolbar {
+                                        Button(L("액션", "Actions")) { showingActions = true }
+                                            .accessibilityIdentifier("tab-actions")
+                                    }
+                                    .navigationDestination(item: $insightSession) { SessionDetailView(session: $0) }
+                            }
+                        }
+                    }
+                    .toolbar(.hidden, for: .tabBar)
+                    .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(ArcaPhoneTab.insights.title, systemImage: ArcaPhoneTab.insights.symbol) }
+                Tab(value: ArcaPhoneTab.connect) {
+                    ProfileTabView(onOpenActions: { openPhonePlace("actions") }).analyticsScreen("프로필")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("액션", "Actions"), image: "TabTasks") }
-                Tab(value: ArcaPhoneTab.profile) {
-                    ProfileTabView().analyticsScreen("프로필")
-                        .toolbar(.hidden, for: .tabBar)
-                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("프로필", "Profile"), image: "TabProfile") }
+                } label: { Label(ArcaPhoneTab.connect.title, systemImage: ArcaPhoneTab.connect.symbol) }
+                Tab(value: ArcaPhoneTab.world) {
+                    NavigationStack {
+                        SkillsView { prompt in
+                            iPhoneChatDraft = prompt
+                            selectedTab = .chat
+                        }
+                        .navigationTitle(ArcaPhoneTab.world.title)
+                    }
+                    .toolbar(.hidden, for: .tabBar)
+                    .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                } label: { Label(ArcaPhoneTab.world.title, systemImage: ArcaPhoneTab.world.symbol) }
             }
             .overlay(alignment: .bottom) {
                 GeometryReader { _ in
-                    ArcaFloatingTabBar(selection: $selectedTab)
+                    ArcaFloatingTabBar(selection: Binding(get: { selectedTab }, set: { tab in
+                        showingActions = false
+                        selectedTab = tab
+                    }))
                         .padding(.horizontal, 21).padding(.bottom, 21)
                         .frame(maxWidth: .infinity)
                         .background(ArcaTheme.bg)
@@ -87,8 +117,7 @@ struct RootView: View {
             // `-arcaStartTab chat|tasks|library|profile` — Simulator screenshots.
             if let tab = UserDefaults.standard.string(forKey: "arcaStartTab") {
                 try? await Task.sleep(for: .seconds(2))
-                selectedTab = ["chat": .chat, "tasks": .actions, "actions": .actions,
-                               "profile": .profile, "library": .library, "home": .library][tab] ?? .chat
+                openPhonePlace(tab)
             }
             #endif
             #if DEBUG && targetEnvironment(simulator)
@@ -185,18 +214,14 @@ struct RootView: View {
                 selectedTab = .chat
                 services.voiceTurnRequested = true
             case "record":
-                selectedTab = .library
+                selectedTab = .memory
                 if coordinator.phase == .idle { services.startRecording() }
             case "stop":
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
-            case "home", "library":
-                selectedTab = .library
-            case "tasks", "actions":
-                selectedTab = .actions
-            case "profile":
-                selectedTab = .profile
+            case "home", "library", "memory", "tasks", "actions", "profile", "insights", "connect", "world":
+                openPhonePlace(route)
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.
@@ -257,6 +282,16 @@ struct RootView: View {
 
     #if os(iOS)
     // MARK: - Screenshot flow
+
+    private func openPhonePlace(_ route: String) {
+        showingActions = route == "tasks" || route == "actions"
+        switch route {
+        case "tasks", "actions": selectedTab = .insights
+        case "library", "home": selectedTab = .memory
+        case "profile": selectedTab = .connect
+        default: selectedTab = ArcaPhoneTab(rawValue: route) ?? .chat
+        }
+    }
 
     private func toastBottomPadding(in geometry: GeometryProxy,
                                     composerBounds: Anchor<CGRect>?) -> CGFloat {
