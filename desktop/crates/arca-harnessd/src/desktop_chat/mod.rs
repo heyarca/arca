@@ -391,7 +391,10 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     };
     let mut rows = rows;
     for phone in chat_sync::sidebar(&s.state)? {
-        if !rows.iter().any(|row| row["id"] == phone["id"]) {
+        if !rows.iter().any(|row| row["id"] == phone["id"])
+            && let Some(id) = phone["id"].as_str()
+            && !chat_sync::has_engine_thread(&s.state, id)?
+        {
             rows.push(phone);
         }
     }

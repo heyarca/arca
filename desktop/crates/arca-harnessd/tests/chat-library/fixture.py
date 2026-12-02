@@ -1,7 +1,14 @@
-import base64, json, sqlite3, subprocess, tempfile, uuid, os, urllib.request, urllib.error, sys
-from pathlib import Path
+import base64
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+import uuid
 from contextlib import contextmanager
-from hashlib import sha256
+from pathlib import Path
 
 
 @contextmanager
