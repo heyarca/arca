@@ -129,7 +129,7 @@ export function Library({ data, relay, openProfile, openWiki, onRecord, recordin
       </div>
     </>
   );
-  if (data.localMeetings) return <LocalLibrary api={data.localMeetings} chrome={chrome} query={query} initial={focus} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+  if (data.localMeetings) return <LocalLibrary data={data} api={data.localMeetings} chrome={chrome} query={query} initial={focus} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
   if (relay && connected) {
     return (
       <div className="swiftLib">
