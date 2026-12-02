@@ -71,12 +71,16 @@ final class ArcaTapSweepTests: XCTestCase {
 
     func testEmptyChatOpensEnglishActionButtonGuide() {
         tap(app.buttons["action-button-setup"])
-        XCTAssertTrue(app.staticTexts["Call Arca with the Action Button"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Get the shortcut"].exists)
+        XCTAssertTrue(app.staticTexts["Record with the Action Button"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Open Settings"].exists)
-        let voiceOverGuide = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Swipe to Shortcut, then tap Choose a Shortcut")).firstMatch
-        XCTAssertTrue(voiceOverGuide.exists)
+        let guide = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                        "Swipe to Shortcut, then tap Choose a Shortcut", "choose Arca Record")).firstMatch
+        XCTAssertTrue(guide.exists)
+        XCTAssertFalse(app.buttons["Get the shortcut"].exists)
+        app.buttons["I’ve set it up"].tap()
+        XCTAssertTrue(app.staticTexts["Record with the Action Button"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["action-button-setup"].exists)
     }
 
     func testRepliesNoticeOpensActions() {

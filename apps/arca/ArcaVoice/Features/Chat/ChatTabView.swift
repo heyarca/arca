@@ -109,8 +109,7 @@ private struct ChatTabContent: View {
             guard let draft else { return }
             fallbackDraft = nil
             guard !draft.isEmpty else {
-                startNewChat()
-                inputFocused = true
+                startNewChat(onIPhone: true)
                 return
             }
             sendOnIPhone(draft, image: nil)
@@ -332,7 +331,7 @@ private struct ChatTabContent: View {
         } trailing: {
             HStack(spacing: 8) {
                 NoticeBellButton(floating: true)
-                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: startNewChat)
+                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: { startNewChat() })
                     .accessibilityLabel(L("새 대화", "New chat"))
             }
         }
@@ -657,20 +656,25 @@ private struct ChatTabContent: View {
     }
 
     private func sendDraft() {
-        guard !SidebarFixtureMode.isActive, !checkingMac, !chat.isThinking else { return }
+        guard !SidebarFixtureMode.isActive, !checkingMac, !chat.isThinking,
+              ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
         let text = chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let image = pendingImage
         guard !text.isEmpty || image != nil else { return }
+        guard PhoneChatRoute.shouldLookUpMac(isOnDeviceConversation: chat.isOnDeviceConversation, hasImage: image != nil) else {
+            sendOnIPhone(text, image: image)
+            return
+        }
         let origin = chat
         let originalDraft = chat.draftText
         checkingMac = true
         Task { @MainActor in
             defer { checkingMac = false }
-            let hosts = image == nil ? (try? await PhoneRelay.shared.hosts(timeout: 2)) ?? [] : []
+            let hosts = (try? await PhoneRelay.shared.hosts(timeout: 2)) ?? []
             guard chat === origin, chat.draftText == originalDraft, pendingImage == image,
                   ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
             let connectedHost = lastMacHost.flatMap { hosts.contains($0) ? $0 : nil } ?? hosts.first
-            switch PhoneChatRoute(connectedHost: connectedHost, onlineHosts: hosts, canUseRelay: image == nil) {
+            switch PhoneChatRoute(connectedHost: connectedHost, onlineHosts: hosts) {
             case .mac(let host):
                 lastMacHost = host
                 chat.draftText = ""
@@ -713,11 +717,11 @@ private struct ChatTabContent: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private func startNewChat() {
+    private func startNewChat(onIPhone: Bool = false) {
         stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
-        chat = ChatSession()
+        chat = onIPhone ? ChatSession(conversationId: PhoneChatStorage.makeID()) : ChatSession()
         inputFocused = true
     }
 

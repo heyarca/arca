@@ -7,7 +7,12 @@ final class OnDeviceChatTests: XCTestCase {
         XCTAssertEqual(PhoneChatRoute(connectedHost: nil, onlineHosts: ["mac-1"]), .iPhone)
         XCTAssertEqual(PhoneChatRoute(connectedHost: "mac-1", onlineHosts: ["mac-2"]), .iPhone)
         XCTAssertEqual(PhoneChatRoute(connectedHost: "mac-1", onlineHosts: []), .iPhone)
-        XCTAssertEqual(PhoneChatRoute(connectedHost: "mac-1", onlineHosts: ["mac-1"], canUseRelay: false), .iPhone)
+    }
+
+    func testExistingIPhoneChatAndImageSendsDoNotLookUpAMac() {
+        XCTAssertFalse(PhoneChatRoute.shouldLookUpMac(isOnDeviceConversation: true, hasImage: false))
+        XCTAssertFalse(PhoneChatRoute.shouldLookUpMac(isOnDeviceConversation: false, hasImage: true))
+        XCTAssertTrue(PhoneChatRoute.shouldLookUpMac(isOnDeviceConversation: false, hasImage: false))
     }
 
     @MainActor
