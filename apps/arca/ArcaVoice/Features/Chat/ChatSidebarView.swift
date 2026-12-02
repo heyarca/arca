@@ -320,6 +320,7 @@ struct ChatSidebarView: View {
             Button(L("프로젝트에서 빼기", "Remove from project")) { store.place(conversation.id, in: nil) }
         }
         Button(L("이름 바꾸기", "Rename")) { edit(.renameChat(conversation.id), text: conversation.title) }
+        ItemLinkCopyButton(kind: .thread, id: conversation.id)
         if let onDelete {
             Divider()
             Button(L("삭제", "Delete"), role: .destructive) { onDelete(conversation.id) }

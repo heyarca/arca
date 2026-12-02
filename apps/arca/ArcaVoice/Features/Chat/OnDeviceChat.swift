@@ -6,8 +6,12 @@ enum PhoneChatRoute: Equatable {
     case mac(String)
     case iPhone
 
-    init(connectedHost: String?, onlineHosts: [String], canUseRelay: Bool = true) {
-        if canUseRelay, let host = connectedHost, onlineHosts.contains(host) {
+    static func shouldLookUpMac(isOnDeviceConversation: Bool, hasImage: Bool) -> Bool {
+        !isOnDeviceConversation && !hasImage
+    }
+
+    init(connectedHost: String?, onlineHosts: [String]) {
+        if let host = connectedHost, onlineHosts.contains(host) {
             self = .mac(host)
         } else {
             self = .iPhone

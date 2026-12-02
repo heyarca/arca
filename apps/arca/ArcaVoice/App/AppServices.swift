@@ -518,9 +518,8 @@ final class AppServices {
 
     #if os(iOS)
     /// Every App Intent lands here (island buttons, Action Button, Control,
-    /// Back Tap shortcut). Returns false when the work needs the app in the
-    /// foreground — iOS refused the microphone in the background — so the
-    /// intent can bring the app forward and run it again there.
+    /// Back Tap shortcut). Returns false when the command couldn't start,
+    /// so the intent can report the failure or request foreground execution.
     func handleIntent(_ command: ArcaIntentCommand) async -> Bool {
         let foreground = UIApplication.shared.applicationState == .active
         switch command {
@@ -538,8 +537,7 @@ final class AppServices {
             case .start:
                 let started = await startRecordingNow()
                 if started { RecordingActivityController.shared.announceListening() }
-                // In the foreground a failure already shows its alert in the app.
-                return started || foreground
+                return started
             case .stopAfterStart, .cleanUpOnly, .ignore:
                 return true
             }
@@ -580,12 +578,13 @@ final class AppServices {
     #endif
 
     func stopRecording() {
-        Task { @MainActor in await stopRecordingNow() }
+        Task { @MainActor in _ = await stopRecordingNow() }
     }
 
     /// The user's stop, from any button. Returns once the microphone is
     /// released and the Live Activity has ended (bounded by the watchdog).
-    func stopRecordingNow() async {
+    @discardableResult
+    func stopRecordingNow(openInLibrary: Bool = true) async -> RecordingSession? {
         switch RecordingControl.decide(.stop, phase: coordinator.controlPhase,
                                        lastStopAt: coordinator.lastStopAt) {
         case .stop:
@@ -595,7 +594,7 @@ final class AppServices {
             #if os(iOS)
             await RecordingActivityController.shared.end()
             #endif
-            return
+            return nil
         case .cleanUpOnly:
             // Nothing is recording — a stop here means the island is lying.
             // After a kill, the island's stop can launch us before the launch
@@ -609,14 +608,14 @@ final class AppServices {
             #if os(iOS)
             await RecordingActivityController.shared.end()
             #endif
-            return
+            return nil
         case .ignore, .start:
-            return
+            return nil
         }
         guard let mainContext else {
             // No store to save into — still never leave the UI recording.
             coordinator.forceReset()
-            return
+            return nil
         }
         // Belt-and-braces: if stop somehow wedges past its own timeouts,
         // yank the coordinator back to idle so the timer can't run forever.
@@ -624,10 +623,10 @@ final class AppServices {
             try? await Task.sleep(for: .seconds(90))
             if coordinator.phase != .idle { coordinator.forceReset() }
         }
-        if let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName) {
-            sessionToOpen = saved
-        }
+        let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName)
+        if openInLibrary, let saved { sessionToOpen = saved }
         watchdog.cancel()
         reportRecordingState()
+        return saved
     }
 }

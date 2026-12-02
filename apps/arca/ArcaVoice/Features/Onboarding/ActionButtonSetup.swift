@@ -8,16 +8,11 @@ import ArcaVoiceKit
 /// open our own Settings page, then follow this coach mark. Shared by the
 /// onboarding page, the chat card and Settings.
 enum ActionButtonSetup {
-    /// Landing page with the signed "Arca" shortcut (Dictate → Arca에게 말하기).
-    static let shortcutPage = URL(string: "https://heyarca.app/shortcut")!
-
-    /// Set once the user took either way out (got the shortcut or opened
-    /// Settings) — closes the "단축어를 설정할 수 있어요" notice.
-    static let doneKey = "arca.shortcutSetup.done"
+    /// Older builds guided users to the talk shortcut. Recording has its own setup.
+    static let doneKey = "arca.recordShortcutSetup.done"
     static func markDone() { UserDefaults.standard.set(true, forKey: doneKey) }
 
     static func openSettings() {
-        markDone()
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
@@ -27,29 +22,13 @@ enum ActionButtonSetup {
     static var steps: [(rows: [String], selected: Int, caption: String)] {
         [
             ([L("일반", "General"), L("동작 버튼", "Action Button"), "Siri"], 1,
-             L("설정에서 ‘동작 버튼’을 탭하세요", "In Settings, tap Action Button")),
+             L("Arca 설정에서 설정 첫 화면으로 돌아간 다음 ‘동작 버튼’을 탭하세요",
+               "Go back from Arca’s settings to the main Settings screen, then tap Action Button")),
             ([L("무음 모드", "Silent Mode"), L("단축어", "Shortcut"), L("단축어 선택", "Choose a Shortcut")], 2,
              L("‘단축어’로 넘긴 다음 ‘단축어 선택’을 탭하세요", "Swipe to Shortcut, then tap Choose a Shortcut")),
-            // The registered App Shortcut title is currently Korean on both locales.
-            (["Arca", "Arca에게 말하기", L("대화", "Talk")], 1,
-             L("Arca에서 ‘Arca에게 말하기’를 선택하세요", "Under Arca, choose Arca에게 말하기 (Ask Arca)")),
+            (["Arca", "Arca Record"], 1,
+             L("앱 목록에서 Arca를 열고 ‘Arca Record’를 선택하세요", "Open Arca in the app list and choose Arca Record")),
         ]
-    }
-}
-
-/// "단축어 한 번에 받기": opens the landing page in Safari, where one tap
-/// hands the signed shortcut to the Shortcuts app's Add sheet.
-struct GetShortcutButton: View {
-    var onOpen: () -> Void = {}
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        Button(L("단축어 한 번에 받기", "Get the shortcut")) {
-            ActionButtonSetup.markDone()
-            openURL(ActionButtonSetup.shortcutPage)
-            onOpen()
-        }
-        .buttonStyle(.arcaSecondary)
     }
 }
 
@@ -113,22 +92,23 @@ struct ActionButtonCoach: View {
 
 /// Sheet: coach mark + the one tap that leaves for Settings.
 struct ActionButtonSheet: View {
-    var onDone: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(L("동작 버튼으로 Arca 부르기", "Call Arca with the Action Button"))
+            Text(L("동작 버튼으로 녹음하기", "Record with the Action Button"))
                 .font(.title3.weight(.bold)).foregroundStyle(ArcaTheme.ink)
             ActionButtonCoach()
             Spacer(minLength: 0)
-            GetShortcutButton(onOpen: onDone)
             Button(L("설정 열기", "Open Settings")) {
                 ActionButtonSetup.openSettings()
-                onDone()
-                dismiss()
             }
             .buttonStyle(.arcaPrimary)
+            Button(L("설정했어요", "I’ve set it up")) {
+                ActionButtonSetup.markDone()
+                dismiss()
+            }
+            .buttonStyle(.arcaSecondary)
         }
         .padding(24)
         .background(ArcaTheme.bg)
