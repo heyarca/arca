@@ -209,6 +209,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
         .route("/v3/chat/providers", get(providers))
+        .route("/v3/chat/providers/t3/import", post(setup::import_t3))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
         .route("/v3/chat/threads/{id}/work/{item}", get(work_output))
