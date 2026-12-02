@@ -275,6 +275,9 @@ public final class ChatLogEntry {
     public var conversationId: String = "legacy"
     /// Optional project grouping for the companion home chat rail.
     public var projectName: String?
+    /// Optional for lightweight migration of existing local conversations.
+    public var libraryMessageID: String?
+    public var libraryThreadID: String?
     /// Optional attached image (a screenshot the turn was about), JPEG.
     public var imageData: Data?
     /// Task cards this turn carried (TodoTask uids, comma-separated), so a
