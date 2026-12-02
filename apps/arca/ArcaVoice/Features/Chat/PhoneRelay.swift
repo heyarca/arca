@@ -2,6 +2,7 @@
 import ArcaVoiceKit
 import Foundation
 import Network
+import SwiftData
 import SwiftUI
 import UserNotifications
 
@@ -144,17 +145,98 @@ final class PhoneRelay {
         return try JSONDecoder().decode([String].self, from: bytes)
     }
 
-    func connection(host: String) throws -> URLSessionWebSocketTask {
+    func connection(host: String, libraryAccount: String? = nil) throws -> URLSessionWebSocketTask {
         guard let credential = ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
         var req = try request("phone", credential: credential)
         guard var url = URLComponents(url: req.url!, resolvingAgainstBaseURL: false) else { throw RelayError.offline }
         url.scheme = "wss"
         url.queryItems = [URLQueryItem(name: "host", value: host)]
         req.url = url.url
+        if let libraryAccount {
+            req.setValue(libraryAccount, forHTTPHeaderField: "x-expected-account")
+            req.allowsCellularAccess = false
+        }
         let task = URLSession.shared.webSocketTask(with: req)
         task.resume()
         return task
     }
+    private(set) var libraryScope: String?
+    private let libraryPath = NWPathMonitor()
+    private var libraryLoop: Task<Void, Never>?
+    private var librarySocket: URLSessionWebSocketTask?
+
+    func configureLibrary(_ container: ModelContainer) {
+        libraryPath.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self else { return }
+                self.libraryLoop?.cancel()
+                self.librarySocket?.cancel(with: .goingAway, reason: nil)
+                guard path.status == .satisfied, path.usesInterfaceType(.wifi) else { return }
+                self.libraryLoop = Task { @MainActor in
+                    while !Task.isCancelled {
+                        try? await self.syncLibraries(container.mainContext)
+                        try? await Task.sleep(for: .seconds(30))
+                    }
+                }
+            }
+        }
+        libraryPath.start(queue: DispatchQueue(label: "app.heyarca.library-wifi"))
+    }
+
+    private func syncLibraries(_ context: ModelContext) async throws {
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              let credential = ArcaCloudAccount.storedToken else { return }
+        func check() throws {
+            try Task.checkCancellation()
+            guard libraryPath.currentPath.usesInterfaceType(.wifi),
+                  ArcaCloudAccount.storedToken == credential,
+                  AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+        }
+        var identity = try request("identity", credential: credential)
+        identity.allowsCellularAccess = false
+        let bytes = try await data(identity)
+        try check()
+        guard let owner = try JSONDecoder().decode([String:String].self, from: bytes)["account"] else { return }
+        // A local SwiftData store may only replicate under its first authenticated cloud owner.
+        let key = "phoneLibraryCloudOwner.v1"
+        guard AccountDefaults.string(key).map({ $0 == owner }) ?? true else { throw RelayError.signedOut }
+        AccountDefaults.set(owner, for: key)
+        var discovery = try request("hosts", credential: credential)
+        discovery.allowsCellularAccess = false
+        discovery.setValue(owner, forHTTPHeaderField: "x-expected-account")
+        let hosts = try JSONDecoder().decode([String].self, from: await data(discovery))
+        for host in Set(hosts).sorted() {
+            try check()
+            let socket = try connection(host: host, libraryAccount: owner)
+            libraryScope = owner + "." + host
+            librarySocket = socket
+            defer { if librarySocket === socket { libraryScope = nil }; socket.cancel(with: .goingAway, reason: nil) }
+            func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
+                try check()
+                let id = UUID().uuidString
+                let bytes = try JSONSerialization.data(withJSONObject: ["type":"librarySync","request":id,
+                    "collection":collection,"body":body] as [String:Any])
+                guard bytes.count <= 256 * 1024 else { throw RelayError.offline }
+                let deadline = Task {
+                    try await Task.sleep(for: .seconds(15))
+                    socket.cancel(with: .goingAway, reason: nil)
+                }
+                defer { deadline.cancel() }
+                try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
+                let response = try await socket.receive()
+                try check()
+                guard case .string(let raw) = response, raw.utf8.count <= 256 * 1024,
+                      let frame = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
+                      frame["request"] as? String == id, frame["type"] as? String == "libraryResult",
+                      let result = frame["body"] as? [String:Any] else { throw RelayError.offline }
+                return result
+            }
+            try? await MeetingLibrarySync.run(context: context, scope: owner + "." + host) { try await exchange("meetings", $0) }
+            try check()
+            try? await ChatLibrarySync.run(context: context) { try await exchange("chats", $0) }
+        }
+    }
+
 }
 
 struct PhoneRelayHosts: View {

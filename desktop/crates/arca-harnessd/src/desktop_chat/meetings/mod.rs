@@ -11,6 +11,7 @@ use uuid::Uuid;
 mod capture;
 mod inference;
 mod notes;
+mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +81,8 @@ enum Phase {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<sync::Replica>,
     id: Uuid,
     created_at: i64,
     phase: Phase,
@@ -124,6 +127,7 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 struct IndexedMeeting {
+    replica: Option<Value>,
     row: Value,
     text: String,
 }
@@ -149,6 +153,7 @@ impl IndexedMeeting {
         Self {
             row,
             text: text.to_lowercase(),
+            replica: sync::manifest(m),
         }
     }
 }
@@ -237,6 +242,7 @@ impl Meetings {
     }
     fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
         self.save(&Meeting {
+            relay: None,
             id,
             created_at: now(),
             phase: Phase::Queued,
@@ -315,6 +321,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
         )
         .route("/v3/meetings", get(list))
+        .route("/v3/meetings/sync", post(sync::exchange))
         .route("/v3/meetings/recent", get(recent))
         .route("/v3/meetings/library", get(library))
         .route(
@@ -529,6 +536,7 @@ mod tests {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            relay: None,
             id,
             created_at: now(),
             phase: Phase::Saving,
@@ -561,6 +569,80 @@ mod tests {
             duration_ms: 5000,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn offline_library_pages_chunk_replay_and_audio_preservation() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut first = fixture(&s);
+        first.phase = Phase::Complete;
+        first.notes.as_mut().unwrap().topics.push(Topic {
+            title: "Projects".into(),
+            body: "Cedar".into(),
+        });
+        let id = first.id;
+        s.save(&first).unwrap();
+        fs::write(s.folder(id).join("import.wav"), b"synthetic local audio").unwrap();
+        for _ in 0..64 {
+            let mut m = fixture(&s);
+            m.phase = Phase::Complete;
+            s.save(&m).unwrap();
+        }
+        let call = |q| sync::exchange(State(s.clone()), Json(q));
+        let page = call(json!({"op":"list"})).await.unwrap().0;
+        assert_eq!(page["rows"].as_array().unwrap().len(), 64);
+        let tail = call(json!({"op":"list","after":page["rows"][63]["id"]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(tail["rows"].as_array().unwrap().len(), 1);
+        let entry = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(tail["rows"].as_array().unwrap())
+            .find(|r| r["id"] == id.to_string())
+            .unwrap();
+        let response = call(json!({"op":"get","uid":entry["uid"],"rev":entry["rev"]}))
+            .await
+            .unwrap()
+            .0;
+        let mut wire: Value =
+            serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert!(wire["summaryMarkdown"].as_str().unwrap().contains("Cedar"));
+        wire["roughMarkdown"] = "phone offline edit".repeat(9000).into();
+        let data = serde_json::to_vec(&wire).unwrap();
+        let transfer = Uuid::new_v4();
+        let mut last = Value::Null;
+        for (n, part) in data.chunks(96000).enumerate() {
+            last=call(json!({"op":"put","uid":entry["uid"],"base":entry["rev"],"offset":n*96000,"upload":transfer,"size":data.len(),"data":STANDARD.encode(part)})).await.unwrap().0;
+        }
+        assert!(last["rev"].is_string());
+        let stale = call(json!({"op":"put","uid":entry["uid"],"base":entry["rev"]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(stale["conflict"], true);
+        let persisted = s.get(id).unwrap();
+        assert_eq!(sync::manifest(&persisted).unwrap()["rev"], last["rev"]);
+        assert_eq!(
+            persisted
+                .notes
+                .unwrap()
+                .topics
+                .iter()
+                .filter(|t| t.title == "Notes")
+                .count(),
+            1
+        );
+        assert_eq!(s.ids().unwrap().len(), 65);
+        assert_eq!(
+            fs::read(s.folder(id).join("import.wav")).unwrap(),
+            b"synthetic local audio"
+        );
     }
 
     #[test]

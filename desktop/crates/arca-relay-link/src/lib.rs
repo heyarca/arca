@@ -453,6 +453,31 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
         body["type"] = kind.into();
         body
     };
+    if msg["type"] == "librarySync" {
+        let path = match msg["collection"].as_str() {
+            Some("chats") => "/v3/chats/sync",
+            Some("meetings") => "/v3/meetings/sync",
+            _ => return Err(()),
+        };
+        let body = msg["body"].as_object().ok_or(())?;
+        let req = Request::post(path)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(body).map_err(|_| ())?))
+            .map_err(|_| ())?;
+        let response = chat.clone().oneshot(req).await.unwrap();
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let bytes = to_bytes(response.into_body(), 255 * 1024)
+            .await
+            .map_err(|_| ())?;
+        let body: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        let reply = frame("libraryResult", json!({"body":body}));
+        if reply.to_string().len() > 256 * 1024 {
+            return Err(());
+        }
+        return tx.send(reply).await.map_err(|_| ());
+    }
     let thread = msg["thread"].as_str().unwrap_or_default();
     if msg["type"] != "list"
         && (thread.len() != 64 || !thread.bytes().all(|b| b.is_ascii_hexdigit()))

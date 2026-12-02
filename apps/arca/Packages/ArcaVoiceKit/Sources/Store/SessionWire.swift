@@ -56,7 +56,7 @@ public struct SessionWire: Codable, Sendable {
         // never reached the Mac, and worse, the empty payload then overwrote
         // whatever the Mac already had.
         segments = session.segments
-            .sorted { $0.start < $1.start }
+            .sorted { ($0.start, $0.end, $0.channelRaw, $0.text, $0.speakerKey ?? "") < ($1.start, $1.end, $1.channelRaw, $1.text, $1.speakerKey ?? "") }
             .map {
                 SegmentWire(text: $0.text, start: $0.start, end: $0.end,
                             channelRaw: $0.channelRaw, speakerKey: $0.speakerKey,
@@ -113,15 +113,23 @@ public struct SessionWire: Codable, Sendable {
         let localIsFinal = session.segments.contains(where: \.isFinal)
         if localIsFinal, !incomingIsFinal { return }
 
+        var speakers = Dictionary((try? context.fetch(FetchDescriptor<SpeakerRecord>()))?.map { ($0.name, $0) } ?? [],
+                                  uniquingKeysWith: { first, _ in first })
         for old in session.segments { context.delete(old) }
-        session.segments = segments.map {
-            StoredSegment(text: $0.text, start: $0.start, end: $0.end,
-                          channel: CaptureChannel(rawValue: $0.channelRaw) ?? .microphone,
-                          speakerKey: $0.speakerKey,
+        session.segments = segments.map { segment in
+            let stored = StoredSegment(text: segment.text, start: segment.start, end: segment.end,
+                          channel: CaptureChannel(rawValue: segment.channelRaw) ?? .microphone,
+                          speakerKey: segment.speakerKey,
                           // Carried, not assumed. Marking a relayed live
                           // transcript as final would tell the receiving device
                           // the pass was done and stop it from ever improving it.
-                          isFinal: $0.isFinal ?? true)
+                          isFinal: segment.isFinal ?? true)
+            if let name = segment.speakerName, !name.isEmpty {
+                let speaker = speakers[name] ?? SpeakerRecord(name: name, colorHex: "#888888")
+                speakers[name] = speaker
+                stored.speaker = speaker
+            }
+            return stored
         }
     }
 }

@@ -67,6 +67,9 @@ final class AppServices {
         DebugTrace.install()
         CaptureTrace.sink = { message in DebugTrace.log("capture: \(message)") }
         RelaySync.shared.configure(container: container)
+        #if os(iOS)
+        PhoneRelay.shared.configureLibrary(container)
+        #endif
         TaskEngine.shared.configureDesk(context: container.mainContext)
         // Passive launch restores existing credentials. Device proof and
         // Cloud enrollment are obtained only from an explicit setup action.
