@@ -12,7 +12,7 @@ git -C "$scratch" init -q
 git -C "$scratch" fetch -q --depth=1 https://github.com/pingdotgg/t3code.git "$pin"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$scratch" rev-parse HEAD)" == "$pin" ]]
-for patch in engine-git-card.patch engine-toolless.patch engine-heap.patch engine-modules.patch engine-idle-readers.patch; do
+for patch in engine-git-card.patch engine-toolless.patch engine-heap.patch engine-modules.patch engine-idle-readers.patch engine-codex-follow-through.patch; do
   git -C "$scratch" apply "$resources/../scripts/$patch"
 done
 cd "$scratch"
@@ -21,6 +21,7 @@ export PATH="$PWD/node_modules/.bin:$PATH"
 pnpm --config.engine-strict=false install --frozen-lockfile
 pnpm -C apps/server test src/git/GitManager.test.ts -t "keeps unselected changes staged after a partial commit"
 pnpm -C apps/server test src/textGeneration/ToollessTurn.test.ts
+pnpm -C apps/server test src/orchestration-v2/Adapters/CodexAdapterV2.test.ts -t "keeps ordinary Arca implementation work"
 pnpm -C packages/shared exec vp test run src/nodeSqliteClient.test.ts
 pnpm exec vp run --filter t3 build
 node apps/server/scripts/cli.ts build-exe
@@ -34,6 +35,7 @@ cp LICENSE "$staged/"
 echo "$pin" > "$staged/REVISION"
 printf '1\n' > "$staged/ARCA_GIT_CARD"
 printf '2\n' > "$staged/ARCA_TOOLLESS"
+printf '1\n' > "$staged/ARCA_CODEX_FOLLOW_THROUGH"
 test -x "$staged/t3"
 test -s "$staged/binMain.mjs"
 test -f "$staged/node_modules/node-pty/package.json"
