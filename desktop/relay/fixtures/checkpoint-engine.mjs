@@ -23,7 +23,8 @@ const projection = () => {
     checkpointScopes: [{ id: "scope", threadId: id, cwd: scenario.scope ?? root, kind: "root_run" }],
     checkpoints: [0, 1, 2].map(n => ({ id: "cp" + n, threadId: id, scopeId: "scope", runId: n ? "run" + n : null,
       parentCheckpointId: n ? "cp" + (n - 1) : null, ref: refs(n), appRunOrdinal: n || null, ordinalWithinScope: n,
-      status: n && undone ? "stale" : "ready", files: [] })),
+      status: n && undone ? "stale" : "ready", files: [],
+      ...(n === 1 && !scenario.legacy ? { turnStartRef: refs("turn1-start") } : {}) })),
   };
 };
 const server = createServer((req, res) => {
@@ -46,10 +47,10 @@ new WebSocketServer({ server, path: "/ws" }).on("connection", ws => ws.on("messa
     const from = tag === "orchestration.getTurnDiff" ? p.fromTurnCount : 0;
     value = { diff: git("diff", refs(from), refs(p.toTurnCount), "--", "."), repositories: [] };
   } else if (tag === "orchestration.dispatchCommand" && p.type === "checkpoint.rollback" && !receipt &&
-    p.restoreFiles === true && p.scopeId === "scope" && p.checkpointId === "cp0") {
+    p.restoreFiles === true && p.restoreBeforeRunId === "run1" && p.scopeId === "scope" && p.checkpointId === "cp0") {
     receipt = p.commandId;
     setTimeout(() => {
-      git("restore", "--source", refs(0), "--staged", "--worktree", "--", ".");
+      git("restore", "--source", refs("turn1-start"), "--staged", "--worktree", "--", ".");
       for (let pass = 0; pass < 4; pass++) {
         if (!git("clean", "-fd", "--", ".").trim()) break;
       }

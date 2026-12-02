@@ -21,6 +21,9 @@ export default async ({ appOutDir, packager, arch }) => {
   if ((await fs.readFile(path.join(source, "ARCA_CODEX_FOLLOW_THROUGH"), "utf8").catch(() => "")).trim() !== "1") {
     throw new Error("Rebuild the bundled engine for Codex chat follow-through.");
   }
+  if ((await fs.readFile(path.join(source, "ARCA_UNDO_TURN_START"), "utf8").catch(() => "")).trim() !== "1") {
+    throw new Error("Rebuild the bundled engine for turn-start snapshots.");
+  }
   if (packager.platform.name !== "mac" || arch !== 3) {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }
