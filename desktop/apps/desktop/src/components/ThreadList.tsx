@@ -5,6 +5,7 @@ import type { ChatThread, ThreadSearchHit } from "../data/contract";
 import type { ChatThreadList, useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import { ArcaPet } from "./ArcaPet";
+import { ScheduleIndicator } from "./ScheduleIndicator";
 import { Icon } from "./Icon";
 import "../styles/thread-list.css";
 
@@ -297,6 +298,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
         <span className="thread-meta" data-snippet={snippet ? true : undefined}>{meta}</span>
       </span>
+      <ScheduleIndicator at={thread.nextScheduledAt} />
       {index >= 0 && index < 9 && <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
     </button>
     {rowState.confirming === thread.id && <div className="thread-confirm" role="alertdialog" aria-label={t("threadDelete")}>

@@ -5,11 +5,12 @@ import { nativeHarnessData } from "../data/harness";
 import type { HarnessData, RunListItem, RunState } from "../data/harness";
 import { hasMemory, isOverdue, openOwnerPromises } from "../data/memory";
 import { samples } from "../data/samples";
-import { isChatTurnInProgress, type useChat } from "../data/useChat";
+import { type useChat } from "../data/useChat";
 import { useMemoryIndex } from "../data/useMemoryIndex";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import { locale, type StringKey } from "../strings/catalog";
+import { WorkerParade, paradeWorkers } from "./WorkerParade";
 import { Icon } from "./Icon";
 import { runStateKey } from "./runs/labels";
 import { Sample } from "./Sample";
@@ -17,7 +18,7 @@ import { SwiftGlyph } from "./SwiftGlyph";
 import "../styles/quest-panel.css";
 
 const NEEDS_YOU: readonly RunState[] = ["awaitingApproval", "needsReconciliation", "failed"];
-const WORKING: readonly RunState[] = ["accepted", "queued", "running"];
+
 const USAGE_LABELS: ReadonlyMap<string, StringKey> = new Map([
   ["Session", "questUsageSession"],
   ["Weekly", "questUsageWeekly"],
@@ -28,14 +29,6 @@ const STORAGE_KEY = "arcaQuestPanel";
 
 function readOpen() {
   try { return localStorage.getItem(STORAGE_KEY) !== "closed"; } catch { return true; }
-}
-
-function runningThreads({ threads, detail, selectedId, busy }: ReturnType<typeof useChat>) {
-  const listed = Array.isArray(threads) ? threads : [];
-  const selected = detail ?? listed.find(thread => thread.id === selectedId);
-  const workers = listed.filter(thread => thread.id !== selectedId && isChatTurnInProgress(thread));
-  if (selected && (busy || isChatTurnInProgress(selected))) workers.unshift(selected);
-  return workers;
 }
 
 export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActions, onOpenChat, onOpenPromise }: {
@@ -110,8 +103,7 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
   }
   const list = Array.isArray(runs) ? runs : [];
   const needsYou = list.filter(({ run }) => NEEDS_YOU.includes(run.state));
-  const workers = list.filter(({ run }) => WORKING.includes(run.state));
-  const threads = runningThreads(chat);
+  const workers = paradeWorkers(chat, list, Date.now());
   const now = new Date();
   const promises = index ? openOwnerPromises(index, now) : [];
   const count = promises.length + needsYou.length;
@@ -172,20 +164,9 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
         {memoryFailed && <p className="quest-note">{t("memoryUnavailable")}</p>}
         {runs === "error" && <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button>}
       </QuestSection>
-      <QuestSection title={t("questWorkers")} count={workers.length + threads.length}>
-        {workers.length + threads.length === 0 ? runs === "error" ? null : <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>
-          : <ul className="quest-items">
-            {threads.map((thread) => <li key={thread.id}><button type="button" className="quest-item" onClick={() => onOpenChat(thread.id)}>
-              <span className="quest-live" aria-hidden="true" />
-              <span className="quest-item-text"><span className="quest-item-title">{thread.title || t("newChat")}</span>
-                <span className="quest-item-meta">{t("threadRunning")}</span></span>
-            </button></li>)}
-            {workers.map(({ run, title }) => <li key={run.runId}><button type="button" className="quest-item" onClick={onOpenActions}>
-              <span className="quest-live" aria-hidden="true" data-state={run.state} />
-              <span className="quest-item-text"><span className="quest-item-title">{title || t(runStateKey[run.state])}</span>
-                <span className="quest-item-meta">{t(runStateKey[run.state])}</span></span>
-            </button></li>)}
-          </ul>}
+      <QuestSection title={t("questWorkers")} count={workers.filter(w => w.pose === "walking").length}>
+        {workers.length ? <WorkerParade workers={workers} onOpenActions={onOpenActions} onOpenChat={onOpenChat} />
+          : runs !== "error" && <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>}
       </QuestSection>
       {usage.length > 0 && <QuestSection title={t("questUsage")} count={null}>
         <ul className="quest-items">{usage.map(({ provider, windows }) => <li className="quest-usage-provider" key={provider.id}>

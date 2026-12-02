@@ -73,4 +73,5 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"\x81" + size + data)
 
 
-ThreadingHTTPServer(("127.0.0.1", bootstrap["port"]), Handler).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", bootstrap["port"]), Handler).serve_forever()

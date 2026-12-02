@@ -1,4 +1,5 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
+mod asks;
 mod brain;
 mod briefing;
 mod checkpoints;
@@ -11,6 +12,7 @@ mod meetings;
 mod picker;
 mod projects;
 mod questions;
+mod schedules;
 mod setup;
 mod talk;
 mod terminal;
@@ -153,6 +155,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let binary = PathBuf::from(binary);
     let memory = Arc::new(memory);
     let briefing = briefing::Briefing::open(&state, memory.clone(), &uid.0)?;
+    asks::Store::open(&state)
+        .and_then(|store| store.settle(None, None))
+        .map_err(|e| Error::Config(e.0.into()))?;
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
@@ -387,6 +392,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         },
     };
     let mut rows = rows;
+    schedules::decorate(&s.state, &mut rows);
     if let Some(row) = briefing_row {
         rows.push(row);
     }
@@ -533,7 +539,15 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
+    let latest = p["runs"].as_array().and_then(|runs| runs.last());
+    let started = latest
+        .and_then(|r| r["startedAt"].as_str())
+        .or_else(|| t["latestRunStartedAt"].as_str())
+        .or_else(|| t["latestRunRequestedAt"].as_str());
+    let completed = latest
+        .and_then(|r| r["completedAt"].as_str())
+        .or_else(|| t["latestRunCompletedAt"].as_str());
+    json!({"runStartedAt":started,"runCompletedAt":completed,"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
@@ -621,6 +635,8 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     s.require_visible(&id)?;
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    asks::Store::open(&s.state)?.decorate(&id, &mut view)?;
+    schedules::decorate(&s.state, std::slice::from_mut(&mut view));
     let receipts = s
         .memory
         .store
@@ -669,6 +685,7 @@ async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
     )
     .await?;
+    asks::Store::open(&s.state)?.forget(&id)?;
     let kept = match p["thread"]["worktreePath"].as_str() {
         Some(path) => projects::drop_worktree(&s, &rpc, &p["thread"]["projectId"], path).await,
         None => None,

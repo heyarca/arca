@@ -34,3 +34,17 @@
 .quest-usage-provider dl { margin: 4px 0 0; color: var(--mute); font: 400 12px/17px var(--font); }
 .quest-usage-provider dl > div { display: flex; justify-content: space-between; gap: 8px; }
 .quest-usage-provider dd { margin: 0; text-align: end; }
+.worker-path { position: relative; flex: 0 0 46px; height: 32px; border-bottom: 2px dotted var(--line); }
+.worker-walk { display: block; position: absolute; bottom: 0; left: 0; width: 26px; }
+.worker-walk .arca-pet { width: 26px; height: 27px; }
+.worker-path b { position: absolute; right: 1px; bottom: 4px; font: 700 12px/1 var(--font); color: var(--dim); }
+[data-pose=sitting] .worker-walk { transform: translateY(2px) scale(1.05,.82); transform-origin: bottom; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-pose=walking] .worker-walk { animation: worker-explore 3.4s ease-in-out infinite alternate; }
+  [data-pose=walking] .arca-pet { animation: worker-step .48s ease-in-out infinite alternate; }
+  [data-pose=home] .worker-walk { animation: worker-return 1s ease-out both; }
+  .worker-parade[data-paused=true] * { animation-play-state: paused; }
+}
+@keyframes worker-explore { to { transform: translateX(18px); } }
+@keyframes worker-step { to { transform: translateY(-2px) rotate(4deg); } }
+@keyframes worker-return { from { transform: translateX(18px); } to { transform: translateX(0); } }

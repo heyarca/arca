@@ -47,9 +47,13 @@ export type ProposedPlan = { id: string; runId?: string | null; markdown: string
 export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
+export type ChatAsk = { text: string; status: "pending" | "done" | "delegated" | "needsYou" };
+export type ChatMessage = NativeChatMessage & { asks?: ChatAsk[]; revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
+  runStartedAt?: string | null;
+  runCompletedAt?: string | null;
+  nextScheduledAt?: string | null;
   activeRunId?: string | null;
   pendingQuestions?: PendingQuestion[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;

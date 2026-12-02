@@ -201,25 +201,51 @@ pub(super) async fn send(
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
-    let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    let (rpc, mut stream, mid, model) = dispatch(
+        &s,
+        &id,
+        input,
+        if desktop_alert {
+            Origin::User
+        } else {
+            Origin::Background
+        },
+    )
+    .await?;
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
     tokio::spawn(async move {
         let _turn = turn;
-        match follow(
-            &rpc,
-            &mut stream,
-            &id,
-            &mid,
-            frames.as_ref(),
-            true,
-            desktop_alert,
-        )
-        .await
-        {
-            Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
-            Ok(reply) => {
-                let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
+        // Flush the response through the Electron proxy before the provider's first token.
+        // The composer can now release its original draft and accept a steer immediately.
+        if let Some(tx) = &frames {
+            emit(tx, "accepted", json!({"messageId":mid})).await;
+        }
+        let alerts = if desktop_alert {
+            Alerts::AfterCoverage
+        } else {
+            Alerts::Phone
+        };
+        let initial = follow(&rpc, &mut stream, &id, &mid, frames.as_ref(), alerts);
+        let result = if desktop_alert {
+            let extraction = asks::extract(&s, &id, &mid, &model);
+            let (reply, extracted) = tokio::join!(initial, extraction);
+            match (reply, extracted) {
+                (Ok(reply), Ok(())) if !reply.is_null() => {
+                    covered_reply(&s, &id, &mid, &model, reply, frames.as_ref()).await
+                }
+                (Err(e), _) | (_, Err(e)) => Err(e),
+                (reply, _) => reply.map(|r| (r, String::new())),
+            }
+        } else {
+            initial.await.map(|r| {
+                let answer = r["markdown"].as_str().unwrap_or_default().to_owned();
+                (r, answer)
+            })
+        };
+        match result {
+            Ok((reply, _)) if reply.is_null() => {} // Steers belong to the already-running turn.
+            Ok((reply, answer)) => {
                 if let Some(tx) = &frames {
                     emit(tx, "done", reply).await;
                 }
@@ -237,6 +263,12 @@ pub(super) async fn send(
                 super::brain::after_turn(s, id, mid, text, answer);
             }
             Err(e) => {
+                if desktop_alert {
+                    if let Ok(store) = asks::Store::open(&s.state) {
+                        let _ = store.settle(Some(&id), Some(&mid));
+                    }
+                    refresh(&id, &mid);
+                }
                 if let Some(tx) = &frames {
                     emit(tx, "failure", json!(e.0)).await;
                 }
@@ -258,7 +290,73 @@ fn stored(p: &Value, message_id: &str) -> bool {
         .is_some_and(|m| m.iter().any(|m| m["id"] == message_id))
 }
 
-async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
+enum Origin<'a> {
+    User,
+    Background,
+    Coverage(&'a str),
+}
+
+pub(super) fn refresh(thread: &str, mid: &str) {
+    desktop_event("refresh", thread, &json!(mid));
+}
+
+async fn covered_reply(
+    s: &App,
+    id: &str,
+    mid: &str,
+    model: &Value,
+    mut reply: Value,
+    tx: Option<&Frames>,
+) -> Result<(Value, String)> {
+    let original_run = reply["runId"].clone();
+    let mut answers = vec![reply["markdown"].as_str().unwrap_or_default().to_owned()];
+    let root = asks::Store::open(&s.state)?.root(id, mid)?;
+    for attempt in 0..=2 {
+        let missing = asks::review(s, id, &root, model, attempt).await?;
+        if missing.is_empty() {
+            break;
+        }
+        let store = asks::Store::open(&s.state)?;
+        if store.cancelled(id, &root)? {
+            store.settle(Some(id), Some(&root))?;
+            break;
+        }
+        let prompt = format!(
+            "Continue the original user request. Address these outstanding items in context, observing all later user instructions and existing permissions:\n{}",
+            missing
+                .iter()
+                .map(|t| format!("- {t}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let input = Send {
+            text: prompt,
+            selection: Some(Selection {
+                provider: model["instanceId"].as_str().map(str::to_owned),
+                model: model["model"].as_str().map(str::to_owned),
+                subscription_only: true,
+                ..Default::default()
+            }),
+            message_id: uuid::Uuid::new_v4().to_string(),
+            attachments: vec![],
+            dispatch_mode: DispatchMode::QueueAfterActive,
+        };
+        let (rpc, mut stream, next, _) = dispatch(s, id, input, Origin::Coverage(&root)).await?;
+        reply = follow(&rpc, &mut stream, id, &next, tx, Alerts::AfterCoverage).await?;
+        answers.push(reply["markdown"].as_str().unwrap_or_default().to_owned());
+    }
+    let finished = json!({"id":original_run, "status":"completed"});
+    arca_relay_link::observe("run.updated", id, &finished);
+    report_event("run.updated", id, &finished);
+    Ok((reply, answers.join("\n\n")))
+}
+
+async fn dispatch(
+    s: &App,
+    id: &str,
+    input: Send,
+    origin: Origin<'_>,
+) -> Result<(T3Client, ThreadStream, String, Value)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
         || input.message_id.len() != 36
@@ -312,6 +410,11 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         super::threads::set_interaction(&rpc, id, &p["thread"]["interactionMode"], interaction)
             .await?;
     }
+    // A replay after a lost HTTP response must never start a second coverage loop.
+    // The normal error-recovery path reads the persisted message by its original id.
+    if stored(&p, &input.message_id) {
+        return Err(Failure("message already stored; refresh the thread"));
+    }
     let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(item) = stream.next().await {
@@ -328,19 +431,61 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
     }
-    rpc.unary("orchestration.dispatchCommand", &command).await?;
+    let store = asks::Store::open(&s.state)?;
+    let root = match (&origin, &input.dispatch_mode) {
+        (Origin::Coverage(root), _) => {
+            if store.cancelled(id, root)? || p["thread"]["archivedAt"].is_string() {
+                return Err(Failure("ask continuation stopped"));
+            }
+            command["createdBy"] = json!("system");
+            command["creationSource"] = json!("server");
+            (*root).to_owned()
+        }
+        (Origin::User, DispatchMode::SteerActive { target_run_id }) => {
+            let parent = p["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["id"] == target_run_id.as_str())
+                .and_then(|r| r["userMessageId"].as_str())
+                .ok_or(Failure("steer target ended"))?;
+            store.root(id, parent)?
+        }
+        _ => mid.clone(),
+    };
+    let registered = if matches!(origin, Origin::Background) {
+        false
+    } else {
+        store.register(
+            id,
+            &mid,
+            &root,
+            if input.text.trim().is_empty() {
+                "Review the attached files"
+            } else {
+                &input.text
+            },
+            matches!(origin, Origin::Coverage(_)),
+        )?
+    };
+    if let Err(e) = rpc.unary("orchestration.dispatchCommand", &command).await {
+        if registered && matches!(e, T3Error::Rejected { .. }) {
+            store.remove(id, &mid)?;
+        }
+        return Err(e.into());
+    }
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
     );
-    Ok((rpc, stream, mid))
+    Ok((rpc, stream, mid, selection))
 }
 
 /// A stateless subscription turn for private text. The dedicated RPC cannot
 /// downgrade to message.dispatch when a stale or external engine lacks it.
-const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
+pub(super) const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
 
-fn require_toolless(binary: &std::path::Path) -> Result<()> {
+pub(super) fn require_toolless(binary: &std::path::Path) -> Result<()> {
     let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
     if version.is_ok_and(|v| v.trim() == "2") {
         Ok(())
@@ -351,7 +496,7 @@ fn require_toolless(binary: &std::path::Path) -> Result<()> {
     }
 }
 
-fn toolless_request(model: &Value, text: &str) -> Value {
+pub(super) fn toolless_request(model: &Value, text: &str) -> Value {
     json!({"instanceId":model["instanceId"], "model":model["model"], "text":text,
            "toolless":true, "subscriptionOnly":true})
 }
@@ -426,8 +571,10 @@ pub(super) async fn start(
             message_id: uuid::Uuid::new_v4().to_string(),
             attachments: Vec::new(),
         },
+        Origin::Background,
     )
     .await
+    .map(|(rpc, stream, mid, _)| (rpc, stream, mid))
 }
 
 /// Run one turn without a client stream and return the final assistant message.
@@ -439,7 +586,23 @@ pub(super) async fn background(
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible, visible).await
+    follow(
+        &rpc,
+        &mut stream,
+        id,
+        &mid,
+        None,
+        if visible { Alerts::All } else { Alerts::Silent },
+    )
+    .await
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Alerts {
+    All,
+    Silent,
+    Phone,
+    AfterCoverage,
 }
 
 pub(super) async fn follow(
@@ -448,9 +611,21 @@ pub(super) async fn follow(
     id: &str,
     mid: &str,
     tx: Option<&Frames>,
-    notify_phone: bool,
-    desktop_alert: bool,
+    alerts: Alerts,
 ) -> Result<Value> {
+    let notify_phone = alerts != Alerts::Silent;
+    let desktop_alert = matches!(alerts, Alerts::All | Alerts::AfterCoverage);
+    let notify_run = |kind: &str, run: &Value| {
+        if alerts == Alerts::AfterCoverage && run["status"] == "completed" {
+            return;
+        }
+        if notify_phone {
+            arca_relay_link::observe(kind, id, run);
+        }
+        if desktop_alert {
+            report_event("run.updated", id, run);
+        }
+    };
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
@@ -485,14 +660,13 @@ pub(super) async fn follow(
             {
                 last = reply.clone();
             }
+            notify_run("run.updated", active);
             if notify_phone {
-                arca_relay_link::observe("run.updated", id, active);
                 if super::questions::pending(projection).any(|q| q["runId"] == run) {
                     arca_relay_link::questions_changed(id);
                 }
             }
             if desktop_alert {
-                report_event("run.updated", id, active);
                 for question in super::questions::pending(projection).filter(|q| q["runId"] == run)
                 {
                     desktop_event("question", id, &question["requestId"]);
@@ -528,12 +702,7 @@ pub(super) async fn follow(
                     .as_str()
                     .ok_or(Failure("invalid run identity"))?
                     .to_string();
-                if notify_phone {
-                    arca_relay_link::observe(&event.event_type, id, &p);
-                }
-                if desktop_alert {
-                    report_event("run.updated", id, &p);
-                }
+                notify_run(&event.event_type, &p);
                 match p["status"].as_str() {
                     Some("completed") => {
                         if last.is_null() {
@@ -577,7 +746,7 @@ pub(super) async fn follow(
             {
                 if notify_phone && p["kind"] == "user_input" {
                     arca_relay_link::questions_changed(id);
-                    if desktop_alert {
+                    if desktop_alert || tx.is_some() {
                         report_event("request", id, &p);
                     } else {
                         desktop_event("refresh", id, &p["id"]);
@@ -647,6 +816,17 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
         return Ok(readonly_thread());
     }
     let p = s.detail(&id).await?;
+    let stopping = active_run(&p).or_else(|| {
+        p["runs"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|r| r["status"] == "completed")
+    });
+    if let Some(mid) = stopping.and_then(|r| r["userMessageId"].as_str()) {
+        let store = asks::Store::open(&s.state)?;
+        store.cancel_pending(&id, &store.root(&id, mid)?)?;
+    }
     let rpc = s.rpc().await?;
     if let Some(run) = active_run(&p) {
         rpc.unary(
@@ -686,11 +866,27 @@ pub(super) async fn update_queued(
         }
         QueueAction::Cancel => command["type"] = json!("queued-run.cancel"),
     }
+    let edited = command["text"].as_str().map(str::to_owned);
+    let projection = s.detail(&id).await?;
+    let mid = projection["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["id"] == run)
+        .and_then(|r| r["userMessageId"].as_str());
     // The engine checks queue membership atomically with the mutation.
     s.rpc()
         .await?
         .unary("orchestration.dispatchCommand", &command)
         .await?;
+    if let Some(mid) = mid {
+        let store = asks::Store::open(&s.state)?;
+        if let Some(text) = edited {
+            store.edit(&id, mid, &text)?;
+        } else {
+            store.remove(&id, mid)?;
+        }
+    }
     Ok(Json(Value::Null).into_response())
 }
 
@@ -772,7 +968,7 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false, false),
+            follow(&rpc, &mut stream, "chat", "later", None, Alerts::Silent),
         )
         .await
         .unwrap()

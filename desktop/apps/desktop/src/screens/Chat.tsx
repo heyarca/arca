@@ -22,6 +22,8 @@ import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
 import { FirstRunConnect, QueuedCard, subscriptionSelection, useAiStatus, useQueuedMessage } from "../components/FirstRunConnect";
 import type { QueuedMessage } from "../components/FirstRunConnect";
+import { ScheduleIndicator } from "../components/ScheduleIndicator";
+import { AskChecklist } from "../components/AskChecklist";
 import { Icon } from "../components/Icon";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { ThreadList } from "../components/ThreadList";
@@ -407,7 +409,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
           <header className="chat-canvas-header">
             <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
-            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>
+            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span><ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} /></div>
             <div className="chat-header-tools"><button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
           </header>
           <h2 className="visually-hidden">{thread.title}</h2>
@@ -514,6 +516,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {(message.markdown || !message.attachments?.length) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
+        {message.asks && <AskChecklist asks={message.asks} />}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {!briefingThread && message.role === "user" && !message.delivery && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
