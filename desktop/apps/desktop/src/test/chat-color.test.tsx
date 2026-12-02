@@ -53,6 +53,19 @@ describe("chat color", () => {
     expect(root.dataset.chatColor).toBeUndefined();
   });
 
+  it("updates Arca's body and ambient color independently of the chat bubble", () => {
+    const { container } = renderPicker();
+    const bubble = root.style.getPropertyValue("--userBubble");
+    const character = within(screen.getByRole("radiogroup", { name: "Character color" }));
+    for (const label of ["Blue", "Pink"]) {
+      fireEvent.click(character.getByRole("radio", { name: label }));
+      const swatch = swatchById(label.toLowerCase());
+      expect(container.querySelector(".color-preview .arca-pet")?.getAttribute("data-character")).toBe(swatch.id);
+      expect(root.style.getPropertyValue("--character-glow")).toBe(swatch.hex);
+      expect(root.style.getPropertyValue("--userBubble")).toBe(bubble);
+    }
+  });
+
   it("picks a swatch in Settings, repaints the root, and remembers it across a remount", () => {
     const first = renderPicker();
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Chat color" })).getByRole("radio", { name: "Blue" }));

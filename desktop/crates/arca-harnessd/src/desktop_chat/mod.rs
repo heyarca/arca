@@ -425,6 +425,27 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
+            if let Some(count) = t["visibleItemCount"].as_u64() {
+                row["empty"] = json!(count == 0 && t["latestRunId"].is_null());
+            }
+            row["system"] = json!(t["createdBy"] == "system");
+            if t["title"].as_str().is_none_or(|title| {
+                matches!(
+                    title.trim().to_ascii_lowercase().as_str(),
+                    "" | "arca chat" | "new chat" | "untitled" | "새 대화"
+                )
+            }) {
+                if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
+                    row["title"] = json!(
+                        text.split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(80)
+                            .collect::<String>()
+                    );
+                }
+            }
             if let Some(title) = t["projectId"].as_str().and_then(|id| titles.get(id)) {
                 row["projectTitle"] = json!(title);
             }

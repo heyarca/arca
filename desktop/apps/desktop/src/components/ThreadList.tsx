@@ -52,12 +52,41 @@ function isRunning(thread: ChatThread) {
   return status === "running" || status === "working" || status === "streaming" || status === "busy" || status === "starting" || status === "pending";
 }
 
-/** List order: the main control thread, then pinned threads, then the rest as the store returns them. */
-export function threadOrder(threads: ChatThreadList): string[] {
+const timestamp = (thread: ChatThread) => Date.parse(thread.lastActivity ?? thread.updatedAt) || 0;
+const newest = (a: ChatThread, b: ChatThread) => timestamp(b) - timestamp(a);
+const isSystem = (thread: ChatThread) => thread.system || isMainThread(thread) || isBriefingThread(thread);
+
+function visibleThreads(threads: ChatThread[]) {
+  const unique = new Map<string, ChatThread>();
+  for (const thread of [...threads].sort(newest)) {
+    if ((thread.empty !== true || isRunning(thread) || isSystem(thread)) && !unique.has(thread.id)) unique.set(thread.id, thread);
+  }
+  return [...unique.values()];
+}
+
+export function groupThreads(threads: ChatThread[], projectIds: string[]) {
+  const rows = visibleThreads(threads.filter(thread => !thread.archived));
+  const projects = new Map<string, ChatThread[]>(projectIds.map(id => [id, []]));
+  const scratch: ChatThread[] = [];
+  const pinned: ChatThread[] = [];
+  const system: ChatThread[] = [];
+  for (const thread of rows) {
+    if (isSystem(thread)) system.push(thread);
+    else if (thread.pinned) pinned.push(thread);
+    else (projects.get(thread.projectId ?? "") ?? scratch).push(thread);
+  }
+  const projectTime = (id: string) => {
+    const first = projects.get(id)?.[0];
+    return first ? timestamp(first) : 0;
+  };
+  const projectOrder = [...projects.keys()].sort((a, b) => projectTime(b) - projectTime(a));
+  return { projects, projectOrder, scratch, pinned, system };
+}
+
+export function threadOrder(threads: ChatThreadList, projectIds: string[] = []): string[] {
   if (!Array.isArray(threads)) return [];
-  const main = threads.filter(isMainThread);
-  const pinned = threads.filter((thread) => thread.pinned && !main.includes(thread));
-  return [...main, ...pinned, ...threads.filter((thread) => !main.includes(thread) && !pinned.includes(thread))].map(({ id }) => id);
+  const { projects, projectOrder, scratch, pinned, system } = groupThreads(threads, projectIds);
+  return [...system, ...pinned, ...projectOrder.flatMap(id => projects.get(id) ?? []), ...scratch].map(({ id }) => id);
 }
 
 function relative(iso: string, lang: string) {
@@ -133,8 +162,9 @@ export function ThreadList({ chat, active, onOpen }: {
     run: () => { setSearching(true); searchInput.current?.focus(); } }] : []);
   const messageSearch = useMessageSearch(chat.searchMessages, query);
   const threads = Array.isArray(chat.threads) ? chat.threads : [];
-  const order = threadOrder(chat.threads);
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const projectIds = chat.projects.map(({ id }) => id);
+  const order = threadOrder(chat.threads, projectIds);
+  const byId = new Map(visibleThreads(threads.filter(thread => !thread.archived)).map(thread => [thread.id, thread]));
   const projectTitles = new Map(chat.projects.map((project) => [project.id, project.title]));
   const needle = query.trim().toLocaleLowerCase(lang);
   const rows = order.map((id) => byId.get(id)!).filter((thread) => {
@@ -145,19 +175,29 @@ export function ThreadList({ chat, active, onOpen }: {
     return [thread.title || t("newChat"), projectTitle ?? text(extra.project) ?? text(extra.projectName) ?? ""].some((value) => value.toLocaleLowerCase(lang).includes(needle));
   });
   const groupProps = { chat, order, active, onOpen, lang, rowState, snippets: messageSearch.hits };
-  const pinned = rows.filter((r) => isMainThread(r) || r.pinned);
+  const groups = groupThreads(rows, projectIds);
+  const archived = Array.isArray(chat.archived) ? visibleThreads(chat.archived) : [];
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
       <header className="thread-list-header">
         <h2>{t("chats")}</h2>
-        <button type="button" className="icon-button subtle" aria-label={t(searching ? "closeSearch" : "searchChats")} title={searching ? t("closeSearch") : `${t("searchChats")} ${t("searchShortcut")}`}
-          onClick={() => { setSearching(!searching); setQuery(""); }}><Icon name={searching ? "close" : "search"} /></button>
+        <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={`${t("searchChats")} ${t("searchShortcut")}`}
+          onClick={() => { setSearching(true); searchInput.current?.focus(); }}><Icon name="search" /></button>
         <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
           onClick={() => { setQuery(""); onOpen(null); }}><Icon name="plus" /></button>
       </header>
+      {searching && <div className="thread-search-field"><input ref={searchInput} type="search" className="thread-search" aria-label={t("searchChatsPlaceholder")}
+        placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} />
+        <button type="button" className="thread-search-clear" aria-label={t("closeSearch")} onClick={() => { setSearching(false); setQuery(""); }}><Icon name="close" /></button>
+      </div>}
       <div className="thread-scroll">
-      {pinned.length > 0 && <section className="thread-group thread-pinned" aria-label={t("pinnedThread")}>
-        <ol className="thread-rows">{pinned.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
+      {groups.system.length > 0 && <section className="thread-group" aria-label={t("systemChats")}>
+        <div className="thread-group-head"><span className="thread-group-title">{t("systemChats")}</span></div>
+        <ol className="thread-rows">{groups.system.map(thread => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
+      </section>}
+      {groups.pinned.length > 0 && <section className="thread-group thread-pinned" aria-label={t("pinnedThread")}>
+        <ol className="thread-rows">{groups.pinned.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
       </section>}
       <div className="project-head">
         <h3>{t("projects")}</h3>
@@ -165,9 +205,6 @@ export function ThreadList({ chat, active, onOpen }: {
           title={t(chat.addProject ? "addProject" : "addProjectUnavailable")} disabled={!chat.addProject}
           onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="plus" /></button>
       </div>
-      {searching && <input ref={searchInput} type="search" className="thread-search" aria-label={t("searchChatsPlaceholder")}
-        placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} />}
       {searching && messageSearch.searching && <p className="thread-note" role="status">{t("searchMessagesHint")}</p>}
       {chat.actionFailed && <p className="thread-note" role="alert">{t("threadActionError")}</p>}
       {chat.keptWorktree && <div className="thread-note" role="status"><p>{t("worktreeKept").replace("{path}", chat.keptWorktree)}</p>
@@ -176,7 +213,7 @@ export function ThreadList({ chat, active, onOpen }: {
         : chat.threads === "error" ? <div className="thread-note" role="alert"><p>{t("loadError")}</p>
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
           : rows.length === 0 && chat.projects.length === 0 ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
-            : <ThreadGroups {...groupProps} rows={rows.filter((r) => !pinned.includes(r))} />}
+            : <ThreadGroups {...groupProps} groups={groups} />}
       {chat.listArchived && !needle && <section className="thread-archived" aria-label={t("archivedChats")}>
         <button type="button" className="thread-archived-toggle" aria-expanded={showArchived}
           onClick={() => { if (!showArchived) void chat.loadArchived(); setShowArchived(!showArchived); }}>
@@ -184,8 +221,8 @@ export function ThreadList({ chat, active, onOpen }: {
         </button>
         {showArchived && (chat.archived === null ? <p className="thread-note" role="status">{t("loading")}</p>
           : chat.archived === "error" ? <p className="thread-note" role="alert">{t("loadError")}</p>
-            : chat.archived.length === 0 ? <p className="thread-note">{t("archivedEmpty")}</p>
-              : <ol className="thread-rows">{chat.archived.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} archived />)}</ol>)}
+            : archived.length === 0 ? <p className="thread-note">{t("archivedEmpty")}</p>
+              : <ol className="thread-rows">{archived.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} archived />)}</ol>)}
       </section>}
       </div>
       {menu && <ThreadMenu chat={chat} menu={menu} rowState={rowState} />}
@@ -193,16 +230,18 @@ export function ThreadList({ chat, active, onOpen }: {
   );
 }
 
-type GroupProps = { chat: Chat; rows: ChatThread[]; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; rowState: RowState; snippets: Map<string, string> };
+type GroupProps = { chat: Chat; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; rowState: RowState; snippets: Map<string, string> };
 
-/// Unpinned threads under their project folders (T3's sidebar), Scratch chats last.
-function ThreadGroups({ rows: rest, ...props }: GroupProps) {
+function ThreadGroups({ groups: grouped, ...props }: GroupProps & { groups: ReturnType<typeof groupThreads> }) {
   const { chat } = props;
   const { t } = useLanguage();
-  const known = new Set(chat.projects.map(({ id }) => id));
+  const byId = new Map(chat.projects.map(project => [project.id, project]));
   const groups = [
-    ...chat.projects.map((p) => ({ id: p.id as string | null, title: p.title, path: p.workspaceRoot, rows: rest.filter((r) => r.projectId === p.id) })),
-    { id: null, title: t("projectScratch"), path: "", rows: rest.filter((r) => !r.projectId || !known.has(r.projectId)) },
+    ...grouped.projectOrder.flatMap(id => {
+      const project = byId.get(id);
+      return project ? [{ id: project.id, title: project.title, path: project.workspaceRoot, rows: grouped.projects.get(id) ?? [] }] : [];
+    }),
+    { id: null, title: t("projectScratch"), path: "", rows: grouped.scratch },
   ];
   return <div className="thread-groups">
     {groups.map((g) => {
@@ -219,11 +258,11 @@ function ThreadGroups({ rows: rest, ...props }: GroupProps) {
   </div>;
 }
 
-function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowState, snippets, archived = false }: Omit<GroupProps, "rows"> & { thread: ChatThread; grouped: boolean; archived?: boolean }) {
+function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowState, snippets, archived = false }: GroupProps & { thread: ChatThread; grouped: boolean; archived?: boolean }) {
   const { t } = useLanguage();
   const extra = thread as ChatThread & ThreadExtras;
   const main = isMainThread(thread);
-  const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? projectLabel(text(extra.projectId));
+  const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? thread.projectTitle ?? projectLabel(text(extra.projectId));
   const running = isRunning(thread);
   const index = archived ? -1 : order.indexOf(thread.id);
   const title = main && !thread.title.trim() ? t("mainControl")
@@ -234,7 +273,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
   const meta = snippet ?? [running ? t("threadRunning") : null, text(extra.device) ?? t("threadOnMac"),
     text(extra.model) ?? text(extra.provider), running ? null : when].filter(Boolean).join(" · ");
   // The reserved Briefings thread is read-only: the daemon rejects its management.
-  const manageable = Boolean(chat.manage) && !main && !isBriefingThread(thread);
+  const manageable = Boolean(chat.manage) && !isSystem(thread);
   const openMenu = (x: number, y: number) => { if (manageable) rowState.setMenu({ id: thread.id, x, y }); };
   if (rowState.renaming === thread.id) return <li><RenameField title={thread.title}
     onDone={(next) => { rowState.setRenaming(null); if (next && next !== thread.title) void chat.manage?.(thread.id, { action: "rename", title: next }); }} /></li>;

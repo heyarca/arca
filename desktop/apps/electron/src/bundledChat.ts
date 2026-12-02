@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
 
@@ -14,7 +15,7 @@ export async function startBundledChat(resources: string, profile: string, owner
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [
     "--desktop-chat", state, join(resources, "engine", "t3"), owner?.userId ?? "local",
   ], {
-    env: { ...process.env, PATH: [...searchDirs(process.env), join(resources, "codex", "bin")].join(delimiter) },
+    env: { ...process.env, PATH: [...searchDirs(process.env), join(codexDirectory(profile), "bin")].join(delimiter) },
     stdio: ["pipe", "pipe", "pipe"],
   });
   onChild(child);

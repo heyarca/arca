@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import character from "../assets/character/arca-character.png";
 import characterBody from "../assets/character/arca-character-body.png";
 import characterFace from "../assets/character/arca-character-face.png";
@@ -30,6 +30,21 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
 }) {
   const saved = useCharacterId();
   const swatch = swatchById(colorId ?? saved);
+  const motion = useRef<HTMLSpanElement>(null);
+  const lastColor = useRef(swatch.id);
+  useLayoutEffect(() => {
+    if (lastColor.current === swatch.id) return;
+    lastColor.current = swatch.id;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const bounce = motion.current?.animate?.([
+      { transform: "scale(1, 1)" },
+      { transform: "scale(1.10, .88)", offset: .22, easing: "cubic-bezier(.2,.75,.35,1)" },
+      { transform: "translateY(-7%) scale(.93, 1.09)", offset: .56 },
+      { transform: "scale(1.035, .97)", offset: .78 },
+      { transform: "scale(1, 1)" },
+    ], { duration: 370, easing: "ease-out" });
+    return () => bounce?.cancel();
+  }, [swatch.id]);
   const filterId = `arca-tint-${useId().replace(/[^\w-]/g, "")}`;
   const tables = useMemo(() => swatch.id === DEFAULT_CHARACTER_ID ? null : characterTables(swatch.hex), [swatch]);
   const [bodyMissing, setBodyMissing] = useState(false);
@@ -39,7 +54,7 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
   return (
     <span ref={root} className={`arca-pet arca-pet--${size}`} data-mood={mood} data-character={swatch.id}
       data-reaction={reaction} aria-hidden="true" {...gestures}>
-      <span className="arca-pet-art">
+      <span className="arca-pet-morph" ref={motion}><span className="arca-pet-art">
         {tables && (
           <svg className="arca-pet-defs" width="0" height="0" focusable="false">
             <filter id={filterId} colorInterpolationFilters="sRGB">
@@ -70,7 +85,7 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
           <span className="arca-pet-blush" />
           <span className="arca-pet-z" />
         </>}
-      </span>
+      </span></span>
     </span>
   );
 }

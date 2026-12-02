@@ -60,6 +60,9 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   model?: string;
   status?: string;
   lastActivity?: string;
+  empty?: boolean;
+  system?: boolean;
+  projectTitle?: string;
   options?: { id: string; value: string | boolean }[];
   accessMode?: string;
   /** The thread's work log: commands, file edits, searches, tools and sub-agents. */
@@ -237,11 +240,12 @@ export type SetupState = {
     requiresConsent?: boolean; acceptsCallback?: boolean; fields?: { name: string; label: string; secret: boolean }[] };
 } | null;
 
-export type LoginPhase = "starting" | "waiting" | "verifying" | "succeeded" | "cancelled" | "timedOut" | "failed";
+export type LoginPhase = "starting" | "downloading" | "waiting" | "verifying" | "succeeded" | "cancelled" | "timedOut" | "failed";
 export type ProviderLoginState = {
   id: number; driver: string; phase: LoginPhase;
   url?: string; code?: string; acceptsCode?: boolean; expiresAt?: number;
-  reason?: "notInstalled" | "unsupported" | "exited" | "notSignedIn"; detail?: string;
+  reason?: "notInstalled" | "unsupported" | "exited" | "notSignedIn" | "downloadFailed" | "verificationFailed" | "installFailed";
+  detail?: string; downloadPercent?: number;
 };
 /** Providers whose sign-in runs inside Arca when the host offers `providerLogin`. */
 export const IN_APP_LOGIN_DRIVERS: readonly string[] = ["codex", "claudeAgent"];

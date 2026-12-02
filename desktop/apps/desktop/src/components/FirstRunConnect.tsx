@@ -304,7 +304,7 @@ export function useQueuedMessage(owner: string, target: QueueTarget) {
 export function QueuedCard({ queued, failed, canSend, replacement, via, onSend, onEdit, onCancel, onReplace, onKeep }: {
   queued: QueuedMessage; failed: boolean; canSend: boolean; replacement: string | null;
   /** The AI it goes out on and how that is paid for, once one is connected. */
-  via?: { name: string; billing: "subscription" | "metered" | null; connected: boolean } | null;
+  via?: { name: string; billing: ReturnType<typeof import("./ModelPicker").billingOf>; connected: boolean } | null;
   onSend: () => void; onEdit: () => void; onCancel: () => void; onReplace: () => void; onKeep: () => void;
 }) {
   const { t } = useLanguage();

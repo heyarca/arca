@@ -1,9 +1,10 @@
-// Local notes for the Memory tab: an Obsidian vault (read-only) and Arca's own memories file.
+// Local notes for the Memory tab: Arca Markdown and an optional, read-only Obsidian vault.
 // Everything is read with plain fs on this Mac and classified by fixed rules; nothing is written
 // to the vault, uploaded, or sent to a model. The renderer gets rows and one document at a time.
 
-import { promises as fs } from "node:fs";
-import { basename, isAbsolute, join, normalize, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { constants, promises as fs } from "node:fs";
+import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { NoteDoc, NoteRow, NoteSection, NotesSnapshot, NotesVault } from "../../desktop/src/data/notes";
 
 const MAX_FILES = 30_000;
@@ -175,7 +176,7 @@ async function listMarkdown(root: string): Promise<{ files: string[]; truncated:
   return { files, truncated: false };
 }
 
-async function indexFile(root: string, rel: string, previous: Indexed | undefined): Promise<Indexed | null> {
+async function indexFile(root: string, rel: string, previous: Indexed | undefined, own: boolean): Promise<Indexed | null> {
   const full = join(root, rel);
   const stat = await fs.stat(full).catch(() => null);
   if (!stat || stat.size > MAX_NOTE_BYTES) return null;
@@ -187,18 +188,23 @@ async function indexFile(root: string, rel: string, previous: Indexed | undefine
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const { data, body } = parseFrontmatter(buffer.toString("utf8", 0, bytesRead));
     const row = classifyNote(rel, data, stat.mtimeMs);
+    if (row && /^(Recordings|Highlights)\//.test(rel) && own) {
+      const heading = /^# (.+)$/m.exec(body)?.[1]?.trim();
+      const excerpt = body.trim().split(/\r?\n/)[0]?.slice(0, 80);
+      row.title = heading || excerpt || row.title;
+    }
     return { mtimeMs: stat.mtimeMs, size: stat.size, row, text: row ? `${row.title}\n${row.detail ?? ""}\n${body.slice(0, SEARCH_CHARS)}`.toLowerCase() : "" };
   } finally { await handle.close(); }
 }
 
-export async function scanVault(root: string, cache: Cache): Promise<{ notes: NoteRow[]; truncated: boolean }> {
+export async function scanVault(root: string, cache: Cache, own = false): Promise<{ notes: NoteRow[]; truncated: boolean }> {
   const { files, truncated: listCut } = await listMarkdown(root);
   const next: Cache = new Map();
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(WORKERS, files.length) }, async () => {
     for (let i = cursor++; i < files.length; i = cursor++) {
       const rel = files[i] as string;
-      const indexed = await indexFile(root, rel, cache.get(rel));
+      const indexed = await indexFile(root, rel, cache.get(rel), own);
       if (indexed) next.set(rel, indexed);
     }
   }));
@@ -268,10 +274,55 @@ export type NotesServiceOptions = {
   statePath: string;
   /** Arca's local-memories.json. */
   memoriesPath: string;
+  memoryRoot: string;
   pickFolder: () => Promise<string | null>;
 };
 
+function fileKey(id: string) {
+  return createHash("sha256").update(id).digest("hex");
+}
+
+async function writeMarkdown(path: string, markdown: string) {
+  try { await fs.writeFile(path, markdown, { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+  }
+}
+
 export function createNotesService(options: NotesServiceOptions) {
+  const localCache: Cache = new Map();
+  const folder = () => fs.mkdir(options.memoryRoot, { recursive: true, mode: 0o700 });
+  let initialized: Promise<void> | undefined;
+
+  async function migrate() {
+    await folder();
+    const detected = await detectVaults(options.configPath);
+    const linked = await connectedRoot(detected);
+    const paths = new Set(detected.map(({ path }) => path));
+    if (linked) paths.add(linked.path);
+    for (const path of paths) {
+      // The native app exported its memory under <vault>/ARCA/Memory.
+      const source = join(path, "ARCA", "Memory");
+      const real = await fs.realpath(source).catch(() => null);
+      if (!real || real === await fs.realpath(options.memoryRoot) ||
+          real !== join(await fs.realpath(path), "ARCA", "Memory")) continue;
+      const { files } = await listMarkdown(real);
+      for (const rel of files) {
+        const destination = join(options.memoryRoot, "Imported", fileKey(real).slice(0, 12), rel);
+        await fs.mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+        try { await fs.copyFile(join(real, rel), destination, constants.COPYFILE_EXCL); }
+        catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        }
+      }
+    }
+  }
+
+  const initialize = () => (initialized ??= migrate().catch(error => {
+    initialized = undefined;
+    throw error;
+  }));
+
   const cache: Cache = new Map();
   let cachedRoot: string | null = null;
   let arca: { row: NoteRow; text: string }[] = [];
@@ -290,15 +341,26 @@ export function createNotesService(options: NotesServiceOptions) {
   }
 
   async function scan(): Promise<NotesSnapshot> {
+    await initialize();
     const detected = await detectVaults(options.configPath);
     const vault = await connectedRoot(detected);
     if (vault?.path !== cachedRoot) { cache.clear(); cachedRoot = vault?.path ?? null; }
     const memories = await readArcaMemories(options.memoriesPath);
+    const records = join(options.memoryRoot, "Recordings");
+    if (memories.length) await fs.mkdir(records, { recursive: true, mode: 0o700 });
+    for (const memory of memories) {
+      await writeMarkdown(join(records, `${fileKey(String(memory.id))}.md`), arcaMarkdown(memory));
+    }
     arca = memories.map((memory) => ({ row: arcaRow(memory), text: `${memory.title}\n${memory.summary}\n${memory.raw}`.slice(0, SEARCH_CHARS + 500).toLowerCase() }));
     const vaultScan = vault ? await scanVault(vault.path, cache) : { notes: [], truncated: false };
-    const shown = cap([...vaultScan.notes, ...arca.map((a) => a.row)]);
+    const local = await scanVault(options.memoryRoot, localCache, true);
+    const recordingPaths = new Set(memories.map(memory => `Recordings/${fileKey(String(memory.id))}.md`));
+    const ownNotes = local.notes.filter(row => !recordingPaths.has(row.id))
+      .map(row => ({ ...row, id: `memory:${row.id}`, source: "arca" as const }));
+    const linkedNotes = vaultScan.notes.filter(row => !row.id.startsWith("ARCA/Memory/"));
+    const shown = cap([...ownNotes, ...linkedNotes, ...arca.map((a) => a.row)]);
     last = { vault: vault ? publicVault(vault) : null, detected: detected.map(publicVault),
-      notes: shown.notes, truncated: vaultScan.truncated || shown.truncated };
+      notes: shown.notes, truncated: local.truncated || vaultScan.truncated || shown.truncated };
     return last;
   }
 
@@ -310,6 +372,13 @@ export function createNotesService(options: NotesServiceOptions) {
   }
 
   return {
+    initialize,
+    async saveHighlight(id: string, quote: string) {
+      await folder();
+      const highlights = join(options.memoryRoot, "Highlights");
+      await fs.mkdir(highlights, { recursive: true, mode: 0o700 });
+      await writeMarkdown(join(highlights, `${fileKey(id)}.md`), quote);
+    },
     snapshot,
     async connect(vaultId?: string): Promise<NotesSnapshot> {
       let path: string | null;
@@ -329,7 +398,13 @@ export function createNotesService(options: NotesServiceOptions) {
       if (last.notes.length === 0 && last.vault === null && arca.length === 0) await snapshot();
       const hits: { row: NoteRow; title: boolean }[] = [];
       for (const entry of cache.values()) {
-        if (entry.row && entry.text.includes(needle)) hits.push({ row: entry.row, title: entry.row.title.toLowerCase().includes(needle) });
+        if (entry.row && !entry.row.id.startsWith("ARCA/Memory/") && entry.text.includes(needle)) hits.push({ row: entry.row, title: entry.row.title.toLowerCase().includes(needle) });
+      }
+      const recordingPaths = new Set(arca.map(({ row }) => `Recordings/${fileKey(row.id.slice("arca:".length))}.md`));
+      for (const entry of localCache.values()) {
+        if (entry.row && !recordingPaths.has(entry.row.id) && entry.text.includes(needle)) {
+          hits.push({ row: { ...entry.row, id: `memory:${entry.row.id}`, source: "arca" }, title: entry.row.title.toLowerCase().includes(needle) });
+        }
       }
       for (const { row, text } of arca) if (text.includes(needle)) hits.push({ row, title: row.title.toLowerCase().includes(needle) });
       return hits.sort((a, b) => Number(b.title) - Number(a.title) || b.row.mtimeMs - a.row.mtimeMs).slice(0, SEARCH_LIMIT).map((h) => h.row);
@@ -338,14 +413,17 @@ export function createNotesService(options: NotesServiceOptions) {
       if (id.startsWith("arca:")) {
         const memory = (await readArcaMemories(options.memoriesPath)).find((m) => `arca:${m.id}` === id);
         if (!memory) throw new Error("note not found");
-        return { path: id, markdown: arcaMarkdown(memory), mtimeMs: Date.parse(memory.ts) };
+        await snapshot();
+        const markdown = await fs.readFile(join(options.memoryRoot, "Recordings", `${fileKey(String(memory.id))}.md`), "utf8");
+        return { path: id, markdown, mtimeMs: Date.parse(memory.ts) };
       }
-      const vault = await connectedRoot(await detectVaults(options.configPath));
-      const clean = normalize(id);
-      if (!vault || id.includes("\0") || isAbsolute(clean) || !/\.md$/i.test(clean) ||
+      const local = id.startsWith("memory:");
+      const root = local ? options.memoryRoot : (await connectedRoot(await detectVaults(options.configPath)))?.path;
+      const clean = normalize(local ? id.slice("memory:".length) : id);
+      if (!root || id.includes("\0") || isAbsolute(clean) || !/\.md$/i.test(clean) ||
           clean.split(sep).some((part) => part === ".." || part.startsWith("."))) throw new Error("note not found");
-      const real = await fs.realpath(join(vault.path, clean));
-      const rootReal = await fs.realpath(vault.path);
+      const real = await fs.realpath(join(root, clean));
+      const rootReal = await fs.realpath(root);
       if (!real.startsWith(rootReal + sep)) throw new Error("note not found");
       const stat = await fs.stat(real);
       if (!stat.isFile() || stat.size > MAX_READ_BYTES) throw new Error("note too large");

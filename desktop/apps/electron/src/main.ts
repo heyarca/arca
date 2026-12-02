@@ -158,7 +158,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
   const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)),
-    app.isPackaged ? process.resourcesPath : undefined);
+    app.isPackaged ? app.getPath("userData") : undefined);
   ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
     trusted(event);
     if (typeof driver !== "string") throw new Error("invalid driver");
@@ -237,11 +237,24 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     configPath: join(app.getPath("home"), "Library", "Application Support", "obsidian", "obsidian.json"),
     statePath: join(app.getPath("userData"), "obsidian-vault.json"),
     memoriesPath: join(app.getPath("home"), ".arca", "local-memories.json"),
+    memoryRoot: join(app.getPath("documents"), "Arca", "Memory"),
     pickFolder,
   });
+  void notes.initialize().catch(() => log("Could not initialize the memory folder"));
   ipcMain.handle("arca:notes", async (event, op: unknown, arg: unknown) => {
     trusted(event);
     if (op === "snapshot") return notes.snapshot();
+    if (op === "open-folder") {
+      await notes.initialize();
+      const result = await shell.openPath(join(app.getPath("documents"), "Arca", "Memory"));
+      if (result) throw new Error("could not open the memory folder");
+      return;
+    }
+    if (op === "save-highlight" && arg && typeof arg === "object" && "id" in arg && "quote" in arg &&
+        typeof arg.id === "string" && arg.id.length <= 128 &&
+        typeof arg.quote === "string" && arg.quote.trim() && Buffer.byteLength(arg.quote) <= 16 * 1024) {
+      return notes.saveHighlight(arg.id, arg.quote.trim());
+    }
     if (op === "connect" && (arg === undefined || typeof arg === "string")) return notes.connect(arg);
     if (op === "disconnect") return notes.disconnect();
     if (op === "search" && typeof arg === "string" && arg.length <= 200) return notes.search(arg);

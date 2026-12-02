@@ -17,7 +17,7 @@
 .first-run-queued q { color: var(--ink); }
 .first-run-queued-text { display: grid; gap: 2px; min-width: 0; }
 .first-run-via { font-size: 12px; color: var(--dim); }
-.first-run-via[data-billing="metered"] { color: var(--ink); }
+.first-run-via:is([data-billing="api"], [data-billing="gateway"]) { color: var(--ink); }
 .first-run-other { color: var(--mute) !important; }
 .phone-offer { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--surface); color: var(--dim); font: 500 13px/18px var(--font); }
 .phone-offer .button-pill { border: 0; border-radius: 999px; padding: 5px 12px; background: var(--primaryButton); color: var(--primaryGlyph); font: 600 13px/18px var(--font); }

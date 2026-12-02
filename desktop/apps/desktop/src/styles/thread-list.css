@@ -3,7 +3,11 @@
 .thread-list-header { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 12px; }
 .thread-list-header h2 { flex: 1; font: 500 13px/18px var(--font); color: var(--mute); letter-spacing: 0; }
 .thread-list-header .icon-button.subtle .icon { width: 16px; height: 16px; }
-.thread-search { margin: 0 4px 6px; padding: 7px 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 13px/18px var(--font); min-width: 0; }
+.thread-search-field { position: relative; margin: 0 4px 6px; }
+.thread-search { box-sizing: border-box; width: 100%; padding: 7px 32px 7px 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 13px/18px var(--font); min-width: 0; }
+.thread-search::-webkit-search-cancel-button { display: none; }
+.thread-search-clear { position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 24px; height: 24px; border: 0; background: none; color: var(--mute); }
+.thread-search-clear .icon { width: 14px; height: 14px; }
 .thread-note { padding: 8px 12px; color: var(--mute); font: 400 13px/18px var(--font); display: grid; gap: 10px; }
 .thread-rows { list-style: none; margin: 0; padding: 0 0 8px; display: grid; gap: 2px; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .thread-row { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 7px 10px 7px 8px; border: 0; border-radius: 14px; background: transparent; text-align: start; transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
@@ -13,7 +17,7 @@
 .thread-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 10px; background: var(--surface); color: #fff; font: 700 13px/1 var(--font); }
 .thread-row[aria-current] .thread-avatar { background: var(--surface2); }
 /* A project letter is Arca orange, never a per-project tint: one accent, the same as the character. */
-.thread-avatar[data-letter], .thread-row[aria-current] .thread-avatar[data-letter] { background: var(--accent); }
+.thread-avatar[data-letter], .thread-row[aria-current] .thread-avatar[data-letter] { background: var(--character-glow, var(--agent)); }
 .thread-avatar .arca-pet--nav { width: 24px; height: 24px; }
 .thread-live { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--surface2); }
 .thread-stack { flex: 1; min-width: 0; display: grid; }
@@ -37,10 +41,10 @@
 .project-head, .thread-group-head { display: flex; align-items: center; gap: 4px; min-height: 28px; padding-inline: 10px 6px; }
 .project-head h3 { flex: 1; margin: 0; color: var(--mute); font: 600 12px/16px var(--font); }
 .thread-groups { display: grid; gap: 6px; }
-.thread-group-head { color: var(--dim); font: 600 12px/16px var(--font); }
+.thread-group-head { position: relative; color: var(--dim); font: 600 12px/16px var(--font); }
 .thread-group-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-group-head[data-current] .thread-group-title { color: var(--ink); }
-.thread-group-head[data-current] .thread-group-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: #e8572a; vertical-align: 1px; }
+.thread-group-head[data-current] .thread-group-title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: #e8572a; vertical-align: 1px; position: absolute; inset-inline-start: 2px; top: 11px; }
 
 /* Thread management: context menu, inline rename, delete confirm, the Archived section. */
 .thread-menu { position: fixed; z-index: 40; min-width: 176px; padding: 5px; display: grid; gap: 1px; border: 1px solid var(--line2); border-radius: 12px; background: var(--surface2); box-shadow: 0 12px 32px rgb(0 0 0 / 18%); }

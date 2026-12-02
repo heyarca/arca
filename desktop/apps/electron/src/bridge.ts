@@ -44,7 +44,7 @@ export type ArcaBridge = {
   // Whether the microphone is allowed; asks macOS the first time. Recording starts only after this is true.
   microphoneAccess(): Promise<boolean>;
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
-  notes: import("../../desktop/src/data/notes").NotesData;
+  notes: import("../../desktop/src/data/notes").NotesData & { saveHighlight?(id: string, quote: string): Promise<void> };
   revealPath(threadId: string): Promise<void>;
   // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
   shareText(text: string): Promise<void>;

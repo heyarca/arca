@@ -5,7 +5,7 @@
 .model-picker-button:hover, .model-picker-button[aria-expanded="true"] { background: var(--surface); color: var(--ink); }
 .model-picker-summary { min-width: 0; max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-picker-billing { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: var(--surface3); color: var(--mute); font: 500 11px/16px var(--font); white-space: nowrap; }
-.model-picker-billing[data-billing="metered"] { color: var(--ink); }
+.model-picker-billing:is([data-billing="api"], [data-billing="gateway"]) { color: var(--ink); }
 .model-picker-billing[data-billing="unknown"] { color: var(--mute); }
 .model-picker-caret .icon { width: 11px; height: 11px; transform: rotate(90deg); }
 .provider-logo { flex: 0 0 auto; color: var(--ink); }

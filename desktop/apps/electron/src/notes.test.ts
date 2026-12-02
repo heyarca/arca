@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -94,9 +94,36 @@ describe("notes service", () => {
     writeFileSync(config, JSON.stringify({ vaults: { v1: { path: vault, open: true, ts: 1 } } }));
     const memories = join(dir, "local-memories.json");
     const picks: (string | null)[] = [];
-    const service = createNotesService({ configPath: config, statePath: join(dir, "state.json"), memoriesPath: memories, pickFolder: async () => picks.shift() ?? null });
-    return { vault, memories, picks, service };
+    const memoryRoot = join(dir, "Documents", "Arca", "Memory");
+    const service = createNotesService({ memoryRoot, configPath: config, statePath: join(dir, "state.json"), memoriesPath: memories, pickFolder: async () => picks.shift() ?? null });
+    return { vault, memories, picks, service, memoryRoot };
   }
+
+  it("creates the default folder and copies only Arca memory without changing the vault or overwriting edits", async () => {
+    const { vault, service, memoryRoot } = setup();
+    const relative = "ARCA/Memory/Memories.md";
+    put(vault, relative, "# Existing Arca memory");
+    put(vault, "People/Personal.md", "Not an Arca export");
+    expect(existsSync(memoryRoot)).toBe(false);
+    await service.initialize();
+    const imported = join(memoryRoot, "Imported");
+    const vaultKey = readdirSync(imported)[0]!;
+    const copied = join(imported, vaultKey, "Memories.md");
+    expect(readFileSync(copied, "utf8")).toBe("# Existing Arca memory");
+    const first = await service.snapshot();
+    expect(first.vault).toBeNull();
+    expect(first.notes.map(n => n.title)).toEqual(["Memories"]);
+    expect((await service.read(first.notes[0]!.id)).markdown).toBe("# Existing Arca memory");
+    put(imported, `${vaultKey}/Memories.md`, "# Edited in Finder");
+    await service.initialize();
+    expect(readFileSync(copied, "utf8")).toBe("# Edited in Finder");
+    expect(readFileSync(join(vault, relative), "utf8")).toBe("# Existing Arca memory");
+    await service.saveHighlight("claim-1", "A saved thought");
+    await service.saveHighlight("claim-1", "A duplicate callback");
+    const highlights = join(memoryRoot, "Highlights");
+    expect(readdirSync(highlights)).toHaveLength(1);
+    expect(readFileSync(join(highlights, readdirSync(highlights)[0]!), "utf8")).toBe("A saved thought");
+  });
 
   it("offers the detected vault without reading it until it is connected", async () => {
     const { vault, service } = setup();

@@ -102,3 +102,4 @@
   82% { transform: rotate(1deg); }
 }
 @keyframes pet-blush { 0%, 100% { opacity: 0; } 19%, 64% { opacity: .74; } }
+.arca-pet-morph { position: absolute; inset: 0; transform-origin: 50% 92%; }

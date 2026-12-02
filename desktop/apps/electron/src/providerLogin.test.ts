@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { CodexInstallError } from "./codexInstall";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLoginController, findBinary, parseClaudeLogin, parseCodexDeviceAuth, safeDetail, stripAnsi, type ChildLike, type LoginDeps } from "./providerLogin";
 
@@ -78,6 +79,41 @@ describe("login state machine", () => {
     await flush();
     expect(run).toHaveBeenCalledWith("/bin/codex", ["login", "status"], expect.anything());
     expect(controller.state()?.phase).toBe("succeeded");
+  });
+
+  it("downloads a missing Codex before starting the same device sign-in", async () => {
+    const installer = vi.fn(async (_signal: AbortSignal, progress: (percent: number) => void) => {
+      progress(42);
+      return "/managed/bin/codex";
+    });
+    const { child, controller, spawn } = harness({ resolve: () => null, installCodex: installer });
+
+    expect(controller.start("codex")).toMatchObject({ phase: "downloading", downloadPercent: 42 });
+    expect(spawn).not.toHaveBeenCalled();
+    await flush();
+    expect(spawn).toHaveBeenCalledWith("/managed/bin/codex", ["login", "--device-auth"], expect.anything());
+    child.say(CODEX);
+    expect(controller.state()).toMatchObject({ phase: "waiting", code: "CVTG-PJH02" });
+    controller.cancel();
+  });
+
+  it("can retry a download error, and cancel before a late download starts sign-in", async () => {
+    let finish: ((file: string) => void) | undefined;
+    const installer = vi.fn<NonNullable<LoginDeps["installCodex"]>>()
+      .mockRejectedValueOnce(new CodexInstallError("downloadFailed"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { controller, spawn } = harness({ resolve: () => null, installCodex: installer });
+
+    controller.start("codex");
+    await flush();
+    expect(controller.state()).toMatchObject({ phase: "failed", reason: "downloadFailed" });
+    controller.start("codex");
+    controller.cancel();
+    expect(installer.mock.calls[1]?.[0].aborted).toBe(true);
+    finish?.("/managed/bin/codex");
+    await flush();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(controller.state()).toMatchObject({ phase: "cancelled" });
   });
 
   it("Claude: the CLI opens the browser itself; Arca shows the link and takes a pasted code", async () => {

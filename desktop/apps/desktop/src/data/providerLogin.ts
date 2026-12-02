@@ -4,7 +4,7 @@ import type { DesktopData, ProviderLoginState } from "./contract";
 
 /** A sign-in that is still running: the code or link is on screen, or Arca is checking the result. */
 export const loginActive = (state: ProviderLoginState | null | undefined): boolean =>
-  !!state && (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
+  !!state && (state.phase === "starting" || state.phase === "downloading" || state.phase === "waiting" || state.phase === "verifying");
 
 export type ProviderErrorKind = "signedOut" | "expired" | "notInstalled" | "limit" | "network" | "other";
 

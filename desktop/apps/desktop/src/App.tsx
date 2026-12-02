@@ -129,7 +129,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet(null);
     setRecordingRequest((request) => request + 1);
   };
-  const order = threadOrder(chat.threads);
+  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id));
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;

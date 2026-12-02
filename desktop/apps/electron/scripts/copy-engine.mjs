@@ -34,11 +34,20 @@ export default async ({ appOutDir, packager, arch }) => {
   const helper = path.resolve(packager.projectDir, "../talk-model");
   execFileSync("cargo", ["build", "--locked", "--release", "--target-dir", path.join(helper, "target")], { cwd: helper, stdio: "inherit" });
   await fs.copyFile(path.join(helper, "target/release/arca-talk-model"), path.join(resources, "harnessd/arca-talk-model"));
-  execFileSync("/bin/bash", [path.join(packager.projectDir, "scripts/bundle-codex.sh"),
-    path.join(resources, "codex")], { stdio: "inherit" });
   const destination = path.join(resources, "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
-  await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });
+  // Arca loads its own renderer. The private engine only needs its API and runtime modules.
+  await fs.cp(source, destination, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: entry => {
+      const relative = path.relative(source, entry);
+      return relative !== "client" &&
+        relative !== "node_modules/playwright-core/types" &&
+        relative !== "node_modules/node-pty/third_party/conpty" &&
+        !/^(?:node_modules\/).*\/prebuilds\/(?:win32-[^/]+|darwin-x64)$/.test(relative);
+    },
+  });
   // build-engine stages into mktemp (0700); a DMG is mounted by other users.
   await fs.chmod(destination, 0o755);
 };
