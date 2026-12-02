@@ -11,32 +11,32 @@ function reducedMotion() {
 /// Streamed text revealed at a steady pace: chunks from the provider arrive in bursts, the
 /// reveal catches up in proportion to how far behind it is, so text flows instead of jumping.
 /// Reduced motion shows the text as it arrives.
-export function useSmoothText(target: string): string {
-  const [shown, setShown] = useState(target);
-  const shownRef = useRef(target);
+export function useSmoothText(target: string, messageId?: string): string {
+  const shownRef = useRef({ messageId, text: target });
+  const [shown, setShown] = useState(shownRef.current);
   useEffect(() => {
-    if (!target.startsWith(shownRef.current) || reducedMotion() || typeof requestAnimationFrame !== "function") {
-      shownRef.current = target;
-      setShown(target);
+    if (messageId !== shownRef.current.messageId || !target.startsWith(shownRef.current.text) || reducedMotion() || typeof requestAnimationFrame !== "function") {
+      shownRef.current = { messageId, text: target };
+      setShown(shownRef.current);
       return;
     }
     let frame = 0;
     let last = performance.now();
     const step = (now: number) => {
-      const behind = target.length - shownRef.current.length;
+      const behind = target.length - shownRef.current.text.length;
       if (behind <= 0) return;
       const elapsed = Math.min(64, now - last);
       last = now;
       // About 60 characters a second at minimum; a big backlog drains within ~300ms.
       const advance = Math.max(1, Math.round(Math.max(0.06 * elapsed, behind * elapsed / 300)));
-      shownRef.current = target.slice(0, shownRef.current.length + advance);
+      shownRef.current = { messageId, text: target.slice(0, shownRef.current.text.length + advance) };
       setShown(shownRef.current);
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [target]);
-  return shown;
+  }, [target, messageId]);
+  return shown.messageId === messageId ? shown.text : target;
 }
 
 /// The selected character with eyes that glance around and blink while a turn runs.

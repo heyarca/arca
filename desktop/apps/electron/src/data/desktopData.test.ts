@@ -127,6 +127,40 @@ describe("electronDesktopData", () => {
     }
   });
 
+  it("streams full reply updates by id before the terminal frame", async () => {
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: controller => { stream = controller; } });
+    const transport = vi.fn<typeof fetch>(async () => new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
+      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
+    const onReply = vi.fn();
+    const onDelta = vi.fn();
+    const settled = vi.fn();
+    const turn = data.sendChatMessage("thread", "Hi", onDelta, { provider: "codex" }, undefined, undefined,
+      "user", undefined, onReply).then(settled);
+    function frame(event: "reply" | "done", id: string, markdown: string) {
+      const message = { id, markdown, role: "assistant", createdAt: "2026-01-01", runId: "run" };
+      stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(message)}\n\n`));
+      return message;
+    }
+    const start = frame("reply", "progress-1", "Reading the repo");
+    const revision = frame("reply", "progress-1", "I found the config");
+    const next = frame("reply", "progress-2", "Running the tests");
+    try {
+      await vi.waitFor(() => expect(onReply.mock.calls).toEqual([[start], [revision], [next]]));
+      expect(onDelta).not.toHaveBeenCalled();
+      expect(settled).not.toHaveBeenCalled();
+      expect(transport).toHaveBeenCalledTimes(1);
+    } finally {
+      const done = frame("done", "answer", "Tests passed");
+      stream.close();
+      await turn;
+      expect(settled).toHaveBeenCalledExactlyOnceWith(done);
+    }
+    expect(onReply).toHaveBeenLastCalledWith(expect.objectContaining({ id: "answer", markdown: "Tests passed" }));
+  });
+
   it("uploads each attachment's bytes, then names them on the message and follow-up", async () => {
     const calls: { url: string; type: string | null; body: unknown }[] = [];
     const transport = vi.fn<typeof fetch>(async (url, init) => {

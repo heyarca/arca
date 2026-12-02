@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Chat } from "../screens/Chat";
 import { AppearanceProvider } from "../design/appearance";
@@ -61,6 +61,86 @@ it("clears a stored message when work begins even if the dispatch callback is de
   await waitFor(() => expect(editor().value).toBe(""));
   expect(screen.getByText(labels.chatWorking)).toBeTruthy();
   reply.resolve({ id: "reply", role: "assistant", markdown: "Done", createdAt: at });
+});
+
+it("keeps separate progress bubbles and one Working row until the normal send settles", async () => {
+  const reply = deferred<ChatMessage>();
+  const messages = thread().messages;
+  let emit: ((message: ChatMessage) => void) | undefined;
+  let notify!: (id: string) => void;
+  const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(async (_id, text, _delta, _selection, _activity, _accepted, messageId, _attachments, onReply) => {
+    messages.push({ id: messageId!, role: "user", markdown: text, createdAt: at });
+    emit = onReply;
+    return reply.promise;
+  });
+  const progress = (id: string, markdown: string): ChatMessage => ({ id, role: "assistant", markdown, createdAt: at, runId: "run" });
+  const first = progress("progress-1", "Reading the repo");
+  const updated = progress("progress-1", "I found the config");
+  const next = progress("progress-2", "Running the tests");
+  const done = progress("answer", "Tests passed");
+  renderChat(fixtureData({ listChatThreads: async () => [thread(messages)], readChatThread: async () => thread(messages), sendChatMessage,
+    chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {},
+      onQuestionsChanged: listener => { notify = listener; return () => {}; } },
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic" }));
+  const article = await screen.findByRole("article");
+  fireEvent.input(editor(), { target: { value: "Check this project" } });
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  expect(await within(article).findByText("Check this project")).toBeTruthy();
+  expect(emit).toBeTypeOf("function");
+  emit!(first);
+  expect(await within(article).findByText(first.markdown)).toBeTruthy();
+  await waitFor(() => expect(editor().value).toBe(""));
+  emit!(updated);
+  emit!(next);
+  expect(await within(article).findByText(next.markdown)).toBeTruthy();
+  expect(within(article).getByText(updated.markdown).closest("li")).not.toBe(within(article).getByText(next.markdown).closest("li"));
+  expect(within(article).queryByText(first.markdown)).toBeNull();
+  expect(within(article).getAllByText(labels.chatWorking)).toHaveLength(1);
+  expect(article.getAttribute("aria-busy")).toBe("true");
+  expect(sendChatMessage).toHaveBeenCalledTimes(1);
+
+  // A question or another alert can read the already persisted prefix while the send is live.
+  messages.push(updated);
+  await act(async () => { notify("thread"); });
+  expect(within(article).getAllByText(updated.markdown)).toHaveLength(1);
+  expect(within(article).getAllByText(next.markdown)).toHaveLength(1);
+  expect(within(article).getAllByText(labels.chatWorking)).toHaveLength(1);
+
+  messages.push(next, done);
+  reply.resolve(done);
+  expect(await within(article).findByText(done.markdown)).toBeTruthy();
+  expect(within(article).getAllByText(updated.markdown)).toHaveLength(1);
+  expect(within(article).getAllByText(next.markdown)).toHaveLength(1);
+  expect(within(article).queryByText(labels.chatWorking)).toBeNull();
+  expect(article.getAttribute("aria-busy")).toBe("false");
+});
+
+it("ignores structured progress and completion after the view changes", async () => {
+  const reply = deferred<ChatMessage>();
+  const first = thread();
+  const second = { ...thread([{ id: "other", role: "assistant", markdown: "Other thread", createdAt: at }]), id: "other", title: "Other" };
+  let emit: ((message: ChatMessage) => void) | undefined;
+  const data = fixtureData({ listChatThreads: async () => [first, second], readChatThread: async (id) => id === first.id ? first : second,
+    sendChatMessage: async (_id, _text, _delta, _selection, _activity, _accepted, _messageId, _attachments, onReply) => {
+      emit = onReply;
+      return reply.promise;
+    },
+  });
+  renderChat(data);
+  fireEvent.click(await screen.findByRole("button", { name: first.title }));
+  const article = await screen.findByRole("article");
+  fireEvent.input(editor(), { target: { value: "Check first" } });
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  expect(await within(article).findByText("Check first")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: second.title }));
+  await screen.findByText("Other thread");
+  const message: ChatMessage = { id: "late", role: "assistant", markdown: "Late progress", createdAt: at };
+  expect(emit).toBeTypeOf("function");
+  await act(async () => { emit!(message); reply.resolve(message); });
+  expect(screen.queryByText(message.markdown)).toBeNull();
+  expect(screen.queryByText(labels.chatWorking)).toBeNull();
+  expect(editor().disabled).toBe(false);
 });
 
 it("retains a rejected draft and does not erase text changed while acceptance is pending", async () => {

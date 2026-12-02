@@ -207,10 +207,22 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const terminalContext = JSON.stringify([owner, terminalId]);
   const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setPreview({ context: terminalContext, url }); };
   const streaming = Boolean(chat.pending && !chat.pending.failed);
-  const smooth = useSmoothText(chat.pending?.markdown ?? "");
-  const live: ChatMessage[] = streaming && chat.pending && !chat.following
-    ? [...stored, { id: "pending-reply", role: "assistant", markdown: smooth, createdAt: chat.pending.createdAt }]
-    : stored;
+  const replies = streaming ? chat.pending?.replies : undefined;
+  const lastReply = replies?.at(-1);
+  const smooth = useSmoothText(lastReply?.markdown ?? chat.pending?.markdown ?? "", lastReply?.id);
+  const workingSince = streaming && (!chat.following || lastReply) ? chat.pending?.createdAt : undefined;
+  const pendingId = workingSince ? lastReply?.id ?? "pending-reply" : undefined;
+  let live = stored;
+  if (replies?.length) {
+    // A refresh can already include a reply still arriving over SSE. Keep its position and key.
+    const merged = new Map(stored.map(message => [message.id, message]));
+    for (const reply of replies) {
+      merged.set(reply.id, reply === lastReply && reply.markdown !== smooth ? { ...reply, markdown: smooth } : reply);
+    }
+    live = [...merged.values()];
+  } else if (pendingId && workingSince) {
+    live = [...stored, { id: pendingId, role: "assistant", markdown: smooth, createdAt: workingSince }];
+  }
   const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
   const thread: ThreadView | undefined = chat.selectedId && live.length > 0
     ? { id: chat.selectedId, title: selected?.title || t("newChat"), messages: live }
@@ -232,7 +244,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   useLayoutEffect(() => {
     const el = threadRef.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [live.length, smooth, chat.pending?.activity.length, chat.detail?.pendingQuestions?.length, chat.selectedId]);
+  }, [live.length, replies, smooth, chat.pending?.activity.length, chat.detail?.pendingQuestions?.length, chat.selectedId]);
   useEffect(() => { pinned.current = true; }, [chat.selectedId]);
   // The first successful reply unlocks the phone offer, here and in every later chat.
   const hasReply = Array.isArray(chat.messages) && chat.messages.some(m => m.role === "assistant");
@@ -403,9 +415,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
               || new Date(message.createdAt).toDateString() !== new Date(previous.createdAt).toDateString();
-            const pendingReply = message.id === "pending-reply";
+            const pendingReply = message.id === pendingId;
             const runId = message.runId;
-            const lastOfRun = runId && lastReplies.get(runId) === message.id;
+            const lastOfRun = runId && runId !== lastReply?.runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
@@ -421,11 +433,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
                     });
                   }} />}
               </div> : undefined}
-              work={work} data={data}
+              work={work} workingSince={pendingReply ? workingSince : undefined} data={data}
               onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} />;
           })}</ol>
-          {chat.running && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
+          {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {replied && !streaming && welcomeExtra}
@@ -481,22 +493,22 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, data, onOpenFile, openThread, briefingThread, onAskAbout }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout }: {
   checkpoint?: ReactNode;
   updateQueued: ChatState["updateQueued"];
-  message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[];
+  message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
   briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void;
 }) {
   const { lang, t } = useLanguage();
-  const pendingReply = message.id === "pending-reply";
+  const pendingReply = Boolean(workingSince);
   const fresh = pendingReply || message.id.startsWith("sending-");
   const sourceRevision = message.revision ?? message.createdAt;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} threadId={threadId} data={data} />}
-    {pendingReply && !message.markdown ? <WorkingRow since={message.createdAt} />
+    {workingSince && !message.markdown ? <WorkingRow since={workingSince} />
       : <>
         {message.attachments?.length ? <MessageAttachments items={message.attachments}
           src={(item) => item.previewUrl ?? (item.id.startsWith("sending-") ? undefined : data.attachmentUrl?.(threadId, item.id))} /> : null}
@@ -506,7 +518,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {!briefingThread && message.role === "user" && !message.delivery && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
-        {pendingReply && <WorkingRow since={message.createdAt} />}
+        {workingSince && <WorkingRow since={workingSince} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
         {checkpoint}
       </>}

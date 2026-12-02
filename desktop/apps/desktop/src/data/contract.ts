@@ -315,7 +315,10 @@ export interface DesktopData {
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
-  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection, onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string, attachments?: ChatUpload[]): Promise<ChatMessage>;
+  /** Adapters with keyed replies can send full snapshots to onReply instead of text deltas. */
+  sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection,
+    onActivity?: (row: ChatActivity) => void, onDispatched?: () => void, messageId?: string, attachments?: ChatUpload[],
+    onReply?: (message: ChatMessage) => void): Promise<ChatMessage>;
   listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;
