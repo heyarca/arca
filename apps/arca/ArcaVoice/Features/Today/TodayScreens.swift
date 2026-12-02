@@ -160,7 +160,11 @@ struct TodayScreen: View {
 
     /// The button opens the sheet first when the card has something to show in
     /// it; the sheet's own button then runs the action.
-    private var hasSheet: Bool { face.kind == .card && face.problem == nil && (!face.options.isEmpty || !face.facts.isEmpty) }
+    private var hasSheet: Bool { face.kind == .card && face.problem == nil && !face.options.isEmpty }
+    /// Facts-only cards (summary/claim): tapping the object opens the detail card,
+    /// which has no button of its own; the page button runs the action.
+    /// Phone only: the Mac always shows the facts docked on the right.
+    private var hasDetail: Bool { compact && face.kind == .card && face.problem == nil && face.options.isEmpty && !face.facts.isEmpty }
 
     // MARK: Shared pieces
 
@@ -181,29 +185,32 @@ struct TodayScreen: View {
     private var chipRow: some View {
         HStack(spacing: 8) {
             // Done icons collect on the left; while a task is open they shrink and tuck behind its chip.
-            HStack(spacing: face.kind == .card ? -14 : 8) {
-                ForEach(Array(face.done.enumerated()), id: \.offset) { _, c in
-                    TodayDoneIcon(chip: c).scaleEffect(face.kind == .card ? 0.82 : 1)
+            // Measured: full-size 44 pt discs, ≈ 5 pt apart, the chip right after them.
+            HStack(spacing: 5) {
+                // ponytail: shows the last 3 while a card is open; a '+N' marker if days run longer.
+                ForEach(Array((face.kind == .card ? face.done.suffix(3) : face.done.suffix(6)).enumerated()), id: \.offset) { _, c in
+                    TodayDoneIcon(chip: c)
                 }
             }
-            .padding(.trailing, face.kind == .card && !face.done.isEmpty ? -10 : 0)
+            .padding(.trailing, face.done.isEmpty ? 0 : -3)
             .zIndex(0)
             if let chip = face.chip {
                 HStack(spacing: 8) {
-                    Image(systemName: chip.symbol).font(.system(size: 14, weight: .medium))
+                    TodayGlyph(kind: chip.glyph, size: 18, solid: chip == .clash)
                     Text(chip.word).font(TodayStyle.font(15, medium: true))
-                    // The one Arca orange accent on this screen.
-                    Circle().fill(TodayStyle.orange).frame(width: 6, height: 6)
+                    // The one Arca orange accent on this screen (measured 8 pt dot).
+                    Circle().fill(TodayStyle.orange).frame(width: 8, height: 8)
                 }
                 .foregroundStyle(theme == .dark ? TodayStyle.night : .white)
-                .padding(.horizontal, 16).frame(height: 44)
+                .padding(.leading, 14).padding(.trailing, 18).frame(height: 43)
                 .background(Capsule().fill(theme == .dark ? TodayStyle.paper : theme.ink))
                 .accessibilityElement(children: .combine)
+                .layoutPriority(1)
                 .zIndex(1)
             }
             ForEach(Array(face.upcoming.prefix(2).enumerated()), id: \.offset) { _, c in
                 Circle().fill(theme.ink.opacity(0.05)).frame(width: 44, height: 44)
-                    .overlay(Image(systemName: c.symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.faint))
+                    .overlay(TodayGlyph(kind: c.glyph, size: 17, color: theme.ink.opacity(0.32)))
                     .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
@@ -218,11 +225,14 @@ struct TodayScreen: View {
     /// The object, with the pet small and peeking from behind its top-right corner.
     private func heroStage(scale: CGFloat) -> some View {
         ZStack {
-            TodayPet(size: 58, pose: face.pose, object: nil, still: still)
-                .offset(x: 98, y: face.hero == nil ? 0 : face.chip == .clash ? -96 : face.kind == .done || face.chip == .claim ? -76 : -84)
+            TodayPet(size: 50, pose: face.pose, object: nil, still: still)
+                .zIndex(0)
+                // Peeks from behind the top-right edge: the lower body is hidden by the object, so it sits on it.
+                .offset(x: 62, y: face.hero == nil ? 0 : face.chip == .clash ? -104 : face.kind == .done || face.chip == .claim ? -84 : -76)
                 .opacity(sheetOpen ? 0.25 : 1)
             if let hero = face.hero {
                 TodayHero(kind: hero)
+                    .zIndex(1)
                     .id(face.itemTitle + face.caption)
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
                                                                       removal: .move(edge: .leading).combined(with: .opacity)))
@@ -236,7 +246,7 @@ struct TodayScreen: View {
     private var captionBlock: some View {
         VStack(spacing: 6) {
             if !face.caption.isEmpty {
-                Text(face.caption).font(TodayStyle.font(18)).foregroundStyle(theme.ink).lineLimit(2).minimumScaleFactor(0.8)
+                Text(face.caption).font(TodayStyle.font(19)).foregroundStyle(theme.ink).lineLimit(2).minimumScaleFactor(0.8)
             }
             if !face.sub.isEmpty {
                 Text(face.sub).font(TodayStyle.font(14)).foregroundStyle(theme.faint).lineLimit(1)
@@ -245,7 +255,7 @@ struct TodayScreen: View {
                 VStack(alignment: .leading, spacing: 13) {
                     ForEach(Array(face.details.prefix(3).enumerated()), id: \.offset) { _, d in
                         HStack(spacing: 8) {
-                            Image(systemName: d.symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
+                            TodayGlyph(kind: TodayGlyph.kind(for: d.symbol), size: 14)
                             Text(d.text).font(TodayStyle.font(13)).lineLimit(1)
                         }
                         .foregroundStyle(theme.faint)
@@ -259,12 +269,15 @@ struct TodayScreen: View {
 
     @ViewBuilder private var primaryButton: some View {
         if let button = face.button {
-            Button(action: hasSheet && !sheetOpen ? onOpenSheet : onPrimary) {
-                HStack(spacing: 10) {
+            // Cards with options or facts show them first; the action runs on the next tap.
+            Button(action: (hasSheet || hasDetail) && !sheetOpen ? onOpenSheet : onPrimary) {
+                HStack(spacing: 7) {
                     if face.busy {
                         ProgressView().controlSize(.small).tint(theme.onButton)
                     } else if let chip = face.chip, face.problem == nil {
-                        Image(systemName: chip.symbol).font(.system(size: 15, weight: .medium))
+                        TodayGlyph(kind: chip.glyph, size: 18, solid: chip == .clash)
+                    } else if face.kind == .done {
+                        TodayGlyph(kind: .book, size: 18)
                     }
                     Text(face.busy ? L("확인하는 중", "Checking") : button).lineLimit(2).minimumScaleFactor(0.8)
                 }
@@ -293,11 +306,14 @@ struct TodayScreen: View {
         VStack(spacing: 0) {
             HStack {
                 HStack(spacing: 8) {
-                    if let chip = face.chip { Image(systemName: chip.symbol).font(.system(size: 13, weight: .medium)) }
+                    if let chip = face.chip {
+                        TodayGlyph(kind: face.options.isEmpty ? .symbol("doc.fill") : chip.glyph, size: 19,
+                                   color: face.options.isEmpty ? theme.faint : theme.ink)
+                    }
                     Text(face.sheetTitle).font(TodayStyle.font(15)).lineLimit(1)
                 }
                 .foregroundStyle(theme.ink)
-                .padding(.horizontal, 14).frame(height: 46)
+                .padding(.leading, 16).padding(.trailing, 18).frame(height: 46)
                 .background(Capsule().fill(theme.pill))
                 Spacer()
                 if compact {
@@ -331,12 +347,14 @@ struct TodayScreen: View {
                     }
                 }
             }
-            Spacer(minLength: 18).frame(maxHeight: 26)
-            if let button = face.button {
+            // The summary card has no button of its own (as in the reference); its
+            // action stays on the page button below it.
+            if let button = face.button, !face.options.isEmpty {
+                Spacer(minLength: 18).frame(maxHeight: 26)
                 Button(action: onPrimary) {
                     Text(face.busy ? L("확인하는 중", "Checking") : button).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .buttonStyle(TodayButtonStyle(theme: theme, busy: face.busy))
+                .buttonStyle(TodayButtonStyle(theme: theme, busy: face.busy, height: 57))
                 .disabled(face.busy || (!face.options.isEmpty && face.chosen == nil))
                 .keyboardShortcut(returnArmed ? .defaultAction : nil)
                 .accessibilityIdentifier("today.sheet.primary")
@@ -353,7 +371,7 @@ struct TodayScreen: View {
 
     /// The summary detail: the key number on a tinted panel, then rows.
     private var factsDetail: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             if let key = face.facts.first {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(key.label).font(TodayStyle.font(13)).foregroundStyle(theme.muted)
@@ -366,8 +384,9 @@ struct TodayScreen: View {
             }
             ForEach(Array(face.facts.dropFirst().prefix(2).enumerated()), id: \.offset) { _, f in
                 HStack(spacing: 12) {
-                    Circle().fill(theme.sheet).frame(width: 34, height: 34)
-                        .overlay(Image(systemName: f.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(theme.muted))
+                    Circle().fill(theme.sheet).frame(width: 35, height: 35)
+                        .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+                        .overlay(TodayGlyph(kind: TodayGlyph.kind(for: f.symbol), size: 19, color: theme.ink.opacity(0.85)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(f.value).font(TodayStyle.font(15)).foregroundStyle(theme.ink).lineLimit(1).truncationMode(.middle)
                             .textSelection(.enabled)
@@ -375,7 +394,7 @@ struct TodayScreen: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14).frame(minHeight: 64)
+                .padding(.horizontal, 14).frame(minHeight: 72)   // measured row ≈ 72 pt
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(theme.page))
                 .accessibilityElement(children: .combine)
             }
@@ -395,18 +414,29 @@ struct TodayScreen: View {
                         .background(Circle().fill(.white)).clipShape(Circle())
                         .accessibilityLabel("Arca")
                     Spacer()
+                    // "Later" sits where the reference has its menu, so the button keeps the measured bottom gap.
+                    if face.showsLater { laterButton(leading: false) }
                     if let onClose { TodayCloseButton(theme: theme, label: L("할 일 목록으로", "Back to tasks"), action: onClose) }
                 }
                 .frame(height: 44)
                 headerBlock.padding(.top, 16)
-                chipRow.padding(.top, 16)
-                Spacer(minLength: 12).frame(maxHeight: face.kind == .done ? 76 : 70)
-                heroStage(scale: 1).frame(maxWidth: .infinity)
+                chipRow.padding(.top, 13)
+                Spacer(minLength: 12).frame(maxHeight: face.kind == .done ? 94 : face.chip == .clash ? 64 : 76)
+                Group {
+                    if hasDetail {
+                        Button(action: onOpenSheet) { heroStage(scale: 1).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("자세히 보기", "Show details"))
+                    } else {
+                        heroStage(scale: 1)
+                    }
+                }
+                .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {
                         if let next = face.nextHero, face.kind == .card {
                             // The next card waits at the right edge, mostly off screen.
-                            TodayHero(kind: next).scaleEffect(0.62).opacity(0.35)
-                                .blur(radius: 3)
+                            TodayHero(kind: next).scaleEffect(0.62).opacity(0.22).saturation(0.5)
+                                .blur(radius: 4)
                                 .rotationEffect(.degrees(10))
                                 .offset(x: 120, y: 12)
                                 .allowsHitTesting(false)
@@ -415,11 +445,12 @@ struct TodayScreen: View {
                     }
                 captionBlock.frame(maxWidth: .infinity).padding(.top, 26)
                 Spacer(minLength: 20)
-                primaryButton
-                if face.showsLater { laterButton(leading: false).frame(maxWidth: .infinity) }
-                else { Color.clear.frame(height: 44) }
+                // Measured: button bottom 47 pt above the screen edge. With the detail card open
+                // the live copy is drawn above the dim (below), so this one only holds the space.
+                primaryButton.opacity(sheetOpen && face.options.isEmpty ? 0 : 1)
+                    .accessibilityHidden(sheetOpen)
             }
-            .padding(.horizontal, 24).padding(.top, still ? 58 : 4).padding(.bottom, still ? 30 : 4)
+            .padding(.horizontal, 24).padding(.top, still ? 58 : 4).padding(.bottom, still ? 47 : 13)
             .clipped()
             .blur(radius: sheetOpen && !reduceMotion ? 5 : 0)
             .disabled(sheetOpen)
@@ -439,6 +470,10 @@ struct TodayScreen: View {
                     Spacer(minLength: 0)
                 }
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+                // The card has no button of its own (as in the reference). The page button stays
+                // live above the dim: the first tap showed these facts, this one runs the action.
+                primaryButton
+                    .padding(.horizontal, 24).padding(.bottom, still ? 47 : 13)
             } else if sheetOpen {
                 sheetContent
                     .padding(.horizontal, 9).padding(.bottom, still ? 34 : 24)
@@ -477,6 +512,7 @@ struct TodayScreen: View {
                     VStack(spacing: 10) {
                         if face.problem == nil {
                             sheetContent
+                            if face.options.isEmpty { primaryButton }
                         } else {
                             primaryButton
                         }

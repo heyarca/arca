@@ -88,11 +88,13 @@ enum TodayStyle {
 struct TodayButtonStyle: ButtonStyle {
     var theme: TodayStyle.Theme = .light
     var busy = false
+    /// 54 on the page; the sheet's button is taller (measured 56.7 pt).
+    var height: CGFloat = 54
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(TodayStyle.font(17, medium: true))
             .foregroundStyle(theme.onButton)
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(Capsule().fill(theme.button))
             .opacity(busy ? 0.6 : configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
@@ -121,8 +123,9 @@ struct TodayCloseButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(theme.ink)
+            // Measured: 10–11 pt X, ≈ 2 pt round-capped stroke, near-black, centred in a 44 pt disc.
+            TodayXMark().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .frame(width: 10, height: 10)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(theme.pill))
         }
