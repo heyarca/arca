@@ -47,6 +47,8 @@ private struct ChatTabContent: View {
     @State private var checkingMac = false
     @State private var lastMacHost: String?
     @State private var voiceReplySession: ChatSession?
+    @State private var savedRecording: RecordingSession?
+    private var recording: RecordingCoordinator { AppServices.shared.coordinator }
     private var headerClearance: CGFloat { chat.isOnDeviceConversation ? 119 : 97 }
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
@@ -202,6 +204,17 @@ private struct ChatTabContent: View {
                 .anchorPreference(key: ChatComposerBoundsKey.self, value: .bounds) { $0 }
         }
         .background(ArcaBackground())
+        .sheet(item: $savedRecording) { session in
+            SessionDetailView(session: session, onClose: { savedRecording = nil })
+        }
+        .alert(L("녹음을 시작하지 못했어요", "Couldn't start recording"), isPresented: Binding(
+            get: { recording.errorMessage != nil },
+            set: { if !$0 { recording.errorMessage = nil } }
+        )) {
+            Button(L("확인", "OK")) { recording.errorMessage = nil }
+        } message: {
+            Text(recording.errorMessage ?? "")
+        }
         .onDisappear {
             stopConversationVoice()
             chat.endConversation()
@@ -212,7 +225,7 @@ private struct ChatTabContent: View {
                   let reply = latestFinishedAssistantReply else { return }
             voice.speak(reply.displayText)
         }
-        // arca://talk (island / Action Button) and a hold on the home face
+        // arca://talk (island or Action Button) can arrive before Chat mounts.
         // drop straight into voice — whether or not this tab existed yet.
         .onChange(of: AppServices.shared.voiceTurnRequested, initial: true) { _, requested in
             guard requested else { return }
@@ -490,11 +503,19 @@ private struct ChatTabContent: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             if !inputFocused {
-                ChatEmptyPet(onTap: { Task { await beginVoiceTurn() } })
-                    .accessibilityElement()
-                    .accessibilityLabel(L("아카에게 말하기", "Talk to Arca"))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { Task { await beginVoiceTurn() } }
+                Button(action: toggleRecording) {
+                    Image("ArcaCurrentCharacter")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 176, height: 176)
+                        .frame(width: 240, height: 196)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(recording.controlPhase == .starting || recording.controlPhase == .stopping)
+                .accessibilityIdentifier("chat-home-record")
+                .accessibilityLabel(recording.phase == .recording
+                    ? L("녹음 끝내기", "Stop recording") : L("녹음 시작", "Start recording"))
             }
             Text(L("무엇이든 물어보세요", "Ask anything"))
                 .arcaText(.title2)
@@ -529,7 +550,9 @@ private struct ChatTabContent: View {
                 ChatProjectSuggestionBar(conversationId: chat.conversationId, suggestion: suggestion)
                     .padding(.horizontal, -8)
             }
-            if voice.isListening {
+            if recording.controlPhase != .idle {
+                recordingBar
+            } else if voice.isListening {
                 listeningBar
             } else if let notice = voice.notice {
                 Text(notice)
@@ -622,13 +645,67 @@ private struct ChatTabContent: View {
     }
     #endif
 
+    private var recordingBar: some View {
+        HStack(spacing: 8) {
+            switch recording.controlPhase {
+            case .starting:
+                ProgressView().controlSize(.small)
+                Text(L("녹음 시작 중", "Starting recording"))
+            case .recording:
+                switch recording.captureHealth {
+                case .capturing:
+                    Image(systemName: "record.circle.fill").foregroundStyle(ArcaTheme.ember)
+                    Text(L("녹음 중", "Recording"))
+                    if let startedAt = recording.startedAt {
+                        Text(startedAt, style: .timer).monospacedDigit()
+                    }
+                case .interrupted(let reason), .stopped(let reason):
+                    Label(reason, systemImage: "pause.circle.fill")
+                }
+                Spacer()
+                Button(action: toggleRecording) {
+                    Image(systemName: "stop.fill")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("녹음 끝내기", "Stop recording"))
+                .accessibilityIdentifier("chat-record-stop")
+            case .stopping:
+                ProgressView().controlSize(.small)
+                Text(L("녹음 저장 중", "Saving recording"))
+            case .idle:
+                EmptyView()
+            }
+        }
+        .arcaText(.body)
+        .foregroundStyle(ArcaTheme.ink)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("chat-recording-status")
+    }
+
+    private func toggleRecording() {
+        let services = AppServices.shared
+        switch RecordingControl.decide(.toggle, phase: recording.controlPhase, lastStopAt: recording.lastStopAt) {
+        case .start:
+            stopConversationVoice()
+            services.startRecording()
+        case .stop:
+            Task { savedRecording = await services.stopRecordingNow(openInLibrary: false) }
+        case .stopAfterStart, .cleanUpOnly, .ignore:
+            break
+        }
+    }
+
     private func beginVoiceTurn() async {
         #if DEBUG && targetEnvironment(simulator)
         guard !SidebarFixtureMode.isActive || VoiceTalk.scriptedDelay != nil else { return }
         #else
         guard !SidebarFixtureMode.isActive else { return }
         #endif
-        guard !voice.isListening else { return }
+        guard recording.controlPhase == .idle, !voice.isListening else { return }
         voiceReplySession = chat
         voice.onAutoFinish = { [session = chat] text in
             voice.onAutoFinish = nil
