@@ -1,7 +1,17 @@
 diff --git a/apps/server/src/provider/ClaudeProvider.ts b/apps/server/src/provider/ClaudeProvider.ts
 --- a/apps/server/src/provider/ClaudeProvider.ts
 +++ b/apps/server/src/provider/ClaudeProvider.ts
-@@ -313,6 +313,7 @@
+@@ -285,4 +285,7 @@
+     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
+-    // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
+-    settings: { disableAllHooks: true },
++    // Passing SDK settings adds a second --settings, replacing the account wrapper's
++    // endpoint and credentials. Safe mode suppresses user hooks while preserving auth.
++    ...(input.executablePath.split(/[\\/]/).at(-1)?.match(/^claude(?:\.exe)?$/)
++      ? { settings: { disableAllHooks: true } }
++      : { extraArgs: { "safe-mode": null } }),
+     allowedTools: [],
+@@ -313,6 +316,7 @@
  
  export type ClaudeCapabilitiesProbe = {
    readonly email: string | undefined;
