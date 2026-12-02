@@ -7,6 +7,7 @@ import {
   type MeetingPhase,
   type MeetingRow,
 } from "../data/localMeetings";
+import { MarkdownContent } from "../components/MarkdownContent";
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
@@ -135,9 +136,11 @@ export function LocalLibrary({
   chrome,
   query,
   liveStage,
+  data,
   initial = null,
 }: {
   api: LocalMeetings;
+  data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
   chrome: ReactNode;
   query: string;
   liveStage: ReactNode;
@@ -212,7 +215,7 @@ export function LocalLibrary({
         {!liveStage && history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
         {liveStage ||
           (id ? (
-            <MeetingPage key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
+            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
           ) : page && page.kind !== "recording" ? (
             <article className="meeting-document">
               <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
@@ -230,7 +233,7 @@ export function LocalLibrary({
     </div>
   );
 }
-function MeetingPage({ api, id, row, open }: { api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
   const { t, lang } = useLanguage();
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
@@ -319,7 +322,7 @@ function MeetingPage({ api, id, row, open }: { api: LocalMeetings; id: string; r
           <>
             <section className="swiftLib-card">
               <h3>{t("summary")}</h3>
-              <p>{notes.tldr}</p>
+              <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
             </section>
             {notes.decisions.length > 0 && (
               <section className="swiftLib-card">
@@ -366,7 +369,7 @@ function MeetingPage({ api, id, row, open }: { api: LocalMeetings; id: string; r
             {notes.topics.filter((topic) => !["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) || !row).map((topic, i) => (
               <section key={i} className="swiftLib-card">
                 <h3>{topic.title}</h3>
-                <p>{topic.body}</p>
+                <MarkdownContent data={data} variant="wiki" source={topic.body} />
               </section>
             ))}
           </>
