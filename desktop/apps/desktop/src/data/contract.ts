@@ -60,6 +60,9 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   model?: string;
   status?: string;
   lastActivity?: string;
+  empty?: boolean;
+  system?: boolean;
+  projectTitle?: string;
   options?: { id: string; value: string | boolean }[];
   accessMode?: string;
   /** The thread's work log: commands, file edits, searches, tools and sub-agents. */

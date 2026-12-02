@@ -49,6 +49,16 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     expect(screen.getByText(labels.modelBillingMeteredShort)).toBeTruthy();
   });
 
+  it("identifies a Claude custom endpoint as Gateway and explains possible usage charges", async () => {
+    render(<App data={fixtureData({ listChatProviders: async () => [
+      ai("ready", { id: "claude", driver: "claudeAgent", name: "Claude", customClaudeServer: true, subscription: false }),
+    ] })} />);
+    const picker = await screen.findByRole("button", { name: /Claude · Gateway/ });
+    expect(picker.getAttribute("title")).toContain(labels.modelBillingUsageTooltip);
+    fireEvent.click(picker);
+    expect(within(screen.getByRole("listbox")).getByText("Gateway").getAttribute("title")).toBe(labels.modelBillingUsageTooltip);
+  });
+
   it("says Subscription for a subscription sign-in", async () => {
     render(<App data={fixtureData({ listChatProviders: async () => [ai("ready", { subscription: true })] })} />);
     expect(await screen.findByRole("button", { name: `${labels.modelPicker}: GPT-6.2 Sol · ChatGPT · ${labels.modelBillingSubscription}` })).toBeTruthy();

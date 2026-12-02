@@ -33,8 +33,11 @@ export function modelLabel(name: string, t: (key: StringKey) => string) {
 }
 /** How a turn on this provider is paid for: the user's subscription, or an API key or gateway billed
  * per use. Null when the host cannot tell. Arca connects to either on its own (Min 12/01), so it says which. */
-export function billingOf(provider: Pick<ChatProvider, "subscription">, modelName?: string): "subscription" | "metered" | null {
-  return routeOf(modelName ?? "", provider.subscription);
+export function billingOf(provider: Pick<ChatProvider, "subscription" | "customClaudeServer">, modelName?: string): keyof typeof BILLING_KEYS | null {
+  const route = routeOf(modelName ?? "", provider.subscription);
+  if (route === "subscription") return route;
+  if (provider.customClaudeServer) return "gateway";
+  return route === "metered" ? "api" : null;
 }
 // Full access is the default and the picker no longer offers the modes; Settings → AI providers keeps them
 // as an advanced preference, read here so a chosen mode still rides along with each turn.
@@ -44,7 +47,7 @@ export const ACCESS_MODE_KEYS = ACCESS_KEYS;
 export function readAccessPreference(): string | undefined {
   try { return localStorage.getItem(ACCESS_PREFERENCE_KEY) ?? undefined; } catch { return undefined; }
 }
-export const BILLING_KEYS = { subscription: "modelBillingSubscription", metered: "modelBillingMetered" } as const satisfies Record<string, StringKey>;
+export const BILLING_KEYS = { subscription: "modelBillingSubscription", api: "modelBillingMetered", gateway: "modelBillingGateway" } as const satisfies Record<string, StringKey>;
 function optionLabel(option: Option, t: (key: StringKey) => string) {
   const key = OPTION_KEYS[option.id.toLowerCase()];
   return key ? t(key) : option.name;
@@ -213,18 +216,20 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     window.addEventListener("pointerdown", onPointer);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
-  const summary = resolved ? resolved.model.name.replace(SUBSCRIPTION_SUFFIX, "") : t("modelPickerNone");
+  const summary = resolved ? baseName(resolved.model.name) : t("modelPickerNone");
   const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
   // The model, then which AI runs it and how it is paid for (a subscription, or an API key billed per use).
-  const spoken = resolved ? [resolved.model.name.replace(SUBSCRIPTION_SUFFIX, ""), resolved.reasoning && optionLabel(resolved.reasoning, t),
+  const spoken = resolved ? [summary, resolved.reasoning && optionLabel(resolved.reasoning, t),
     `· ${resolved.provider.name}`, `· ${t(billing ? BILLING_KEYS[billing] : "modelBillingUnknown")}`].filter(Boolean).join(" ") : summary;
+  const usageTooltip = t("modelBillingUsageTooltip");
+  const usageRoute = billing === "api" || billing === "gateway";
   return (
     <div className="model-picker" ref={wrapper}>
       <button type="button" className="model-picker-button" aria-haspopup="dialog" aria-expanded={open}
-        aria-label={`${t("modelPicker")}: ${spoken}`} title={spoken} onClick={() => onOpenChange(!open)}>
+        aria-label={`${t("modelPicker")}: ${spoken}`} title={usageRoute ? `${spoken}. ${usageTooltip}` : spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
-        <span className="model-picker-billing" data-billing={billing ?? "unknown"}>{t(billing === "metered" ? "modelBillingMeteredShort" : billing === "subscription" ? "modelBillingSubscription" : "modelBillingUnknownShort")}</span>
+        <span className="model-picker-billing" data-billing={billing ?? "unknown"}>{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {open && <div className="model-popover" role="dialog" aria-label={t("modelPicker")}>
@@ -248,11 +253,12 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
                 : <ul className="model-list" role="listbox" aria-label={t("modelPicker")}>{rows.map(({ provider, model }, index) => {
                   const key = `${provider.id}/${model.id}`;
                   const isSelected = selected?.provider.id === provider.id && selected.model.id === model.id;
+                  const route = billingOf(provider, model.name);
                   return <li key={key} className="model-row" role="option" aria-selected={isSelected}>
                     <button type="button" className="model-row-pick" onClick={() => { pick({ provider: provider.id, model: model.id }); onOpenChange(false); }}>
                       <ProviderLogo mark={provider.mark} size={16} />
                       <span className="model-row-name">{baseName(model.name)}</span>
-                      {routeOf(model.name, provider.subscription) === "metered" && <span className="model-row-tag">{t("modelBillingMeteredShort")}</span>}
+                      {(route === "api" || route === "gateway") && <span className="model-row-tag" title={usageTooltip}>{t(route === "api" ? "modelBillingMeteredShort" : BILLING_KEYS.gateway)}</span>}
                       {index < 9 && <kbd>{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
                     </button>
                     <button type="button" className="model-row-star" aria-pressed={favourites.includes(key)}

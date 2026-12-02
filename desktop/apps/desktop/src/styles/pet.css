@@ -22,3 +22,5 @@
 @keyframes pet-breathe { 0%, 100% { transform: scale(.993, 1.011); } 50% { transform: scale(1.008, .988); } }
 @keyframes pet-bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-4%) scale(.985, 1.02); } 70% { transform: translateY(0) scale(1.02, .98); } }
 @keyframes pet-tilt { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(4deg) translateY(-1%); } }
+
+.arca-pet-morph { position: absolute; inset: 0; transform-origin: 50% 92%; }

@@ -440,7 +440,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
-          {replied && !streaming && welcomeExtra}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
@@ -458,11 +457,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             </div>
             {folderFailed && <p className="chat-send-error" role="alert">{t("fixFolderError")}{" "}
               <button type="button" className="text-button" onClick={() => void fixInFolder()}>{t("tryAgain")}</button></p>}
-            {replied && welcomeExtra}
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">
+        {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}

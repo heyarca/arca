@@ -68,6 +68,8 @@ contextBridge.exposeInMainWorld(
     microphoneAccess: () => ipcRenderer.invoke("arca:microphone-access"),
     notes: {
       snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
+      openFolder: () => ipcRenderer.invoke("arca:notes", "open-folder"),
+      saveHighlight: (id: string, quote: string) => ipcRenderer.invoke("arca:notes", "save-highlight", { id, quote }),
       connect: (vaultId?: string) => ipcRenderer.invoke("arca:notes", "connect", vaultId),
       disconnect: () => ipcRenderer.invoke("arca:notes", "disconnect"),
       search: (query: string) => ipcRenderer.invoke("arca:notes", "search", query),

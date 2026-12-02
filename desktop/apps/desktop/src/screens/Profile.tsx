@@ -21,7 +21,7 @@ import { RelayAttach } from "./RelayAttach";
 import "../styles/swift-profile.css";
 import "../styles/settings-sheet.css";
 
-export type SettingsSection = "account" | "providers" | "notifications" | "briefings" | "recording" | "snapshots" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "providers" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
@@ -29,6 +29,7 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
   notifications: { label: "chatNotifications", icon: "bell" },
   briefings: { label: "settingsUi.briefings", icon: "bolt" },
   recording: { label: "settingsUi.recording", icon: "mic" },
+  memory: { label: "settingsMemoryFolder", icon: "library" },
   snapshots: { label: "snapshots.title", icon: "display" },
   devices: { label: "settingsUi.devices", icon: "display" },
   appearance: { label: "settingsUi.appearance", icon: "brush" },
@@ -42,6 +43,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "notifications" ? Boolean(data?.chatAlerts)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
+            : section === "memory" ? Boolean(data?.notes?.openFolder)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : true);
 }
@@ -85,6 +87,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} /></section>
+                : section === "memory" && data?.notes?.openFolder ? <MemoryFolder openFolder={data.notes.openFolder} />
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><LanguageSection /></>
@@ -92,6 +95,18 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
       </div>
     </div>
   );
+}
+
+function MemoryFolder({ openFolder }: { openFolder: () => Promise<void> }) {
+  const { t } = useLanguage();
+  const [failed, setFailed] = useState(false);
+  return <section className="swift-profile-section">
+    <SettingsRow label="~/Documents/Arca/Memory" action={t("settingsMemoryFinder")} onClick={() => {
+      setFailed(false);
+      void openFolder().catch(() => setFailed(true));
+    }} />
+    {failed && <p role="alert">{t("loadError")}</p>}
+  </section>;
 }
 
 function SettingsRow({ label, action, onClick }: { label: string; action: string; onClick: () => void }) {

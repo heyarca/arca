@@ -136,17 +136,25 @@ export async function createElectronRuntime(
   });
   const client = createClient(daemonBaseUrl);
   const local = endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : null;
+  const desktop = electronDesktopData({
+    client: local ?? client,
+    baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
+    signIn,
+    shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
+    clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
+  });
   const built: ElectronRuntime = {
     signIn,
     data: {
-      ...electronDesktopData({
-        client: local ?? client,
-        baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
-        signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
-        clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
-      }),
+      ...desktop,
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
+      async dispatchGesture(request) {
+        const receipt = await desktop.dispatchGesture!(request);
+        if (request.kind === "highlight" && request.action !== "execute" && receipt.status !== "rejected" && receipt.memoryRef) {
+          await resolved.notes?.saveHighlight?.(receipt.memoryRef, request.target.quote);
+        }
+        return receipt;
+      },
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

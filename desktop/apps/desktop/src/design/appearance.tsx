@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { applyChatColor, readChatColor, writeChatColor } from "./chatColor";
-import { DEFAULT_CHARACTER_ID, readCharacterColor, writeCharacterColor } from "./characterColor";
+import { characterHue, DEFAULT_CHARACTER_ID, readCharacterColor, writeCharacterColor } from "./characterColor";
 
 export type Appearance = "system" | "light" | "dark";
 const AppearanceContext = createContext<{
@@ -29,6 +29,11 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     applyChatColor(colorId);
     return () => applyChatColor(null);
   }, [colorId]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--character-glow", characterHue(characterId));
+    return () => { root.style.removeProperty("--character-glow"); };
+  }, [characterId]);
   function setChoice(next: Appearance) {
     localStorage.setItem(storageKey, next);
     update(next);

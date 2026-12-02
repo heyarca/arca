@@ -41,3 +41,12 @@
 .color-section[data-compact] .color-swatch-dot { max-width: 30px; }
 .color-section[data-compact] .color-swatch-dot[data-character] .arca-pet--nav { width: 24px; height: 24px; }
 .color-section[data-compact] .color-swatch .arca-pet--nav { width: 20px; height: 20px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .color-swatch-dot[data-character][data-picked] { animation: character-swatch-pop .32s both; }
+}
+@keyframes character-swatch-pop {
+  30% { transform: scale(.85); }
+  63% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
