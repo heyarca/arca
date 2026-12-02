@@ -448,7 +448,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
-    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments) => {
+    sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments, onReply) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });
       onDispatched?.();
       const reader = response.body?.getReader();
@@ -461,10 +461,15 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
         if (event.name !== "reply" && event.name !== "done") return;
         const message = parseJson<ChatMessage>(event.data);
         if (!message || message.role !== "assistant" || typeof message.markdown !== "string") throw new Error("invalid chat frame");
-        if (message.markdown.startsWith(previous) && message.markdown.length > previous.length) {
-          onDelta(message.markdown.slice(previous.length));
+        if (onReply) {
+          if (typeof message.id !== "string" || !message.id) throw new Error("invalid chat frame");
+          onReply(message);
+        } else {
+          if (message.markdown.startsWith(previous) && message.markdown.length > previous.length) {
+            onDelta(message.markdown.slice(previous.length));
+          }
+          previous = message.markdown;
         }
-        previous = message.markdown;
         if (event.name === "done") result = message;
       });
       try {

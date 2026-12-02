@@ -1,0 +1,144 @@
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+index 773c9bc574..47d4505518 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+@@ -299,6 +299,32 @@ describe("CodexAdapterV2 runtime policy", () => {
+     }),
+   );
+
++  it.effect("keeps ordinary Arca implementation work in one default-mode Codex turn", () =>
++    Effect.gen(function* () {
++      const codexInput = [{ type: "text", text: "Implement the change and verify it" }] as const;
++      const build = (interactionMode: "default" | "plan", hasT3Mcp: boolean) =>
++        CodexAdapterV2.buildCodexTurnStartParams({
++          nativeThreadId: "native-arca-work",
++          codexInput,
++          runtimePolicy: { runtimeMode: "approval-required", interactionMode, cwd: null },
++          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
++          hasT3Mcp,
++          arcaTaskFollowThrough: true,
++        });
++      const direct = yield* build("default", false);
++      const withTools = yield* build("default", true);
++      const plan = yield* build("plan", true);
++      assert.deepEqual(direct.input, codexInput);
++      assert.deepEqual(direct.sandboxPolicy, { type: "readOnly" });
++      const followThrough = direct.additionalContext?.["arca_task_follow_through"];
++      assert.equal(followThrough?.kind, "application");
++      assert.include(followThrough?.value ?? "", "current turn");
++      assert.deepEqual(withTools.additionalContext?.["arca_task_follow_through"], followThrough);
++      assert.isDefined(withTools.additionalContext?.["t3_code_runtime"]);
++      assert.notProperty(plan.additionalContext ?? {}, "arca_task_follow_through");
++    }),
++  );
++
+   it.effect("sends MCP app model context as untrusted Codex context", () =>
+     Effect.gen(function* () {
+       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index deda00171a..a0f13dcd41 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -911,6 +911,13 @@ function codexCyberAccess(
+   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
+ }
+
++const ARCA_TASK_FOLLOW_THROUGH = [
++  "In Default mode, when the user asks you to carry out work, continue in the current turn while you have a safe, authorized next step toward the requested outcome.",
++  "Use commentary for intermediate progress. Continue with the next step after an update. When implementation is requested, make the changes and run the relevant checks whenever feasible before sending a final answer.",
++  "Finish when the requested outcome is handled, the user asks you to pause or only report status, or a blocker or an existing tool workflow requires you to hand off. If work is unfinished, explain what stopped and what remains. Only say work is still running if an actual background job is active.",
++  "Respect the requested scope, Plan mode, read-only requests, and all permission and approval rules.",
++].join(" ");
++
+ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
+   function* (input: {
+     readonly nativeThreadId: string;
+@@ -924,6 +931,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
+     /** ChatGPT token sharing does not accept service tiers. */
+     readonly omitServiceTier?: boolean;
+     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
++    readonly arcaTaskFollowThrough?: true;
+     /** Set only for a model that offers Cyber Access; custom models never do. */
+     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
+     /** The user's `model_reasoning_summary` from the Codex config, when set. */
+@@ -992,16 +1000,24 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
+       workspaceInstructions === ""
+         ? undefined
+         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+-    const additionalContext =
+-      t3Context === undefined &&
+-      workspaceContext === undefined &&
+-      Object.keys(appContext).length === 0
+-        ? undefined
+-        : { ...t3Context, ...workspaceContext, ...appContext };
++    const additionalContext = {
++      ...t3Context,
++      ...workspaceContext,
++      ...appContext,
++      // This is fixed trusted app context, not user or MCP input. Keep native mode instructions.
++      ...(input.arcaTaskFollowThrough && input.runtimePolicy.interactionMode === "default"
++        ? {
++            arca_task_follow_through: {
++              kind: "application" as const,
++              value: ARCA_TASK_FOLLOW_THROUGH,
++            },
++          }
++        : {}),
++    };
+     return yield* decodeCodexTurnStartParams({
+       threadId: input.nativeThreadId,
+       input: input.codexInput,
+-      ...(additionalContext ? { additionalContext } : {}),
++      ...(Object.keys(additionalContext).length > 0 ? { additionalContext } : {}),
+       cwd: input.runtimePolicy.cwd,
+       model: input.modelSelection.model,
+       // Catalogues can default summaries to "none", and turn/start overrides the user's config,
+@@ -2048,7 +2064,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
+   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
+   hooks: Pick<
+     CodexAdapterV2Options,
+-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
++    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models" | "arcaTaskFollowThrough"
+   > = {},
+ ) {
+   const clientFactory = yield* CodexAppServerClientFactory;
+@@ -2101,6 +2117,7 @@ export interface CodexAdapterV2Options {
+   readonly settings: CodexSettings;
+   readonly environment: NodeJS.ProcessEnv;
+   readonly clientFactory: CodexAppServerClientFactoryShape;
++  readonly arcaTaskFollowThrough?: true;
+   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+   /** The provider's published models, read per turn for catalog defaults. */
+   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
+@@ -8094,6 +8111,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+                 withAppServerDeadline("config/read"),
+               );
+             const turnStartParams = yield* buildCodexTurnStartParams({
++              ...(adapterOptions.arcaTaskFollowThrough ? { arcaTaskFollowThrough: true } : {}),
+               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
+               nativeThreadId: threadId,
+               codexInput,
+diff --git a/apps/server/src/provider/Drivers/CodexDriver.ts b/apps/server/src/provider/Drivers/CodexDriver.ts
+index 2b2842c080..c74c173de9 100644
+--- a/apps/server/src/provider/Drivers/CodexDriver.ts
++++ b/apps/server/src/provider/Drivers/CodexDriver.ts
+@@ -257,6 +257,7 @@ export const CodexDriver: ProviderDriver<
+           Effect.map((value) => value.models),
+         ),
+         compatibility: installation.compatibility,
++        arcaTaskFollowThrough: true,
+       },
+     ).pipe(
+       Effect.mapError(
+diff --git a/apps/server/src/provider/Drivers/CodexManagedProvider.ts b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+index f182245f88..2118b7e7b8 100644
+--- a/apps/server/src/provider/Drivers/CodexManagedProvider.ts
++++ b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+@@ -247,6 +247,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
+     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+     models,
+     resolveRuntime: runtime.resolve,
++    arcaTaskFollowThrough: true,
+   }).pipe(
+     Effect.mapError(
+       (cause) =>

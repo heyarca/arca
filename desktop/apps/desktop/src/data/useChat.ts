@@ -7,6 +7,7 @@ export type ChatThreadMessages = ChatMessage[] | "error" | null;
 
 export type PendingReply = {
   markdown: string;
+  replies: ChatMessage[];
   /** Work-log rows of the turn in flight, in arrival order (updates replace by id). */
   activity: ChatActivity[];
   createdAt: string;
@@ -15,9 +16,8 @@ export type PendingReply = {
 } | null;
 
 /// The Chat screen's thread state: the history list, the open thread's stored
-/// messages, and one streaming reply in flight. A send either streams deltas
-/// into the pending reply or, on failure, keeps the saved user message and
-/// reports the failure until the next send.
+/// messages, and one turn in flight. A turn streams keyed replies or legacy
+/// text deltas. On failure, the saved user message stays in the thread.
 export function useChat(data: DesktopData) {
   const [threads, setThreads] = useState<ChatThreadList>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -263,7 +263,7 @@ export function useChat(data: DesktopData) {
     let dispatched!: (ok: boolean) => void;
     dispatchReady.current = new Promise<boolean>((resolve) => { dispatched = resolve; });
     sendingRef.current = true;
-    setPending({ markdown: "", activity: [], createdAt: new Date().toISOString(), failed: false });
+    setPending({ markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: false });
     const fixed = options?.where;
     let creating = !(fixed ? fixed.threadId : selectedRef.current);
     let saved = false;
@@ -297,6 +297,12 @@ export function useChat(data: DesktopData) {
           ...(uploads.length ? { attachments: uploads.map((u, i) => ({ id: `sending-${i}`, type: u.type, name: u.name, mimeType: u.mimeType, sizeBytes: u.file.size, previewUrl: u.previewUrl })) } : {}),
         }]);
       }
+      const onReply = selection?.talkTurn || onDelta ? undefined : (message: ChatMessage) => {
+        save();
+        if (currentView() && message.markdown) {
+          setPending((current) => current ? { ...current, replies: upsert(current.replies, message) } : current);
+        }
+      };
       const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
         // A streamed reply proves the server took the user turn even if its dispatch
         // callback was delayed. The composer must not wait for the model to finish.
@@ -310,7 +316,7 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, messageId, ...(uploads.length ? [uploads] : []));
+      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, messageId, uploads.length ? uploads : undefined, onReply);
       save();
       if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
@@ -333,7 +339,7 @@ export function useChat(data: DesktopData) {
       if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== bubble) : existing);
       // Creation failures leave the composer and the source thread available for retry.
       if (currentView()) {
-        setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", activity: [], createdAt: new Date().toISOString(), failed: true }));
+        setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: true }));
       }
       void loadThreads();
       if (creating) void loadProjects();
@@ -434,7 +440,7 @@ export function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
 }
 
-function upsert(rows: ChatActivity[], row: ChatActivity): ChatActivity[] {
+function upsert<Row extends { id: string }>(rows: Row[], row: Row): Row[] {
   const index = rows.findIndex(({ id }) => id === row.id);
   if (index < 0) return [...rows, row];
   const next = rows.slice();
