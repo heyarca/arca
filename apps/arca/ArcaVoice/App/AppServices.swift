@@ -580,12 +580,13 @@ final class AppServices {
     #endif
 
     func stopRecording() {
-        Task { @MainActor in await stopRecordingNow() }
+        Task { @MainActor in _ = await stopRecordingNow() }
     }
 
     /// The user's stop, from any button. Returns once the microphone is
     /// released and the Live Activity has ended (bounded by the watchdog).
-    func stopRecordingNow() async {
+    @discardableResult
+    func stopRecordingNow(openInLibrary: Bool = true) async -> RecordingSession? {
         switch RecordingControl.decide(.stop, phase: coordinator.controlPhase,
                                        lastStopAt: coordinator.lastStopAt) {
         case .stop:
@@ -595,7 +596,7 @@ final class AppServices {
             #if os(iOS)
             await RecordingActivityController.shared.end()
             #endif
-            return
+            return nil
         case .cleanUpOnly:
             // Nothing is recording — a stop here means the island is lying.
             // After a kill, the island's stop can launch us before the launch
@@ -609,14 +610,14 @@ final class AppServices {
             #if os(iOS)
             await RecordingActivityController.shared.end()
             #endif
-            return
+            return nil
         case .ignore, .start:
-            return
+            return nil
         }
         guard let mainContext else {
             // No store to save into — still never leave the UI recording.
             coordinator.forceReset()
-            return
+            return nil
         }
         // Belt-and-braces: if stop somehow wedges past its own timeouts,
         // yank the coordinator back to idle so the timer can't run forever.
@@ -624,10 +625,10 @@ final class AppServices {
             try? await Task.sleep(for: .seconds(90))
             if coordinator.phase != .idle { coordinator.forceReset() }
         }
-        if let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName) {
-            sessionToOpen = saved
-        }
+        let saved = await coordinator.stop(modelContext: mainContext, ownerName: ownerName)
+        if openInLibrary, let saved { sessionToOpen = saved }
         watchdog.cancel()
         reportRecordingState()
+        return saved
     }
 }

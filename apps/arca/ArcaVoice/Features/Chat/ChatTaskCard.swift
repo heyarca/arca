@@ -795,6 +795,13 @@ private struct ChatHeaderPetFrame: View {
     @State private var moodAt = Date.now
 
     var body: some View {
+        #if os(iOS)
+        Image("ArcaCurrentCharacter")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
+        #else
         Group {
             if snapshot || reduceMotion {
                 frame(t: snapshot ? 0.3 : 0, moodAge: snapshot ? 0.3 : .infinity, still: reduceMotion)
@@ -806,8 +813,10 @@ private struct ChatHeaderPetFrame: View {
             }
         }
         .onChange(of: mood) { _, _ in moodAt = .now }
+        #endif
     }
 
+    #if os(macOS)
     private func frame(t: Double, moodAge: Double, still: Bool = false) -> some View {
         var pose = PetLife.pose(t: t, mood: mood, moodAge: moodAge)
         if still {
@@ -818,6 +827,7 @@ private struct ChatHeaderPetFrame: View {
         }
         return ArcaPetAvatar(size: 58, mood: mood, t: t, pose: pose)
     }
+    #endif
 }
 
 #if DEBUG && targetEnvironment(simulator)
