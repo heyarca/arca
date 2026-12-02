@@ -194,6 +194,7 @@ pub(super) async fn send(
     }
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
     // A follow-up retried with the id it was first sent under is already queued or steered.
     if follow_up && stored(&s.detail(&id).await?, &input.message_id) {

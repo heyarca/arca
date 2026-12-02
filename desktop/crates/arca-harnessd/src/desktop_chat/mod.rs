@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod brain;
 mod briefing;
+mod chat_sync;
 mod checkpoints;
 mod composer;
 mod engine;
@@ -204,6 +205,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
 fn chat_router(app: App) -> Router {
     Router::new()
         .merge(briefing::routes::router())
+        .route("/v3/chats/sync", post(chat_sync::exchange))
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
@@ -388,6 +390,11 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         },
     };
     let mut rows = rows;
+    for phone in chat_sync::sidebar(&s.state)? {
+        if !rows.iter().any(|row| row["id"] == phone["id"]) {
+            rows.push(phone);
+        }
+    }
     if let Some(row) = briefing_row {
         rows.push(row);
     }
@@ -621,8 +628,29 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         return Ok(Json(briefing::detail_view(&s.briefing)?));
     }
     s.require_visible(&id)?;
+    let phone = chat_sync::phone_messages(&s.state, &id)?;
+    if !phone.is_empty() && !chat_sync::has_engine_thread(&s.state, &id)? {
+        let mut view = chat_sync::sidebar(&s.state)?
+            .into_iter()
+            .find(|r| r["id"] == id)
+            .ok_or(Failure("unknown chat"))?;
+        view["messages"] = json!(phone);
+        return Ok(Json(view));
+    }
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    if !phone.is_empty() {
+        let rows = view["messages"]
+            .as_array_mut()
+            .ok_or(Failure("invalid thread messages"))?;
+        rows.extend(phone);
+        rows.sort_by(|a, b| {
+            a["createdAt"]
+                .as_str()
+                .cmp(&b["createdAt"].as_str())
+                .then(a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+    }
     let receipts = s
         .memory
         .store
