@@ -1,46 +1,76 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent } from "react";
+import { createPetSpring, type PetSpring } from "./petSpring";
 import { subscribePetActivity, type PetActivity } from "./petActivity";
 
-type Reaction = "pressed" | "bounce" | "happy";
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+type Reaction = "pressed" | "bounce" | "happy" | "purr" | "giggle";
+type Point = { x: number; y: number };
 type Stroke = {
   pointerId: number;
-  startX: number;
-  startY: number;
-  last: number;
-  anchor: number;
-  direction: number;
-  turns: number[];
+  box: DOMRect;
+  start: Point;
+  last: Point;
+  anchor: Point;
+  heading: Point | null;
+  lastMove: number;
+  turnAt: number;
+  turns: number;
+  rubTime: number;
+  fastTime: number;
   reacted: boolean;
+  celebrated: boolean;
 };
 
 const HOLD_MS = 450;
 const TURN_WINDOW_MS = 900;
-const HAPPY_MS = 1_000;
-const HAPPY_COOLDOWN_MS = 1_350;
+const HAPPY_MS = 900;
+const HOP_MS = 680;
 const randomDelay = (min: number, max: number) => min + Math.random() * (max - min);
+const unit = (value: number) => Math.max(-1, Math.min(1, value));
 
-export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolean; typing: boolean }) {
+export function usePetLife({ live, idle, typing, fullSize }: {
+  live: boolean; idle: boolean; typing: boolean; fullSize: boolean;
+}) {
   const root = useRef<HTMLSpanElement>(null);
   const face = useRef<HTMLSpanElement>(null);
-  const [reaction, setReaction] = useState<Reaction>();
+  const body = useRef<HTMLSpanElement>(null);
+  const leftEar = useRef<HTMLSpanElement>(null);
+  const rightEar = useRef<HTMLSpanElement>(null);
+  const spring = useRef<PetSpring | null>(null);
+  const reduced = useRef(false);
+  const hop = useRef<(() => void) | null>(null);
   const stroke = useRef<Stroke | null>(null);
   const holdTimer = useRef(0);
   const reactionTimer = useRef(0);
-  const nextHappy = useRef(0);
   const skipClick = useRef(false);
 
   useEffect(() => {
     const element = root.current;
     if (!live || !element || typeof IntersectionObserver === "undefined") return;
     const pet = element;
+    const motion = fullSize && body.current ? createPetSpring(body.current, leftEar.current, rightEar.current) : null;
+    spring.current = motion;
     let blinkTimer = 0;
     let hopTimer = 0;
     let breathTimer = 0;
     let active = false;
     let visible = false;
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    const reduced = () => reduce?.matches ?? false;
+    const reduce = window.matchMedia?.(REDUCED_MOTION);
+    reduced.current = reduce?.matches ?? false;
+
+    function performHop() {
+      if (!active || !fullSize || reduced.current) return;
+      window.clearTimeout(hopTimer);
+      delete pet.dataset.breath;
+      pet.dataset.hop = "true";
+      hopTimer = window.setTimeout(() => {
+        delete pet.dataset.hop;
+        scheduleHop();
+      }, HOP_MS);
+    }
+    hop.current = performHop;
 
     function scheduleBlink() {
       blinkTimer = window.setTimeout(() => {
@@ -49,25 +79,20 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
         blinkTimer = window.setTimeout(() => {
           delete pet.dataset.blink;
           scheduleBlink();
-        }, blink === "double" ? 390 : 145);
+        }, blink === "double" ? 390 : 170);
       }, randomDelay(2_000, 6_000));
     }
 
     function scheduleHop() {
-      if (!idle || reduced()) return;
+      if (!idle || !fullSize || reduced.current) return;
       hopTimer = window.setTimeout(() => {
-        if (!pet.dataset.reaction) {
-          pet.dataset.hop = "true";
-          hopTimer = window.setTimeout(() => {
-            delete pet.dataset.hop;
-            scheduleHop();
-          }, 680);
-        } else scheduleHop();
+        if (pet.dataset.reaction) scheduleHop();
+        else performHop();
       }, randomDelay(20_000, 60_000));
     }
 
     function scheduleBreath() {
-      if (!idle || reduced()) return;
+      if (!idle || !fullSize || reduced.current) return;
       breathTimer = window.setTimeout(() => {
         if (pet.dataset.reaction || pet.dataset.hop) {
           scheduleBreath();
@@ -96,7 +121,8 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
 
     function update({ phase, pointer }: PetActivity) {
       const state = visible ? phase : "paused";
-      pet.dataset.life = state;
+      const changed = pet.dataset.life !== state;
+      if (changed) pet.dataset.life = state;
       const awake = state === "awake";
       if (awake !== active) {
         active = awake;
@@ -106,25 +132,28 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
           scheduleBreath();
         } else stopIdle();
       }
-      if (state === "paused") {
+      if (changed && state === "paused") {
         window.clearTimeout(holdTimer.current);
         window.clearTimeout(reactionTimer.current);
+        const pointerId = stroke.current?.pointerId;
         stroke.current = null;
+        if (pointerId !== undefined && pet.hasPointerCapture(pointerId)) pet.releasePointerCapture(pointerId);
         skipClick.current = false;
-        setReaction(undefined);
+        delete pet.dataset.reaction;
+        motion?.reset();
       }
       const eyes = face.current;
       if (!eyes) return;
-      if (state === "paused" || state === "dozing" || !pointer || reduced()) {
+      if (state === "paused" || state === "dozing" || !pointer) {
         eyes.style.removeProperty("--pet-look-x");
         eyes.style.removeProperty("--pet-look-y");
         return;
       }
       const box = pet.getBoundingClientRect();
-      const x = Math.max(-1, Math.min(1, (pointer.x - box.left - box.width / 2) / (box.width * 1.5)));
-      const y = Math.max(-1, Math.min(1, (pointer.y - box.top - box.height / 2) / (box.height * 1.5)));
-      eyes.style.setProperty("--pet-look-x", `${(x * 4).toFixed(1)}%`);
-      eyes.style.setProperty("--pet-look-y", `${(y * 2.8).toFixed(1)}%`);
+      const x = unit((pointer.x - box.left - box.width / 2) / (box.width * 1.5));
+      const y = unit((pointer.y - box.top - box.height / 2) / (box.height * 1.5));
+      eyes.style.setProperty("--pet-look-x", `${(x * (reduced.current ? 2 : 3.5)).toFixed(1)}%`);
+      eyes.style.setProperty("--pet-look-y", `${(y * (reduced.current ? 1.4 : 2.6)).toFixed(1)}%`);
     }
 
     let latest: PetActivity = { phase: "paused", pointer: null };
@@ -138,6 +167,8 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
     });
     observer.observe(pet);
     function motionChange() {
+      reduced.current = reduce?.matches ?? false;
+      motion?.reset();
       stopBodyMotion();
       if (active && !typing) {
         scheduleHop();
@@ -152,73 +183,114 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
       reduce?.removeEventListener("change", motionChange);
       stopIdle();
       window.clearTimeout(holdTimer.current);
+      window.clearTimeout(reactionTimer.current);
+      motion?.reset();
+      spring.current = null;
+      hop.current = null;
+      stroke.current = null;
+      skipClick.current = false;
+      delete pet.dataset.reaction;
     };
-  }, [live, idle, typing]);
-
-  useEffect(() => () => window.clearTimeout(reactionTimer.current), []);
+  }, [fullSize, live, idle, typing]);
 
   function react(next: Reaction, duration: number) {
+    const pet = root.current;
+    if (!pet) return;
     window.clearTimeout(reactionTimer.current);
-    setReaction(next);
-    reactionTimer.current = window.setTimeout(() => setReaction(undefined), duration);
+    if (pet.dataset.reaction !== next) pet.dataset.reaction = next;
+    reactionTimer.current = window.setTimeout(() => { delete pet.dataset.reaction; }, duration);
   }
 
-  function delight(current: Stroke) {
+  function recognize(pet: HTMLSpanElement, current: Stroke) {
+    if (current.reacted) return;
     current.reacted = true;
     skipClick.current = true;
-    if (performance.now() < nextHappy.current) return;
-    nextHappy.current = performance.now() + HAPPY_COOLDOWN_MS;
-    react("happy", HAPPY_MS);
+    pet.setPointerCapture(current.pointerId);
   }
 
   function onPointerDown(event: PointerEvent<HTMLSpanElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || event.currentTarget.dataset.life === "paused") return;
     window.clearTimeout(holdTimer.current);
-    const current: Stroke = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
-      last: event.clientX, anchor: event.clientX, direction: 0, turns: [], reacted: false };
+    const point = { x: event.clientX, y: event.clientY };
+    const pet = event.currentTarget;
+    const current: Stroke = {
+      pointerId: event.pointerId, box: pet.getBoundingClientRect(), start: point, last: point, anchor: point,
+      heading: null, lastMove: performance.now(), turnAt: 0, turns: 0, rubTime: 0, fastTime: 0,
+      reacted: false, celebrated: false,
+    };
     skipClick.current = false;
     stroke.current = current;
-    if (reaction !== "happy") react("pressed", HOLD_MS + 30);
+    react("pressed", HOLD_MS + 30);
     holdTimer.current = window.setTimeout(() => {
       if (stroke.current !== current) return;
-      const pet = root.current;
-      pet?.setPointerCapture(current.pointerId);
-      delight(current);
+      recognize(pet, current);
+      react("happy", HAPPY_MS);
     }, HOLD_MS);
   }
 
   function onPointerMove(event: PointerEvent<HTMLSpanElement>) {
     const current = stroke.current;
-    if (!current || current.pointerId !== event.pointerId || current.reacted) return;
-    const travel = Math.max(3, Math.min(11, event.currentTarget.offsetWidth * .14));
-    if (Math.hypot(event.clientX - current.startX, event.clientY - current.startY) >= travel) {
+    if (!current || current.pointerId !== event.pointerId) return;
+    const pet = event.currentTarget;
+    const point = { x: event.clientX, y: event.clientY };
+    const dx = point.x - current.last.x;
+    const dy = point.y - current.last.y;
+    if (Math.hypot(dx, dy) < 1) return;
+    const now = performance.now();
+    const elapsed = now - current.lastMove;
+    current.lastMove = now;
+    current.last = point;
+    const travel = Math.max(3, Math.min(11, current.box.width * .14));
+    if (Math.hypot(point.x - current.start.x, point.y - current.start.y) >= travel) {
       window.clearTimeout(holdTimer.current);
     }
-    const delta = event.clientX - current.last;
-    if (Math.abs(delta) <= .5) return;
-    const direction = Math.sign(delta);
-    const now = performance.now();
-    if (current.direction && direction !== current.direction && Math.abs(current.last - current.anchor) >= travel) {
-      current.turns = current.turns.filter((turn) => now - turn <= TURN_WINDOW_MS);
-      current.turns.push(now);
+    if (elapsed > TURN_WINDOW_MS) {
+      current.turns = current.rubTime = current.fastTime = 0;
+      current.heading = null;
       current.anchor = current.last;
-      current.direction = direction;
-      if (current.turns.length >= 3) {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        delight(current);
+    }
+    const sample = { x: point.x - current.anchor.x, y: point.y - current.anchor.y };
+    if (Math.hypot(sample.x, sample.y) >= travel) {
+      if (current.heading && current.heading.x * sample.x + current.heading.y * sample.y < 0) {
+        current.turns = now - current.turnAt <= TURN_WINDOW_MS ? current.turns + 1 : 1;
+        current.turnAt = now;
       }
-    } else if (!current.direction) current.direction = direction;
-    current.last = event.clientX;
+      current.heading = sample;
+      current.anchor = point;
+    }
+    const dt = Math.max(12, elapsed);
+    const velocity = { x: dx / dt, y: dy / dt };
+    if (!reduced.current) {
+      spring.current?.push(velocity, unit((point.x - current.box.left) * 2 / current.box.width - 1));
+    }
+    if (current.turns < 2 || now - current.turnAt > TURN_WINDOW_MS) return;
+    recognize(pet, current);
+    const step = Math.min(70, elapsed);
+    const speed = Math.hypot(velocity.x, velocity.y) * 176 / Math.max(58, current.box.width);
+    current.rubTime += step;
+    current.fastTime = speed > 1.35 && elapsed < 130
+      ? Math.min(180, current.fastTime + step)
+      : Math.max(0, current.fastTime - step);
+    if (current.fastTime >= 75 || (pet.dataset.reaction === "giggle" && current.fastTime >= 30)) {
+      react("giggle", HAPPY_MS);
+      return;
+    }
+    if (current.rubTime >= 2_200 && !current.celebrated) {
+      current.celebrated = true;
+      hop.current?.();
+    }
+    react(current.rubTime >= 650 ? "purr" : "happy", HAPPY_MS);
   }
 
   function endStroke(event: PointerEvent<HTMLSpanElement>) {
     const current = stroke.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    if (event.type === "pointerleave" && event.currentTarget.hasPointerCapture(event.pointerId)) return;
     stroke.current = null;
     window.clearTimeout(holdTimer.current);
-    if (event.type === "pointerup" && !current.reacted && reaction !== "happy") {
-      react("bounce", 390);
-    } else if (reaction === "pressed") setReaction(undefined);
+    spring.current?.release();
+    if (event.type === "pointerup" && !current.reacted) react("bounce", 390);
+    else if (event.currentTarget.dataset.reaction === "pressed") delete event.currentTarget.dataset.reaction;
     if (event.type === "pointercancel") skipClick.current = false;
   }
 
@@ -229,7 +301,7 @@ export function usePetLife({ live, idle, typing }: { live: boolean; idle: boolea
     event.preventDefault();
   }
 
-  return { root, face, reaction, gestures: live && !typing ? {
+  return { root, face, body, leftEar, rightEar, gestures: live && !typing ? {
     onPointerDown, onPointerMove, onPointerUp: endStroke, onPointerCancel: endStroke,
     onPointerLeave: endStroke, onLostPointerCapture: endStroke, onClick,
   } : {} };
