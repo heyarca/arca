@@ -251,6 +251,8 @@ targets:
           - $(AppIdentifierPrefix)com.thezone.arca.voice
           - $(AppIdentifierPrefix)app.heyarca.shared
         com.apple.security.application-groups: [group.com.thezone.arca.voice]
+        # Item links https://link.heyarca.app/t/<kind>/<id> (ItemLinks.swift).
+        com.apple.developer.associated-domains: [applinks:link.heyarca.app]
     info:
       path: ArcaVoice/Support/Info.plist
       properties:
@@ -315,7 +317,9 @@ targets:
         # The shared plist is also used on iPhone, which never reads Zoom files.
         GENERATE_INFOPLIST_FILE[sdk=macosx*]: true
         INFOPLIST_KEY_NSDocumentsFolderUsageDescription[sdk=macosx*]: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: ArcaVoice/Support/ArcaVoice-macOS.entitlements
+        # Own file so the Max/Beta/Test Mac apps (shared file) don't need the
+        # associated-domains capability on their App IDs.
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: ArcaVoice/Support/ArcaVoice-macOS-Links.entitlements
         CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: ArcaVoice/Support/ArcaVoice-iOS.entitlements
         CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: ArcaVoice/Support/ArcaVoice-iOS.entitlements
 

@@ -545,6 +545,7 @@
 		A699457D43189F6C32C0D4CA /* ArcaCraftPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D542E747D077AEB78F1FF7D0 /* ArcaCraftPreviews.swift */; };
 		A6FD42E60BAB114271DE66D7 /* ArcaEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B94B6BF8FC0AF92C49C3B621 /* ArcaEmptyState.swift */; };
 		A71A9CB69DA9A02920073F49 /* FinalPassRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A791969313C6DC8730BABA5 /* FinalPassRunner.swift */; };
+		A765E20E0CA1FE98F3192A0E /* ItemLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DA562E880A3FA7D1862BC32 /* ItemLinks.swift */; };
 		A7E568DBA52765B84E8DE21A /* AsideBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1645C01E93CC9717B1F0EC /* AsideBridge.swift */; };
 		A8AC224EDE1CB9F12A4B8A63 /* MacParticipantsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD4CD945EB2B89147FC6EE72 /* MacParticipantsPreviews.swift */; };
 		A8C7047665FF118276E61756 /* WikiLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 454DD289672AFA2B866D1C1B /* WikiLibraryView.swift */; };
@@ -657,6 +658,7 @@
 		C978029537587F5DC26DF04B /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B2CBF93C5CC21FC4946997 /* PlanViews.swift */; };
 		C995BE6CACCAEE8ABBAC9222 /* Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 0573ECA9B3866ACA5804292D /* Info.plist */; };
 		C9BD0AA34B19377BDD2E1EA2 /* PhoneWatchSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAFE61E357444FF63E6554B /* PhoneWatchSync.swift */; };
+		CA317E080F137A4325C2FC1C /* ItemLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DA562E880A3FA7D1862BC32 /* ItemLinks.swift */; };
 		CA6A63DC99DCF40CB7F950D5 /* MacSettingsPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38C547C32973DE30FF429EE /* MacSettingsPreviews.swift */; };
 		CAEB9571134D2A69467CE49F /* MacDayLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E37FFAF21C6347CB6D4E9 /* MacDayLogView.swift */; };
 		CB4D5288CD4BA1170FFE7411 /* TranscriptionPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC4336384285DD9ED9D8280 /* TranscriptionPrefs.swift */; };
@@ -753,6 +755,7 @@
 		EC6284E258BEC77CE4842838 /* ArcaTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16F2EB7A5B10040606E35425 /* ArcaTheme.swift */; };
 		ECB42A9E46BA67D898B79D7E /* ActionsProjectCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1F3B6A04F2569376097417 /* ActionsProjectCard.swift */; };
 		ED279BE553EE28D60D4DE596 /* FloatingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68DACBA3C07C29F698B9294 /* FloatingCompanion.swift */; };
+		ED434E6A60A8A2FA3C83D226 /* ItemLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DA562E880A3FA7D1862BC32 /* ItemLinks.swift */; };
 		EDC5DAD8CB71DF73B6A8ADC8 /* PlusJakartaSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2E9810859A8899D5B7E3D1B0 /* PlusJakartaSans-Bold.ttf */; };
 		EEB2FC2840F6AF8B2C4CD865 /* MacMiniHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B720239B93720F36C620CB /* MacMiniHandoff.swift */; };
 		EF0ACCF0090A0F243E1E87EC /* MacProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FB002E7AA5AFF9AACBD79B0 /* MacProfileView.swift */; };
@@ -880,6 +883,7 @@
 		00A4CAC6D00C6A83A3BBFFFE /* PlusJakartaSans-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "PlusJakartaSans-Medium.ttf"; sourceTree = "<group>"; };
 		00A8BD7E8A8EFAE6C8B0A82C /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		0141182B1EC364988D1301EE /* ImageDownscaler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageDownscaler.swift; sourceTree = "<group>"; };
+		040DA1B98E30B1E9ED9BB7BE /* ArcaVoice-macOS-Links.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "ArcaVoice-macOS-Links.entitlements"; sourceTree = "<group>"; };
 		0573ECA9B3866ACA5804292D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		06D332B736B216C92F9A7082 /* ArcaShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaShortcuts.swift; sourceTree = "<group>"; };
 		081ACFF31D1E38D75F7443B5 /* NotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWindowController.swift; sourceTree = "<group>"; };
@@ -932,6 +936,7 @@
 		2ABEC02B96CA7D44E7BF53C4 /* MacThisMacPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacThisMacPreviews.swift; sourceTree = "<group>"; };
 		2B91F9554D6A614AC1E1C7AC /* ArcaMaxKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ArcaMaxKit; path = Packages/ArcaMaxKit; sourceTree = SOURCE_ROOT; };
 		2D35006FC9BC074D8447D58F /* ArcaHeaderRoundMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaHeaderRoundMenu.swift; sourceTree = "<group>"; };
+		2DA562E880A3FA7D1862BC32 /* ItemLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemLinks.swift; sourceTree = "<group>"; };
 		2DEB8CBC87644CF21D776D12 /* PhoneChangedFilesRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneChangedFilesRow.swift; sourceTree = "<group>"; };
 		2E9810859A8899D5B7E3D1B0 /* PlusJakartaSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "PlusJakartaSans-Bold.ttf"; sourceTree = "<group>"; };
 		2F3AC3E1E2C9593789B127B5 /* ArcaSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcaSkin.swift; sourceTree = "<group>"; };
@@ -1824,6 +1829,7 @@
 				4EBEE9A689B49D10CF39B8AC /* DevicePresence.swift */,
 				D1E297C0A34F32907C8096A8 /* EngineFactory.swift */,
 				3A791969313C6DC8730BABA5 /* FinalPassRunner.swift */,
+				2DA562E880A3FA7D1862BC32 /* ItemLinks.swift */,
 				8BF47E70D6A9D033917E8025 /* NowCardSync.swift */,
 				59E1551A8B3072F0E9D0ED7F /* OrphanRecovery.swift */,
 				364E1652B9D4568A09D312F9 /* OwnerVoice.swift */,
@@ -1944,6 +1950,7 @@
 			isa = PBXGroup;
 			children = (
 				DE2E70D6F63358C5E15E5E24 /* ArcaVoice-iOS.entitlements */,
+				040DA1B98E30B1E9ED9BB7BE /* ArcaVoice-macOS-Links.entitlements */,
 				836495A6A9F0B481863F388F /* ArcaVoice-macOS.entitlements */,
 				141CCF2F66F97F549D01285B /* Info-Beta.plist */,
 				5C85B6787FFA1E9297B85F5A /* Info-Test.plist */,
@@ -2695,6 +2702,7 @@
 				BB5CA82891A149C3948D205E /* HotkeyMonitor.swift in Sources */,
 				7BD8DE659AF6152FC713481B /* ImageDownscaler.swift in Sources */,
 				D7BFAAF74A408346AC723C6C /* IslandTalk.swift in Sources */,
+				CA317E080F137A4325C2FC1C /* ItemLinks.swift in Sources */,
 				1E77E2C791B1361E36C36E0C /* LibraryCardViews.swift in Sources */,
 				DDF3733F3344AA1A379DC0E2 /* LibraryTabView.swift in Sources */,
 				A592EEA8ECAC2D4FB710C65F /* MacActionDialogPreviews.swift in Sources */,
@@ -2971,6 +2979,7 @@
 				21912877959F3E63A51EF6C0 /* HotkeyMonitor.swift in Sources */,
 				5A3B52C0E69C23F0A08D5095 /* ImageDownscaler.swift in Sources */,
 				0D814F54EA5382FF7619DCE9 /* IslandTalk.swift in Sources */,
+				A765E20E0CA1FE98F3192A0E /* ItemLinks.swift in Sources */,
 				97466B9FF8FE5A3CF77BD7F6 /* LibraryCardViews.swift in Sources */,
 				369539F55BCB2121A550B6FE /* LibraryTabView.swift in Sources */,
 				0C94952A184950B532B9CFD4 /* MacActionDialogPreviews.swift in Sources */,
@@ -3212,6 +3221,7 @@
 				A3707929DDDD31434A6F6191 /* HotkeyMonitor.swift in Sources */,
 				3A4166CF0B0BF34BED219BB2 /* ImageDownscaler.swift in Sources */,
 				3C31D04622B0DB6D0C24A7E7 /* IslandTalk.swift in Sources */,
+				ED434E6A60A8A2FA3C83D226 /* ItemLinks.swift in Sources */,
 				0C45D2998828E37C36409E4C /* LibraryCardViews.swift in Sources */,
 				D87F4E6464CA99B367615412 /* LibraryTabView.swift in Sources */,
 				575E83BBBD28EC831C3A1D2B /* MacActionDialogPreviews.swift in Sources */,
@@ -4012,7 +4022,7 @@
 				CODE_SIGN_ENTITLEMENTS = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS-Links.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Q85V836Q45;
@@ -4176,7 +4186,7 @@
 				CODE_SIGN_ENTITLEMENTS = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "ArcaVoice/Support/ArcaVoice-iOS.entitlements";
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "ArcaVoice/Support/ArcaVoice-macOS-Links.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Q85V836Q45;

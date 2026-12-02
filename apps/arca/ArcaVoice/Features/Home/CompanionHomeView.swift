@@ -454,6 +454,15 @@ struct CompanionHomeView: View {
             activeConversationId = nil
             services.sessionToOpen = nil
         }
+        // An item link (ItemLinks.swift) for a thread or note opens in place.
+        .onReceive(NotificationCenter.default.publisher(for: .arcaOpenItemLink)) { note in
+            guard let id = note.userInfo?["id"] as? String else { return }
+            if note.userInfo?["kind"] as? String == "note" {
+                services.sessionToOpen = sessions.first { $0.directoryName == id }
+            } else {
+                openConversation(id)
+            }
+        }
         .environment(coordinator)
         .onDisappear { chat.endConversation() }
         .ignoresSafeArea(.container, edges: .top)
