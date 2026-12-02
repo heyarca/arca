@@ -186,7 +186,7 @@ export async function createElectronRuntime(
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
       ...(local ? { localMeetings: localMeetings(local),
-        importT3Providers: () => local.json<{ imported: string[] }>("POST", "/v3/chat/providers/t3/import", {}),
+        importT3Providers: () => local.json<{ imported: string[]; attention?: { name: string; reason: string }[] }>("POST", "/v3/chat/providers/t3/import", {}),
       } : {}),
       // Briefings live in the bundled private-chat daemon's own store: the
       // capability attaches only when that endpoint exists, and a configured

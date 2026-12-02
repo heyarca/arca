@@ -300,7 +300,7 @@ export interface DesktopData {
   };
   chatActivityDays?(): Promise<string[]>;
   listChatThreads(): Promise<ChatThread[]>;
-  importT3Providers?(): Promise<{ imported: string[] }>;
+  importT3Providers?(): Promise<{ imported: string[]; attention?: { name: string; reason: string }[] }>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
   loginInTerminal?(driver: string): Promise<void>;
   /** Sign-in inside Arca for the drivers in IN_APP_LOGIN_DRIVERS; a host without it falls back to loginInTerminal. */

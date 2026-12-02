@@ -1,4 +1,6 @@
 {
+  "aiT3SignIn": "Sign in to {name} in Arca to finish connecting this managed account.",
+  "aiT3Credential": "{name} needs a T3 credential before it can be imported.",
   "aiImportT3": "Import T3 connections",
   "aiImportedT3": "Imported {count} T3 connections.",
   "meetingModel": "Meeting notes model",

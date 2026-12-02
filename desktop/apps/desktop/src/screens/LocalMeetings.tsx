@@ -26,7 +26,7 @@ const phases: Record<MeetingPhase, StringKey> = {
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-function useRead<T>(read: () => Promise<T>, repeat: boolean) {
+function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
   const [state, set] = useState<{ value?: T; error?: boolean }>({});
   useEffect(() => {
     let active = true;
@@ -46,7 +46,7 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean) {
       active = false;
       clearTimeout(timer);
     };
-  }, [read, repeat]);
+  }, [read, repeat, revision]);
   return state;
 }
 function MeetingModelSetting({ read, save, providers }: {
@@ -56,7 +56,22 @@ function MeetingModelSetting({ read, save, providers }: {
 }) {
   const { t } = useLanguage();
   const settings = useRead(read, false);
-  const catalog = useRead(providers, false);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const catalog = useRead(providers, false, revision);
+  useEffect(() => {
+    window.addEventListener("focus", refresh);
+    window.addEventListener("arca:providers-changed", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("arca:providers-changed", refresh);
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (!catalog.value?.some(p => p.state === "checking")) return;
+    const timer = setTimeout(refresh, 5000);
+    return () => clearTimeout(timer);
+  }, [catalog.value, refresh]);
   const [updated, setUpdated] = useState<MeetingModel>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -73,7 +88,7 @@ function MeetingModelSetting({ read, save, providers }: {
     }}>
       {!selected && <option value="">{t("meetingModelDefault")}</option>}
       {selected && !options.some(o => id(o.choice) === id(selected)) &&
-        <option value={id(selected)}>{selected.provider} · {selected.model} ({t("aiAttention")})</option>}
+        <option value={id(selected)}>{`${selected.provider} · ${selected.model} (${t("aiAttention")})`}</option>}
       {options.map(o => <option key={id(o.choice)} value={id(o.choice)}>{o.label}</option>)}
     </select>
     {(settings.error || catalog.error || failed) && <small role="alert">{t("meetingLoadError")}</small>}
