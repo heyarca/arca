@@ -2,7 +2,8 @@ import { readChatSignal, type ChatSignal } from "./chatAlerts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
 
 export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
@@ -12,7 +13,10 @@ export async function startBundledChat(resources: string, profile: string, owner
   const bearer = randomBytes(32).toString("hex");
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [
     "--desktop-chat", state, join(resources, "engine", "t3"), owner?.userId ?? "local",
-  ], { stdio: ["pipe", "pipe", "pipe"] });
+  ], {
+    env: { ...process.env, PATH: [...searchDirs(process.env), join(resources, "codex", "bin")].join(delimiter) },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   onChild(child);
   const ready = new Promise<number>((resolve, reject) => {
     const timer = setTimeout(() => { child.kill(); reject(new Error("chat daemon startup timed out")); }, 10000);

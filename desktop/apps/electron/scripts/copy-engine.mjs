@@ -34,7 +34,9 @@ export default async ({ appOutDir, packager, arch }) => {
   const helper = path.resolve(packager.projectDir, "../talk-model");
   execFileSync("cargo", ["build", "--locked", "--release", "--target-dir", path.join(helper, "target")], { cwd: helper, stdio: "inherit" });
   await fs.copyFile(path.join(helper, "target/release/arca-talk-model"), path.join(resources, "harnessd/arca-talk-model"));
-  const destination = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "engine");
+  execFileSync("/bin/bash", [path.join(packager.projectDir, "scripts/bundle-codex.sh"),
+    path.join(resources, "codex")], { stdio: "inherit" });
+  const destination = path.join(resources, "engine");
   await fs.access(path.join(source, "node_modules", "node-pty", "package.json"));
   await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });
   // build-engine stages into mktemp (0700); a DMG is mounted by other users.
