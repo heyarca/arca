@@ -27,6 +27,9 @@ export function ProviderLoginPanel({ login, name, onRetry, onOpenLink, onInstall
   const active = loginActive(state);
   return <div className="login-panel" role="group" aria-label={say("loginTitle")} data-phase={state.phase}>
     {state.phase === "starting" && <p className="login-line" role="status"><span className="login-spinner" aria-hidden />{say("loginStarting")}</p>}
+    {state.phase === "downloading" && <p className="login-line" role="status"><span className="login-spinner" aria-hidden />
+      {state.downloadPercent === 100 ? t("loginInstallingCodex") : t("loginDownloadingCodex").replace("{percent}", String(state.downloadPercent ?? 0))}
+    </p>}
     {state.phase === "waiting" && <>
       {state.code ? <>
         <p className="login-line" role="status">{say("loginSteps")}</p>
@@ -56,7 +59,7 @@ export function ProviderLoginPanel({ login, name, onRetry, onOpenLink, onInstall
       <p className="login-line" role="status"><span className="login-spinner" aria-hidden />{say("loginVerifying")}</p>
       <div className="login-actions"><button type="button" className="text-button" onClick={() => void login.cancel()}>{t("cancel")}</button></div>
     </>}
-    {state.phase === "starting" && <div className="login-actions"><button type="button" className="text-button" onClick={() => void login.cancel()}>{t("cancel")}</button></div>}
+    {(state.phase === "starting" || state.phase === "downloading") && <div className="login-actions"><button type="button" className="text-button" onClick={() => void login.cancel()}>{t("cancel")}</button></div>}
     {state.phase === "succeeded" && <p className="login-line login-ok" role="status">{say("loginSucceeded")}</p>}
     {!active && state.phase !== "succeeded" && <Ended state={state} name={name} onRetry={onRetry} onInstall={onInstall} onDismiss={login.dismiss} />}
   </div>;
@@ -68,7 +71,10 @@ function Ended({ state, name, onRetry, onInstall, onDismiss }: { state: Provider
   const notInstalled = state.phase === "failed" && state.reason === "notInstalled";
   const line = state.phase === "cancelled" ? "loginCancelled" : state.phase === "timedOut" ? "loginTimedOut"
     : state.reason === "notInstalled" ? "loginNotInstalled" : state.reason === "notSignedIn" ? "loginNotSignedIn"
-      : state.reason === "unsupported" ? "loginUnsupported" : "loginFailed";
+      : state.reason === "unsupported" ? "loginUnsupported"
+        : state.reason === "downloadFailed" ? "loginCodexDownloadFailed"
+          : state.reason === "verificationFailed" ? "loginCodexVerificationFailed"
+            : state.reason === "installFailed" ? "loginCodexInstallFailed" : "loginFailed";
   return <>
     <p className="login-line" role={state.phase === "failed" ? "alert" : "status"}>{say(line)}</p>
     <div className="login-actions">

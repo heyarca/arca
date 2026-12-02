@@ -158,7 +158,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
   const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)),
-    app.isPackaged ? process.resourcesPath : undefined);
+    app.isPackaged ? app.getPath("userData") : undefined);
   ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
     trusted(event);
     if (typeof driver !== "string") throw new Error("invalid driver");
