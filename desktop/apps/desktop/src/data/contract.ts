@@ -47,10 +47,11 @@ export type ProposedPlan = { id: string; runId?: string | null; markdown: string
 export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
   activeRunId?: string | null;
+  activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;

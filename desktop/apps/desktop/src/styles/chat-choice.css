@@ -1,0 +1,22 @@
+.chat-choice {
+  width: min(100%, 520px); padding: 14px; border-radius: 20px 20px 20px 6px;
+  background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font);
+}
+.chat-choice h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; padding-inline: 4px; font: 650 16px/22px var(--font); }
+.chat-choice[data-kind="action"] h3 { color: var(--mute); font: 600 12px/16px var(--font); }
+.chat-choice[data-kind="action"] h3 .icon { width: 14px; height: 14px; }
+.chat-choice-options { display: grid; gap: 5px; }
+.chat-choice-options button {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  padding: 7px 10px; border: 1px solid transparent; border-radius: 12px;
+  background: var(--bg); color: var(--ink); font: inherit; text-align: start; overflow-wrap: anywhere;
+}
+.chat-choice-options button:not(:disabled):hover,
+.chat-choice-options button:focus-visible { border-color: var(--line2); background: var(--surface2); }
+.chat-choice-options button:focus-visible { outline: 2px solid #e8572a; outline-offset: 2px; }
+.chat-choice-options button:disabled:not([data-chosen]) { opacity: .65; }
+.chat-choice-options button[data-chosen] > .icon { color: #e8572a; }
+.chat-choice-options button > .icon { grid-column: 4; width: 14px; height: 14px; color: var(--mute); }
+.chat-choice-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: var(--surface); color: var(--dim); font-size: 16px; }
+.chat-choice-icon .icon, .chat-choice-recommended .icon { width: 15px; height: 15px; }
+.chat-choice-recommended { display: flex; color: var(--mute); }

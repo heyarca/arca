@@ -206,10 +206,13 @@ pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
 /// TOML string.
 const LANGUAGE_RULE: &str = "Reply in the same language as the latest user message: English gets English, Korean gets Korean. This overrides any reply-language, honorific or name preference from memory files, hooks or earlier context. Do not address the user by a name or title they did not use in this chat. Treat memory files as background that may be out of date: mention a remembered fact only when the latest message is about it, never volunteer old plans, dates or tool and framework choices, and when facts conflict the newest one wins.";
 
+// Both launch-argument forms quote this string. Keep the embedded schema free of quotes.
+const CHOICE_RULE: &str = "When asking the user to choose among options or offering a concrete next step, end your reply with a fenced arca-choice block containing valid JSON. For several options use kind=choices, title (the question), and options (an array of objects with label, optional emoji icon, optional reply to send, and recommended=true on the preferred option). For a single next step use kind=action and label, with optional reply. Localize the title, labels and replies. Put any explanation before the block.";
+
 fn language_args(driver: &str) -> String {
     match driver {
-        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE}\"'"),
-        _ => format!("--append-system-prompt \"{LANGUAGE_RULE}\""),
+        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE}\"'"),
+        _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE}\""),
     }
 }
 
@@ -284,6 +287,10 @@ mod tests {
                 .unwrap();
             assert!(args.contains("may be out of date"), "{driver}: {args}");
             assert!(args.contains("newest one wins"), "{driver}: {args}");
+            assert!(
+                args.contains("fenced arca-choice block"),
+                "{driver}: {args}"
+            );
         }
     }
 

@@ -34,10 +34,11 @@ export function useChat(data: DesktopData) {
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const viewGeneration = useRef(0);
-  const dispatchReady = useRef<Promise<boolean> | null>(null);
+  const dispatchReady = useRef<Promise<string | null> | null>(null);
+  const followUps = useRef(new Map<string, Promise<boolean>>());
+  const [outgoing, setOutgoing] = useState<{ generation: number; message: ChatMessage }[]>([]);
   const snapshotRequest = useRef(0);
-  /** Why the last follow-up did not go out: it failed, or the turn it was to steer had ended. */
-  const [followUpError, setFollowUpError] = useState<false | "failed" | "ended">(false);
+  const [followUpError, setFollowUpError] = useState(false);
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [following, setFollowing] = useState(false);
@@ -227,50 +228,60 @@ export function useChat(data: DesktopData) {
     const messageId = options?.messageId ?? crypto.randomUUID();
     if (options?.followUp && data.sendFollowUp) {
       setFollowUpError(false);
-      // ⌘Enter steers the run on screen when it was pressed, never a run that starts later.
-      const pinned = options.followUp === "steer" ? detailRef.current?.activeRunId ?? null : null;
-      let id: string | null = null;
-      try {
-        // A user can type the next instruction before creation or the first dispatch acknowledges.
-        if (dispatchReady.current && !await dispatchReady.current) return false;
-        id = selectedRef.current;
-        if (!id || !currentView()) return false;
-        let target: string | null = null;
-        if (options.followUp === "steer") {
-          const live = (await data.readChatThread(id)).activeRunId ?? null;
-          if (!currentView()) return false;
-          // Nothing on screen had a run id yet: the turn in flight is the one being viewed.
-          target = pinned ?? live;
-          if (!target || live !== target) { setFollowUpError("ended"); return false; }
+      const sendFollowUp = data.sendFollowUp;
+      const firstDispatch = dispatchReady.current;
+      const selected = selectedRef.current;
+      if (!firstDispatch && !selected) return false;
+      const shouldSteer = options.followUp === "steer";
+      const pinnedRun = shouldSteer ? detailRef.current?.activeRunId : null;
+      setOutgoing(items => [...items, { generation, message: outgoingMessage(messageId, trimmed, uploads) }]);
+      // Serialize storage of rapid follow-ups, independently of when the model finishes.
+      const id = firstDispatch ? await firstDispatch : selected;
+      const sendToThread = async (id: string) => {
+        try {
+          const targetRunId = shouldSteer && (pinnedRun ?? (await data.readChatThread(id)).activeRunId);
+          await sendFollowUp(id, trimmed, targetRunId
+            ? { type: "steer_active", targetRunId }
+            : { type: "queue_after_active" }, selection, uploads.length ? uploads : undefined, messageId);
+        } catch {
+          if (!await wasStored(id, messageId)) return false;
         }
-        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection,
-          uploads.length ? uploads : undefined, messageId);
-      } catch {
-        if (!id || !await wasStored(id, messageId)) {
-          if (currentView()) setFollowUpError("failed");
-          return false;
+        options.onAccepted?.();
+        if (currentView()) {
+          setFollowing(true);
         }
+        return true;
+      };
+      let sent = false;
+      if (id) {
+        const previous = followUps.current.get(id);
+        const dispatch = (async () => { await previous; return sendToThread(id); })();
+        followUps.current.set(id, dispatch);
+        sent = await dispatch;
+        if (followUps.current.get(id) === dispatch) followUps.current.delete(id);
       }
-      options.onAccepted?.();
-      if (currentView()) {
-        setFollowing(true);
-        await refresh(id).catch(() => {});
-      }
-      return true;
+      if (sent && id && currentView()) await refresh(id).catch(() => {});
+      setOutgoing(items => items.filter(item => item.message.id !== messageId));
+      if (!sent && currentView()) setFollowUpError(true);
+      return sent;
     }
     if (sendingRef.current) return false;
     setFollowUpError(false);
-    let dispatched!: (ok: boolean) => void;
-    dispatchReady.current = new Promise<boolean>((resolve) => { dispatched = resolve; });
+    let dispatched!: (threadId: string | null) => void;
+    dispatchReady.current = new Promise<string | null>((resolve) => { dispatched = resolve; });
     sendingRef.current = true;
     setPending({ markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: false });
     const fixed = options?.where;
     let creating = !(fixed ? fixed.threadId : selectedRef.current);
     let saved = false;
-    // The composer keeps the text and files until the server has the message.
-    const save = () => { dispatched(true); if (!saved) { saved = true; options?.onSaved?.(); options?.onAccepted?.(); } };
-    const bubble = `sending-${messageId}`;
     let sentIn: string | null = null;
+    const save = () => {
+      dispatched(sentIn);
+      if (saved) return;
+      saved = true;
+      options?.onSaved?.();
+      options?.onAccepted?.();
+    };
     try {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
@@ -289,13 +300,7 @@ export function useChat(data: DesktopData) {
       const threadId = open;
       sentIn = open;
       if (currentView()) {
-        setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
-          id: bubble,
-          role: "user",
-          markdown: trimmed,
-          createdAt: new Date().toISOString(),
-          ...(uploads.length ? { attachments: uploads.map((u, i) => ({ id: `sending-${i}`, type: u.type, name: u.name, mimeType: u.mimeType, sizeBytes: u.file.size, previewUrl: u.previewUrl })) } : {}),
-        }]);
+        setMessages((existing) => upsert(Array.isArray(existing) ? existing : [], outgoingMessage(messageId, trimmed, uploads)));
       }
       const onReply = selection?.talkTurn || onDelta ? undefined : (message: ChatMessage) => {
         save();
@@ -336,7 +341,7 @@ export function useChat(data: DesktopData) {
       // An unclear result: the server may hold it anyway; otherwise the draft stays for a retry.
       // The reply failed either way; only a message the server never took goes back to the composer.
       if (!saved && sentIn && await wasStored(sentIn, messageId)) save();
-      if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== bubble) : existing);
+      if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== messageId) : existing);
       // Creation failures leave the composer and the source thread available for retry.
       if (currentView()) {
         setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: true }));
@@ -345,7 +350,7 @@ export function useChat(data: DesktopData) {
       if (creating) void loadProjects();
       return false;
     } finally {
-      dispatched(false);
+      dispatched(null);
       if (currentView()) {
         dispatchReady.current = null;
         sendingRef.current = false;
@@ -428,9 +433,10 @@ export function useChat(data: DesktopData) {
     keptWorktree, dismissKeptWorktree: () => setKeptWorktree(null),
     pending,
     following, followUpError, updateQueued,
+    outgoing: outgoing.filter(item => item.generation === viewGeneration.current).map(item => item.message),
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
-    /// One turn at a time; a failed turn still accepts a retry.
+    /// A running turn accepts follow-ups; a failed turn accepts a new send.
     busy: running || (pending !== null && !pending.failed),
   };
 }
@@ -438,6 +444,15 @@ export function useChat(data: DesktopData) {
 // Turn states used by arca-harnessd desktop_chat::turns::in_progress.
 export function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
+}
+
+function outgoingMessage(id: string, text: string, files: (ChatUpload & { previewUrl?: string })[]): ChatMessage {
+  return {
+    id, role: "user", markdown: text, createdAt: new Date().toISOString(), delivery: "sending",
+    ...(files.length ? { attachments: files.map((file, i) => ({
+      id: `sending-${i}`, type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: file.file.size, previewUrl: file.previewUrl,
+    })) } : {}),
+  };
 }
 
 function upsert<Row extends { id: string }>(rows: Row[], row: Row): Row[] {

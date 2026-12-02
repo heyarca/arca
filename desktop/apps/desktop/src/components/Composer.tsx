@@ -7,10 +7,13 @@ import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu }: {
-  onSend: (text: string, steer?: boolean) => void | boolean | Promise<void | boolean>;
+export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
+  onSend: (text: string, queue?: boolean) => void | boolean | Promise<void | boolean>;
   initialDraft?: string;
+  onDraftChange?: (text: string) => void;
+  onDetachedDraft?: (text: string) => void;
   followUp?: boolean;
+  clearOnSubmit?: boolean;
   disabled?: boolean;
   voiceDraft?: string;
   /** Controls in the lower toolbar, before and after the flexible spacer. */
@@ -79,6 +82,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     editRevision.current++;
     field.value = value;
+    onDraftChange?.(value);
     grow(field);
     field.setSelectionRange(cursor, cursor);
     field.focus();
@@ -110,9 +114,9 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   }
 
   const submitting = useRef(false);
-  function send(steer = false) {
+  const [unsent, setUnsent] = useState<{ id: number; text: string }[]>([]);
+  function send(queue = false) {
     const field = editor.current;
-    // One submit at a time: the draft stays in the field until the server accepts it.
     if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
     const raw = field.value;
@@ -122,12 +126,29 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     const clear = (accepted: void | boolean) => {
       if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
+      onDraftChange?.("");
       grow(field);
       setHasDraft(false);
       setMentions([]);
       setTrigger(null);
     };
-    const accepted = steer ? onSend(text, true) : onSend(text);
+    const accepted = queue ? onSend(text, true) : onSend(text);
+    if (clearOnSubmit && accepted instanceof Promise) {
+      clear(true);
+      const clearedRevision = ++editRevision.current;
+      const restore = () => {
+        if (!raw) return;
+        if (editor.current !== field) { onDetachedDraft?.(text); return; }
+        if (editRevision.current === clearedRevision && !field.value) {
+          write(field, raw, raw.length);
+          setMentions(picked);
+        } else {
+          setUnsent(items => [...items, { id: clearedRevision, text }]);
+        }
+      };
+      void accepted.then(result => { if (result === false) restore(); }, restore);
+      return;
+    }
     if (accepted instanceof Promise) {
       submitting.current = true;
       void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
@@ -185,13 +206,16 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         }}><Icon name="close" /></button>
       </li>)}
     </ul>}
-    {(stop || (followUp && canSend && voiceDraft === undefined)) && <div className="composer-status-row" role="group" aria-label={t("chatTaskActions")}>
-      {stop && <button type="button" className="composer-stop-task" onClick={stop}><Icon name="stop" />{t("chatStopTask")}</button>}
-      {followUp && canSend && voiceDraft === undefined && <div className="composer-follow-up">
-        <button type="button" disabled={disabled} onClick={() => send()}>{t("queueSend")}</button>
-        <button type="button" disabled={disabled} onClick={() => send(true)}>{t("queueSendNow")}</button>
-      </div>}
-    </div>}
+    {unsent.map(item => <div className="composer-unsent" key={item.id}>
+      <span>{item.text}</span>
+      <button type="button" className="text-button" onClick={() => {
+        const field = editor.current;
+        if (!field) return;
+        const value = field.value ? `${field.value}\n${item.text}` : item.text;
+        write(field, value, value.length);
+        setUnsent(items => items.filter(failed => failed.id !== item.id));
+      }}>{t("restoreUnsent")}</button>
+    </div>)}
     <div className="composer">
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
@@ -208,6 +232,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onInput={(event) => {
           const field = event.currentTarget;
           editRevision.current++;
+          onDraftChange?.(field.value);
           setHasDraft(field.value.trim().length > 0);
           grow(field);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
@@ -238,7 +263,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
       <div className="composer-tools">
         <div className="composer-tools-left">{leading}</div>
         <div className="composer-tools-right">{trailing}
-          {!followUp && !stop && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()}>
+          {stop && <button type="button" className="composer-stop-task" onClick={stop} title={t("chatStopTask")} aria-label={t("chatStopTask")}><Icon name="stop" /></button>}
+          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
             <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
           </button>}
         </div>
