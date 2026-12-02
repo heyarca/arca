@@ -38,7 +38,11 @@ diff --git a/apps/server/src/provider/ClaudeProvider.ts b/apps/server/src/provid
 diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
 --- a/apps/server/src/provider/ProviderRegistry.test.ts
 +++ b/apps/server/src/provider/ProviderRegistry.test.ts
-@@ -5122,6 +5122,26 @@
+@@ -322,2 +322,3 @@
+ type TestClaudeCapabilities = {
++  readonly effectiveBaseUrl?: string;
+   readonly email: string | undefined;
+@@ -5122,6 +5123,26 @@
            {},
          );
          assert.strictEqual(state.auth.claudeSubscriptionRoute, route);
@@ -56,8 +60,8 @@ diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src
 +        );
 +        const state = yield* checkClaudeProviderStatus(
 +          { ...defaultClaudeSettings, binaryPath: "claude-max", homePath },
-+          { ...claudeCapabilities({ apiProvider: "firstParty", subscriptionType: "Claude Ultra", tokenSource: undefined }),
-+            effectiveBaseUrl: "https://api.anthropic.com" },
++          claudeCapabilities({ apiProvider: "firstParty", subscriptionType: "Claude Ultra", tokenSource: undefined,
++            effectiveBaseUrl: "https://api.anthropic.com" }),
 +          {},
 +        );
 +        assert.strictEqual(state.auth.claudeSubscriptionRoute, "subscription");
