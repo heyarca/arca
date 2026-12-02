@@ -50,10 +50,13 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
   const [bodyMissing, setBodyMissing] = useState(false);
   const [faceMissing, setFaceMissing] = useState(false);
   const live = size !== "nav" || colorId === undefined;
-  const { root, face, reaction, gestures } = usePetLife({ live, idle: mood === "idle", typing });
+  const fullSize = size !== "nav";
+  const { root, face, body, leftEar, rightEar, gestures } = usePetLife({ live, idle: mood === "idle", typing, fullSize });
+  const articulated = live && fullSize && !typing && !bodyMissing && !faceMissing;
+  const tint = tables ? `url(#${filterId})` : undefined;
   return (
     <span ref={root} className={`arca-pet arca-pet--${size}`} data-mood={mood} data-character={swatch.id}
-      data-reaction={reaction} aria-hidden="true" {...gestures}>
+      data-articulated={articulated || undefined} aria-hidden="true" {...gestures}>
       <span className="arca-pet-morph" ref={motion}><span className="arca-pet-art">
         {tables && (
           <svg className="arca-pet-defs" width="0" height="0" focusable="false">
@@ -67,25 +70,35 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
             </filter>
           </svg>
         )}
-        {faceMissing || (!live && !tables && !typing) ? <Layer key="finished" src={character} /> :
-          <Layer key="body" src={characterBody} fallback={character} filter={tables ? `url(#${filterId})` : undefined}
-            onFallback={() => setBodyMissing(true)} />}
-        {typing && !bodyMissing && <><span className="typing-eye typing-eye--left" /><span className="typing-eye typing-eye--right" /></>}
-        {!typing && !bodyMissing && !faceMissing && (live || tables) && (
+        {typing ? <>
+          <Layer key="body" src={characterBody} fallback={character} filter={tint}
+            onFallback={() => setBodyMissing(true)} />
+          {!bodyMissing && <><span className="typing-eye typing-eye--left" /><span className="typing-eye typing-eye--right" /></>}
+        </> : <span className="arca-pet-body" ref={body}>
+        <span className="arca-pet-base">
+          {faceMissing || (!live && !tables) ? <Layer key="finished" src={character} /> :
+            <Layer key="body" src={characterBody} fallback={character} filter={tint}
+              onFallback={() => setBodyMissing(true)} />}
+        </span>
+        {articulated && <>
+          <span className="arca-pet-ear arca-pet-ear--left" ref={leftEar}><Layer src={characterBody} filter={tint} /></span>
+          <span className="arca-pet-ear arca-pet-ear--right" ref={rightEar}><Layer src={characterBody} filter={tint} /></span>
+        </>}
+        {!bodyMissing && !faceMissing && (live || tables) && <>
           <span className="arca-pet-look" ref={face}>
             <span className="arca-pet-lids">
               <Layer src={characterFace} onFallback={() => setFaceMissing(true)} />
-              {live && <svg className="arca-pet-smile" viewBox="0 0 100 100" focusable="false">
-                <path d="M32 53 Q38.5 43 45 53 M61 53 Q67.5 43 74 53" />
+              {live && <svg className="arca-pet-eyes" viewBox="0 0 100 100" focusable="false">
+                <path className="arca-pet-eye--left" d="M34 44 C37 45.5 41 47.5 43.5 49.5 C45 51 39 53.5 35 56.5" />
+                <path className="arca-pet-eye--right" d="M67.3 46.6 C67.3 49 67.3 50 67.3 51 C67.3 52 67.3 53 67.3 54.2" />
               </svg>}
             </span>
           </span>
-        )}
-        {live && !typing && <>
-          <span className="arca-pet-blush" />
-          <span className="arca-pet-z" />
+          {live && <span className="arca-pet-blush" />}
         </>}
+        </span>}
       </span></span>
+      {live && fullSize && !typing && <span className="arca-pet-sleep"><span /><span /><span /></span>}
     </span>
   );
 }
