@@ -533,7 +533,8 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
+    let active = active_run(p);
+    json!({"activeRunId":active.and_then(|r|r["id"].as_str()),"activeRunStartedAt":active.and_then(|r|r["startedAt"].as_str().or_else(|| r["requestedAt"].as_str())),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});

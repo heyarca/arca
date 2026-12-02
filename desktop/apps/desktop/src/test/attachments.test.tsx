@@ -134,7 +134,7 @@ describe("composer attachments", () => {
     const { data } = chat({ sendFollowUp, listChatThreads: async () => [thread], readChatThread: async () => structuredClone(thread) });
     const editor = await open(data);
     fireEvent.paste(editor, { clipboardData: { files: [png()], types: ["Files"] } });
-    fireEvent.keyDown(editor, { key: "Enter" });
+    fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
     await waitFor(() => expect(sendFollowUp).toHaveBeenCalledTimes(1));
     const [, text, mode, , files] = sendFollowUp.mock.calls[0]!;
     expect([text, mode, files?.map(f => f.name)]).toEqual(["", { type: "queue_after_active" }, ["Screenshot.png"]]);

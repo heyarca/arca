@@ -99,10 +99,9 @@
 @container (max-width: 420px) {
   .composer-tools-right { width: 100%; }
 }
-.composer-status-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.composer-stop-task, .composer-follow-up button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--surface2); color: var(--ink); font: 500 12px/18px var(--font); }
-.composer-stop-task .icon { width: 13px; height: 13px; }
-.composer-follow-up { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.composer-follow-up button:last-child { color: var(--primaryGlyph); background: var(--primaryButton); border-color: transparent; }
+.composer-stop-task { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line2); border-radius: 50%; background: var(--surface2); color: var(--ink); }
+.composer-stop-task .icon { width: 14px; height: 14px; }
+.composer-unsent { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-radius: 10px; background: var(--surface); color: var(--dim); font: 500 13px/18px var(--font); }
+.composer-unsent span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .send-button { border-radius: var(--radius-bubble); }

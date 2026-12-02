@@ -204,6 +204,11 @@ pub(super) async fn send(
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
+    // Put a frame on the wire now. The renderer can dispatch follow-ups as
+    // soon as the first message is stored, even before any provider output.
+    if let Some(tx) = &frames {
+        emit(tx, "accepted", json!(null)).await;
+    }
     tokio::spawn(async move {
         let _turn = turn;
         match follow(
@@ -324,7 +329,17 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     .await
     .map_err(|_| Failure("thread subscription timed out"))??;
     let mid = input.message_id;
-    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"});
+    let (dispatch_mode, auto) = match input.dispatch_mode {
+        DispatchMode::SteerActive { ref target_run_id } => (
+            DispatchMode::QueueAfterActive,
+            active_run(&s.detail(id).await?).is_some_and(|run| run["id"] == target_run_id.as_str()),
+        ),
+        mode => (mode, false),
+    };
+    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
+    if auto {
+        command["deliveryIntent"] = json!("auto");
+    }
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
     }
