@@ -136,6 +136,7 @@ pub(super) fn admit(s: &App, id: &str) -> Result<Admission> {
 pub(super) struct Preview {
     checkpoint_id: String,
     latest_run_id: String,
+    snapshot: String,
     files: BTreeSet<String>,
     #[serde(default)]
     possibly_cleaned: BTreeSet<String>,
@@ -161,50 +162,69 @@ fn target<'a>(p: &'a Value, run: &str) -> Result<&'a Value> {
         .ok_or(Failure("preceding checkpoint unavailable"))
 }
 
-// Match the pinned engine's sparse repositoryRewindCheckpoint selection.
-fn repository_target<'a>(p: &'a Value, scope: &Value, ordinal: u64) -> Option<&'a Value> {
-    let candidates = || rows(p, "checkpoints").filter(|c| c["scopeId"] == scope["id"]);
-    let first = candidates()
-        .filter(|c| {
-            c["status"] == "ready"
-                && c["ordinalWithinScope"]
-                    .as_u64()
-                    .is_some_and(|n| n >= ordinal)
-        })
-        .min_by_key(|c| c["ordinalWithinScope"].as_u64())?;
-    let end = first["ordinalWithinScope"].as_u64()?;
-    if end != ordinal && !first["runId"].is_null() {
-        return None;
-    }
-    (!candidates().any(|c| {
-        !c["runId"].is_null()
-            && matches!(c["status"].as_str(), Some("missing" | "error"))
-            && c["ordinalWithinScope"]
-                .as_u64()
-                .is_some_and(|n| n > ordinal && n < end)
-    }))
-    .then_some(first)
+fn turn_start_ref<'a>(p: &'a Value, run: &str) -> Result<&'a str> {
+    selected(p, run)?["turnStartRef"]
+        .as_str()
+        .filter(|reference| reference.starts_with("refs/t3/"))
+        .ok_or(Failure("turn-start workspace snapshot unavailable"))
 }
 
-async fn paths(cwd: &FsPath, args: &[&str], scope: &[String]) -> Result<Vec<String>> {
-    let out = tokio::process::Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .arg("--")
-        .arg(".")
-        .args(scope)
-        .output()
-        .await?;
+async fn paths(cwd: &FsPath, args: &[&str]) -> Result<Vec<String>> {
+    let mut git = tokio::process::Command::new("git");
+    git.current_dir(cwd).args(args).args(["--", "."]);
+    path_output(git).await
+}
+
+async fn path_output(mut git: tokio::process::Command) -> Result<Vec<String>> {
+    let out = git.output().await?;
     if !out.status.success() {
         return Err(Failure("could not compare checkpoint to workspace"));
     }
     let names =
         String::from_utf8(out.stdout).map_err(|_| Failure("file name cannot be displayed"))?;
-    Ok(names.split_terminator('\0').map(str::to_owned).collect())
+    names
+        .split_terminator('\0')
+        .map(|name| {
+            if FsPath::new(name)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                Ok(name.to_owned())
+            } else {
+                Err(Failure("invalid checkpoint file"))
+            }
+        })
+        .collect()
 }
 
 async fn plan(p: &Value, root: &FsPath, run: &str) -> Result<Preview> {
     let before = target(p, run)?;
+    if rows(p, "checkpointScopes").any(|scope| scope["repositoryPath"].is_string()) {
+        return Err(Failure(
+            "turn-start snapshots unavailable for tracked repositories",
+        ));
+    }
+    // The engine resets the real index after restore. Refuse to discard staged content.
+    if !paths(
+        root,
+        &["diff", "--cached", "--no-renames", "--name-only", "-z"],
+    )
+    .await?
+    .is_empty()
+    {
+        return Err(Failure("file restore would discard staged changes"));
+    }
+    let reference = turn_start_ref(p, run)?;
+    let snapshot = tokio::process::Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
+        .output()
+        .await?;
+    if !snapshot.status.success() {
+        return Err(Failure("turn-start workspace snapshot unavailable"));
+    }
+    let snapshot = String::from_utf8(snapshot.stdout)
+        .map_err(|_| Failure("invalid turn-start workspace snapshot"))?;
     let latest = rows(p, "runs")
         .filter(|r| r["status"] != "rolled_back" && r["status"] != "cancelled")
         .max_by_key(|r| r["ordinal"].as_u64())
@@ -212,124 +232,71 @@ async fn plan(p: &Value, root: &FsPath, run: &str) -> Result<Preview> {
         .ok_or(Failure("missing run"))?;
     let mut files = BTreeSet::new();
     let mut possibly_cleaned = BTreeSet::new();
-    let mut targets = 0;
-    for scope in rows(p, "checkpointScopes") {
-        let snapshot = if scope["id"] == before["scopeId"] {
-            (before["status"] == "ready").then_some(before)
-        } else if scope["repositoryPath"].is_string() {
-            repository_target(p, scope, before["appRunOrdinal"].as_u64().unwrap_or(0))
-        } else {
-            None
-        };
-        let Some(snapshot) = snapshot else { continue };
-        let cwd = FsPath::new(
-            scope["cwd"]
-                .as_str()
-                .ok_or(Failure("missing checkpoint folder"))?,
-        )
-        .canonicalize()?;
-        let prefix = cwd
-            .strip_prefix(root)
-            .map_err(|_| Failure("checkpoint outside thread workspace"))?;
-        let reference = snapshot["ref"]
-            .as_str()
-            .filter(|r| r.starts_with("refs/t3/"))
-            .ok_or(Failure("invalid checkpoint ref"))?;
-        targets += 1;
-        let mut exclusions = Vec::new();
-        for nested in rows(p, "checkpointScopes").filter(|s| s["repositoryPath"].is_string()) {
-            let nested = FsPath::new(
-                nested["cwd"]
-                    .as_str()
-                    .ok_or(Failure("missing checkpoint folder"))?,
-            )
-            .canonicalize()?;
-            if let Ok(relative) = nested.strip_prefix(&cwd)
-                && !relative.as_os_str().is_empty()
-            {
-                exclusions.push(relative.to_string_lossy().into_owned());
-            }
-        }
-        // The engine keeps the outer repository's submodule entry in its restore.
-        if !exclusions.is_empty() {
-            let modules = std::fs::read_to_string(cwd.join(".gitmodules")).unwrap_or_default();
-            for (key, value) in modules.lines().filter_map(|l| l.split_once('=')) {
-                if key.trim().eq_ignore_ascii_case("path") {
-                    let path = value.trim().replace('"', "").replace('\\', "/");
-                    exclusions.retain(|x| x != path.trim_end_matches('/'));
-                }
-            }
-        }
-        let specs: Vec<_> = exclusions
-            .iter()
-            .map(|name| format!(":(exclude,literal){name}"))
-            .collect();
-        let mut changed_rules = Vec::new();
-        // Restore resets staging and cleans untracked files, including later edits.
-        for args in [
+    let index = tempfile::tempdir()?;
+    let mut git = tokio::process::Command::new("git");
+    git.current_dir(root)
+        .env("GIT_INDEX_FILE", index.path().join("index"))
+        .args(["read-tree", reference]);
+    if !git.output().await?.status.success() {
+        return Err(Failure("could not read turn-start snapshot"));
+    }
+    let mut git = tokio::process::Command::new("git");
+    git.current_dir(root)
+        .env("GIT_INDEX_FILE", index.path().join("index"))
+        .args([
+            "diff-files",
+            "--no-ext-diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+        ]);
+    // A new index has no stat cache. Refresh it so unchanged files do not appear in the preview.
+    let mut refresh = tokio::process::Command::new("git");
+    refresh
+        .current_dir(root)
+        .env("GIT_INDEX_FILE", index.path().join("index"))
+        .args(["update-index", "--refresh"]);
+    let refreshed = refresh.output().await?;
+    if !matches!(refreshed.status.code(), Some(0 | 1)) {
+        return Err(Failure("could not refresh turn-start snapshot"));
+    }
+    files.extend(path_output(git).await?);
+    let mut git = tokio::process::Command::new("git");
+    git.current_dir(root)
+        .env("GIT_INDEX_FILE", index.path().join("index"))
+        .args(["ls-files", "--others", "--exclude-standard", "-z"]);
+    files.extend(path_output(git).await?);
+
+    let changed_rules: Vec<_> = files
+        .iter()
+        .filter_map(|name| {
+            let path = FsPath::new(name);
+            (path.file_name().is_some_and(|name| name == ".gitignore"))
+                .then(|| path.parent())
+                .flatten()
+        })
+        .collect();
+    if !changed_rules.is_empty() {
+        for path in paths(
+            root,
             &[
-                "diff",
-                "--no-ext-diff",
-                "--no-renames",
-                "--relative",
-                "--name-only",
-                "-z",
-                reference,
-            ][..],
-            &[
-                "diff",
-                "--cached",
-                "--no-renames",
-                "--relative",
-                "--name-only",
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--directory",
+                "--exclude-standard",
                 "-z",
             ],
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-        ] {
-            for path in paths(&cwd, args, &specs).await? {
-                let path = FsPath::new(&path);
-                if path
-                    .components()
-                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
-                {
-                    return Err(Failure("invalid checkpoint file"));
-                }
-                if path.file_name().is_some_and(|name| name == ".gitignore")
-                    && let Some(parent) = path.parent()
-                {
-                    changed_rules.push(parent.to_owned());
-                }
-                files.insert(prefix.join(path).to_string_lossy().into_owned());
-            }
-        }
-        // The engine restores ignore rules before running clean. Git can expose files
-        // that are ignored now, so show affected directories separately for confirmation.
-        if !changed_rules.is_empty() {
-            for path in paths(
-                &cwd,
-                &[
-                    "ls-files",
-                    "--others",
-                    "--ignored",
-                    "--directory",
-                    "--exclude-standard",
-                    "-z",
-                ],
-                &specs,
-            )
-            .await?
+        )
+        .await?
+        {
+            if changed_rules
+                .iter()
+                .any(|parent| FsPath::new(&path).starts_with(parent))
             {
-                if changed_rules
-                    .iter()
-                    .any(|parent| FsPath::new(&path).starts_with(parent))
-                {
-                    possibly_cleaned.insert(prefix.join(path).to_string_lossy().into_owned());
-                }
+                possibly_cleaned.insert(path);
             }
         }
-    }
-    if targets == 0 {
-        return Err(Failure("no file snapshot to restore"));
     }
     Ok(Preview {
         checkpoint_id: before["id"]
@@ -337,6 +304,7 @@ async fn plan(p: &Value, root: &FsPath, run: &str) -> Result<Preview> {
             .ok_or(Failure("missing checkpoint"))?
             .to_owned(),
         latest_run_id: latest.to_owned(),
+        snapshot,
         files,
         possibly_cleaned,
     })
@@ -409,7 +377,7 @@ pub(super) async fn revert(
         return Err(Failure("workspace changed; review again"));
     }
     let request = format!("arca-rewind:{}:{run}", random_id());
-    let command = json!({"type":"checkpoint.rollback","commandId":request,"threadId":id,"scopeId":target(&p,&run)?["scopeId"],"checkpointId":checked.checkpoint_id,"restoreFiles":true});
+    let command = json!({"type":"checkpoint.rollback","commandId":request,"threadId":id,"scopeId":target(&p,&run)?["scopeId"],"checkpointId":checked.checkpoint_id,"restoreFiles":true,"restoreBeforeRunId":run});
     s.rpc()
         .await?
         .unary("orchestration.dispatchCommand", &command)
@@ -474,14 +442,19 @@ mod tests {
     }
 
     #[test]
-    fn sparse_repository_uses_its_baseline_and_never_the_next_runs_changes() {
-        let scope = json!({"id":"nested"});
-        let mut p = json!({"checkpoints":[
-            {"scopeId":"nested","ordinalWithinScope":3,"status":"ready","runId":null,"id":"baseline"},
-            {"scopeId":"nested","ordinalWithinScope":4,"status":"ready","runId":"four","id":"after"}
-        ]});
-        assert_eq!(repository_target(&p, &scope, 1).unwrap()["id"], "baseline");
-        p["checkpoints"][0]["runId"] = json!("three");
-        assert!(repository_target(&p, &scope, 1).is_none());
+    fn refuses_file_restore_without_a_turn_start_snapshot() {
+        let mut projection = json!({
+            "runs": [{"id":"edit","status":"completed"}],
+            "checkpointScopes": [{"kind":"root_run","id":"root"}],
+            "checkpoints": [{"status":"ready","runId":"edit","appRunOrdinal":2,"scopeId":"root",
+                "ref":"refs/t3/checkpoints/ordinal/2"}],
+        });
+        assert!(turn_start_ref(&projection, "edit").is_err());
+        projection["checkpoints"][0]["turnStartRef"] =
+            json!("refs/t3/checkpoints/ordinal/1-turn-start");
+        assert_eq!(
+            turn_start_ref(&projection, "edit").unwrap(),
+            "refs/t3/checkpoints/ordinal/1-turn-start",
+        );
     }
 }
