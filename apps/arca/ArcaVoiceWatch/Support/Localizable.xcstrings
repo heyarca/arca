@@ -1,0 +1,28 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Start or Stop Arca Recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arca 녹음 시작/중지"
+          }
+        }
+      }
+    },
+    "Could not change recording state.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹음 상태를 바꾸지 못했어요."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

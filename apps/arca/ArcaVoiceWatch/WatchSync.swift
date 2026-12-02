@@ -10,7 +10,7 @@ import WatchConnectivity
 final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchSync()
 
-    private var didSweepOrphans = false
+    @MainActor private var didSweepOrphans = false
 
     func activate() {
         guard WCSession.isSupported() else { return }
@@ -21,13 +21,19 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
 
     /// `kind` tells the phone how to title it: a meeting recording or a quick
     /// held-button memo.
+    @MainActor
     func send(file: URL, duration: TimeInterval, createdAt: Date, kind: String = "meeting") {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        let filename = file.lastPathComponent
+        guard !WCSession.default.outstandingFileTransfers.contains(where: {
+            $0.file.fileURL.lastPathComponent == filename
+        }) else { return }
         WCSession.default.transferFile(file, metadata: [
             "duration": duration,
             "createdAt": createdAt.timeIntervalSince1970,
             "kind": kind,
         ])
-        Task { @MainActor in WatchTransferStatus.shared.began() }
+        WatchTransferStatus.shared.began()
     }
 
     /// Ships a finished focus measurement to the iPhone, which scores it against
@@ -155,25 +161,20 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         }
     }
 
-    /// A recording only reaches the phone from `WatchRecorder.stopAndSend()`.
-    /// If the Watch app died before that ran — force quit, battery saver,
-    /// watchdog — the audio is still sitting in Documents with nobody to hand
-    /// it over. Sweep those up so a lost meeting becomes a late one.
-    ///
-    /// Runs once per launch, right after activation (transfers can only be
-    /// queued on an activated session), and before any recording can have
-    /// started. A no-op when there is nothing stranded.
-    private func sweepOrphans(_ session: WCSession) {
+    @MainActor
+    private func sweepOrphans() async {
         guard !didSweepOrphans else { return }
         didSweepOrphans = true
-
-        // File transfers survive app launches, so anything already queued from
-        // a previous run would otherwise be sent twice. Matched by name
-        // because WatchConnectivity may hand back its own copy's URL.
-        let queued = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
-        for url in WatchRecordingStore.orphanedRecordings()
-        where !queued.contains(url.lastPathComponent) {
-            NSLog("[ArcaVoice] watch: resending stranded recording %@", url.lastPathComponent)
+        await Task.detached(priority: .utility) {
+            for folder in WatchRecordingStore.interruptedFolders() {
+                do {
+                    _ = try WatchRecordingStore.finishSegments(in: folder)
+                } catch {
+                    NSLog("[ArcaVoice] watch: recording recovery failed: %@", error.localizedDescription)
+                }
+            }
+        }.value
+        for url in WatchRecordingStore.orphanedRecordings() {
             send(file: url,
                  duration: WatchRecordingStore.estimatedDuration(of: url),
                  createdAt: WatchRecordingStore.createdAt(of: url))
@@ -183,9 +184,10 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
                  error: Error?) {
         let pending = session.outstandingFileTransfers.count
-        Task { @MainActor in WatchTransferStatus.shared.setOutstanding(pending) }
-        guard activationState == .activated else { return }
-        sweepOrphans(session)
+        Task { @MainActor in
+            WatchTransferStatus.shared.setOutstanding(pending)
+            if activationState == .activated { await sweepOrphans() }
+        }
     }
 
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
