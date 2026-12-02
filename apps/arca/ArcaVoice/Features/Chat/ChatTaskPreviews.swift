@@ -340,6 +340,8 @@ enum ChatTaskPreviews {
 
     /// Writes one PNG per scene into `dir`.
     static func render(to dir: URL) {
+        // `-arcaTodayOnly`: just the Today directions (Features/Today/TodayPreviews.swift).
+        if TodayPreviews.isRequested { TodayPreviews.render(to: dir); return }
         LibraryPeopleDirectory.shared.setPreviewPeople([], photos: [:])
         NotchCraftPreviews.assertDashboardPresentationLifetime()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
