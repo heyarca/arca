@@ -40,6 +40,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [error, setError] = useState(false);
   const [importCount, setImportCount] = useState<number>();
+  const [attention, setAttention] = useState<{ name: string; reason: string }[]>([]);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<{ id: string; kind: "auth-status" | "install-status" } | null>(null);
@@ -139,15 +140,17 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
   return <section className="ai-setup" aria-label={t("aiConnect")}>
     <header><ArcaPet size="card" colorId="arca" /><div><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></div></header>
     {data.importT3Providers && <button type="button" disabled={locked} onClick={async () => {
-      setBusy(true); setError(false); setImportCount(undefined);
+      setBusy(true); setError(false); setImportCount(undefined); setAttention([]);
       try {
         const result = await data.importT3Providers!();
         setImportCount(result.imported.length);
+        setAttention(result.attention ?? []);
         setRevision(value => value + 1);
         window.dispatchEvent(new Event("arca:providers-changed"));
       } catch { setError(true); } finally { setBusy(false); }
     }}>{t("aiImportT3")}</button>}
     {importCount !== undefined && <p role="status">{t("aiImportedT3").replace("{count}", String(importCount))}</p>}
+    {attention.map(row => <p key={row.name} role="status">{t(row.reason === "signIn" ? "aiT3SignIn" : "aiT3Credential").replace("{name}", row.name)}</p>)}
     {!providers.length && !error && <p role="status">{t("aiChecking")}</p>}
     {loginRow && <ProviderLoginPanel login={login} name={loginRow.name} onRetry={() => void run(loginRow, "login")}
       onOpenLink={url => data.openMarkdownLink(url).catch(() => undefined)}

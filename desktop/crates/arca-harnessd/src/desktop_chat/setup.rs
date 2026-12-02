@@ -89,6 +89,8 @@ pub(super) async fn import_t3(State(s): State<App>) -> Result<Json<Value>> {
     }) {
         return Err(Failure("invalid imported connection map"));
     }
+    let secrets = home.join(".t3/userdata/secrets");
+    let mut attention = Vec::new();
     let mut jobs = Vec::new();
     for (source_id, row) in rows {
         if source_id.is_empty()
@@ -103,38 +105,12 @@ pub(super) async fn import_t3(State(s): State<App>) -> Result<Json<Value>> {
         if !instance["driver"].is_string() {
             continue;
         }
-        if let Some(vars) = instance["environment"].as_array_mut() {
-            for variable in vars {
-                if variable.get("secret").is_some() || variable["value"].is_object() {
-                    return Err(Failure(
-                        "Connect the referenced T3 secret provider before importing",
-                    ));
-                }
-                if variable["valueRedacted"] == true {
-                    let name = variable["name"]
-                        .as_str()
-                        .ok_or(Failure("invalid T3 connection environment"))?;
-                    let secret = home.join(".t3/userdata/secrets").join(format!(
-                        "provider-env-{}-{}.bin",
-                        encode(source_id),
-                        encode(name)
-                    ));
-                    let value = std::fs::read_to_string(secret)
-                        .map_err(|_| Failure("T3 connection credential is unavailable"))?;
-                    variable["value"] = json!(value);
-                    variable.as_object_mut().unwrap().remove("valueRedacted");
-                }
-            }
+        if let Err(reason) = prepare_instance(&mut instance, &secrets, source_id) {
+            attention.push(json!({"name":source_id,"reason":reason.0}));
+            continue;
         }
-        let driver = instance["driver"].as_str().unwrap().to_owned();
-        if let Some(config) = instance.get_mut("config") {
-            restore_config(
-                config,
-                &home.join(".t3/userdata/secrets"),
-                source_id,
-                &driver,
-                None,
-            )?;
+        if instance["config"]["setupMode"] == "managed" && instance["driver"] == "codex" {
+            attention.push(json!({"name":source_id,"reason":"signIn"}));
         }
         let id = imported_id(source_id, &mut mapping, &Value::Object(existing.clone()));
         existing.insert(id.clone(), instance.clone());
@@ -155,7 +131,45 @@ pub(super) async fn import_t3(State(s): State<App>) -> Result<Json<Value>> {
     }
     rpc.unary("server.refreshProviders", &json!({"fresh":true}))
         .await?;
-    Ok(Json(json!({"imported":imported})))
+    Ok(Json(json!({"imported":imported,"attention":attention})))
+}
+
+fn prepare_instance(
+    instance: &mut Value,
+    secrets: &std::path::Path,
+    source_id: &str,
+) -> Result<()> {
+    if let Some(vars) = instance
+        .get_mut("environment")
+        .and_then(Value::as_array_mut)
+    {
+        for variable in vars {
+            if variable.get("secret").is_some() || variable["value"].is_object() {
+                return Err(Failure(
+                    "Connect the referenced T3 secret provider before importing",
+                ));
+            }
+            if variable["valueRedacted"] == true {
+                let name = variable["name"]
+                    .as_str()
+                    .ok_or(Failure("invalid T3 connection environment"))?;
+                let secret = secrets.to_owned().join(format!(
+                    "provider-env-{}-{}.bin",
+                    encode(source_id),
+                    encode(name)
+                ));
+                let value = std::fs::read_to_string(secret)
+                    .map_err(|_| Failure("T3 connection credential is unavailable"))?;
+                variable["value"] = json!(value);
+                variable.as_object_mut().unwrap().remove("valueRedacted");
+            }
+        }
+    }
+    let driver = instance["driver"].as_str().unwrap().to_owned();
+    if let Some(config) = instance.get_mut("config") {
+        restore_config(config, secrets, source_id, &driver, None)?;
+    }
+    Ok(())
 }
 
 fn encode(text: &str) -> String {

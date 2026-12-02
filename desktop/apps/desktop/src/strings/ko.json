@@ -1,4 +1,6 @@
 {
+  "aiT3SignIn": "관리형 계정 {name}은 Arca에서 로그인해야 연결됩니다.",
+  "aiT3Credential": "{name} 연결을 가져오려면 T3 인증 정보가 필요합니다.",
   "aiImportT3": "T3 연결 가져오기",
   "aiImportedT3": "T3 연결 {count}개를 가져왔습니다.",
   "meetingModel": "회의록 모델",
