@@ -437,6 +437,9 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
+            if let (Some(row), Some(state)) = (row.as_object_mut(), threads::shell_state(t).as_object()) {
+                row.extend(state.clone());
+            }
             if let Some(count) = t["visibleItemCount"].as_u64() {
                 row["empty"] = json!(count == 0 && t["latestRunId"].is_null());
             }

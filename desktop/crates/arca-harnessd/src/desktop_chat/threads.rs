@@ -4,31 +4,184 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum Manage {
-    Rename { title: String },
+    Rename {
+        title: String,
+    },
     Pin,
     Unpin,
     Archive,
     Unarchive,
+    /// The person opened the thread (`opened`), or new work finished on the open one.
+    Visit {
+        #[serde(default)]
+        opened: bool,
+    },
+    MarkUnread,
+    /// Settles the thread; `expected_run` keeps a run that started meanwhile from being hidden.
+    Settle {
+        #[serde(default, rename = "expectedRunId")]
+        expected_run: Option<String>,
+    },
+    Unsettle {
+        #[serde(default, rename = "restoreUnsettledAt")]
+        restore: Option<String>,
+    },
+    Snooze {
+        until: String,
+    },
+    Unsnooze,
+    AutoSettle {
+        enabled: bool,
+    },
+    RegenerateTitle,
+    PinReorder {
+        #[serde(rename = "orderKey")]
+        order_key: String,
+    },
+    ActiveReorder {
+        #[serde(rename = "orderKey")]
+        order_key: String,
+    },
+}
+
+fn iso_now() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+fn parse_time(value: &str) -> Result<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+        .map(|t| t.to_offset(time::UtcOffset::UTC))
+        .map_err(|_| Failure("invalid time"))
+}
+
+/// An RFC 3339 time as the engine's ISO date-time, re-formatted so nothing else reaches the command.
+fn iso(value: &str) -> Result<String> {
+    parse_time(value)?
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| Failure("invalid time"))
+}
+
+fn token(value: &str, what: &'static str) -> Result<String> {
+    let ok = !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b));
+    ok.then(|| value.to_owned()).ok_or(Failure(what))
 }
 
 /// The engine command for one sidebar action.
 pub(super) fn manage_command(id: &str, action: &Manage) -> Result<Value> {
     let kind = match action {
-        Manage::Rename { .. } => "thread.metadata.update",
+        Manage::Rename { .. } | Manage::RegenerateTitle => "thread.metadata.update",
         Manage::Pin => "thread.pin",
         Manage::Unpin => "thread.unpin",
         Manage::Archive => "thread.archive",
         Manage::Unarchive => "thread.unarchive",
+        Manage::Visit { .. } => "thread.visit",
+        Manage::MarkUnread => "thread.mark-unread",
+        Manage::Settle { .. } => "thread.settle",
+        Manage::Unsettle { .. } => "thread.unsettle",
+        Manage::Snooze { .. } => "thread.snooze",
+        Manage::Unsnooze => "thread.unsnooze",
+        Manage::AutoSettle { .. } => "thread.auto-settle.set",
+        Manage::PinReorder { .. } => "thread.pin.reorder",
+        Manage::ActiveReorder { .. } => "thread.active.reorder",
     };
     let mut command = json!({"type":kind,"commandId":random_id(),"threadId":id});
-    if let Manage::Rename { title } = action {
-        let title = title.trim();
-        if title.is_empty() {
-            return Err(Failure("invalid chat title"));
+    match action {
+        Manage::Rename { title } => {
+            let title = title.trim();
+            if title.is_empty() {
+                return Err(Failure("invalid chat title"));
+            }
+            command["title"] = json!(title.chars().take(80).collect::<String>());
         }
-        command["title"] = json!(title.chars().take(80).collect::<String>());
+        Manage::RegenerateTitle => command["regenerateTitle"] = json!(true),
+        Manage::Visit { opened } => {
+            command["visitedAt"] = json!(iso_now());
+            if *opened {
+                command["opened"] = json!(true);
+            }
+        }
+        Manage::Settle { expected_run } => {
+            if let Some(run) = expected_run {
+                command["expectedLatestRunId"] = json!(token(run, "invalid run")?);
+            }
+        }
+        Manage::Unsettle { restore } => {
+            command["reason"] = json!("user");
+            if let Some(at) = restore {
+                command["restoreUnsettledAt"] = json!(iso(at)?);
+            }
+        }
+        Manage::Snooze { until } => {
+            if parse_time(until)? <= time::OffsetDateTime::now_utc() {
+                return Err(Failure("snooze time has passed"));
+            }
+            command["snoozedUntil"] = json!(iso(until)?);
+        }
+        Manage::Unsnooze => command["reason"] = json!("user"),
+        Manage::AutoSettle { enabled } => command["enabled"] = json!(enabled),
+        Manage::PinReorder { order_key } | Manage::ActiveReorder { order_key } => {
+            command["orderKey"] = json!(token(order_key, "invalid order")?);
+        }
+        _ => {}
     }
     Ok(command)
+}
+
+/// What the sidebar needs from an engine thread shell beyond a plain row: pending requests, the
+/// latest run, read state, settle/snooze state, lineage and where the thread works.
+pub(super) fn shell_state(t: &Value) -> Value {
+    let updated = t["updatedAt"].as_str();
+    let status = t["status"].as_str().unwrap_or("idle");
+    let terminal = matches!(
+        status,
+        "idle" | "completed" | "interrupted" | "failed" | "cancelled" | "rolled_back"
+    );
+    let latest = t["latestRunId"].as_str().map(|run| {
+        let done = t.get("latestRunCompletedAt");
+        json!({
+            "id":run,
+            "status":if status == "idle" { "completed" } else { status },
+            "requestedAt":t["latestRunRequestedAt"],
+            "startedAt":t["latestRunStartedAt"],
+            "completedAt":match done {
+                Some(v) => v.clone(),
+                None if terminal => json!(updated),
+                None => Value::Null,
+            },
+        })
+    });
+    let request = t["pendingRuntimeRequest"].as_object().map(|r| {
+        json!({"kind":r.get("kind"),"createdAt":r.get("createdAt"),"blocking":r.get("blocking")})
+    });
+    let pull = [&t["linkedPullRequest"], &t["branchPullRequest"]]
+        .into_iter()
+        .find(|p| p["number"].is_u64())
+        .map(|p| json!({"number":p["number"],"url":p["url"]}));
+    json!({
+        "pendingRuntimeRequest":request,
+        "latestRun":latest,
+        "lastVisitedAt":t["lastVisitedAt"],
+        "settledOverride":t["settledOverride"],
+        "settledAt":t["settledAt"],
+        "unsettledAt":t["unsettledAt"],
+        "snoozedUntil":t["snoozedUntil"],
+        "snoozedAt":t["snoozedAt"],
+        "autoSettle":t["autoSettleDisabledAt"].is_null(),
+        "hasActionableProposedPlan":t["hasActionableProposedPlan"] == true,
+        "lineage":t["lineage"],
+        "branch":t["branch"],
+        "worktreePath":t["worktreePath"],
+        "pullRequest":pull,
+        "pinOrderKey":t["pinOrderKey"],
+        "activeOrderKey":t["activeOrderKey"],
+        "blockedOnThreadWait":t["blockedOnThreadWait"] == true,
+    })
 }
 
 pub(super) async fn manage(
@@ -230,6 +383,83 @@ mod tests {
             .is_err()
         );
         assert!(serde_json::from_value::<Manage>(json!({"action":"delete"})).is_err());
+    }
+
+    #[test]
+    fn attention_actions_map_to_engine_commands_and_validate_input() {
+        let act = |v: Value| serde_json::from_value::<Manage>(v).unwrap();
+        let visit = manage_command("t", &act(json!({"action":"visit","opened":true}))).unwrap();
+        assert_eq!(visit["type"], "thread.visit");
+        assert_eq!(visit["opened"], true);
+        assert!(parse_time(visit["visitedAt"].as_str().unwrap()).is_ok());
+        assert_eq!(
+            manage_command("t", &act(json!({"action":"mark_unread"}))).unwrap()["type"],
+            "thread.mark-unread"
+        );
+        let settle = manage_command("t", &act(json!({"action":"settle","expectedRunId":"run-1"}))).unwrap();
+        assert_eq!(settle["type"], "thread.settle");
+        assert_eq!(settle["expectedLatestRunId"], "run-1");
+        assert!(manage_command("t", &act(json!({"action":"settle","expectedRunId":"a b"}))).is_err());
+        let unsettle = manage_command(
+            "t",
+            &act(json!({"action":"unsettle","restoreUnsettledAt":"2026-12-03T05:30:00+09:00"})),
+        )
+        .unwrap();
+        assert_eq!(unsettle["reason"], "user");
+        assert_eq!(unsettle["restoreUnsettledAt"], "2026-12-02T20:30:00Z");
+        let later = (time::OffsetDateTime::now_utc() + time::Duration::hours(2))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let snooze = manage_command("t", &act(json!({"action":"snooze","until":later}))).unwrap();
+        assert_eq!(snooze["type"], "thread.snooze");
+        assert!(snooze["snoozedUntil"].as_str().is_some());
+        assert!(manage_command("t", &act(json!({"action":"snooze","until":"2020-01-01T00:00:00Z"}))).is_err());
+        assert!(manage_command("t", &act(json!({"action":"snooze","until":"tomorrow"}))).is_err());
+        assert_eq!(manage_command("t", &act(json!({"action":"unsnooze"}))).unwrap()["reason"], "user");
+        let auto = manage_command("t", &act(json!({"action":"auto_settle","enabled":false}))).unwrap();
+        assert_eq!((auto["type"].as_str(), auto["enabled"].as_bool()), (Some("thread.auto-settle.set"), Some(false)));
+        let title = manage_command("t", &act(json!({"action":"regenerate_title"}))).unwrap();
+        assert_eq!((title["type"].as_str(), title["regenerateTitle"].as_bool()), (Some("thread.metadata.update"), Some(true)));
+        let reorder = manage_command("t", &act(json!({"action":"pin_reorder","orderKey":"a0V"}))).unwrap();
+        assert_eq!((reorder["type"].as_str(), reorder["orderKey"].as_str()), (Some("thread.pin.reorder"), Some("a0V")));
+        assert_eq!(
+            manage_command("t", &act(json!({"action":"active_reorder","orderKey":"a1"}))).unwrap()["type"],
+            "thread.active.reorder"
+        );
+        assert!(manage_command("t", &act(json!({"action":"active_reorder","orderKey":"a b; rm"}))).is_err());
+    }
+
+    #[test]
+    fn shell_state_keeps_what_the_sidebar_status_needs() {
+        let shell = json!({
+            "id":"t","status":"failed","latestRunId":"run-9","latestRunCompletedAt":"2026-12-03T01:00:00Z",
+            "pendingRuntimeRequest":{"id":"r","kind":"command_approval","createdAt":"2026-12-03T00:59:00Z","blocking":true},
+            "lastVisitedAt":"2026-12-03T00:00:00Z","settledOverride":"settled","settledAt":"2026-12-03T02:00:00Z",
+            "snoozedUntil":"2026-12-04T00:00:00Z","autoSettleDisabledAt":"2026-12-02T00:00:00Z",
+            "hasActionableProposedPlan":true,
+            "lineage":{"parentThreadId":"p","relationshipToParent":"subagent","rootThreadId":"p"},
+            "branch":"feature","worktreePath":"/tmp/w","linkedPullRequest":{"number":7,"url":"https://example.invalid/7","repository":"a/b","projectId":"p"},
+            "pinOrderKey":"a0","updatedAt":"2026-12-03T01:00:00Z"
+        });
+        let row = shell_state(&shell);
+        assert_eq!(row["latestRun"]["status"], "failed");
+        assert_eq!(row["latestRun"]["completedAt"], "2026-12-03T01:00:00Z");
+        assert_eq!(row["pendingRuntimeRequest"]["kind"], "command_approval");
+        assert_eq!(row["lastVisitedAt"], "2026-12-03T00:00:00Z");
+        assert_eq!(row["settledOverride"], "settled");
+        assert_eq!(row["snoozedUntil"], "2026-12-04T00:00:00Z");
+        assert_eq!(row["autoSettle"], false);
+        assert_eq!(row["hasActionableProposedPlan"], true);
+        assert_eq!(row["lineage"]["relationshipToParent"], "subagent");
+        assert_eq!((row["branch"].as_str(), row["worktreePath"].as_str()), (Some("feature"), Some("/tmp/w")));
+        assert_eq!(row["pullRequest"], json!({"number":7,"url":"https://example.invalid/7"}));
+        assert_eq!(row["pinOrderKey"], "a0");
+        // An idle shell with a run reads as completed at its last update; none means no run.
+        let idle = shell_state(&json!({"status":"idle","latestRunId":"r","updatedAt":"2026-12-03T03:00:00Z"}));
+        assert_eq!(idle["latestRun"]["status"], "completed");
+        assert_eq!(idle["latestRun"]["completedAt"], "2026-12-03T03:00:00Z");
+        assert_eq!(idle["autoSettle"], true);
+        assert!(shell_state(&json!({"status":"idle"}))["latestRun"].is_null());
     }
 
     #[test]
