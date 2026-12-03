@@ -370,6 +370,13 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
     } } : {}),
     editProject: (id, change) => daemon().json<void>("POST", "/v3/chat/projects/" + encodeURIComponent(id), change),
+    listArchivedProjects: () => daemon().json("GET", "/v3/chat/projects?archived=1"),
+    createProject: (name) => daemon().json("POST", "/v3/chat/projects/new", { name }),
+    projectFromThread: (id) => daemon().json("POST", threadPath(id) + "/to-project", {}),
+    ...(shell.pickFolder ? { cloneProject: async (url: string) => {
+      const parent = await shell.pickFolder!();
+      return parent ? daemon().json<ChatProject>("POST", "/v3/chat/projects/clone", { url, parent }) : null;
+    } } : {}),
     ...(shell.pickFolder ? { moveProject: async (id: string) => {
       const path = await shell.pickFolder!();
       if (!path) return false;

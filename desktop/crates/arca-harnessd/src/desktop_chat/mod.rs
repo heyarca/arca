@@ -236,12 +236,15 @@ fn chat_router(app: App) -> Router {
             get(turns::attachment),
         )
         .route("/v3/chat/threads/{id}/delete", post(delete))
+        .route("/v3/chat/threads/{id}/to-project", post(projects::from_thread))
         .route("/v3/chat/threads/{id}/manage", post(threads::manage))
         .route("/v3/chat/archived", get(threads::archived))
         .route("/v3/chat/search", get(threads::search))
         .route("/v3/gestures", post(gesture))
         .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/projects/new", post(projects::create_new))
+        .route("/v3/chat/projects/clone", post(projects::clone_repo))
         .route("/v3/chat/projects/{id}", post(projects::edit))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
@@ -437,6 +440,9 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
+            if let (Some(row), Some(state)) = (row.as_object_mut(), threads::shell_state(t).as_object()) {
+                row.extend(state.clone());
+            }
             if let Some(count) = t["visibleItemCount"].as_u64() {
                 row["empty"] = json!(count == 0 && t["latestRunId"].is_null());
             }

@@ -17,3 +17,4 @@
 }
 @keyframes cp-scrim-in { from { opacity: 0; } }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .cp { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); } }
+.cp-detail { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--mute); font: 400 12px/16px var(--font); }

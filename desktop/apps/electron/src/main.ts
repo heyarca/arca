@@ -89,7 +89,8 @@ function alertsEnabled() {
 const alerts = chatAlertCoordinator({
   enabled: alertsEnabled,
   focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
-  badge: count => app.dock?.setBadge(count ? String(count) : ""),
+  // The dock badge counts the threads that need the person, as the sidebar reports them (arca:attention).
+  badge: () => undefined,
   refresh: thread => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:question-changed", thread);
   },
@@ -99,9 +100,13 @@ const alerts = chatAlertCoordinator({
     // Briefing notifications stay a fixed private copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
-      : kind === "briefing"
-        ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
-        : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
+      : kind === "approval"
+        ? (ko ? "승인이 필요한 작업이 있습니다." : "A chat needs your approval.")
+        : kind === "failed"
+          ? (ko ? "작업이 실패했습니다." : "Your chat run failed.")
+          : kind === "briefing"
+            ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+            : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();
@@ -137,6 +142,12 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     writeFileSync(alertFile(), value ? "on" : "off", { mode: 0o600 });
     if (!value) alerts.clear();
     return value;
+  });
+  // The sidebar's count of threads that need the person (approval, question, failure, unread result).
+  ipcMain.handle("arca:attention", (event, count: unknown) => {
+    trusted(event);
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 999) throw new Error("invalid count");
+    app.dock?.setBadge(count ? String(count) : "");
   });
   ipcMain.handle("arca:take-open-chat", event => {
     trusted(event);

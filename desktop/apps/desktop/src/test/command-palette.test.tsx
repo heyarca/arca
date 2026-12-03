@@ -147,6 +147,7 @@ describe("command palette in the app", () => {
     expect(dialog.getByText(labels.cpCommands)).toBeTruthy();
     expect(options()).toEqual([
       "New chat⌘N", "Open Memory", "Open Insights", "Open Connect", "Open World", "Open settings⌘,", "Search chats⌘F", "Show or hide terminal⌘J",
+      "New chat without a project⌥⌘N", "Toggle sidebar⌘B", "Theme: light", "Theme: dark", "Theme: follow system",
       "Release notes⌘1", "Weekend plan⌘2", "Tax filing⌘3",
     ]);
     expect(selected()).toBe("New chat⌘N");

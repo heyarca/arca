@@ -4,6 +4,7 @@ import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, release, type ComposerAttachment } from "../data/attachments";
+import { DROP_FILES_EVENT, noteDraft } from "../data/sidebarDrafts";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
@@ -136,6 +137,16 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
     if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
   }, [t, draftScope]);
+  // Files dropped on a sidebar row land in that thread's composer once it is the open one.
+  useEffect(() => {
+    if (!canAttach || !chat.selectedId) return;
+    const onDrop = (event: Event) => {
+      const { threadId, files } = (event as CustomEvent<{ threadId: string; files: File[] }>).detail;
+      if (threadId === chat.selectedId && files.length) attach(files);
+    };
+    window.addEventListener(DROP_FILES_EVENT, onDrop);
+    return () => window.removeEventListener(DROP_FILES_EVENT, onDrop);
+  }, [canAttach, chat.selectedId, attach]);
   const removeAttachment = useCallback((key: string) => setDrafts((current) => {
     const list = current[draftScope] ?? [];
     release(list.filter((item) => item.key === key));
@@ -490,7 +501,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || textDrafts.current.get(draftScope) || ""}
-          onDraftChange={text => { textDrafts.current.set(draftScope, text); }}
+          onDraftChange={text => { textDrafts.current.set(draftScope, text); noteDraft(chat.selectedId, text); }}
           onDetachedDraft={text => {
             const current = textDrafts.current.get(draftScope);
             textDrafts.current.set(draftScope, current ? current + "\n" + text : text);

@@ -599,6 +599,10 @@ pub(super) async fn follow(
                         desktop_event("refresh", id, &p["id"]);
                     }
                 }
+                // An approval is raised to the person the same way a question is.
+                if desktop_alert && approval_pending(&p) {
+                    desktop_event("approval", id, &p["id"]);
+                }
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
@@ -629,14 +633,24 @@ fn desktop_event(kind: &str, thread: &str, event: &Value) {
         );
     }
 }
-fn report_event(kind: &str, thread: &str, p: &Value) {
-    let signal = match (kind, p["status"].as_str()) {
-        ("run.updated", Some("completed" | "failed" | "cancelled" | "interrupted")) => "finished",
+/// The alert a run or request update raises on the desktop, if any.
+fn event_signal(kind: &str, p: &Value) -> Option<&'static str> {
+    Some(match (kind, p["status"].as_str()) {
+        ("run.updated", Some("failed")) => "failed",
+        ("run.updated", Some("completed" | "cancelled" | "interrupted")) => "finished",
         ("request", Some("pending")) if p["responseCapability"]["type"] == "live" => "question",
         ("request", _) => "refresh",
-        _ => return,
-    };
-    desktop_event(signal, thread, &p["id"]);
+        _ => return None,
+    })
+}
+/// A live approval waits for the person: anything pending that is not a question.
+fn approval_pending(p: &Value) -> bool {
+    p["kind"] != "user_input" && p["status"] == "pending" && p["responseCapability"]["type"] == "live"
+}
+fn report_event(kind: &str, thread: &str, p: &Value) {
+    if let Some(signal) = event_signal(kind, p) {
+        desktop_event(signal, thread, &p["id"]);
+    }
 }
 
 async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
@@ -946,5 +960,31 @@ mod question_tests {
             wire.map(|r| r["payload"].clone())
         );
         task.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_run_alerts_as_failed_and_other_endings_as_finished() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        assert_eq!(event_signal("run.updated", &run("failed")), Some("failed"));
+        for ended in ["completed", "cancelled", "interrupted"] {
+            assert_eq!(event_signal("run.updated", &run(ended)), Some("finished"));
+        }
+        assert_eq!(event_signal("run.updated", &run("running")), None);
+    }
+
+    #[test]
+    fn a_live_pending_approval_is_not_a_question_and_a_question_is_not_an_approval() {
+        let live = |kind: &str, status: &str| json!({"id":"q","kind":kind,"status":status,"responseCapability":{"type":"live"}});
+        assert!(approval_pending(&live("command_approval", "pending")));
+        assert!(!approval_pending(&live("user_input", "pending")));
+        assert!(!approval_pending(&live("command_approval", "resolved")));
+        assert!(!approval_pending(&json!({"kind":"command_approval","status":"pending","responseCapability":{"type":"async"}})));
+        assert_eq!(event_signal("request", &live("user_input", "pending")), Some("question"));
+        assert_eq!(event_signal("request", &live("user_input", "resolved")), Some("refresh"));
     }
 }

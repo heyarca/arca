@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld(
     chatAlerts: {
       enabled: () => ipcRenderer.invoke("arca:chat-alerts"),
       setEnabled: value => ipcRenderer.invoke("arca:chat-alerts", value),
+      setAttention: count => ipcRenderer.invoke("arca:attention", count),
       onOpen: listener => {
         let active = true;
         const forward = () => { void ipcRenderer.invoke("arca:take-open-chat").then(thread => {
