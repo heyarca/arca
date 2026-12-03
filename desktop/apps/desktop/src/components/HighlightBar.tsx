@@ -164,7 +164,7 @@ export function HighlightBar({ container, onGesture, onQuote }: {
           onQuote(open.selection.quote);
           document.getSelection()?.removeAllRanges();
           setOpen(null);
-        }}><span className="gesture-emoji" aria-hidden="true">❝</span><span>{t("quoteReply")}</span></button>}
+        }}><span>{t("quoteReply")}</span></button>}
       </div>
     </div>
   );

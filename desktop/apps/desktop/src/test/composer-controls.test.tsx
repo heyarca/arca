@@ -136,7 +136,7 @@ describe("composer controls", () => {
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
     const bar = within(await screen.findByRole("toolbar", { name: "Selection actions" }));
-    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute"]);
+    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute", labels.quoteReply]);
     fireEvent.click(bar.getByRole("button", { name: /Remember/ }));
     expect((await screen.findByRole("alert")).textContent).toBe(labels.highlightFailed.replace("{action}", "Remember"));
   });
