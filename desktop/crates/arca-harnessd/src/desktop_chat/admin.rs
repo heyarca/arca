@@ -76,6 +76,23 @@ fn plain(v: &Value) -> Value {
     }
 }
 
+/// A process command line without the environment the engine's process listing may append
+/// (`NAME=value` words): tokens and keys live there. Cut at the first such word.
+fn command_line(v: &Value, max: usize) -> Value {
+    let Some(text) = v.as_str() else {
+        return Value::Null;
+    };
+    let is_env = |word: &str| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty()
+                && !name.as_bytes()[0].is_ascii_digit()
+                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
+    };
+    let kept: Vec<&str> = text.split_whitespace().take_while(|w| !is_env(w)).collect();
+    json!(kept.join(" ").chars().take(max).collect::<String>())
+}
+
 fn short(v: &Value, max: usize) -> Value {
     v.as_str().map_or(Value::Null, |s| {
         json!(s.chars().take(max).collect::<String>())
@@ -172,7 +189,7 @@ fn diagnostics_view(trace: &Value, process: &Value, host: &Value) -> Value {
             "count": process["processCount"], "totalRssBytes": process["totalRssBytes"],
             "totalCpuPercent": process["totalCpuPercent"],
             "top": top.iter().take(8).map(|p| json!({
-                "pid": p["pid"], "command": short(&p["command"], 120), "cpuPercent": p["cpuPercent"],
+                "pid": p["pid"], "command": command_line(&p["command"], 120), "cpuPercent": p["cpuPercent"],
                 "rssBytes": p["rssBytes"], "elapsed": p["elapsed"],
             })).collect::<Vec<_>>(),
         },
@@ -1127,6 +1144,20 @@ mod tests {
 
     #[test]
     fn diagnostics_cut_long_command_lines_and_keep_the_heaviest_processes() {
+        assert_eq!(
+            command_line(
+                &json!("npm outdated @openai/codex ARCA_KEY=secret-value HOME=/x"),
+                120
+            ),
+            json!("npm outdated @openai/codex")
+        );
+        assert_eq!(
+            command_line(
+                &json!("claude --setting-sources=user,project --verbose"),
+                120
+            ),
+            json!("claude --setting-sources=user,project --verbose")
+        );
         let process = json!({"processCount":2,"totalRssBytes":9,"totalCpuPercent":1.5,"error":{"_tag":"None"},
             "processes":[{"pid":1,"command":"small","rssBytes":1,"cpuPercent":0,"elapsed":"0:01"},
                          {"pid":2,"command":"x".repeat(900),"rssBytes":8,"cpuPercent":1.5,"elapsed":"0:02"}]});
