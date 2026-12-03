@@ -136,6 +136,13 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   const wrapper = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => { setChoice(read(choiceKey(threadId), null)); }, [threadId]);
+  // A new chat started in a project picks up that project's default model.
+  useEffect(() => {
+    if (threadId) return;
+    const again = () => setChoice(read(choiceKey(null), null));
+    window.addEventListener("arca:new-chat-model", again);
+    return () => window.removeEventListener("arca:new-chat-model", again);
+  }, [threadId]);
   // The engine can start after the first paint, so an empty or failed read is retried when the
   // picker opens and when the window regains focus.
   const [refresh, setRefresh] = useState({ background: false });

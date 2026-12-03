@@ -99,3 +99,18 @@ it("renames and removes a project from its menu, and the list follows the engine
   await screen.findByText(labels.emptyChats);
   expect(edits).toEqual([{ id: "p", title: "Arca Notes" }, { id: "p", remove: true }]);
 });
+
+it("starts a new chat in a project with that project's default place and model", async () => {
+  const labels = catalogs.en;
+  localStorage.removeItem("arcaThreadModel:new");
+  render(<App data={fixtureData({
+    listProjects: async () => [{ id: "p", title: "Synthetic Orchard", workspaceRoot: "/synthetic/orchard", canWorktree: true,
+      defaultThreadEnvMode: "worktree", defaultModelSelection: { instanceId: "codex", model: "gpt-test" } }],
+    listChatThreads: async () => [],
+  })} />);
+  const list = within(await screen.findByRole("region", { name: labels.recentChats }));
+  await list.findByText("Synthetic Orchard");
+  fireEvent.click(list.getByRole("button", { name: labels.newChatInProject.replace("{project}", "Synthetic Orchard") }));
+  expect(JSON.parse(localStorage.getItem("arcaThreadModel:new") ?? "null")).toEqual({ provider: "codex", model: "gpt-test" });
+  expect(await screen.findByRole("radio", { name: labels.runInWorktree, checked: true })).toBeTruthy();
+});

@@ -186,7 +186,9 @@ export type ProjectAction = { id: string | null; name: string; command: string; 
 export type ProjectActions = { actions: ProjectAction[]; file: "missing" | "invalid" | "valid"; importable: ProjectAction[] };
 /** A folder the chat works in (a T3 project). */
 export type ProjectIcon = { kind: "emoji"; emoji: string } | { kind: "monogram"; text: string; color: string };
-export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean; pinned?: boolean; projectIcon?: ProjectIcon | null; archived?: boolean };
+export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean; pinned?: boolean; projectIcon?: ProjectIcon | null; archived?: boolean;
+  /** Project settings: the model and the place (folder or worktree) a new chat in this project starts with. */
+  defaultModelSelection?: { instanceId: string; model: string } | null; defaultThreadEnvMode?: "local" | "worktree" | null };
 export type ProjectChange = { title?: string; remove?: boolean; restore?: boolean; pinned?: boolean; projectIcon?: ProjectIcon; clearIcon?: boolean };
 export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =

@@ -506,7 +506,16 @@ export function useChat(data: DesktopData) {
     revealProject: data.revealProject,
     target,
     /// Opens a new chat in this project (null: Scratch).
-    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder", baseRef: null }); },
+    newChatIn: (projectId: string | null) => {
+      // A project's settings choose where its new chats start, and with which model (the picker reads it on the next open).
+      const project = projects.find((p) => p.id === projectId);
+      const workspace = project?.defaultThreadEnvMode === "worktree" && project.canWorktree ? "worktree" : "folder";
+      setTarget({ projectId, workspace, baseRef: null });
+      if (project?.defaultModelSelection) {
+        try { localStorage.setItem("arcaThreadModel:new", JSON.stringify({ provider: project.defaultModelSelection.instanceId, model: project.defaultModelSelection.model })); } catch { /* per-viewer only */ }
+        window.dispatchEvent(new Event("arca:new-chat-model"));
+      }
+    },
     setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null, worktreePath: null })),
     /// The branch a new worktree starts from (null: the project's current branch).
     setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef, worktreePath: null })),

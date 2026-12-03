@@ -32,7 +32,8 @@ fn project_row(p: &Value) -> Value {
         .and_then(worktree_branch)
         .is_some();
     json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"canWorktree":can_worktree,
-        "pinned":p["pinnedAt"].is_string(),"projectIcon":p["projectIcon"]})
+        "pinned":p["pinnedAt"].is_string(),"projectIcon":p["projectIcon"],
+        "defaultModelSelection":p["defaultModelSelection"],"defaultThreadEnvMode":p["defaultThreadEnvMode"]})
 }
 
 /// Projects taken off the list (the engine keeps their threads and files), newest first.
