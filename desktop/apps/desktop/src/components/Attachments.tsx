@@ -46,6 +46,7 @@ function ImagePreview({ url, name, onClose }: { url: string; name: string; onClo
   return <dialog ref={dialog} className="image-preview" aria-label={name} onClose={onClose}
     onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <img src={url} alt={name} />
+    {/^https?:/.test(url) && <a className="image-preview-save changed-action" href={url} download={name}>{t("imageSave")}</a>}
     <button type="button" className="icon-button subtle image-preview-close" aria-label={t("closeSheet")} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
   </dialog>;
 }

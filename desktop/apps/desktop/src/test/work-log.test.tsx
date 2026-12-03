@@ -71,3 +71,21 @@ it("lists a to-do's steps in order with their state", () => {
   const steps = [...document.querySelectorAll(".work-todo li")];
   expect(steps.map(li => [li.textContent, li.getAttribute("data-status")])).toEqual([["Read the code", "completed"], ["Write the fix", "running"]]);
 });
+
+it("keeps the open output of a running command current and stops when it finishes", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let calls = 0;
+  const read = vi.fn(async () => ({ output: `line ${++calls}`, outputTruncated: false, exitCode: null, status: "running" }));
+  const rows: ChatActivity[] = [{ id: "run", type: "command_execution", status: "running", detail: "tail -f log", hasOutput: true }];
+  const view = render(<LanguageProvider><WorkLog rows={rows} running threadId={thread} data={{ workOutput: read, copyMarkdownCode: vi.fn(async () => {}) }} /></LanguageProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Ran/ }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(document.querySelector(".work-detail .work-output")?.textContent).toBe("line 1");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+  expect(document.querySelector(".work-detail .work-output")?.textContent).toBe("line 3");
+  view.rerender(<LanguageProvider><WorkLog rows={[{ ...rows[0]!, status: "completed" }]} running={false} threadId={thread} data={{ workOutput: read, copyMarkdownCode: vi.fn(async () => {}) }} /></LanguageProvider>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const settled = read.mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(read.mock.calls.length).toBe(settled);
+});

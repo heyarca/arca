@@ -188,3 +188,4 @@
 .chat-phone-offer:empty { display: none; }
 .chat-phone-offer .phone-offer { flex-wrap: wrap; justify-content: center; }
 .chat-phone-offer .phone-offer { gap: 8px; padding-block: 4px; }
+.image-preview-save { position: absolute; left: 10px; bottom: 10px; padding: 6px 12px; border-radius: 999px; color: #fff; background: rgb(0 0 0 / 50%); text-decoration: none; font: 500 13px/18px var(--font); }

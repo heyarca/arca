@@ -9,6 +9,7 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { Icon } from "./Icon";
 import "../styles/model-picker.css";
+import "../styles/chat-runs.css";
 
 // The composer's model picker, in the style of T3 Code's: provider rail, search, model list with
 // ⌘1…⌘9 while open, favourites, reasoning level, speed and access mode. Everything comes from the
@@ -187,6 +188,31 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     onSelection?.(resolved ? { provider: resolved.provider.id, model: resolved.model.id, reasoningLevel: resolved.reasoning?.id,
       speed: resolved.speed?.id, accessMode: resolved.access } : undefined);
   }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access]);
+  // ⌘⇧M opens the picker and ⌘⇧E steps the effort to the next level (T3). An IME or the terminal keeps its keys.
+  const levels = resolved?.model.reasoning ?? [];
+  const cycle = () => {
+    if (!resolved || levels.length < 2) return;
+    const at = levels.findIndex(level => level.id === resolved.reasoning?.id);
+    pick({ provider: resolved.provider.id, model: resolved.model.id, reasoning: levels[(at + 1) % levels.length]!.id });
+    setEffortNote(optionLabel(levels[(at + 1) % levels.length]!, t));
+  };
+  const [effortNote, setEffortNote] = useState<string | null>(null);
+  useEffect(() => { if (!effortNote) return; const timer = setTimeout(() => setEffortNote(null), 1800); return () => clearTimeout(timer); }, [effortNote]);
+  const shortcut = useRef({ cycle, toggle: () => onOpenChange(!open) });
+  shortcut.current = { cycle, toggle: () => onOpenChange(!open) };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
+      if ((event.target as Element | null)?.closest?.(".terminal-panel")) return;
+      const key = event.key.toLowerCase();
+      if (key === "m") { event.preventDefault(); shortcut.current.toggle(); }
+      else if (key === "e") { event.preventDefault(); shortcut.current.cycle(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Another provider takes over a thread that another one started: its history is handed over, not shared.
+  const handoff = Boolean(saved && resolved && saved.provider !== resolved.provider.id);
   function openProviderSettings() { onOpenChange(false); window.dispatchEvent(new Event("arca:provider-settings")); }
   function pick(next: Partial<ModelChoice> & { provider: string; model: string }) {
     const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next };
@@ -232,6 +258,8 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
         <span className="model-picker-billing" data-billing={billing ?? "unknown"}>{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
+      {effortNote && <span className="usage-chip" role="status">{t("modelEffortNow").replace("{level}", effortNote)}</span>}
+      {handoff && !effortNote && <span className="usage-chip" role="status" title={t("handoffDetail")}>{t("handoffNotice").replace("{name}", resolved!.provider.name)}</span>}
       {open && <div className="model-popover" role="dialog" aria-label={t("modelPicker")}>
         {providers !== null && usable.length === 0 ? <div className="model-empty"><h3>{t("modelPickerEmpty")}</h3><p>{t("modelPickerEmptyDetail")}</p>
           {providers.length > 0 && <button type="button" onClick={openProviderSettings}>{t("modelOtherAis")}</button>}</div> : <>

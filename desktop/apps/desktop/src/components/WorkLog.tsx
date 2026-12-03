@@ -84,17 +84,23 @@ function CommandDetail({ id, row, command, threadId, data }: { id: string; row: 
   const [loaded, setLoaded] = useState<Loaded>(() => row.hasOutput
     ? { state: "loading" }
     : { state: "done", output: row.output ?? null, outputTruncated: false, exitCode: row.exitCode });
+  // A command still running keeps its open output current (T3 streams it; this reads it each second).
+  const running = row.status === "running" || row.status === "pending";
   useEffect(() => {
     if (!row.hasOutput) return;
     if (!read || !threadId) { setLoaded({ state: "error" }); return; }
     let live = true;
-    setLoaded({ state: "loading" });
-    read(threadId, row.id).then(
-      (value) => { if (live) setLoaded({ state: "done", ...value }); },
-      () => { if (live) setLoaded({ state: "error" }); },
-    );
-    return () => { live = false; };
-  }, [read, threadId, row.id, row.hasOutput, row.status]);
+    const load = (first: boolean) => {
+      if (first) setLoaded({ state: "loading" });
+      read(threadId, row.id).then(
+        (value) => { if (live) setLoaded({ state: "done", ...value }); },
+        () => { if (live && first) setLoaded({ state: "error" }); },
+      );
+    };
+    load(true);
+    const timer = running ? setInterval(() => load(false), 1000) : undefined;
+    return () => { live = false; clearInterval(timer); };
+  }, [read, threadId, row.id, row.hasOutput, row.status, running]);
   const exitCode = (loaded.state === "done" ? loaded.exitCode : null) ?? row.exitCode;
   const output = loaded.state === "done" ? loaded.output : null;
   return (
