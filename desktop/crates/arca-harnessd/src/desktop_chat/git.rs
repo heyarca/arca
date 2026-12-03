@@ -34,6 +34,13 @@ pub(super) enum Action {
         title: String,
         body: String,
     },
+    /// Creates a hosted repository for a folder with no remote and pushes the branch (T3 publish).
+    Publish {
+        branch: String,
+        repository: String,
+        #[serde(default)]
+        public: bool,
+    },
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -235,7 +242,10 @@ fn input(
         | Action::Push { branch }
         | Action::CreatePr { branch, .. } => branch,
         // Handled by `act` through the engine's own pull, switch and branch calls.
-        Action::Pull { .. } | Action::SwitchBranch { .. } | Action::CreateBranch { .. } => {
+        Action::Pull { .. }
+        | Action::SwitchBranch { .. }
+        | Action::CreateBranch { .. }
+        | Action::Publish { .. } => {
             return Err("failed");
         }
     };
@@ -281,7 +291,10 @@ fn input(
         Action::Push { .. } => {
             input["action"] = json!("push");
         }
-        Action::Pull { .. } | Action::SwitchBranch { .. } | Action::CreateBranch { .. } => {
+        Action::Pull { .. }
+        | Action::SwitchBranch { .. }
+        | Action::CreateBranch { .. }
+        | Action::Publish { .. } => {
             return Err("failed");
         }
         Action::CreatePr { title, body, .. } => {
@@ -611,6 +624,43 @@ async fn local(
     }
 }
 
+/// `name` or `owner/name` as GitHub accepts it, so caller text reaches the engine only as a name.
+fn repository_name_ok(name: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 100
+            && p != "."
+            && p != ".."
+            && !p.starts_with('-')
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    match name.split_once('/') {
+        Some((owner, repo)) => part(owner) && part(repo),
+        None => part(name),
+    }
+}
+
+/// Publishing is offered only for a checkout on a branch with no remote yet; private unless asked.
+fn publish_call(
+    state: &Value,
+    branch: &str,
+    repository: &str,
+    public: bool,
+) -> std::result::Result<Value, &'static str> {
+    if state["isRepo"] != true || branch.is_empty() || state["refName"] != branch {
+        return Err("branchChanged");
+    }
+    if state["hasPrimaryRemote"] != false {
+        return Err("hasRemote");
+    }
+    if !repository_name_ok(repository) {
+        return Err("repositoryName");
+    }
+    Ok(json!({"provider":"github","repository":repository,
+        "visibility":if public { "public" } else { "private" }}))
+}
+
 /// A new branch off the checked-out one, switched to at once (T3's "Create branch").
 fn create_call(
     state: &Value,
@@ -672,6 +722,33 @@ pub(super) async fn act(
         Action::CreateBranch { branch, name } => {
             return Ok(Json(
                 create_branch(&rpc, &cwd, &state, &branch, name.trim()).await?,
+            ));
+        }
+        Action::Publish {
+            branch,
+            repository,
+            public,
+        } => {
+            let payload = match publish_call(&state, &branch, repository.trim(), public) {
+                Ok(mut v) => {
+                    v["cwd"] = json!(cwd);
+                    v
+                }
+                Err(code) => return Ok(Json(json!({"error":code}))),
+            };
+            return Ok(Json(
+                match rpc.unary("sourceControl.publishRepository", &payload).await {
+                    Ok(done) => {
+                        json!({"kind":"published","url":web_url(&done["repository"]["url"]),
+                        "repository":done["repository"]["nameWithOwner"]})
+                    }
+                    Err(e @ T3Error::Rejected { .. }) => {
+                        let mut failure = engine_failure(&e);
+                        failure["error"] = json!(issue(failure["message"].as_str().unwrap_or("")));
+                        failure
+                    }
+                    Err(e) => return Err(e.into()),
+                },
             ));
         }
         other => other,
@@ -978,6 +1055,36 @@ mod tests {
             action_result(&done),
             json!({"kind":"committed","sha":"abc123","pushed":true,"branch":null,"pr":"https://github.com/o/r/pull/9"})
         );
+    }
+
+    #[test]
+    fn publishing_needs_a_remote_less_branch_and_a_plain_repository_name() {
+        let state = json!({"isRepo":true,"refName":"main","hasPrimaryRemote":false});
+        assert_eq!(
+            publish_call(&state, "main", "me/app", false).unwrap(),
+            json!({"provider":"github","repository":"me/app","visibility":"private"})
+        );
+        assert_eq!(
+            publish_call(&state, "main", "app.js", true).unwrap()["visibility"],
+            "public"
+        );
+        let mut remote = state.clone();
+        remote["hasPrimaryRemote"] = json!(true);
+        assert_eq!(
+            publish_call(&remote, "main", "app", false),
+            Err("hasRemote")
+        );
+        assert_eq!(
+            publish_call(&state, "other", "app", false),
+            Err("branchChanged")
+        );
+        for bad in ["", "a/b/c", "--x", "a b", "../x", ".", "me/..", "x;rm", "ü"] {
+            assert_eq!(
+                publish_call(&state, "main", bad, false),
+                Err("repositoryName"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

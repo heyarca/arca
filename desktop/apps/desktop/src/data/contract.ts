@@ -146,14 +146,16 @@ export type GitAction =
   | { kind: "pull"; branch: string }
   | { kind: "switchBranch"; branch: string; name: string }
   | { kind: "createBranch"; branch: string; name: string }
-  | { kind: "createPr"; branch: string; title: string; body: string };
-export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "failed";
+  | { kind: "createPr"; branch: string; title: string; body: string }
+  /** Creates a GitHub repository for a folder with no remote and pushes it; private unless `public`. */
+  | { kind: "publish"; branch: string; repository: string; public: boolean };
+export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "hasRemote" | "repositoryName" | "failed";
 /** `remotes` are remote branches without a local one; switching to one checks it out as a tracking branch. */
 export type GitBranches = { current: string | null; branches: string[]; remotes?: string[];
   /** Project branches only: the project's other worktrees; `inUse` means a thread works in it. */
   worktrees?: { branch: string; path: string; inUse: boolean }[] };
 /** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
-export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string; pushed?: boolean; branch?: string | null; pr?: string | null } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string; pushed?: boolean; branch?: string | null; pr?: string | null } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null } | { kind: "published"; url: string | null; repository: string | null };
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
 export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };

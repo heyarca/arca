@@ -64,3 +64,19 @@ it("follows the engine's live status between turns and stops while a turn runs",
   rerender(view(true));
   expect(stop).toHaveBeenCalled();
 });
+
+it("publishes a folder with no remote only after the name is confirmed, private by default", async () => {
+  const runGit = vi.fn(async (): Promise<GitResult> => ({ kind: "published", url: "https://github.com/me/w", repository: "me/w" }));
+  const openMarkdownLink = vi.fn(async () => {});
+  render(<ChangedFiles thread={{ ...thread, worktreePath: "/tmp/my app" }} folder="/w" data={fixtureData({ threadGit: async () => ({ ...status, remote: false, upstream: false }), runGit, openMarkdownLink })} />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.gitPublish }));
+  const name = screen.getByRole("textbox", { name: labels.gitRepositoryNameLabel });
+  expect(name).toHaveProperty("value", "my-app");
+  expect(screen.getByRole("radio", { name: labels.gitPrivate }).getAttribute("aria-checked")).toBe("true");
+  expect(runGit).not.toHaveBeenCalled();
+  fireEvent.change(name, { target: { value: "me/w" } });
+  fireEvent.click(screen.getByRole("button", { name: labels.gitPublishSubmit }));
+  expect(await screen.findByText(labels.gitPublished)).toBeTruthy();
+  expect(runGit).toHaveBeenCalledWith("w", { kind: "publish", branch: "fix", repository: "me/w", public: false });
+  expect(openMarkdownLink).toHaveBeenCalledWith("https://github.com/me/w");
+});
