@@ -9,7 +9,7 @@
 .md-toggle [role="radio"][aria-checked="true"] { background: var(--control); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
 .md-panel-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .md-note { margin: 20px; color: var(--mute); font: 400 14px/20px var(--font); }
-.md-source { margin: 0; padding: 20px 24px; font: 400 12.5px/1.6 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-source { margin: 0; padding: 20px 24px; font: 400 var(--code-size, 12.5px)/1.6 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .md-document { max-width: 68ch; margin: 0 auto; padding: 28px 28px 64px; }
 .md-document .arca-markdown { font-family: "Satoshi", "Pretendard", var(--font); font-size: 15.5px; line-height: 1.7; color: var(--ink); }

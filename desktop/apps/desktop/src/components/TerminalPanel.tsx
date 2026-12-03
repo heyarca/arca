@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { imeActive, useRegisterCommands } from "../data/commandPalette";
+import { terminalFont } from "../design/typography";
 import type { DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
@@ -111,7 +112,7 @@ function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder }: {
   useEffect(() => {
     if (!host.current) return;
     setEnded(null);
-    const term = new Terminal({ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12.5, lineHeight: 1.25, cursorBlink: true, theme: theme(), allowProposedApi: false });
+    const term = new Terminal({ ...terminalFont(), lineHeight: 1.25, cursorBlink: true, theme: theme(), allowProposedApi: false });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host.current);

@@ -21,9 +21,14 @@ export const SHORTCUTS: readonly ShortcutRow[] = [
   { command: "record.toggle", label: "scRecord", keys: "mod+shift+n", group: "app" },
 ];
 
-/** The key a physical key stands for, regardless of Shift and Option (which change `event.key`). */
+/**
+ * The key a press stands for. A plain letter or digit is read from `key`, so Dvorak, Colemak and
+ * other layouts keep their own letters; anything else (Option and Shift change `key`, a Korean
+ * layout reports a jamo) is read from the physical `code`.
+ */
 export function keyOf(event: Pick<KeyboardEvent, "code" | "key">): string {
   const { code, key } = event;
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toLowerCase();
   const letter = /^Key([A-Z])$/.exec(code);
   if (letter) return letter[1]!.toLowerCase();
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code);

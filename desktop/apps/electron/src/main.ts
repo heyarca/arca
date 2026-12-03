@@ -302,7 +302,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   ipcMain.handle("arca:reveal-path", async (event, threadId: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
-    if (typeof threadId !== "string" || !/^[0-9a-f]{64}$/i.test(threadId)) throw new Error("unknown thread");
+    if (typeof threadId !== "string" || !/^(?:[0-9a-f]{64}|import:(?:claudeAgent|codex|pi):[\w-]{1,96})$/i.test(threadId)) throw new Error("unknown thread");
     const service = await endpoint;
     if (!service) throw new Error("chat unavailable");
     const url = (service.chatBaseUrl ?? service.baseUrl) + "/v3/chat/threads/" + threadId + "/workspace";

@@ -1428,5 +1428,21 @@
   "saSecretNote": "이 Mac에만 저장되고 채팅에는 나타나지 않아요.",
   "saSecretFailed": "보내지 못했어요. 다시 시도해 주세요.",
   "saSecretSave": "저장",
-  "saSecretDecline": "거절"
+  "saSecretDecline": "거절",
+  "saText": "글자와 움직임",
+  "saInterfaceSize": "화면 크기",
+  "saInterfaceFont": "화면 글꼴",
+  "saFontArca": "Arca",
+  "saFontSystem": "시스템",
+  "saCodeSize": "코드 크기",
+  "saTerminalSize": "터미널 크기",
+  "saCodeFont": "코드·터미널 글꼴",
+  "saFontSystemMono": "시스템 고정폭",
+  "saFontSfMono": "SF Mono",
+  "saFontMenlo": "Menlo",
+  "saFontMonaco": "Monaco",
+  "saReduceMotion": "움직임 줄이기",
+  "saReduceMotionNote": "시스템 설정과 상관없이 Arca의 애니메이션과 전환 효과를 꺼요.",
+  "saResetText": "되돌리기",
+  "saCodePreview": "크기를 바꾸면 새로 여는 터미널에도 적용돼요."
 }

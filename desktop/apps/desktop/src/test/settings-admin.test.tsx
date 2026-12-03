@@ -10,6 +10,7 @@ import type { AdminData, EngineSettings, ProjectSettings, ProviderInstance } fro
 import { formatBytes, formatCost, formatTokens, usageBy, usageTotals, usageWindow } from "../data/admin";
 import type { ChatProvider, ChatThread } from "../data/contract";
 import { chordFor, chordLabel, chordOf, conflictFor, resolveChoice, savable, setShortcuts } from "../data/shortcuts";
+import { DEFAULT_TYPOGRAPHY, readTypography, terminalFont, TYPOGRAPHY_KEY } from "../design/typography";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -152,6 +153,10 @@ describe("shortcuts follow the saved table", () => {
     expect(chordOf({ key: "ø", code: "KeyO", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false })).toBe("mod+alt+o");
     expect(chordOf({ key: "{", code: "BracketLeft", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true })).toBe("mod+shift+[");
     expect(chordOf({ key: "Shift", code: "ShiftLeft", metaKey: false, ctrlKey: false, altKey: false, shiftKey: true })).toBeNull();
+    // Dvorak: the N key sits on another physical key but still types "n".
+    expect(chordOf({ key: "n", code: "KeyL", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false })).toBe("mod+n");
+    // Korean layout: the letter arrives as a jamo, so the physical key stands in.
+    expect(chordOf({ key: "ㅜ", code: "KeyN", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false })).toBe("mod+n");
     expect(chordLabel("mod+shift+[")).toBe("⇧⌘[");
     expect(chordLabel("mod+alt+n")).toBe("⌥⌘N");
     expect(savable("n")).toBe(false);
@@ -270,3 +275,37 @@ describe("usage maths", () => {
 });
 
 
+
+describe("text size, fonts and motion", () => {
+  it("applies each choice to the page, keeps it across a reload, and resets to the defaults", async () => {
+    render(<App data={fixtureData()} />);
+    fireEvent.click(await screen.findByRole("button", { name: en.account }));
+    fireEvent.click(await screen.findByRole("tab", { name: en["settingsUi.appearance"] }));
+    const root = document.documentElement;
+    fireEvent.change(await screen.findByRole("combobox", { name: en.saInterfaceSize }), { target: { value: "110" } });
+    expect(root.style.zoom).toBe("1.1");
+    fireEvent.change(screen.getByRole("combobox", { name: en.saCodeSize }), { target: { value: "14" } });
+    expect(root.style.getPropertyValue("--code-size")).toBe("14px");
+    fireEvent.change(screen.getByRole("combobox", { name: en.saCodeFont }), { target: { value: "menlo" } });
+    expect(root.style.getPropertyValue("--mono")).toContain("Menlo");
+    fireEvent.change(screen.getByRole("combobox", { name: en.saInterfaceFont }), { target: { value: "system" } });
+    expect(root.style.getPropertyValue("--font")).toContain("-apple-system");
+    fireEvent.click(screen.getByRole("switch", { name: en.saReduceMotion }));
+    expect(root.dataset.motion).toBe("reduced");
+    const saved = readTypography(localStorage.getItem(TYPOGRAPHY_KEY));
+    expect(saved).toMatchObject({ zoom: 110, codeSize: 14, codeFamily: "menlo", family: "system", motion: "reduced" });
+    expect(terminalFont(saved)).toEqual({ fontFamily: "Menlo, ui-monospace, monospace", fontSize: 12.5 });
+    fireEvent.change(screen.getByRole("combobox", { name: en.saTerminalSize }), { target: { value: "16" } });
+    expect(terminalFont().fontSize).toBe(16);
+    fireEvent.click(screen.getByRole("button", { name: en.saResetText }));
+    expect(root.style.zoom).toBe("");
+    expect(root.style.getPropertyValue("--code-size")).toBe("");
+    expect(root.dataset.motion).toBeUndefined();
+  });
+
+  it("falls back to the defaults for anything it does not recognise", () => {
+    expect(readTypography("not json")).toEqual(DEFAULT_TYPOGRAPHY);
+    expect(readTypography(JSON.stringify({ zoom: 300, codeSize: "big", family: "comic", codeFamily: 3, motion: "no" }))).toEqual(DEFAULT_TYPOGRAPHY);
+    expect(readTypography(JSON.stringify({ zoom: 125 })).zoom).toBe(125);
+  });
+});

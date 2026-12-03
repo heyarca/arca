@@ -1428,5 +1428,21 @@
   "saSecretNote": "It is saved on this Mac and never appears in the chat.",
   "saSecretFailed": "Could not send this. Try again.",
   "saSecretSave": "Save",
-  "saSecretDecline": "Decline"
+  "saSecretDecline": "Decline",
+  "saText": "Text and motion",
+  "saInterfaceSize": "Interface size",
+  "saInterfaceFont": "Interface font",
+  "saFontArca": "Arca",
+  "saFontSystem": "System",
+  "saCodeSize": "Code size",
+  "saTerminalSize": "Terminal size",
+  "saCodeFont": "Code and terminal font",
+  "saFontSystemMono": "System monospace",
+  "saFontSfMono": "SF Mono",
+  "saFontMenlo": "Menlo",
+  "saFontMonaco": "Monaco",
+  "saReduceMotion": "Reduce motion",
+  "saReduceMotionNote": "Turns off animations and transitions in Arca, whatever the system says.",
+  "saResetText": "Reset",
+  "saCodePreview": "Size changes apply to new terminals too."
 }

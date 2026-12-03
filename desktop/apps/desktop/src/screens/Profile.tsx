@@ -29,6 +29,7 @@ const StoragePage = lazy(() => import("../components/settings/StoragePage").then
 const ShortcutsPage = lazy(() => import("../components/settings/ShortcutsPage").then(m => ({ default: m.ShortcutsPage })));
 const SecretsPage = lazy(() => import("../components/settings/SecretsPage").then(m => ({ default: m.SecretsPage })));
 const ImportPage = lazy(() => import("../components/settings/ImportPage").then(m => ({ default: m.ImportPage })));
+const TypographySection = lazy(() => import("../components/settings/TypographySection").then(m => ({ default: m.TypographySection })));
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 
 export type SettingsSection = "account" | "general" | "providers" | "projects" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
@@ -85,7 +86,8 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
   const [section, setSection] = useState<SettingsSection>(() => {
     const asked = takeSettingsSection();
     if (asked && (sections as string[]).includes(asked)) return asked as SettingsSection;
-    return initialSection === "profile" ? "account" : sections.find((s) => s !== "account") ?? "account";
+    // ⌘, and "connect an AI" land on the providers; a host without them starts at its first setting.
+    return initialSection === "profile" ? "account" : sections.find((s) => s === "providers") ?? sections.find((s) => s !== "account") ?? "account";
   });
   // ⌘U opens Usage while Settings is already open.
   useEffect(() => {
@@ -126,7 +128,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
                 : section === "memory" && data?.notes?.openFolder ? <MemoryFolder openFolder={data.notes.openFolder} />
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
-                  : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><LanguageSection /></>
+                  : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
                     : <About />}
       </div>
     </div>
