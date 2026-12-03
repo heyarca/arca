@@ -44,7 +44,14 @@ export type ChatUpload = { type: "image" | "file"; name: string; mimeType: strin
 export type ChatAttachment = { id: string; type: string; name: string; mimeType: string; sizeBytes: number; previewUrl?: string };
 /** A plan the agent proposed in plan mode and is waiting to run. */
 export type ProposedPlan = { id: string; runId?: string | null; markdown: string };
-export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" };
+export type ThreadAction = { action: "rename"; title: string } | { action: "pin" | "unpin" | "archive" | "unarchive" }
+  | { action: "visit"; opened?: boolean } | { action: "mark_unread" | "unsnooze" | "regenerate_title" }
+  | { action: "settle"; expectedRunId?: string } | { action: "unsettle"; restoreUnsettledAt?: string | null }
+  | { action: "snooze"; until: string } | { action: "auto_settle"; enabled: boolean }
+  | { action: "pin_reorder" | "active_reorder"; orderKey: string };
+/** The engine's shell state of a thread, as the sidebar rows carry it (absent on phone chats and old caches). */
+export type ThreadLineage = { parentThreadId: string | null; relationshipToParent: "fork" | "subagent" | null; rootThreadId: string; sideChat?: boolean; workflowStep?: boolean };
+export type ThreadRun = { id?: string; status: string; requestedAt?: string | null; startedAt?: string | null; completedAt?: string | null };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
@@ -79,6 +86,24 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   plan?: ProposedPlan | null;
   /** The reserved read-only Briefings conversation (`arca-briefings`); the daemon owns its content. */
   briefing?: boolean;
+  latestRun?: ThreadRun | null;
+  /** An approval or question the run waits on; `kind` is the engine's request kind. */
+  pendingRuntimeRequest?: { kind: string; createdAt?: string | null; blocking?: boolean | null } | null;
+  lastVisitedAt?: string | null;
+  settledOverride?: "settled" | "active" | null;
+  settledAt?: string | null;
+  unsettledAt?: string | null;
+  snoozedUntil?: string | null;
+  snoozedAt?: string | null;
+  /** False when this thread is never settled automatically. */
+  autoSettle?: boolean;
+  hasActionableProposedPlan?: boolean;
+  lineage?: ThreadLineage;
+  branch?: string | null;
+  pullRequest?: { number: number; url: string } | null;
+  pinOrderKey?: string | null;
+  activeOrderKey?: string | null;
+  blockedOnThreadWait?: boolean;
 };
 
 /// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
@@ -283,6 +308,8 @@ export interface DesktopData {
   chatAlerts?: {
     enabled(): Promise<boolean>;
     setEnabled(value: boolean): Promise<void>;
+    /** How many threads need the person now; the Dock badge shows it. */
+    setAttention?(count: number): Promise<void>;
     onOpen(listener: (thread: string) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
   };

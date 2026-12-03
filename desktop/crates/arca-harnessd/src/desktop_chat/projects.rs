@@ -1,15 +1,29 @@
 //! Projects: real folders the chat can work in, through the engine's own project records.
 use super::*;
 
+#[derive(Deserialize, Default)]
+pub(super) struct ListQuery {
+    /// `1`: the projects taken off the list instead of the ones on it.
+    #[serde(default)]
+    archived: u8,
+}
+
 /// Projects the person added, newest first. The scratch project behind plain chats is not one.
-pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
+pub(super) async fn list(
+    State(s): State<App>,
+    axum::extract::Query(query): axum::extract::Query<ListQuery>,
+) -> Result<Json<Value>> {
     let scratch = s
         .rpc()
         .await?
         .unary("projects.ensureScratch", &json!({}))
         .await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    Ok(Json(json!(rows(&shell, &scratch["projectId"]))))
+    Ok(Json(json!(if query.archived == 1 {
+        archived_rows(&shell, &scratch["projectId"])
+    } else {
+        rows(&shell, &scratch["projectId"])
+    })))
 }
 
 fn project_row(p: &Value) -> Value {
@@ -17,7 +31,21 @@ fn project_row(p: &Value) -> Value {
         .as_str()
         .and_then(worktree_branch)
         .is_some();
-    json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"canWorktree":can_worktree})
+    json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"canWorktree":can_worktree,
+        "pinned":p["pinnedAt"].is_string(),"projectIcon":p["projectIcon"]})
+}
+
+/// Projects taken off the list (the engine keeps their threads and files), newest first.
+fn archived_rows(shell: &Value, scratch: &Value) -> Vec<Value> {
+    let mut rows = shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["id"] != *scratch && p["archivedAt"].is_string())
+        .map(|p| json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"archived":true}))
+        .collect::<Vec<_>>();
+    rows.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
+    rows
 }
 
 fn worktree_branch(root: &str) -> Option<String> {
@@ -84,6 +112,48 @@ pub(super) struct Edit {
     /// Takes the project off the list; the engine keeps its threads and files.
     #[serde(default)]
     remove: bool,
+    /// Puts a project taken off the list back.
+    #[serde(default)]
+    restore: bool,
+    pinned: Option<bool>,
+    /// An emoji or monogram shown beside the project; `clearIcon` goes back to the default.
+    #[serde(rename = "projectIcon")]
+    icon: Option<Value>,
+    #[serde(default, rename = "clearIcon")]
+    clear_icon: bool,
+}
+
+const ICON_COLORS: [&str; 18] = [
+    "gray", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky",
+    "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose",
+];
+
+/// A project icon the engine accepts, rebuilt field by field so nothing else reaches the command.
+fn icon_value(icon: &Value) -> Result<Value> {
+    let bad = || Failure("invalid project icon");
+    match icon["kind"].as_str() {
+        Some("emoji") => {
+            let emoji = icon["emoji"].as_str().ok_or_else(bad)?.trim();
+            if emoji.is_empty() || emoji.chars().count() > 32 || emoji.chars().any(char::is_control)
+            {
+                return Err(bad());
+            }
+            Ok(json!({"kind":"emoji","emoji":emoji}))
+        }
+        Some("monogram") => {
+            let text = icon["text"].as_str().ok_or_else(bad)?;
+            let color = icon["color"].as_str().ok_or_else(bad)?;
+            if text.is_empty()
+                || text.chars().count() > 4
+                || !text.chars().all(char::is_alphanumeric)
+                || !ICON_COLORS.contains(&color)
+            {
+                return Err(bad());
+            }
+            Ok(json!({"kind":"monogram","text":text,"color":color}))
+        }
+        _ => Err(bad()),
+    }
 }
 
 /// Renames a project, points it at another folder, or takes it off the list (T3's project menu).
@@ -95,12 +165,26 @@ pub(super) async fn edit(
     let rpc = s.rpc().await?;
     let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    if !rows(&shell, &scratch["projectId"]).iter().any(|p| p["id"] == id) {
+    let known = rows(&shell, &scratch["projectId"])
+        .into_iter()
+        .chain(archived_rows(&shell, &scratch["projectId"]))
+        .any(|p| p["id"] == id);
+    if !known {
         return Err(Failure("unknown project"));
     }
     let mut command = json!({"type":"project.update","commandId":random_id(),"projectId":id});
     if input.remove {
         command["archived"] = json!(true);
+    } else if input.restore {
+        command["archived"] = json!(false);
+    }
+    if let Some(pinned) = input.pinned {
+        command["pinned"] = json!(pinned);
+    }
+    if input.clear_icon {
+        command["projectIcon"] = Value::Null;
+    } else if let Some(icon) = &input.icon {
+        command["projectIcon"] = icon_value(icon)?;
     }
     if let Some(title) = input.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         command["title"] = json!(title.chars().take(80).collect::<String>());
@@ -117,6 +201,108 @@ pub(super) async fn edit(
     }
     rpc.unary("projects.mutate", &command).await?;
     Ok(Json(json!({"id":id})))
+}
+
+#[derive(Deserialize)]
+pub(super) struct NewProject {
+    name: String,
+}
+
+/// A new empty Git project under the engine's own projects folder (T3 "New repo").
+pub(super) async fn create_new(
+    State(s): State<App>,
+    Json(input): Json<NewProject>,
+) -> Result<Json<Value>> {
+    let name = input.name.trim();
+    if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
+        return Err(Failure("invalid project name"));
+    }
+    let made = s
+        .rpc()
+        .await?
+        .unary("projects.createNew", &json!({"name":name}))
+        .await?;
+    Ok(Json(json!({"id":made["projectId"],"workspaceRoot":made["workspaceRoot"],"commitError":made["commitError"]})))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CloneInput {
+    url: String,
+    /// The folder the repository goes into; it gets a folder named like the repository.
+    parent: String,
+}
+
+/// The repository name a clone URL ends in, as a safe folder name.
+fn clone_name(url: &str) -> Option<String> {
+    let tail = url.trim_end_matches('/').rsplit(['/', ':']).next()?;
+    let name = tail.strip_suffix(".git").unwrap_or(tail);
+    let ok = !name.is_empty()
+        && name.len() <= 100
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    ok.then(|| name.to_owned())
+}
+
+/// Only https and ssh remotes, so a URL can never name a local path, an option or a helper transport.
+fn clone_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("ssh://git@"))
+        .or_else(|| url.strip_prefix("git@"));
+    url.len() <= 512
+        && rest.is_some_and(|r| !r.is_empty() && !r.starts_with(['-', '/']))
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"\\'\"`$;|&<>(){}".contains(&b))
+}
+
+/// Clones a repository into a new folder and adds it as a project (T3 "Clone repository").
+pub(super) async fn clone_repo(
+    State(s): State<App>,
+    Json(input): Json<CloneInput>,
+) -> Result<Json<Value>> {
+    let url = input.url.trim();
+    let (true, Some(name)) = (clone_url(url), clone_name(url)) else {
+        return Err(Failure("enter an https or ssh repository address"));
+    };
+    let parent = std::path::Path::new(&input.parent);
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(Failure("choose an existing folder"));
+    }
+    let destination = parent.canonicalize()?.join(&name);
+    if destination.exists() {
+        return Err(Failure("that folder already exists"));
+    }
+    let id = random_id();
+    let started = s
+        .rpc()
+        .await?
+        .unary(
+            "projectClone.start",
+            &json!({"projectId":id,"title":name,"createdAt":threads::iso_now(),
+                "remoteUrl":url,"destinationPath":destination.to_string_lossy()}),
+        )
+        .await?;
+    Ok(Json(json!({"id":started["projectId"],"title":name,"workspaceRoot":started["cwd"]})))
+}
+
+/// Turns a plain (scratch) chat's folder into a project and moves the chat into it.
+pub(super) async fn from_thread(
+    State(s): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    if briefing::is_reserved(&id) || !valid_thread_id(&id) {
+        return Err(Failure("unknown chat thread"));
+    }
+    s.require_visible(&id)?;
+    let made = s
+        .rpc()
+        .await?
+        .unary("projects.createFromThread", &json!({"threadId":id}))
+        .await?;
+    Ok(Json(json!({"id":made["projectId"]})))
 }
 
 /// The project a new chat runs in and how: the project folder itself, or a new worktree of it
@@ -343,6 +529,53 @@ pub(super) async fn open_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_icons_and_clone_addresses_are_rebuilt_from_checked_parts() {
+        assert_eq!(
+            icon_value(&json!({"kind":"emoji","emoji":" 🚀 ","extra":1})).unwrap(),
+            json!({"kind":"emoji","emoji":"🚀"})
+        );
+        assert_eq!(
+            icon_value(&json!({"kind":"monogram","text":"Ar","color":"orange"})).unwrap(),
+            json!({"kind":"monogram","text":"Ar","color":"orange"})
+        );
+        for bad in [
+            json!({"kind":"emoji","emoji":""}),
+            json!({"kind":"emoji","emoji":"a\nb"}),
+            json!({"kind":"monogram","text":"Ar","color":"chartreuse"}),
+            json!({"kind":"monogram","text":"A b","color":"red"}),
+            json!({"kind":"lucide","name":"x","color":"red"}),
+            json!({}),
+        ] {
+            assert!(icon_value(&bad).is_err(), "{bad}");
+        }
+        for good in ["https://github.com/a/b.git", "git@github.com:a/b.git", "ssh://git@host/a/b"] {
+            assert!(clone_url(good), "{good}");
+        }
+        for bad in ["/tmp/repo", "--upload-pack=x", "ext::sh -c x", "file:///a/b", "https://", "https://a/b c", "https://a/b;ls", "-oProxyCommand=x"] {
+            assert!(!clone_url(bad), "{bad}");
+        }
+        assert_eq!(clone_name("https://github.com/a/b.git").as_deref(), Some("b"));
+        assert_eq!(clone_name("git@github.com:a/my-repo").as_deref(), Some("my-repo"));
+        assert_eq!(clone_name("https://github.com/a/..").as_deref(), None);
+    }
+
+    #[test]
+    fn archived_projects_list_apart_and_rows_carry_pin_and_icon() {
+        let shell = json!({"projects":[
+            {"id":"a","title":"A","workspaceRoot":"/a","createdAt":"1","archivedAt":null,"pinnedAt":"2026-12-03T00:00:00Z","projectIcon":{"kind":"emoji","emoji":"🚀"}},
+            {"id":"b","title":"B","workspaceRoot":"/b","createdAt":"2","archivedAt":"2026-12-03T00:00:00Z"},
+            {"id":"scratch","title":"S","workspaceRoot":"/s","createdAt":"3","archivedAt":"2026-12-03T00:00:00Z"}]});
+        let scratch = json!("scratch");
+        let live = rows(&shell, &scratch);
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0]["pinned"], true);
+        assert_eq!(live[0]["projectIcon"]["emoji"], "🚀");
+        let archived = archived_rows(&shell, &scratch);
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0]["id"], "b");
+    }
 
     #[test]
     fn a_base_branch_must_be_one_the_engine_listed_as_local() {

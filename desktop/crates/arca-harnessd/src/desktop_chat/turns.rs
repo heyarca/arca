@@ -599,6 +599,14 @@ pub(super) async fn follow(
                         desktop_event("refresh", id, &p["id"]);
                     }
                 }
+                // An approval is raised to the person the same way a question is.
+                if desktop_alert
+                    && p["kind"] != "user_input"
+                    && p["status"] == "pending"
+                    && p["responseCapability"]["type"] == "live"
+                {
+                    desktop_event("approval", id, &p["id"]);
+                }
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
@@ -631,7 +639,8 @@ fn desktop_event(kind: &str, thread: &str, event: &Value) {
 }
 fn report_event(kind: &str, thread: &str, p: &Value) {
     let signal = match (kind, p["status"].as_str()) {
-        ("run.updated", Some("completed" | "failed" | "cancelled" | "interrupted")) => "finished",
+        ("run.updated", Some("failed")) => "failed",
+        ("run.updated", Some("completed" | "cancelled" | "interrupted")) => "finished",
         ("request", Some("pending")) if p["responseCapability"]["type"] == "live" => "question",
         ("request", _) => "refresh",
         _ => return,

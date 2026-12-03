@@ -80,6 +80,11 @@ describe("the window.arca preload surface", () => {
     expect(calls).toEqual([["arca:provider-login:start", "codex"], ["arca:provider-login:state"], ["arca:provider-login:cancel"], ["arca:provider-login:code", "abc"]]);
   });
 
+  it("reports the sidebar's attention count over its own channel", () => {
+    void (exposed.api!.chatAlerts as { setAttention(count: number): Promise<void> }).setAttention(3);
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:attention", 3);
+  });
+
   it("routes browserOpenUrl through the arca:browser-open channel", () => {
     void (exposed.api!.browserOpenUrl as (url: string) => Promise<unknown>)("https://example.test/");
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith(

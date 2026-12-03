@@ -44,7 +44,7 @@ pub(super) enum Manage {
     },
 }
 
-fn iso_now() -> String {
+pub(super) fn iso_now() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
