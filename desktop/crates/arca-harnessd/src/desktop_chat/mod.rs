@@ -242,6 +242,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/gestures", post(gesture))
         .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/projects/{id}", post(projects::edit))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
             "/v3/chat/threads/{id}/workspace",

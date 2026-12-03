@@ -328,6 +328,11 @@ export interface DesktopData {
   listProjects?(signal?: AbortSignal): Promise<ChatProject[]>;
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;
+  /** Renames a project or takes it off the list (the engine keeps its threads and files). */
+  editProject?(projectId: string, change: { title?: string; remove?: boolean }): Promise<void>;
+  /** Asks for a folder and points the project at it; false when cancelled. */
+  moveProject?(projectId: string): Promise<boolean>;
+  revealProject?(projectId: string): Promise<void>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;

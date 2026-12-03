@@ -71,3 +71,31 @@ it("groups realistic rows by project and activity while retaining separate Scrat
   fireEvent.click(list.getByRole("button", { name: labels.archivedChats }));
   expect(await list.findByRole("button", { name: "Earlier release" })).toBeTruthy();
 });
+
+it("renames and removes a project from its menu, and the list follows the engine", async () => {
+  const labels = catalogs.en;
+  let projects = [{ id: "p", title: "Synthetic Orchard", workspaceRoot: "/synthetic/orchard" }];
+  const edits: unknown[] = [];
+  render(<App data={fixtureData({
+    listProjects: async () => projects,
+    listChatThreads: async () => [],
+    editProject: async (id, change) => {
+      edits.push({ id, ...change });
+      projects = change.remove ? [] : projects.map((p) => ({ ...p, title: change.title ?? p.title }));
+    },
+  })} />);
+  const list = within(await screen.findByRole("region", { name: labels.recentChats }));
+  await list.findByText("Synthetic Orchard");
+  const menuLabel = labels.projectActions.replace("{project}", "Synthetic Orchard");
+  fireEvent.click(list.getByRole("button", { name: menuLabel }));
+  fireEvent.click(screen.getByRole("menuitem", { name: labels.projectRename }));
+  const field = list.getByRole("textbox", { name: labels.threadRenameLabel });
+  fireEvent.change(field, { target: { value: "Arca Notes" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(await list.findByText("Arca Notes")).toBeTruthy();
+  fireEvent.click(list.getByRole("button", { name: labels.projectActions.replace("{project}", "Arca Notes") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: labels.projectRemove }));
+  fireEvent.click(within(list.getByRole("alertdialog")).getByRole("button", { name: labels.projectRemove }));
+  await screen.findByText(labels.emptyChats);
+  expect(edits).toEqual([{ id: "p", title: "Arca Notes" }, { id: "p", remove: true }]);
+});

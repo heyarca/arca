@@ -125,6 +125,20 @@ export function useChat(data: DesktopData) {
     return added;
   }, [data, loadProjects]);
 
+  /// Rename, move or remove a project; the project list and threads reload from the engine after.
+  const changeProject = useCallback(async (id: string, change: () => Promise<unknown>, leaves = false) => {
+    setActionFailed(false);
+    try { if ((await change()) === false) return false; } catch { if (mounted.current) setActionFailed(true); return false; }
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
+    if (leaves && targetRef.current.projectId === id) {
+      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+      if (mounted.current) setTarget(targetRef.current);
+    }
+    await Promise.all([loadProjects(), loadThreads()]);
+    return true;
+  }, [loadProjects, loadThreads]);
+
   const reloadThreads = useCallback(() => {
     setThreads(null);
     projectRequest.current?.controller.abort();
@@ -423,6 +437,10 @@ export function useChat(data: DesktopData) {
     detail,
     projects,
     addProject: data.addProject ? addProject : undefined,
+    renameProject: data.editProject ? (id: string, title: string) => changeProject(id, () => data.editProject!(id, { title })) : undefined,
+    removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
+    moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
+    revealProject: data.revealProject,
     target,
     /// Opens a new chat in this project (null: Scratch).
     newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder", baseRef: null }); },

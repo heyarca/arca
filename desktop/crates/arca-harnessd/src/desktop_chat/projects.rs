@@ -77,6 +77,48 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
     Ok(Json(project_row(&p)))
 }
 
+#[derive(Deserialize)]
+pub(super) struct Edit {
+    title: Option<String>,
+    path: Option<String>,
+    /// Takes the project off the list; the engine keeps its threads and files.
+    #[serde(default)]
+    remove: bool,
+}
+
+/// Renames a project, points it at another folder, or takes it off the list (T3's project menu).
+pub(super) async fn edit(
+    State(s): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<Edit>,
+) -> Result<Json<Value>> {
+    let rpc = s.rpc().await?;
+    let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    if !rows(&shell, &scratch["projectId"]).iter().any(|p| p["id"] == id) {
+        return Err(Failure("unknown project"));
+    }
+    let mut command = json!({"type":"project.update","commandId":random_id(),"projectId":id});
+    if input.remove {
+        command["archived"] = json!(true);
+    }
+    if let Some(title) = input.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        command["title"] = json!(title.chars().take(80).collect::<String>());
+    }
+    if let Some(path) = input.path.as_deref() {
+        let path = std::path::Path::new(path);
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(Failure("choose an existing folder"));
+        }
+        command["workspaceRoot"] = json!(path.canonicalize()?.to_string_lossy());
+    }
+    if command.as_object().is_some_and(|o| o.len() == 3) {
+        return Err(Failure("nothing to change"));
+    }
+    rpc.unary("projects.mutate", &command).await?;
+    Ok(Json(json!({"id":id})))
+}
+
 /// The project a new chat runs in and how: the project folder itself, or a new worktree of it
 /// off a local branch (the checked-out one unless `base_ref` names another). Without a project
 /// the chat runs in the scratch folder.

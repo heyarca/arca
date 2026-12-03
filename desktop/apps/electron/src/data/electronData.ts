@@ -266,7 +266,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -369,6 +369,14 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const path = await shell.pickFolder!();
       return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
     } } : {}),
+    editProject: (id, change) => daemon().json<void>("POST", "/v3/chat/projects/" + encodeURIComponent(id), change),
+    ...(shell.pickFolder ? { moveProject: async (id: string) => {
+      const path = await shell.pickFolder!();
+      if (!path) return false;
+      await daemon().json<void>("POST", "/v3/chat/projects/" + encodeURIComponent(id), { path });
+      return true;
+    } } : {}),
+    ...(shell.revealProject ? { revealProject: (id: string) => shell.revealProject!(id) } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),

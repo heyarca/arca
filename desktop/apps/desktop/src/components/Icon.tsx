@@ -20,6 +20,7 @@ const icons = {
   globe: <g><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g>,
   link: <g><path d="m10 13 4-4M8 15l-2 2a4 4 0 0 1-5.7-5.7l4-4A4 4 0 0 1 10 7M14 17a4 4 0 0 0 5.7 0l4-4A4 4 0 0 0 18 7l-2 2" transform="translate(0 -1)" /></g>,
   plus: <path d="M12 4v16M4 12h16" />,
+  more: <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>,
   pause: <g fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></g>,
   play: <path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none" />,
   stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none" />,

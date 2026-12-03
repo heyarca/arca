@@ -274,6 +274,19 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
         !isAbsolute(value.folder) || realpathSync(value.folder) !== value.folder || !statSync(value.folder).isDirectory()) throw new Error("invalid workspace");
     shell.showItemInFolder(value.folder);
   });
+  // A project's folder in Finder: the root comes from the daemon's project list, never from the page.
+  ipcMain.handle("arca:reveal-project", async (event, projectId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    if (typeof projectId !== "string" || !/^[\w-]{1,128}$/.test(projectId)) throw new Error("unknown project");
+    const service = await endpoint;
+    if (!service) throw new Error("chat unavailable");
+    const response = await fetch((service.chatBaseUrl ?? service.baseUrl) + "/v3/chat/projects", { redirect: "error" });
+    if (!response.ok) throw new Error("projects unavailable");
+    const list: unknown = await response.json();
+    const root = Array.isArray(list) ? list.find((p) => p && typeof p === "object" && p.id === projectId)?.workspaceRoot : undefined;
+    if (typeof root !== "string" || !isAbsolute(root) || !statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error("folder not found");
+    shell.showItemInFolder(root);
+  });
   ipcMain.handle("arca:share-text", (event, text: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
     if (typeof text !== "string" || text.length > 100_000 || !text.trim()) throw new Error("nothing to share");

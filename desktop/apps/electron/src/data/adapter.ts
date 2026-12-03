@@ -52,6 +52,7 @@ export interface ArcaElectronBridge {
   microphoneAccess?: ArcaBridge["microphoneAccess"];
   notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
+  revealProject?: ArcaBridge["revealProject"];
   shareText?: ArcaBridge["shareText"];
 }
 
@@ -140,7 +141,7 @@ export async function createElectronRuntime(
     client: local ?? client,
     baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
     signIn,
-    shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
+    shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
   const built: ElectronRuntime = {

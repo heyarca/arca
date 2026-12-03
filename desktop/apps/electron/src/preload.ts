@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld(
       read: (id: string) => ipcRenderer.invoke("arca:notes", "read", id),
     },
     revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
+    revealProject: (projectId: string) => ipcRenderer.invoke("arca:reveal-project", projectId),
     shareText: (text: string) => ipcRenderer.invoke("arca:share-text", text),
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
     onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {

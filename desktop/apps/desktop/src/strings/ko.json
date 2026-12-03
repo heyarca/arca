@@ -1221,5 +1221,11 @@
   "loginRelogin": "{name} 다시 로그인",
   "aiAddOther": "다른 AI 추가",
   "aiRelogin": "다시 로그인",
-  "aiExpired": "로그인 만료"
+  "aiExpired": "로그인 만료",
+  "projectActions": "{project} 메뉴",
+  "projectRename": "이름 바꾸기",
+  "projectMove": "폴더 바꾸기…",
+  "projectReveal": "Finder에서 보기",
+  "projectRemove": "목록에서 빼기",
+  "projectRemoveConfirm": "{project}를 목록에서 뺄까요? 대화와 파일은 그대로 남아요."
 }

@@ -1221,5 +1221,11 @@
   "loginRelogin": "Sign in to {name} again",
   "aiAddOther": "Add another AI",
   "aiRelogin": "Sign in again",
-  "aiExpired": "Sign-in expired"
+  "aiExpired": "Sign-in expired",
+  "projectActions": "{project} options",
+  "projectRename": "Rename",
+  "projectMove": "Change folder…",
+  "projectReveal": "Show in Finder",
+  "projectRemove": "Remove from list",
+  "projectRemoveConfirm": "Remove {project} from the list? Its chats and files stay."
 }

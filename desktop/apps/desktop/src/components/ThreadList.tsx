@@ -235,6 +235,10 @@ type GroupProps = { chat: Chat; order: string[]; active: boolean; onOpen: (id: s
 function ThreadGroups({ groups: grouped, ...props }: GroupProps & { groups: ReturnType<typeof groupThreads> }) {
   const { chat } = props;
   const { t } = useLanguage();
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const manageable = Boolean(chat.renameProject || chat.removeProject || chat.moveProject || chat.revealProject);
   const byId = new Map(chat.projects.map(project => [project.id, project]));
   const groups = [
     ...grouped.projectOrder.flatMap(id => {
@@ -247,14 +251,30 @@ function ThreadGroups({ groups: grouped, ...props }: GroupProps & { groups: Retu
     {groups.map((g) => {
       const chosen = chat.target.projectId === g.id;
       return <section key={g.id ?? "scratch"} className="thread-group" aria-label={g.title}>
-        <div className="thread-group-head" data-current={chosen || undefined}>
-          <span className="thread-group-title" title={g.path || undefined}>{g.title}</span>
+        <div className="thread-group-head" data-current={chosen || undefined}
+          onContextMenu={(event) => { if (!g.id || !manageable) return; event.preventDefault(); setMenu({ id: g.id, x: event.clientX, y: event.clientY }); }}>
+          {g.id && renaming === g.id ? <RenameField title={g.title}
+            onDone={(next) => { setRenaming(null); if (next && next !== g.title) void chat.renameProject?.(g.id!, next); }} />
+            : <span className="thread-group-title" title={g.path || undefined}
+              onDoubleClick={() => { if (g.id && chat.renameProject) setRenaming(g.id); }}>{g.title}</span>}
+          {g.id && manageable && <button type="button" className="icon-button subtle project-more" aria-label={t("projectActions").replace("{project}", g.title)}
+            title={t("projectActions").replace("{project}", g.title)} aria-haspopup="menu"
+            onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ id: g.id!, x: box.left, y: box.bottom + 4 }); }}><Icon name="more" /></button>}
           <button type="button" className="icon-button subtle" aria-label={t("newChatInProject").replace("{project}", g.title)}
             title={t("newChatInProject").replace("{project}", g.title)} onClick={() => { chat.newChatIn(g.id); props.onOpen(null); }}><Icon name="plus" /></button>
         </div>
+        {g.id && removing === g.id && <div className="thread-confirm" role="alertdialog" aria-label={t("projectRemove")}>
+          <p>{t("projectRemoveConfirm").replace("{project}", g.title)}</p>
+          <div>
+            <button type="button" className="button" onClick={() => setRemoving(null)}>{t("cancel")}</button>
+            <button type="button" className="button danger" autoFocus onClick={() => { setRemoving(null); void chat.removeProject?.(g.id!); }}>{t("projectRemove")}</button>
+          </div>
+        </div>}
         {g.rows.length > 0 && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} {...props} thread={thread} grouped={g.id !== null} />)}</ol>}
       </section>;
     })}
+    {menu && <ProjectMenu chat={chat} menu={menu} close={setMenu}
+      onRename={(id) => setRenaming(id)} onRemove={(id) => setRemoving(id)} />}
   </div>;
 }
 
@@ -373,5 +393,41 @@ function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; rowState
     style={{ top: Math.min(menu.y, window.innerHeight - 180), left: Math.min(menu.x, window.innerWidth - 200) }}>
     {items.map((item) => <button key={item.key} type="button" role="menuitem" onClick={pick(item.run)}>{t(item.key)}</button>)}
     <button type="button" role="menuitem" data-danger="true" onClick={pick(() => rowState.setConfirming(thread.id))}>{t("threadDelete")}</button>
+  </div>;
+}
+
+/** A project's menu (T3's project row menu): rename, change folder, show in Finder, take off the list. */
+function ProjectMenu({ chat, menu, close, onRename, onRemove }: {
+  chat: Chat; menu: Menu; close: (menu: Menu | null) => void; onRename: (id: string) => void; onRemove: (id: string) => void;
+}) {
+  const { t } = useLanguage();
+  const ref = useRef<HTMLDivElement>(null);
+  const project = chat.projects.find(({ id }) => id === menu.id);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    const onPointer = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) close(null); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); close(null); } };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
+  }, [close]);
+  if (!project) return null;
+  const id = project.id;
+  const items = [
+    chat.renameProject && { key: "projectRename" as const, run: () => onRename(id) },
+    chat.moveProject && { key: "projectMove" as const, run: () => void chat.moveProject!(id) },
+    chat.revealProject && { key: "projectReveal" as const, run: () => void chat.revealProject!(id).catch(() => undefined) },
+  ].filter((item) => item !== undefined);
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(at + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+  };
+  return <div ref={ref} className="thread-menu" role="menu" aria-label={t("projectActions").replace("{project}", project.title)} onKeyDown={onKeyDown}
+    style={{ top: Math.min(menu.y, window.innerHeight - 180), left: Math.min(menu.x, window.innerWidth - 200) }}>
+    {items.map((item) => <button key={item.key} type="button" role="menuitem" onClick={() => { close(null); item.run(); }}>{t(item.key)}</button>)}
+    {chat.removeProject && <button type="button" role="menuitem" data-danger="true" onClick={() => { close(null); onRemove(id); }}>{t("projectRemove")}</button>}
   </div>;
 }
