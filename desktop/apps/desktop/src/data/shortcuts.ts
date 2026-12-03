@@ -44,11 +44,11 @@ export function keyOf(event: Pick<KeyboardEvent, "code" | "key">): string {
 }
 
 const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "OS"]);
-/** The chord an event is, or null while only a modifier is held. ⌘ and Ctrl both read as `mod`. */
+/** The chord an event is, or null while only a modifier is held. ⌘ reads as `mod`; Ctrl stays a text-editing key on the Mac. */
 export function chordOf(event: Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
   const parts: string[] = [];
-  if event.metaKey parts.push("mod");
+  if (event.metaKey) parts.push("mod");
   if (event.altKey) parts.push("alt");
   if (event.shiftKey) parts.push("shift");
   parts.push(keyOf(event));
