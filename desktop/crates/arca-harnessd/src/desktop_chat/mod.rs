@@ -242,6 +242,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
         .route("/v3/chat/threads/{id}/queue-resume", post(runs::resume_queue))
         .route("/v3/chat/threads/{id}/fork", post(runs::fork))
+        .route("/v3/chat/threads/{id}/subagents/{child}/stop", post(runs::stop_subagent))
         .route(
             "/v3/chat/attachments",
             post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(

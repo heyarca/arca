@@ -353,6 +353,8 @@ export interface DesktopData {
   stopChatRun?(threadId: string): Promise<void>;
   /** Ends a turn that ignored Stop and kills the agent's processes (shared processes keep running). */
   forceStopChatRun?(threadId: string, runId?: string | null): Promise<{ outcome: "killed" | "released" | "releasing" | "shared"; sharedWithThreadIds: string[] }>;
+  /** Stops a sub-agent this thread started (its task and its own run). */
+  stopSubagent?(threadId: string, childThreadId: string): Promise<void>;
   /** Starts a paused queue again. */
   resumeChatQueue?(threadId: string): Promise<void>;
   /** Copies the conversation up to a finished reply into a new thread; returns its id. */

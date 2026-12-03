@@ -18,7 +18,7 @@ const VISIBLE = 4;
 
 /// T3's work log in Arca's chat: one compact row per command, edit, search, tool or worker.
 /// A finished turn collapses to a summary; a running turn shows its latest rows.
-type Reader = { threadId?: string; data?: Pick<DesktopData, "workOutput" | "copyMarkdownCode"> };
+type Reader = { threadId?: string; data?: Pick<DesktopData, "workOutput" | "copyMarkdownCode" | "stopSubagent"> };
 
 export function WorkLog({ rows, running, onOpenThread, threadId, data }: { rows: ChatActivity[]; running: boolean; onOpenThread?: (id: string) => void } & Reader) {
   const { t } = useLanguage();
@@ -45,6 +45,7 @@ export function WorkLog({ rows, running, onOpenThread, threadId, data }: { rows:
 function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onOpenThread?: (id: string) => void } & Reader) {
   const { t } = useLanguage();
   const [detail, setDetail] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const panel = useId();
   const kind = KIND[row.type];
   const command = row.type === "command_execution";
@@ -63,6 +64,12 @@ function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onO
         {row.deletions != null && <span className="del">{`−${row.deletions}`}</span>}
         {row.exitCode != null && row.exitCode !== 0 && <span>{t("workExit").replace("{code}", String(row.exitCode))}</span>}
         {row.childThreadId && /^[0-9a-f]{64}$/.test(row.childThreadId) && onOpenThread && <button type="button" className="work-open" onClick={() => onOpenThread(row.childThreadId!)}>{t("workOpenWorker")}</button>}
+        {row.type === "subagent" && (row.status === "running" || row.status === "waiting") && row.childThreadId && threadId && data?.stopSubagent
+          && <button type="button" className="work-open" disabled={stopping} onClick={async () => {
+            setStopping(true);
+            try { await data.stopSubagent!(threadId, row.childThreadId!); } catch { /* the row stays; Stop can be pressed again */ }
+            setStopping(false);
+          }}>{t("workStopWorker")}</button>}
         <span className="work-status" data-status={row.status ?? "idle"} aria-label={row.status ?? ""} />
       </span>
       {detail && (command

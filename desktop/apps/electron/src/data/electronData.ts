@@ -364,6 +364,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     forceStopChatRun: (id, runId) => daemon().json("POST", threadPath(id) + "/force-stop", runId ? { runId } : {}),
+    stopSubagent: (id, child) => daemon().json<void>("POST", threadPath(id) + "/subagents/" + encodeURIComponent(child) + "/stop", {}),
     resumeChatQueue: (id) => daemon().json<void>("POST", threadPath(id) + "/queue-resume", {}),
     forkChatThread: (id, runId) => daemon().json("POST", threadPath(id) + "/fork", { runId }),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),

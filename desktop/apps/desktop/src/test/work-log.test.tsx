@@ -89,3 +89,12 @@ it("keeps the open output of a running command current and stops when it finishe
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(read.mock.calls.length).toBe(settled);
 });
+
+it("stops a running sub-agent from its row", async () => {
+  const child = "c".repeat(64);
+  const stopSubagent = vi.fn(async () => {});
+  render(<LanguageProvider><WorkLog rows={[{ id: "s1", type: "subagent", status: "running", detail: "Review", childThreadId: child }]} running onOpenThread={() => {}}
+    threadId={thread} data={{ copyMarkdownCode: async () => {}, stopSubagent }} /></LanguageProvider>);
+  fireEvent.click(screen.getByRole("button", { name: labels.workStopWorker }));
+  await waitFor(() => expect(stopSubagent).toHaveBeenCalledWith(thread, child));
+});

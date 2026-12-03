@@ -186,6 +186,50 @@ pub(super) async fn force_stop(
     Ok(Json(json!({"outcome":result["outcome"],"sharedWithThreadIds":result["sharedWithThreadIds"]})).into_response())
 }
 
+/// The commands that stop one sub-agent: the parent ends the task, and a task that runs as its own
+/// thread also has that thread's active run interrupted (T3 does both, the first best-effort).
+pub(super) fn stop_subagent_commands(parent: &Value, child_detail: Option<&Value>, child: &str) -> Result<Vec<Value>> {
+    let agent = parent["subagents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["childThreadId"] == child)
+        .ok_or(Failure("unknown sub-agent"))?;
+    let parent_id = parent["thread"]["id"].as_str().ok_or(Failure("unknown chat thread"))?;
+    let mut commands = Vec::new();
+    if let (Some(run), Some(id)) = (agent["runId"].as_str(), agent["id"].as_str()) {
+        commands.push(json!({"type":"subagent.stop","commandId":random_id(),"threadId":parent_id,"runId":run,"subagentId":id}));
+    }
+    if let Some(run) = child_detail.and_then(active_run).and_then(|r| r["id"].as_str()) {
+        commands.push(json!({"type":"run.interrupt","commandId":random_id(),"threadId":child,"runId":run}));
+    }
+    if commands.is_empty() {
+        return Err(Failure("that sub-agent is not running"));
+    }
+    Ok(commands)
+}
+
+pub(super) async fn stop_subagent(State(s): State<App>, Path((id, child)): Path<(String, String)>) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
+    s.require_visible(&id)?;
+    if !valid_thread_id(&child) {
+        return Err(Failure("unknown sub-agent"));
+    }
+    let parent = s.detail(&id).await?;
+    let child_detail = s.detail(&child).await.ok();
+    let commands = stop_subagent_commands(&parent, child_detail.as_ref(), &child)?;
+    let rpc = s.rpc().await?;
+    for (i, command) in commands.iter().enumerate() {
+        let sent = rpc.unary("orchestration.dispatchCommand", command).await;
+        if i + 1 == commands.len() {
+            sent?;
+        }
+    }
+    Ok(Json(Value::Null).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +302,20 @@ mod tests {
         let fork = fork_command("src", "dst", "r1", "Plan fork");
         assert_eq!(fork["sourcePoint"], json!({"type":"run","runId":"r1"}));
         assert_eq!((fork["createdBy"].as_str(), fork["creationSource"].as_str()), (Some("user"), Some("web")));
+    }
+
+    #[test]
+    fn stopping_a_sub_agent_ends_the_task_and_interrupts_its_own_thread() {
+        let child = "c".repeat(64);
+        let parent = json!({"thread":{"id":"p"},"subagents":[{"id":"node-1","runId":"r1","childThreadId":child}]});
+        let busy = json!({"runs":[{"id":"cr","status":"running"}]});
+        let commands = stop_subagent_commands(&parent, Some(&busy), &child).unwrap();
+        assert_eq!(commands.len(), 2);
+        assert_eq!((commands[0]["type"].as_str(), commands[0]["subagentId"].as_str(), commands[0]["threadId"].as_str()), (Some("subagent.stop"), Some("node-1"), Some("p")));
+        assert_eq!((commands[1]["type"].as_str(), commands[1]["runId"].as_str(), commands[1]["threadId"].as_str()), (Some("run.interrupt"), Some("cr"), Some(child.as_str())));
+        // Only a sub-agent this thread started can be stopped from it.
+        assert!(stop_subagent_commands(&parent, None, &"d".repeat(64)).is_err());
+        let idle = json!({"thread":{"id":"p"},"subagents":[{"id":"n","runId":null,"childThreadId":child}]});
+        assert!(stop_subagent_commands(&idle, Some(&json!({"runs":[]})), &child).is_err());
     }
 }
