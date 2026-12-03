@@ -17,6 +17,7 @@
 
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
 import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
+import { electronAdmin } from "./electronAdmin";
 import { isExternalLink } from "../externalLinks";
 import type {
   DesktopData,
@@ -266,7 +267,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { system?: DesktopData["system"]; loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void> };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -348,6 +349,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     dismissQuestion: async (thread, request) => { await daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request) + "/dismiss", {}); },
     mcpSignIn: (thread, step, server, callbackUrl) => daemon().json("POST", threadPath(thread) + "/mcp-sign-in/" + step, { server, ...(callbackUrl ? { callbackUrl } : {}) }),
     respondApproval: async (thread, request, decision, child) => { await daemon().json("POST", threadPath(thread) + "/approvals/" + encodeURIComponent(request), { decision, ...(child ? { threadId: child } : {}) }); },
+    answerSecret: (thread, item, answer) => daemon().json("POST", threadPath(thread) + "/secrets/" + encodeURIComponent(item), answer),
+    ...(options.client ? { admin: electronAdmin(options.client) } : {}),
+    ...(shell.system ? { system: shell.system } : {}),
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),

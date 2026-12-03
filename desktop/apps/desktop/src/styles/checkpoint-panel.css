@@ -14,7 +14,7 @@
 .checkpoint-tree summary { cursor: pointer; color: var(--dim); }
 .checkpoint-tree button { width: 100%; display: flex; justify-content: space-between; gap: 8px; border: 0; padding: 4px 6px; text-align: start; background: transparent; color: var(--ink); }
 .checkpoint-tree button[aria-current=true] { background: var(--surface); box-shadow: inset 2px 0 #e8572a; }
-.checkpoint-tree, .checkpoint-file { font: 12px/1.6 ui-monospace, monospace; }
+.checkpoint-tree, .checkpoint-file { font: var(--code-size, 12px)/1.6 var(--mono, ui-monospace, monospace); }
 .checkpoint-tree small, .checkpoint-line small { color: var(--mute); }
 .checkpoint-file header { justify-content: space-between; overflow-wrap: anywhere; }
 .checkpoint-code { overflow-x: auto; }

@@ -21,6 +21,8 @@ import type { RecordingData, RecordingStatus } from "./data/recording";
 import { useSidebarPrefs } from "./data/sidebarPrefs";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
+import { requestSettingsSection } from "./data/settingsNav";
+import { resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
 import { useRelay } from "./data/useRelay";
@@ -93,6 +95,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   }, [signIn.ownerGeneration, newChat, reloadThreads]);
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
+  // Settings imported sessions: the sidebar reads the engine's threads and projects again.
+  useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
   function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
@@ -170,8 +174,25 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useLoadShortcuts(data.admin);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      // Shortcuts the person changed in Settings (the table in data/shortcuts.ts); defaults fall through below.
+      const choice = resolveChoice(event);
+      if (choice) {
+        if (choice === "displaced" || event.repeat || imeActive(event)) return;
+        const run: Record<string, (() => void) | undefined> = {
+          "commandPalette.toggle": () => setPalette((open) => !open),
+          "chat.new": () => openChat(null),
+          "settings.open": openSettings,
+          "usage.open": () => { requestSettingsSection("usage"); openSettings(); },
+          "thread.previous": () => { const target = neighbourThread(order, chat.selectedId, -1); if (target !== undefined) openChat(target); },
+          "thread.next": () => { const target = neighbourThread(order, chat.selectedId, 1); if (target !== undefined) openChat(target); },
+        };
+        const action = run[choice.command];
+        if (action && (!palette || choice.command === "commandPalette.toggle")) { event.preventDefault(); action(); }
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.repeat) return;
       // ⌥⌘N: a new chat without a project (T3 chat.newLocal).
       if (event.altKey) {
@@ -182,6 +203,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
       if (isPaletteShortcut(event)) { if (!event.isComposing && event.keyCode !== 229) { event.preventDefault(); setPalette((open) => !open); } return; }
       if (palette) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
+      if (event.key.toLowerCase() === "u" && !event.shiftKey && data.admin) { event.preventDefault(); requestSettingsSection("usage"); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
       // ⇧⌘[ / ⇧⌘] step through the thread list (T3's thread.previous / thread.next); `code` because Shift changes `key`.
       if (event.shiftKey && (event.code === "BracketLeft" || event.code === "BracketRight")) {
@@ -208,7 +230,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId]);
+  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId, data.admin]);
   const closePalette = useCallback(() => setPalette(false), []);
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (

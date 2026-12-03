@@ -49,6 +49,8 @@ export type ArcaBridge = {
   revealProject(projectId: string): Promise<void>;
   // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
   shareText(text: string): Promise<void>;
+  // The log folder, start at login and updates (Settings).
+  system: import("../../desktop/src/data/admin").SystemData;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
 };

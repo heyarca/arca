@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { ScreenSnapshotSettings } from "../components/ScreenSnapshotSettings";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
@@ -14,6 +14,7 @@ import type { Appearance } from "../design/appearance";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
+import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
 import { Account } from "./Account";
 import { MeetingPreferences } from "./LocalMeetings";
@@ -21,11 +22,28 @@ import { RelayAttach } from "./RelayAttach";
 import "../styles/swift-profile.css";
 import "../styles/settings-sheet.css";
 
-export type SettingsSection = "account" | "providers" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
+// The engine-backed pages load on first visit; they need the daemon's `admin` routes.
+const GeneralSettings = lazy(() => import("../components/settings/GeneralSettings").then(m => ({ default: m.GeneralSettings })));
+const UsagePage = lazy(() => import("../components/settings/UsagePage").then(m => ({ default: m.UsagePage })));
+const StoragePage = lazy(() => import("../components/settings/StoragePage").then(m => ({ default: m.StoragePage })));
+const ShortcutsPage = lazy(() => import("../components/settings/ShortcutsPage").then(m => ({ default: m.ShortcutsPage })));
+const SecretsPage = lazy(() => import("../components/settings/SecretsPage").then(m => ({ default: m.SecretsPage })));
+const ImportPage = lazy(() => import("../components/settings/ImportPage").then(m => ({ default: m.ImportPage })));
+const TypographySection = lazy(() => import("../components/settings/TypographySection").then(m => ({ default: m.TypographySection })));
+const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
+
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
+  general: { label: "saGeneral", icon: "settings" },
   providers: { label: "settingsUi.providers", icon: "sparkles" },
+  projects: { label: "saProjects", icon: "library" },
+  usage: { label: "saUsage", icon: "insights" },
+  storage: { label: "saStorage", icon: "display" },
+  shortcuts: { label: "saShortcuts", icon: "bolt" },
+  secrets: { label: "saSecrets", icon: "store" },
+  import: { label: "saImport", icon: "forward" },
   notifications: { label: "chatNotifications", icon: "bell" },
   briefings: { label: "settingsUi.briefings", icon: "bolt" },
   recording: { label: "settingsUi.recording", icon: "mic" },
@@ -39,7 +57,10 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
 /** Sections in list order; one without a real backing source is left out rather than shown empty. */
 export function settingsSections(data?: DesktopData): SettingsSection[] {
   return (Object.keys(sectionMeta) as SettingsSection[]).filter((section) =>
-    section === "providers" ? Boolean(data?.providerAction)
+    section === "general" ? Boolean(data?.admin || data?.system)
+      : section === "projects" ? Boolean(data?.admin && data.listProjects)
+      : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" || section === "import" ? Boolean(data?.admin)
+      : section === "providers" ? Boolean(data?.providerAction)
       : section === "notifications" ? Boolean(data?.chatAlerts)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
@@ -62,8 +83,18 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
 }) {
   const { t } = useLanguage();
   const sections = settingsSections(data);
-  const [section, setSection] = useState<SettingsSection>(() =>
-    initialSection === "profile" ? "account" : sections.find((s) => s !== "account") ?? "account");
+  const [section, setSection] = useState<SettingsSection>(() => {
+    const asked = takeSettingsSection();
+    if (asked && (sections as string[]).includes(asked)) return asked as SettingsSection;
+    // ⌘, and "connect an AI" land on the providers; a host without them starts at its first setting.
+    return initialSection === "profile" ? "account" : sections.find((s) => s === "providers") ?? sections.find((s) => s !== "account") ?? "account";
+  });
+  // ⌘U opens Usage while Settings is already open.
+  useEffect(() => {
+    const open = () => { const asked = takeSettingsSection(); if (asked && (sections as string[]).includes(asked)) setSection(asked as SettingsSection); };
+    window.addEventListener(SETTINGS_SECTION_EVENT, open);
+    return () => window.removeEventListener(SETTINGS_SECTION_EVENT, open);
+  }, [sections]);
   return (
     <div className="swift-profile settings-sheet">
       <div className="settings-nav">
@@ -83,6 +114,13 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
+          : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>
+          : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
+          : section === "usage" && data?.admin ? <Suspense fallback={null}><UsagePage admin={data.admin} /></Suspense>
+          : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} /></Suspense>
+          : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
+          : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
+          : section === "import" && data?.admin ? <Suspense fallback={null}><ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} /></Suspense>
           : section === "providers" && data ? <ProviderSetup data={data} />
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
@@ -90,7 +128,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
                 : section === "memory" && data?.notes?.openFolder ? <MemoryFolder openFolder={data.notes.openFolder} />
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
-                  : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><LanguageSection /></>
+                  : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
                     : <About />}
       </div>
     </div>

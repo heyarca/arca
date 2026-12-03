@@ -20,6 +20,7 @@ import { PlanCard, PLAN_PROMPT } from "../components/PlanCard";
 import { RunBanners } from "../components/RunBanners";
 import { LimitBanner, UsageMeter } from "../components/UsageMeter";
 import { McpSignIn } from "../components/McpSignIn";
+import { SecretCard } from "../components/SecretCard";
 import { WorkLog } from "../components/WorkLog";
 import { HtmlRenders } from "../components/HtmlRender";
 import { UndoTurn } from "../components/UndoTurn";
@@ -576,6 +577,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               await data.respondApproval!(thread.id, a.requestId, decision, a.threadId);
               void chat.refresh(thread.id).catch(() => {});
             }} />)}
+          {!briefing && data.answerSecret && chat.detail?.id === thread.id && chat.detail.pendingSecrets?.map(card =>
+            <SecretCard key={card.id} request={card} onOpenLink={url => data.openMarkdownLink(url)}
+              onAnswer={async answer => { await data.answerSecret!(thread.id, card.id, answer); void chat.refresh(thread.id); }} />)}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             onShowPr={data.threadPullRequest ? () => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview(null); setPrPanel(thread.id); } : undefined}

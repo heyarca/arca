@@ -1,5 +1,6 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod approvals;
+mod admin;
 mod brain;
 mod briefing;
 mod chat_sync;
@@ -10,6 +11,7 @@ mod git;
 mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
+mod ops;
 mod picker;
 mod projects;
 mod questions;
@@ -212,7 +214,14 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
-        .route("/v3/chat/providers", get(providers))
+        .route(
+            "/v3/chat/providers",
+            get(providers).post(admin::add_instance),
+        )
+        .route(
+            "/v3/chat/providers/{id}/instance",
+            get(admin::instance).post(admin::update_instance),
+        )
         .route("/v3/chat/providers/t3/import", post(setup::import_t3))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
@@ -313,6 +322,41 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/files/find", get(projects::find))
         .route("/v3/chat/files/grep", get(projects::grep))
         .route("/v3/chat/editors", get(projects::editors))
+        .route(
+            "/v3/chat/settings",
+            get(admin::settings).post(admin::update_settings),
+        )
+        .route("/v3/chat/diagnostics", get(admin::diagnostics))
+        .route("/v3/chat/storage", get(ops::storage))
+        .route("/v3/chat/storage/cleanup", post(ops::run_cleanup))
+        .route("/v3/chat/usage", get(ops::usage))
+        .route("/v3/chat/usage/prices", post(ops::refresh_prices))
+        .route(
+            "/v3/chat/keybindings",
+            get(ops::keybindings).post(ops::set_keybinding),
+        )
+        .route(
+            "/v3/chat/secrets",
+            get(ops::secrets).post(ops::add_secret_provider),
+        )
+        .route("/v3/chat/secrets/check", post(ops::check_secret))
+        .route(
+            "/v3/chat/secrets/{id}/remove",
+            post(ops::remove_secret_provider),
+        )
+        .route(
+            "/v3/chat/agent-sessions",
+            get(ops::scan_sessions).post(ops::import_sessions),
+        )
+        .route("/v3/chat/acp", get(ops::acp_search).post(ops::acp_add))
+        .route(
+            "/v3/chat/projects/{id}/settings",
+            get(admin::project_settings).post(admin::update_project_settings),
+        )
+        .route(
+            "/v3/chat/threads/{id}/secrets/{item}",
+            post(admin::answer_secret),
+        )
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
         .route("/v3/chat/terminal/{id}/close", post(terminal::close))
@@ -468,8 +512,19 @@ async fn cache_threads(s: &Service, engine: &Engine) -> Result<Vec<Value>> {
     std::fs::rename(tmp, cache)?;
     Ok(rows)
 }
+/// A thread the app made (64 hex) or one imported from another agent (`import:claudeAgent:<uuid>`).
 fn valid_thread_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    let imported = id.strip_prefix("import:").is_some_and(|rest| {
+        rest.split_once(':').is_some_and(|(driver, session)| {
+            matches!(driver, "claudeAgent" | "codex" | "pi")
+                && session.len() <= 96
+                && !session.is_empty()
+                && session
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+    });
+    imported || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 /// Sidebar rows from engine thread shells, without the private memory thread.
 fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
@@ -486,7 +541,7 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         .filter(|t| {
             t["id"]
                 .as_str()
-                .is_some_and(|id| id.len() == 64 && hidden != Some(id))
+                .is_some_and(|id| valid_thread_id(id) && hidden != Some(id))
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
@@ -735,6 +790,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["missingChanges"] = json!(false);
         view["checkpointTurns"] = json!([]);
     }
+    view["pendingSecrets"] = admin::pending_secrets(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
@@ -1119,6 +1175,31 @@ mod work_tests {
                 .is_empty()
         );
         assert!(store.chat_reactions("user", "another").unwrap().is_empty());
+    }
+
+    #[test]
+    fn imported_threads_are_valid_but_nothing_else_with_a_colon_is() {
+        assert!(valid_thread_id(&"a".repeat(64)));
+        assert!(valid_thread_id(
+            "import:claudeAgent:11111111-2222-4333-8444-555555555555"
+        ));
+        assert!(valid_thread_id("import:codex:abc_123"));
+        for bad in [
+            "",
+            "import:",
+            "import:grok:abc",
+            "import:codex:",
+            "import:codex:a/b",
+            "import:codex:../x",
+            "other:claudeAgent:abc",
+            &"g".repeat(64),
+        ] {
+            assert!(!valid_thread_id(bad), "{bad}");
+        }
+        let shell = json!({"projects":[],"threads":[{"id":"import:claudeAgent:abc-1","title":"Add a README"},{"id":"nope","title":"x"}]});
+        let rows = shell_rows(&shell, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "import:claudeAgent:abc-1");
     }
 
     #[test]
