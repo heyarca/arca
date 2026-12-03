@@ -50,3 +50,17 @@ it("searches local and remote branches, switches to a remote one and creates a n
   expect(await screen.findByText(labels.gitSwitched)).toBeTruthy();
   expect(runGit).toHaveBeenLastCalledWith("w", { kind: "createBranch", branch: "fix", name: "fix/menu" });
 });
+
+it("follows the engine's live status between turns and stops while a turn runs", async () => {
+  let push: ((s: GitStatus | null) => void) | null = null;
+  const stop = vi.fn();
+  const watchThreadGit = vi.fn((_id: string, onStatus: (s: GitStatus | null) => void) => { push = onStatus; return stop; });
+  const view = (busy: boolean) => <ChangedFiles thread={thread} streaming={busy} folder="/w" data={fixtureData({ threadGit: async () => status, runGit: vi.fn(), watchThreadGit })} />;
+  const { rerender } = render(view(false));
+  expect(await screen.findByText("abc1234")).toBeTruthy();
+  push!({ ...status, head: "beef001", ahead: 3 });
+  expect(await screen.findByText("beef001")).toBeTruthy();
+  expect(screen.getByText(labels.gitAheadChip.replace("{n}", "3"))).toBeTruthy();
+  rerender(view(true));
+  expect(stop).toHaveBeenCalled();
+});

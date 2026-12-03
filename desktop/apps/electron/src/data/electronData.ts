@@ -379,6 +379,25 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(shell.revealProject ? { revealProject: (id: string) => shell.revealProject!(id) } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
+    watchThreadGit: (id, onStatus) => {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await daemon().openEvents(threadPath(id) + "/git/live", null, controller.signal);
+          const reader = response.body?.getReader();
+          if (!reader) return;
+          const parser = createSseParser((event) => {
+            if (event.name !== "status" || controller.signal.aborted) return;
+            // "null" means the folder is no longer a Git checkout; anything unreadable is skipped.
+            if (event.data.trim() === "null") { onStatus(null); return; }
+            const status = parseJson<import("../../../desktop/src/data/contract").GitStatus>(event.data);
+            if (status && typeof status === "object") onStatus(status);
+          });
+          for (;;) { const part = await reader.read(); if (part.done) break; parser.push(part.value); }
+        } catch { /* The card keeps its last read; the next turn reads again. */ }
+      })();
+      return () => controller.abort();
+    },
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
     threadDiff: (id, options) => daemon().json("GET", threadPath(id) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),

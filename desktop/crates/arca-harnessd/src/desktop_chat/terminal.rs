@@ -93,7 +93,7 @@ pub(super) async fn stream(
         .into_response())
 }
 
-async fn next_attached<T, U>(
+pub(super) async fn next_attached<T, U>(
     tx: &mpsc::Sender<T>,
     next: impl Future<Output = Option<U>>,
 ) -> Option<U> {

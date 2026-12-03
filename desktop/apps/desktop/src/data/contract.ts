@@ -353,6 +353,8 @@ export interface DesktopData {
   revealProject?(projectId: string): Promise<void>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
+  /** Pushes the card's status whenever the engine sees the checkout change (T3 subscribeVcsStatus); returns a stop function. */
+  watchThreadGit?(id: string, onStatus: (status: GitStatus | null) => void): () => void;
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
   /** The local branches of a project's folder, for choosing where a new worktree starts. */
   projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;

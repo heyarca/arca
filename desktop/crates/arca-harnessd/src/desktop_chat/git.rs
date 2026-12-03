@@ -120,22 +120,108 @@ pub(super) async fn status(State(s): State<App>, Path(id): Path<String>) -> Resu
         return Err(Failure("invalid git status"));
     }
     let prefix = repo_prefix(&cwd).await?;
-    let head = tokio::process::Command::new("git")
+    let head = short_head(&cwd).await;
+    Ok(Json(status_view(&v, &prefix, head, s.git_card_engine)))
+}
+
+async fn short_head(cwd: &str) -> Option<String> {
+    tokio::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .output()
         .await
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_owned());
-    Ok(Json(
-        json!({"branch":v["refName"],"head":head,"remote":v["hasPrimaryRemote"],"isDefault":v["isDefaultRef"],
+        .map(|s| s.trim().to_owned())
+}
+
+/// The card's view of an engine status (`vcs.refreshStatus` or a merged live status).
+fn status_view(v: &Value, prefix: &str, head: Option<String>, pr_text: bool) -> Value {
+    json!({"branch":v["refName"],"head":head,"remote":v["hasPrimaryRemote"],"isDefault":v["isDefaultRef"],
         "upstream":v["hasUpstream"],"ahead":v["aheadCount"],"behind":v["behindCount"],
-        "prText":s.git_card_engine,
-        "files":v["workingTree"]["files"].as_array().into_iter().flatten().filter_map(|f|f["path"].as_str()?.strip_prefix(&prefix)).collect::<Vec<_>>(),
-        "pr":(v["pr"]["state"] == "open").then(||web_url(&v["pr"]["url"])).flatten()}),
-    ))
+        "prText":pr_text,
+        "files":v["workingTree"]["files"].as_array().into_iter().flatten().filter_map(|f|f["path"].as_str()?.strip_prefix(prefix)).collect::<Vec<_>>(),
+        "pr":(v["pr"]["state"] == "open").then(||web_url(&v["pr"]["url"])).flatten()})
+}
+
+/// Folds one `subscribeVcsStatus` event into the full status. Remote fields stay until the
+/// engine reports them again; a status is complete once a snapshot arrived.
+fn merge_live(state: &mut Value, event: &Value) -> bool {
+    let fold = |state: &mut Value, part: &Value| {
+        if let (Some(into), Some(from)) = (state.as_object_mut(), part.as_object()) {
+            for (k, v) in from {
+                into.insert(k.clone(), v.clone());
+            }
+        }
+    };
+    let remote = |state: &mut Value, part: &Value| {
+        if part.is_null() {
+            fold(
+                state,
+                &json!({"hasUpstream":false,"aheadCount":0,"behindCount":0,"pr":null}),
+            );
+        } else {
+            fold(state, part);
+        }
+    };
+    match event["_tag"].as_str() {
+        Some("snapshot") => {
+            *state = json!({});
+            fold(state, &event["local"]);
+            remote(state, &event["remote"]);
+        }
+        Some("localUpdated") if state.get("isRepo").is_some() => fold(state, &event["local"]),
+        Some("remoteUpdated") if state.get("isRepo").is_some() => remote(state, &event["remote"]),
+        _ => return false,
+    }
+    true
+}
+
+/// `GET /v3/chat/threads/{id}/git/live`: the card's status as Server-Sent Events, pushed by the
+/// engine's own watcher (T3 `subscribeVcsStatus`) instead of read on each turn.
+pub(super) async fn live(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let prefix = repo_prefix(&cwd).await.unwrap_or_default();
+    let pr_text = s.git_card_engine;
+    let mut rpc = s
+        .rpc()
+        .await?
+        .stream("subscribeVcsStatus", &json!({"cwd":cwd}))
+        .await?;
+    let (tx, rx) =
+        tokio::sync::mpsc::channel::<std::result::Result<Event, std::convert::Infallible>>(16);
+    tokio::spawn(async move {
+        let mut state = json!({});
+        loop {
+            let Some(item) = super::terminal::next_attached(&tx, rpc.next()).await else {
+                return;
+            };
+            let frame = match item {
+                Ok(event) if merge_live(&mut state, &event) => {
+                    let view = if state["isRepo"] == true {
+                        status_view(&state, &prefix, short_head(&cwd).await, pr_text)
+                    } else {
+                        Value::Null
+                    };
+                    Event::default().event("status").data(view.to_string())
+                }
+                Ok(_) => continue,
+                Err(_) => Event::default()
+                    .event("failure")
+                    .data("\"git status stream failed\""),
+            };
+            if tx.send(Ok(frame)).await.is_err() {
+                return;
+            }
+        }
+    });
+    Ok(Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
+        .into_response())
 }
 
 fn input(
@@ -726,6 +812,41 @@ pub(super) async fn review_commits(
 #[cfg(test)]
 mod review_tests {
     use super::*;
+
+    #[test]
+    fn live_events_fold_into_the_status_the_card_reads() {
+        let mut state = json!({});
+        let local = |files: Value| {
+            json!({"isRepo":true,"hasPrimaryRemote":true,"isDefaultRef":false,"refName":"work",
+            "hasWorkingTreeChanges":true,"workingTree":{"files":files,"insertions":1,"deletions":0}})
+        };
+        assert!(!merge_live(
+            &mut state,
+            &json!({"_tag":"localUpdated","local":local(json!([]))})
+        ));
+        assert!(merge_live(
+            &mut state,
+            &json!({"_tag":"snapshot","local":local(json!([{"path":"sub/a.rs"}])),
+            "remote":{"hasUpstream":true,"aheadCount":2,"behindCount":0,"pr":{"state":"open","url":"https://github.com/o/r/pull/1"}}})
+        ));
+        let view = status_view(&state, "sub/", Some("abc".into()), true);
+        assert_eq!(view["files"], json!(["a.rs"]));
+        assert_eq!(view["ahead"], 2);
+        assert_eq!(view["pr"], "https://github.com/o/r/pull/1");
+        assert!(merge_live(
+            &mut state,
+            &json!({"_tag":"localUpdated","local":local(json!([{"path":"sub/b.rs"},{"path":"top.rs"}]))})
+        ));
+        let view = status_view(&state, "sub/", None, true);
+        assert_eq!(view["files"], json!(["b.rs"]));
+        assert_eq!(view["ahead"], 2, "remote fields survive a local update");
+        assert!(merge_live(
+            &mut state,
+            &json!({"_tag":"remoteUpdated","remote":null})
+        ));
+        assert_eq!(status_view(&state, "", None, true)["upstream"], false);
+        assert!(!merge_live(&mut state, &json!({"_tag":"other"})));
+    }
 
     #[test]
     fn review_sources_take_only_known_kinds_and_full_object_ids() {

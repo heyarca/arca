@@ -78,6 +78,15 @@ export function GitCard({
     );
     return () => controller.abort();
   }, [data, thread.id, turnBusy, updatedAt, replyId, revision]);
+  // Between turns the engine pushes changes made outside Arca (an editor, a terminal) as they happen.
+  useEffect(() => {
+    if (turnBusy || !data.watchThreadGit) return;
+    return data.watchThreadGit(thread.id, (value) => {
+      if (inFlight.current) return;
+      setStatus(value);
+      setReadError(false);
+    });
+  }, [data, thread.id, turnBusy]);
   const toggleBranches = () => {
     if (picker) return setPicker(null);
     setPicker({ names: null, remotes: [], error: false });
