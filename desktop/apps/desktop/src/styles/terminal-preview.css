@@ -28,3 +28,10 @@
 .term-actions-menu b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-actions-menu small { color: var(--mute); font-size: 11px; }
 .term-actions-import { color: var(--link) !important; border-top: 1px solid var(--line) !important; border-radius: 0 0 7px 7px !important; }
+.terminal-panes { flex: 1; display: flex; min-height: 0; }
+.terminal-panes[data-split="vertical"] { flex-direction: column; }
+.terminal-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.terminal-panes[data-split] .terminal-pane + .terminal-pane { border-inline-start: 1px solid var(--line); }
+.terminal-panes[data-split="vertical"] .terminal-pane + .terminal-pane { border-inline-start: 0; border-top: 1px solid var(--line); }
+.terminal-panes[data-split] .terminal-pane:not([data-focused]) { opacity: .78; }
+.term-tabs [data-split="true"] { box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); }

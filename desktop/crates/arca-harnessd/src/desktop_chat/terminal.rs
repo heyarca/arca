@@ -184,6 +184,24 @@ pub(super) struct Close {
     slot: u8,
 }
 
+/// Clears a tab's scrollback in the engine (T3 `terminal.clear`); attached viewers get `cleared`.
+pub(super) async fn clear(
+    State(s): State<App>,
+    Path(id): Path<String>,
+    Json(input): Json<Close>,
+) -> Result<Json<Value>> {
+    let terminal = terminal_id(input.slot)?;
+    let (thread, _) = place(&s, &id).await?;
+    s.rpc()
+        .await?
+        .unary(
+            "terminal.clear",
+            &json!({"threadId":thread,"terminalId":terminal}),
+        )
+        .await?;
+    Ok(Json(Value::Null))
+}
+
 pub(super) async fn close(
     State(s): State<App>,
     Path(id): Path<String>,

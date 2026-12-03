@@ -288,6 +288,7 @@ fn chat_router(app: App) -> Router {
             post(terminal::import_actions),
         )
         .route("/v3/chat/terminal/{id}/run", post(terminal::run))
+        .route("/v3/chat/terminal/{id}/clear", post(terminal::clear))
         .route(
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),

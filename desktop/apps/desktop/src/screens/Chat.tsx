@@ -541,7 +541,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
         {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>}
-      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)}
+      {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)} onSendOutput={briefing ? undefined : appendDraft}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
     {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&

@@ -375,6 +375,8 @@ export interface DesktopData {
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
   openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
   closeTerminal?(threadId: string, slot: number): Promise<void>;
+  /** Clears a terminal tab's scrollback (T3 terminal.clear). */
+  clearTerminal?(threadId: string, slot: number): Promise<void>;
   /** The project actions for a terminal's folder (thread, project:<id>); none for Scratch. */
   projectActions?(terminalId: string): Promise<ProjectActions>;
   /** Saves the `t3.json` actions for the project; new worktrees then run its setup action. */

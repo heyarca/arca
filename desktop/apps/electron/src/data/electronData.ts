@@ -397,6 +397,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
     closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
+    clearTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/clear", { slot }),
     projectActions: (id) => daemon().json("GET", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions"),
     importProjectActions: (id) => daemon().json("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions/import", {}),
     runProjectAction: (id, slot, action) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/run", { slot, action }),
@@ -421,6 +422,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
             const frame = parseJson<{ type: string; data?: string; snapshot?: { history?: string; cwd?: string; status?: string } }>(event.data);
             if (frame?.type === "exited" || frame?.type === "closed") { finish("exit"); return; }
             if (frame?.type === "error") { finish("error"); return; }
+            // Scrollback cleared in the engine (any viewer): wipe screen and saved lines here too.
+            if (frame?.type === "cleared") { onOutput("\x1b[H\x1b[2J\x1b[3J"); return; }
             if (frame?.type === "output" && frame.data) onOutput(frame.data);
             else if (frame?.snapshot) {
               if (frame.snapshot.cwd) onFolder?.(frame.snapshot.cwd);

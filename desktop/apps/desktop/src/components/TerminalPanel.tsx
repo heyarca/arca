@@ -6,7 +6,7 @@ import { imeActive, useRegisterCommands } from "../data/commandPalette";
 import type { DesktopData, ProjectAction, ProjectActions } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
-import { readTabs, saveTabs, terminalLimit } from "./terminalTabs";
+import { outputText, readTabs, saveTabs, stepTab, terminalLimit } from "./terminalTabs";
 import { previewUrl, terminalUrlDetector } from "./previewUrl";
 import "../styles/terminal-preview.css";
 
@@ -16,9 +16,12 @@ function theme() {
   return { background: pick("--surface", "#f7f5f2"), foreground: pick("--ink", "#1d1b19"), cursor: "#e8572a", selectionBackground: "rgb(232 87 42 / 25%)" };
 }
 
-type PanelProps = { data: DesktopData; owner: string; threadId: string | null; folder: string | null; onClose(): void; onPreview(url: string): void };
+type PanelProps = { data: DesktopData; owner: string; threadId: string | null; folder: string | null; onClose(): void; onPreview(url: string): void;
+  /** Adds terminal output under the composer draft. */
+  onSendOutput?(text: string): void };
+type Handle = { text(): string; clear(): void };
 
-export function TerminalPanel({ data, owner, threadId, folder, onClose, onPreview }: PanelProps) {
+export function TerminalPanel({ data, owner, threadId, folder, onClose, onPreview, onSendOutput }: PanelProps) {
   const { t } = useLanguage();
   const key = "arca.terminal.tabs." + JSON.stringify([owner, threadId]);
   const [tabs, setTabs] = useState(() => readTabs(key));
@@ -74,20 +77,51 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     try { setActions(await data.importProjectActions(threadId)); } catch { setActionFailed(true); }
   };
   const saved = actions?.actions.filter(a => a.id) ?? [];
+  const split = tabs.split ?? null;
+  const panes = split ? split.slots : [active];
+  const handles = useRef(new Map<number, Handle>());
+  // A tab outside the split ends the split view; both terminals stay as tabs.
   const select = (slot: number) => {
+    if (split?.slots.includes(slot)) { setTabs(value => ({ ...value, active: slot })); return; }
     setFresh(null); setRename(null); setServer(null); setCwd(null); setCloseFailed(false);
-    setTabs(value => ({ ...value, active: slot }));
+    setTabs(value => ({ ...value, active: slot, split: null }));
+  };
+  const freeSlot = () => {
+    let slot = 0;
+    while (tabs.items.some(tab => tab.slot === slot)) slot++;
+    return slot;
   };
   const add = () => {
     if (!enabled || closing || tabs.items.length >= terminalLimit) return;
-    let slot = 0;
-    while (tabs.items.some(tab => tab.slot === slot)) slot++;
+    const slot = freeSlot();
     select(slot);
     setFresh(slot);
     setTabs(value => ({ ...value, items: [...value.items, { slot, name: "" }] }));
   };
+  // ⌘D beside, ⇧⌘D below (T3 terminal.split / splitVertical); two panes at most.
+  const canSplit = enabled && !closing && !split && tabs.items.length < terminalLimit;
+  const splitPane = (vertical: boolean) => {
+    if (!canSplit) return;
+    const slot = freeSlot();
+    setFresh(slot); setRename(null);
+    setTabs(value => ({ items: [...value.items, { slot, name: "" }], active: slot, split: { slots: [value.active, slot], vertical } }));
+  };
+  const step = (by: 1 | -1) => { if (tabs.items.length > 1 && !closing) select(stepTab(tabs.items, active, by)); };
+  const [cleared, setCleared] = useState(false);
+  const clear = () => {
+    handles.current.get(active)?.clear();
+    if (threadId && data.clearTerminal) data.clearTerminal(threadId, active).catch(() => setCleared(true));
+  };
+  const sendOutput = () => {
+    const text = handles.current.get(active)?.text();
+    if (text && onSendOutput) onSendOutput("```console\n" + text + "\n```");
+  };
   useRegisterCommands("terminal", [
     ...(enabled && !closing && tabs.items.length < terminalLimit ? [{ id: "terminal-new", label: t("terminalNew"), shortcut: "⌘T", run: add }] : []),
+    ...(canSplit ? [{ id: "terminal-split", label: t("terminalSplit"), shortcut: "⌘D", run: () => splitPane(false) },
+      { id: "terminal-split-down", label: t("terminalSplitDown"), shortcut: "⇧⌘D", run: () => splitPane(true) }] : []),
+    ...(enabled ? [{ id: "terminal-clear", label: t("terminalClear"), run: clear }] : []),
+    ...(enabled && onSendOutput ? [{ id: "terminal-send", label: t("terminalSendOutput"), run: sendOutput }] : []),
     ...(enabled && !closing ? saved.map(a => ({ id: "action-" + a.id, label: t("actionRun").replace("{name}", a.name), run: () => runAction(a) })) : []),
   ]);
   const closeTab = async () => {
@@ -100,9 +134,12 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
         try { localStorage.removeItem(key); } catch { /* Storage is optional. */ }
         onClose();
       } else {
-        const next = items[Math.min(tabs.items.findIndex(tab => tab.slot === active), items.length - 1)]!;
-        select(next.slot);
-        setTabs({ items, active: next.slot });
+        // Closing one pane of a split leaves the other.
+        const partner = split?.slots.find(slot => slot !== active);
+        const next = partner !== undefined ? partner : items[Math.min(tabs.items.findIndex(tab => tab.slot === active), items.length - 1)]!.slot;
+        setRename(null); setCloseFailed(false);
+        if (partner === undefined) { setFresh(null); setServer(null); setCwd(null); }
+        setTabs({ items, active: next, split: null });
       }
     } catch { setCloseFailed(true); }
     finally { setClosing(false); }
@@ -113,19 +150,31 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     setRename(null);
   };
   return <section className="terminal-panel" aria-label={t("terminal")} onKeyDownCapture={e => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "t" || e.key.toLowerCase() === "n")) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const run = !e.repeat && !imeActive(e.nativeEvent);
+    if (!e.shiftKey && (key === "t" || key === "n")) {
       // ⌘T / ⌘N in the terminal add a tab (T3: terminal.new); mid-IME the key is swallowed, not passed on to ⌘N new chat.
-      e.preventDefault(); e.stopPropagation(); if (!e.repeat && !imeActive(e.nativeEvent)) add();
+      e.preventDefault(); e.stopPropagation(); if (run) add();
+    } else if (key === "d") {
+      // ⌘D / ⇧⌘D split the terminal here; the chat's ⌘D (diff) stays outside it.
+      e.preventDefault(); e.stopPropagation(); if (run) splitPane(e.shiftKey);
+    } else if (e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+      // ⇧⌘[ / ⇧⌘] step through terminal tabs while the terminal has focus (T3), not threads.
+      e.preventDefault(); e.stopPropagation(); if (run) step(e.code === "BracketLeft" ? -1 : 1);
     }
   }}>
     <header className="terminal-head">
       <Icon name="terminal" />
       <div className="term-tabs" role="tablist" aria-label={t("terminal")}>
-        {tabs.items.map(tab => <button type="button" key={tab.slot} role="tab" aria-selected={active === tab.slot}
+        {tabs.items.map(tab => <button type="button" key={tab.slot} role="tab" aria-selected={active === tab.slot} data-split={(split?.slots.includes(tab.slot) && tab.slot !== active) || undefined}
           disabled={closing} onClick={() => { if (tab.slot !== active) select(tab.slot); }} onDoubleClick={() => setRename(tabName(tab))}>{tabName(tab)}</button>)}
       </div>
       <button type="button" className="icon-button subtle" aria-label={t("terminalNew")} title={t("terminalNew") + " (⌘T)"} disabled={!enabled || closing || tabs.items.length >= terminalLimit} onClick={add}><Icon name="plus" /></button>
       {enabled && <button type="button" className="icon-button subtle" aria-label={t("terminalRename")} title={t("terminalRename")} disabled={closing} onClick={() => setRename(tabName(tabs.items.find(tab => tab.slot === active)!))}><Icon name="edit" /></button>}
+      {enabled && <button type="button" className="icon-button subtle" aria-label={t("terminalSplit")} title={t("terminalSplit") + " (⌘D)"} disabled={!canSplit} onClick={() => splitPane(false)}><Icon name="split" /></button>}
+      {enabled && data.clearTerminal && <button type="button" className="preview-text" disabled={closing} onClick={clear}>{t("terminalClear")}</button>}
+      {enabled && onSendOutput && <button type="button" className="preview-text" disabled={closing} title={t("terminalSendOutputHint")} onClick={sendOutput}>{t("terminalSendOutput")}</button>}
       {data.closeTerminal && enabled && <button type="button" className="icon-button subtle" aria-label={t("terminalCloseTab")} title={t("terminalCloseTab")} disabled={closing} onClick={() => void closeTab()}><Icon name="close" /></button>}
       {enabled && actions && (saved.length > 0 || actions.importable.length > 0 || actions.file === "invalid") && <span className="term-actions"
         onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActionsOpen(false); }}>
@@ -151,16 +200,26 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     </form>}
     {closeFailed && <p role="alert" className="terminal-note">{t("terminalCloseFailed")}</p>}
     {actionFailed && <p role="alert" className="terminal-note">{t("actionFailed")}</p>}
+    {cleared && <p role="alert" className="terminal-note">{t("terminalClearFailed")}</p>}
     {!threadId ? <p className="terminal-note">{t("terminalNoWorktree")}</p> : !data.openTerminal
       ? <p className="terminal-note">{t("terminalUnavailable")}</p>
-      : <TerminalBody key={active} open={data.openTerminal} threadId={threadId} slot={active} fresh={fresh === active} onUrl={setServer} onFolder={setCwd} onReady={ready} />}
+      : <div className="terminal-panes" data-split={split ? (split.vertical ? "vertical" : "horizontal") : undefined}>
+        {panes.map(slot => <TerminalBody key={slot} open={data.openTerminal!} threadId={threadId} slot={slot} fresh={fresh === slot} focused={slot === active}
+          onUrl={setServer} onFolder={setCwd} onReady={ready} onFocus={() => { if (slot !== active) setTabs(value => ({ ...value, active: slot })); }}
+          onHandle={handle => { if (handle) handles.current.set(slot, handle); else handles.current.delete(slot); }} />)}
+      </div>}
   </section>;
 }
 
-function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder, onReady }: {
-  open: NonNullable<DesktopData["openTerminal"]>; threadId: string; slot: number; fresh: boolean;
+function TerminalBody({ open, threadId, slot, fresh, focused = true, onUrl, onFolder, onReady, onFocus, onHandle }: {
+  open: NonNullable<DesktopData["openTerminal"]>; threadId: string; slot: number; fresh: boolean; focused?: boolean;
   onUrl(url: string): void; onFolder(cwd: string): void; onReady?(slot: number): void;
+  onFocus?(): void; onHandle?(handle: Handle | null): void;
 }) {
+  const handleRef = useRef(onHandle);
+  handleRef.current = onHandle;
+  // Whether this pane started a new shell is decided once; a later split must not reattach it.
+  const startedFresh = useRef(fresh);
   const readyRef = useRef(onReady);
   readyRef.current = onReady;
   const { t } = useLanguage();
@@ -176,7 +235,7 @@ function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder, onReady }:
     term.open(host.current);
     fit.fit();
     const detect = terminalUrlDetector();
-    const session = open(threadId, { cols: term.cols, rows: term.rows, slot, resume: !fresh && attempt === 0 }, chunk => {
+    const session = open(threadId, { cols: term.cols, rows: term.rows, slot, resume: !startedFresh.current && attempt === 0 }, chunk => {
       term.write(chunk);
       const url = detect(chunk);
       if (url) onUrl(url);
@@ -191,8 +250,18 @@ function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder, onReady }:
     const appearance = new MutationObserver(retheme);
     appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-appearance"] });
     term.focus();
-    return () => { appearance.disconnect(); scheme?.removeEventListener("change", retheme); observer.disconnect(); typed.dispose(); resized.dispose(); session.close(); term.dispose(); };
-  }, [open, threadId, slot, fresh, attempt, onUrl, onFolder]);
-  return <>{ended && <p className="terminal-note" role="status">{t(ended === "exit" ? "terminalExited" : "terminalDisconnected")} <button className="button" type="button" onClick={() => setAttempt(n => n + 1)}>{t("terminalReconnect")}</button></p>}
-    <div ref={host} className="terminal-host" /></>;
+    handleRef.current?.({
+      clear: () => term.clear(),
+      text: () => {
+        const buffer = term.buffer.active;
+        const rows: string[] = [];
+        for (let i = 0; i < buffer.length; i++) rows.push(buffer.getLine(i)?.translateToString(true) ?? "");
+        return outputText(term.getSelection(), rows);
+      },
+    });
+    return () => { handleRef.current?.(null); appearance.disconnect(); scheme?.removeEventListener("change", retheme); observer.disconnect(); typed.dispose(); resized.dispose(); session.close(); term.dispose(); };
+  }, [open, threadId, slot, attempt, onUrl, onFolder]);
+  return <div className="terminal-pane" data-focused={focused || undefined} onFocusCapture={onFocus} onMouseDown={onFocus}>
+    {ended && <p className="terminal-note" role="status">{t(ended === "exit" ? "terminalExited" : "terminalDisconnected")} <button className="button" type="button" onClick={() => setAttempt(n => n + 1)}>{t("terminalReconnect")}</button></p>}
+    <div ref={host} className="terminal-host" /></div>;
 }
