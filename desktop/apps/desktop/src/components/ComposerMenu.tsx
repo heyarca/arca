@@ -20,7 +20,8 @@ export type ComposerMenuItem =
   | { kind: "arca"; key: string; label: string; description: string; prompt: string };
 
 const BUILTIN_TEXT: Record<BuiltinCommand, [StringKey, StringKey]> = {
-  new: ["cmdNew", "cmdNewDetail"], "clear-queue": ["cmdClearQueue", "cmdClearQueueDetail"],
+  new: ["cmdNew", "cmdNewDetail"], clear: ["cmdClear", "cmdClearDetail"], model: ["cmdModel", "cmdModelDetail"],
+  "usage-limits": ["cmdUsageLimits", "cmdUsageLimitsDetail"], "clear-queue": ["cmdClearQueue", "cmdClearQueueDetail"],
   terminal: ["cmdTerminal", "cmdTerminalDetail"], diff: ["cmdDiff", "cmdDiffDetail"], commit: ["cmdCommit", "cmdCommitDetail"],
 };
 const MAX_COMMANDS = 60;
@@ -52,7 +53,7 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
     return () => { clearTimeout(timer); abort.abort(); };
     // The scope object is new each render; scopeKey says when it changed.
   }, [pathQuery, scopeKey]);
-  const slash = trigger?.kind === "slash";
+  const slash = trigger?.kind === "slash" || trigger?.kind === "skill";
   useEffect(() => {
     if (!slash || !source || catalog?.key === scopeKey) return;
     const abort = new AbortController();
@@ -74,6 +75,12 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
     const items: ComposerMenuItem[] = (files?.entries ?? []).map((e) => ({ kind: "file", key: "file:" + e.path, path: e.path, directory: e.kind === "directory" }));
     const settled = files?.query === trigger.query;
     return { items, truncated: Boolean(files?.truncated), status: items.length ? null : (settled ? "composerMenuNoFiles" : "composerMenuSearching") as StringKey };
+  }
+  if (trigger.kind === "skill") {
+    const loaded = catalog?.key === scopeKey ? catalog.value : null;
+    const skills = loaded && loaded !== "error" ? loaded.commands.skills : [];
+    const items = rank(skills, trigger.query, (s) => [s.name, s.label]).map((s): ComposerMenuItem => ({ kind: "skill", key: "skill:" + s.name, ...s })).slice(0, MAX_COMMANDS);
+    return { items, status: items.length ? null : (loaded === null ? "composerMenuLoading" : "composerMenuNoSkills") as StringKey, truncated: false };
   }
   const builtins = BUILTIN_ORDER.filter((id) => source.builtins?.[id]);
   const loaded = catalog?.key === scopeKey ? catalog.value : null;

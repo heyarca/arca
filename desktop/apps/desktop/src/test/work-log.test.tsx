@@ -64,3 +64,10 @@ it("keeps other rows as they were: a search row with no result stays plain text"
   show([{ id: "s", type: "file_search", status: "completed", detail: "*.ts" }]);
   expect(screen.queryByRole("button", { name: /Searched files/ })).toBeNull();
 });
+
+it("lists a to-do's steps in order with their state", () => {
+  show([{ id: "t1", type: "todo_list", status: "running", detail: 2, steps: [{ text: "Read the code", status: "completed" }, { text: "Write the fix", status: "running" }] }]);
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(labels.workTodo) }));
+  const steps = [...document.querySelectorAll(".work-todo li")];
+  expect(steps.map(li => [li.textContent, li.getAttribute("data-status")])).toEqual([["Read the code", "completed"], ["Write the fix", "running"]]);
+});

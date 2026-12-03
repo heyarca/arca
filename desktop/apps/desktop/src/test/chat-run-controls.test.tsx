@@ -10,14 +10,14 @@ const at = "2026-12-03T12:00:00Z";
 const user = (id: string, runId: string, markdown: string, delivery?: "queued") => ({ id, runId, role: "user" as const, markdown, createdAt: at, ...(delivery ? { delivery } : {}) });
 
 it("copies a whole reply and forks the conversation from it into a new thread", async () => {
-  const thread: ChatThread = { id: "t", title: "Plan", status: "completed", createdAt: at, updatedAt: at, messages: [
+  const thread: ChatThread = { id: "t", title: "Roadmap", status: "completed", createdAt: at, updatedAt: at, messages: [
     user("q", "r1", "Draft the plan"), { id: "a", runId: "r1", role: "assistant", markdown: "Step one.\n\n```ts\nlet x = 1;\n```", createdAt: at }] };
-  const forked: ChatThread = { id: "f", title: "Plan fork", status: "idle", createdAt: at, updatedAt: at, messages: [thread.messages[0]!] };
+  const forked: ChatThread = { id: "f", title: "Roadmap fork", status: "idle", createdAt: at, updatedAt: at, messages: [thread.messages[0]!] };
   const copyMarkdownCode = vi.fn(async () => {});
   const forkChatThread = vi.fn(async () => ({ id: "f" }));
   render(<Chat data={fixtureData({ copyMarkdownCode, forkChatThread, listChatThreads: async () => [thread],
     readChatThread: async (id) => structuredClone(id === "f" ? forked : thread) })} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Plan" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Roadmap" }));
   await screen.findByText("Step one.");
   const reply = screen.getAllByRole("group", { name: labels.messageActions }).at(-1)!;
   fireEvent.click(within(reply).getByRole("button", { name: labels.copyMessage }));

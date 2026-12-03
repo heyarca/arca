@@ -227,6 +227,14 @@ fn chat_router(app: App) -> Router {
             post(questions::answer),
         )
         .route(
+            "/v3/chat/threads/{id}/questions/{request}/dismiss",
+            post(questions::dismiss),
+        )
+        .route(
+            "/v3/chat/threads/{id}/mcp-sign-in/{step}",
+            post(approvals::mcp_sign_in),
+        )
+        .route(
             "/v3/chat/threads/{id}/approvals/{request}",
             post(approvals::respond),
         )
@@ -589,6 +597,11 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         Some(s) => json!(s.chars().take(400).collect::<String>()),
         None => v.clone(),
     };
+    // A to-do list keeps its steps so the work log can show them, not just how many there are.
+    let steps = (kind == "todo_list").then(|| {
+        json!(i["steps"].as_array().into_iter().flatten().take(40)
+            .map(|s| json!({"text":clip(&s["text"]),"status":s["status"]})).collect::<Vec<_>>())
+    });
     let command = kind == "command_execution";
     // The engine withholds command output from thread snapshots and live events and sets
     // `outputOmitted`; `work_output` reads it when the row opens. Commands stay whole.
@@ -599,7 +612,7 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         "detail":if command { detail } else { clip(&detail) },"exitCode":i["exitCode"],
         "hasOutput":has_output,
         "additions":i["additions"],"deletions":i["deletions"],
-        "childThreadId":i["childThreadId"],"result":clip(&i["result"]),
+        "childThreadId":i["childThreadId"],"result":clip(&i["result"]),"steps":steps,
         "startedAt":i["startedAt"],"completedAt":i["completedAt"],
     }))
 }
@@ -692,6 +705,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
             .collect::<Vec<_>>()
     );
     view["pendingApprovals"] = json!(approvals::for_thread(&s, &p).await);
+    view["mcpSignIns"] = json!(approvals::mcp_notices(&p));
     runs::annotate(&mut view, &p);
     view["reactions"] = reaction_state(receipts);
     view["plan"] = threads::active_plan(&p);
@@ -794,6 +808,9 @@ pub(super) struct Selection {
     /// The proposed plan this turn carries out ("Run this plan").
     #[serde(rename = "sourcePlanId")]
     source_plan: Option<String>,
+    /// Starts a new provider session without the thread's earlier context (`/clear`).
+    #[serde(default, rename = "freshContext")]
+    fresh_context: bool,
 }
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
@@ -1080,6 +1097,15 @@ mod work_tests {
                 .unwrap();
         assert_eq!(agent["detail"].as_str().unwrap().len(), 400);
         assert_eq!(agent["childThreadId"], "c");
+    }
+
+    #[test]
+    fn a_todo_row_carries_its_steps_in_order() {
+        let row = work_item(&json!({"id":"t","type":"todo_list","status":"running","steps":[
+            {"id":"1","text":"Read the code","status":"completed"},{"id":"2","text":"Write the fix","status":"running"}]})).unwrap();
+        assert_eq!(row["detail"], 2);
+        assert_eq!(row["steps"], json!([{"text":"Read the code","status":"completed"},{"text":"Write the fix","status":"running"}]));
+        assert!(work_item(&json!({"id":"c","type":"command_execution","input":"ls"})).unwrap()["steps"].is_null());
     }
 
     #[test]

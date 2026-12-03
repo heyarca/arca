@@ -18,6 +18,7 @@ import { MessageActions } from "../components/MessageActions";
 import { PlanCard, PLAN_PROMPT } from "../components/PlanCard";
 import { RunBanners } from "../components/RunBanners";
 import { LimitBanner, UsageMeter } from "../components/UsageMeter";
+import { McpSignIn } from "../components/McpSignIn";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -124,7 +125,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
   // Plan mode is opt-in per message (⇧Tab); Arca still plans inline on its own when it helps.
   const [planMode, setPlanMode] = useState(false);
-  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default" });
+  // `/clear`: the next message starts a fresh agent session without the earlier conversation.
+  const [freshNext, setFreshNext] = useState(false);
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}) });
   const [terminal, setTerminal] = useState(false);
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
   // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
@@ -170,7 +173,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); }, [owner, chat.selectedId, chat.target.projectId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); setFreshNext(false); }, [owner, chat.selectedId, chat.target.projectId]);
   // A thread left in Plan mode opens in it.
   const openMode = chat.detail?.id === chat.selectedId ? chat.detail?.interactionMode : undefined;
   useEffect(() => { if (openMode === "plan") setPlanMode(true); }, [openMode, chat.selectedId]);
@@ -379,6 +382,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
         onAccepted: () => {
           accepted = true;
+          if (freshNext && !followUp) setFreshNext(false);
           releaseFiles();
           dropSent(sent);
           resolve(true);
@@ -451,6 +455,13 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
     builtins: {
       new: chat.selectedId ? chat.newChat : undefined,
+      clear: chat.selectedId ? () => { setFreshNext(true); setNotice({ ok: true, text: t("clearArmed") }); } : undefined,
+      model: () => setPicker(true),
+      "usage-limits": () => {
+        const provider = ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider));
+        const windows = (provider?.usageWindows ?? []).filter(w => !w.resetsAt || Date.parse(w.resetsAt) > Date.now());
+        setNotice({ ok: true, text: windows.length ? windows.map(w => t("usageLine").replace("{label}", w.label).replace("{percent}", String(Math.round(w.usedPercent)))).join(" · ") : t("usageNone") });
+      },
       "clear-queue": chat.selectedId && queuedRuns.length ? () => { for (const run of queuedRuns) void chat.updateQueued(run, { type: "cancel" }); } : undefined,
       terminal: () => setTerminal((was) => !was),
       diff: thread && data.threadDiff ? () => press("diff") : undefined,
@@ -507,9 +518,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
-            <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+            <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)}
+              onDismiss={data.dismissQuestion ? async () => { await data.dismissQuestion!(thread.id, q.requestId); void chat.refresh(thread.id).catch(() => {}); } : undefined} />)}
           {!briefing && chat.detail?.id === thread.id && chat.detail.plan && !chat.busy && <PlanCard key={chat.detail.plan.id} plan={chat.detail.plan} data={data}
             onRun={() => { const plan = chat.detail!.plan!; return chat.send(PLAN_PROMPT + plan.markdown, { ...selection, interactionMode: "default", sourcePlanId: plan.id }); }} />}
+          {!briefing && data.mcpSignIn && chat.detail?.id === thread.id && chat.detail.mcpSignIns?.map(n => <McpSignIn key={n.server + n.noticeAt} data={data} thread={thread.id} server={n.server} />)}
           {!briefing && data.respondApproval && chat.detail?.id === thread.id && chat.detail.pendingApprovals?.map(a =>
             <ChatApprovalCard key={(a.threadId ?? "") + a.requestId} approval={a} onRespond={async decision => {
               await data.respondApproval!(thread.id, a.requestId, decision, a.threadId);

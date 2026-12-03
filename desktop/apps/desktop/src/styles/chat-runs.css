@@ -72,3 +72,12 @@ li:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
 .composer-stash li { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: var(--radius-md); background: var(--surface); color: var(--mute); font: 400 12.5px/18px var(--font); }
 .composer-stash li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-stash button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
+
+/* To-do steps in the work log, and the question card's Skip. */
+.work-todo { list-style: none; margin: 4px 0 2px 26px; padding: 0; display: grid; gap: 4px; font: 400 13px/1.4 var(--font); color: var(--ink); }
+.work-todo li { display: flex; align-items: baseline; gap: 8px; }
+.work-todo-mark { flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--mute); translate: 0 1px; }
+.work-todo li[data-status="completed"] { color: var(--mute); text-decoration: line-through; }
+.work-todo li[data-status="completed"] .work-todo-mark { background: var(--mute); }
+.work-todo li[data-status="running"] .work-todo-mark { border-color: var(--o1); background: color-mix(in srgb, var(--o1) 35%, transparent); }
+.chat-question .question-dismiss { margin-left: 8px; background: transparent; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }

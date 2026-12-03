@@ -39,3 +39,21 @@ it("answers a sub-agent's request in the thread that raised it and offers only t
   await act(async () => {});
   expect(respondApproval).toHaveBeenCalledWith("sample", "r2", "decline", child);
 });
+
+it("signs an MCP server in from its notice: open the page, paste the address back, finish", async () => {
+  let openThread!: (id: string) => void;
+  const mcpSignIn = vi.fn(async (_t: string, step: "start" | "complete") => ({ authorizationUrl: step === "start" ? "https://auth.example/approve" : null, signedInAt: "2026-12-03T10:00:00Z" }));
+  const openMarkdownLink = vi.fn(async () => {});
+  render(<App data={fixtureData({
+    chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: cb => { openThread = cb; return () => {}; }, onQuestionsChanged: () => () => {} },
+    listChatThreads: async () => [thread], readChatThread: async () => ({ ...thread, mcpSignIns: [{ server: "github", noticeAt: "2026-12-03T09:00:00Z" }] }), mcpSignIn, openMarkdownLink,
+  })} />);
+  await act(() => openThread(thread.id));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open sign-in page" }));
+  expect(openMarkdownLink).toHaveBeenCalledWith("https://auth.example/approve");
+  fireEvent.change(screen.getByLabelText("Address of the page your browser opened"), { target: { value: "http://localhost:1455/callback?code=abc" } });
+  fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+  expect(await screen.findByText("Signed in to github.")).toBeTruthy();
+  expect(mcpSignIn.mock.calls).toEqual([["sample", "start", "github"], ["sample", "complete", "github", "http://localhost:1455/callback?code=abc"]]);
+});

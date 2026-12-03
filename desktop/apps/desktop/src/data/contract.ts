@@ -62,6 +62,8 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];
   pendingApprovals?: ChatApproval[];
+  /** MCP servers the newest run needs a sign-in for (thread detail only). */
+  mcpSignIns?: { server: string; noticeAt: string }[];
   /** Queued runs in delivery order (user messages only). */
   queuedRuns?: string[];
   /** The queue is paused (after Stop): nothing starts until it is resumed. */
@@ -171,6 +173,8 @@ export type ChatActivity = {
   id: string;
   runId?: string | null;
   type: "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "subagent" | "todo_list";
+  /** A to-do list's steps, in order. */
+  steps?: { text: string; status: "pending" | "running" | "completed" }[] | null;
   title?: string | null;
   status?: string | null;
   detail?: string | number | null;
@@ -205,6 +209,8 @@ export type ChatSelection = {
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
   sourcePlanId?: string;
+  /** Starts a fresh provider session without the earlier conversation (`/clear`). */
+  freshContext?: boolean;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -298,6 +304,10 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  /** Sets a pending question aside so the agent goes on without an answer. */
+  dismissQuestion?(thread: string, request: string): Promise<void>;
+  /** Signs an MCP server in: `start` returns the page to approve on (null: already signed in); `complete` takes the address the browser landed on. */
+  mcpSignIn?(thread: string, step: "start" | "complete", server: string, callbackUrl?: string): Promise<{ authorizationUrl: string | null; signedInAt: string | null }>;
   /** Answers a tool approval; `childThread` is the sub-agent thread that raised it. */
   respondApproval?(thread: string, request: string, decision: ApprovalDecision, childThread?: string): Promise<void>;
   snapshots?: import("./snapshots").SnapshotData;

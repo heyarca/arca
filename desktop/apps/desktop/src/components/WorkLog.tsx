@@ -49,7 +49,8 @@ function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onO
   const kind = KIND[row.type];
   const command = row.type === "command_execution";
   const text = row.type === "todo_list" ? "" : String(row.detail ?? row.title ?? "");
-  const expandable = command || Boolean(row.output || row.result);
+  const todo = row.type === "todo_list" && Boolean(row.steps?.length);
+  const expandable = command || todo || Boolean(row.output || row.result);
   const body = <>
     <span className="work-row-icon"><Icon name={kind.icon} /></span>
     <span className="work-row-text" title={text}><b>{t(kind.label)}</b>{command ? <code>{text}</code> : text}</span>
@@ -66,7 +67,9 @@ function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onO
       </span>
       {detail && (command
         ? <CommandDetail id={panel} row={row} command={text} threadId={threadId} data={data} />
-        : <pre id={panel} className="work-output">{row.output || row.result}</pre>)}
+        : todo ? <ol id={panel} className="work-todo">{row.steps!.map((step, i) =>
+          <li key={i} data-status={step.status}><span aria-hidden="true" className="work-todo-mark" />{step.text}</li>)}</ol>
+          : <pre id={panel} className="work-output">{row.output || row.result}</pre>)}
     </div>
   );
 }

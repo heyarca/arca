@@ -124,3 +124,46 @@ pub(super) async fn respond(
     .await?;
     Ok(())
 }
+
+/// Sets a pending question aside so the agent goes on without an answer.
+pub(super) async fn dismiss(
+    State(s): State<App>,
+    Path((thread, request)): Path<(String, String)>,
+) -> Result<Response> {
+    if briefing::is_reserved(&thread) {
+        return Ok(readonly_thread());
+    }
+    s.require_visible(&thread)?;
+    let p = s.detail(&thread).await?;
+    if !pending(&p).any(|i| i["requestId"] == request) {
+        return Err(Failure("question is no longer pending"));
+    }
+    s.rpc()
+        .await?
+        .unary("orchestration.dispatchCommand", &dismiss_command(&thread, &request))
+        .await?;
+    Ok(Json(Value::Null).into_response())
+}
+
+fn dismiss_command(thread: &str, request: &str) -> Value {
+    json!({"type":"thread.user-input.dismiss","commandId":format!("dismiss-{request}"),"threadId":thread,"requestId":request})
+}
+
+#[cfg(test)]
+mod dismiss_tests {
+    use super::*;
+
+    #[test]
+    fn dismissing_is_one_idempotent_command_for_a_pending_question() {
+        assert_eq!(
+            dismiss_command("t", "q1"),
+            json!({"type":"thread.user-input.dismiss","commandId":"dismiss-q1","threadId":"t","requestId":"q1"})
+        );
+        let p = json!({"runtimeRequests":[{"id":"q1","kind":"user_input","status":"pending","responseCapability":{"type":"live"}}],
+            "turnItems":[{"type":"user_input_request","requestId":"q1","questions":[{"id":"a"}]}]});
+        assert!(pending(&p).any(|i| i["requestId"] == "q1"));
+        let answered = json!({"runtimeRequests":[{"id":"q1","kind":"user_input","status":"resolved","responseCapability":{"type":"live"}}],
+            "turnItems":p["turnItems"]});
+        assert!(pending(&answered).next().is_none());
+    }
+}

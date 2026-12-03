@@ -103,13 +103,14 @@ pub(super) async fn upload(
     body: axum::body::Bytes,
 ) -> Result<Json<ChatAttachment>> {
     let _turn = s.admit_turn()?;
+    let pasted = q.pasted.as_deref() == Some("1") && q.r#type == "file";
     let mut attachment = ChatAttachment {
         r#type: q.r#type,
         id: String::new(),
         name: q.name,
         mime_type: q.mime_type.to_ascii_lowercase(),
         size_bytes: body.len() as u64,
-        source: (q.pasted.as_deref() == Some("1") && q.r#type == "file").then(|| json!({"_tag":"pasted-text"})),
+        source: pasted.then(|| json!({"_tag":"pasted-text"})),
     };
     if !acceptable(&attachment) {
         return Err(Failure("invalid attachment"));
@@ -226,6 +227,7 @@ pub(super) async fn send(
             frames.as_ref(),
             true,
             desktop_alert,
+            false,
         )
         .await
         {
@@ -288,6 +290,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
+    let fresh_context = requested.fresh_context;
     let interaction = super::threads::interaction_mode(&requested)?;
     let source_plan = super::threads::plan_ref(id, &requested)?;
     let original_provider = saved["instanceId"]
@@ -349,6 +352,10 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     }
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
+    }
+    // T3 never steers a fresh-context message, so it only goes with a message that starts its own run.
+    if fresh_context && immediate {
+        command["freshContext"] = json!(true);
     }
     if let Some(seed) = title_seed(&p, &input.text) {
         command["titleSeed"] = json!(seed);
@@ -477,17 +484,20 @@ pub(super) async fn background(
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible, visible).await
+    follow(&rpc, &mut stream, id, &mid, None, visible, visible, true).await
 }
 
+/// Follows one turn to its end. `decline_approvals` is for runs nobody watches (memory and meeting
+/// jobs): a tool request there is declined at once. A chat the user can see leaves it to the card.
 pub(super) async fn follow(
-    _rpc: &T3Client,
+    rpc: &T3Client,
     stream: &mut ThreadStream,
     id: &str,
     mid: &str,
     tx: Option<&Frames>,
     notify_phone: bool,
     desktop_alert: bool,
+    decline_approvals: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
@@ -542,6 +552,16 @@ pub(super) async fn follow(
                     return Err(Failure("run ended without an assistant reply"));
                 }
                 _ => {}
+            }
+            if decline_approvals {
+                for req in projection["runtimeRequests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["runId"] == run)
+                {
+                    decline_request(rpc, id, req).await?;
+                }
             }
         }
         let ThreadItem::Event { event, .. } = item else {
@@ -616,8 +636,10 @@ pub(super) async fn follow(
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
-                // An approval waits for the user's card; it is never answered here.
-                if desktop_alert && p["kind"] != "user_input" {
+                // A visible chat leaves an approval to the user's card; an unwatched job declines it.
+                if decline_approvals {
+                    decline_request(rpc, id, &p).await?;
+                } else if desktop_alert && p["kind"] != "user_input" {
                     report_event("request", id, &p);
                 }
             }
@@ -656,6 +678,18 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
     desktop_event(signal, thread, &p["id"]);
 }
 
+async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
+    if p["kind"] != "user_input"
+        && p["status"] == "pending"
+        && p["responseCapability"]["type"] == "live"
+    {
+        let rid = p["id"]
+            .as_str()
+            .ok_or(Failure("missing approval identity"))?;
+        rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
+    }
+    Ok(())
+}
 pub(super) fn in_progress(run: &Value) -> bool {
     matches!(
         run["status"].as_str(),
@@ -819,7 +853,7 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false, false),
+            follow(&rpc, &mut stream, "chat", "later", None, false, false, false),
         )
         .await
         .unwrap()
@@ -1002,8 +1036,46 @@ mod approval_tests {
         });
         let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
         let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
-        let reply = follow(&rpc, &mut stream, "chat", "m", None, false, false).await.unwrap();
+        let reply = follow(&rpc, &mut stream, "chat", "m", None, false, false, false).await.unwrap();
         assert_eq!(reply["markdown"], "done");
         engine.await.unwrap();
+    }
+
+    /// A memory or meeting job has nobody to ask, so its tool request is declined at once.
+    #[tokio::test]
+    async fn an_unwatched_job_still_declines_a_tool_request() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            let event = |i: usize, kind: &str, payload: Value| json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}});
+            let values = vec![
+                event(1, "run.created", json!({"id":"r","status":"running","userMessageId":"m"})),
+                event(2, "runtime-request.created", json!({"id":"ask","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}})),
+            ];
+            ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
+            while let Some(Ok(frame)) = ws.next().await {
+                let frame: Value = serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                if frame["_tag"] == "Request" {
+                    assert_eq!(frame["payload"]["type"], "runtime-request.respond");
+                    assert_eq!(frame["payload"]["requestId"], "ask");
+                    assert_eq!(frame["payload"]["decision"], "decline");
+                    return;
+                }
+            }
+            panic!("the unwatched job never declined the request");
+        });
+        let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
+        let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
+        let waiting = tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(3), follow(&rpc, &mut stream, "chat", "m", None, false, false, true)).await;
+        });
+        engine.await.unwrap();
+        waiting.abort();
     }
 }

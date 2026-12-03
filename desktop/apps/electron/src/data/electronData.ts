@@ -345,6 +345,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
     listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
     answerQuestion: (thread, request, answers) => daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request), { answers }),
+    dismissQuestion: async (thread, request) => { await daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request) + "/dismiss", {}); },
+    mcpSignIn: (thread, step, server, callbackUrl) => daemon().json("POST", threadPath(thread) + "/mcp-sign-in/" + step, { server, ...(callbackUrl ? { callbackUrl } : {}) }),
     respondApproval: async (thread, request, decision, child) => { await daemon().json("POST", threadPath(thread) + "/approvals/" + encodeURIComponent(request), { decision, ...(child ? { threadId: child } : {}) }); },
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),

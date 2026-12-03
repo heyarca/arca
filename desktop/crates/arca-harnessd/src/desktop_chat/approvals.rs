@@ -133,6 +133,73 @@ pub(super) async fn respond(
     Ok(Json(Value::Null).into_response())
 }
 
+/// MCP servers the newest run said need a sign-in (T3 `system_notice.mcpSignIn`), once each.
+pub(super) fn mcp_notices(p: &Value) -> Vec<Value> {
+    let Some(last) = p["runs"].as_array().and_then(|r| r.iter().filter(|r| r["status"] != "rolled_back").max_by_key(|r| r["ordinal"].as_u64())) else {
+        return Vec::new();
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    p["turnItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|i| i["type"] == "system_notice" && i["runId"] == last["id"])
+        .filter_map(|i| {
+            let server = i["mcpSignIn"]["server"].as_str().filter(|s| !s.is_empty() && s.len() <= 256)?;
+            if seen.contains(&server) {
+                return None;
+            }
+            seen.push(server);
+            Some(json!({"server":server,"noticeAt":i["updatedAt"]}))
+        })
+        .take(4)
+        .collect()
+}
+
+fn mcp_input(p: &Value, thread: &str, server: &str) -> Result<Value> {
+    if !mcp_notices(p).iter().any(|n| n["server"] == server) {
+        return Err(Failure("no sign-in is waiting for that server"));
+    }
+    let provider = p["thread"]["activeProviderThreadId"]
+        .as_str()
+        .ok_or(Failure("this chat has no agent session"))?;
+    Ok(json!({"threadId":thread,"providerThreadId":provider,"server":server}))
+}
+
+#[derive(Deserialize)]
+pub(super) struct McpBody {
+    server: String,
+    #[serde(default, rename = "callbackUrl")]
+    callback_url: Option<String>,
+}
+
+/// Starts (`start`) or finishes (`complete`) an MCP server's sign-in. The agent keeps the credential;
+/// the daemon only relays the authorization page and the address the browser landed on.
+pub(super) async fn mcp_sign_in(
+    State(s): State<App>,
+    Path((id, step)): Path<(String, String)>,
+    Json(body): Json<McpBody>,
+) -> Result<Response> {
+    if briefing::is_reserved(&id) {
+        return Ok(readonly_thread());
+    }
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let mut input = mcp_input(&p, &id, &body.server)?;
+    let method = match step.as_str() {
+        "start" => "provider.mcpSignIn.start",
+        "complete" => {
+            let url = body.callback_url.as_deref().map(str::trim).filter(|u| !u.is_empty() && u.len() <= 16_384);
+            input["callbackUrl"] = json!(url.ok_or(Failure("invalid sign-in address"))?);
+            "provider.mcpSignIn.complete"
+        }
+        _ => return Err(Failure("unknown sign-in step")),
+    };
+    let result = s.rpc().await?.unary(method, &input).await?;
+    Ok(Json(json!({"authorizationUrl":result["authorizationUrl"],"signedInAt":result["signedInAt"]})).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +253,21 @@ mod tests {
             command("t", "a", "accept"),
             json!({"type":"runtime-request.respond","commandId":"approval-a","threadId":"t","requestId":"a","decision":"accept"})
         );
+    }
+
+    #[test]
+    fn a_sign_in_card_needs_a_notice_from_the_newest_run_for_that_exact_server() {
+        let p = json!({
+            "thread":{"activeProviderThreadId":"pt"},
+            "runs":[{"id":"old","ordinal":1,"status":"completed"},{"id":"new","ordinal":2,"status":"completed"}],
+            "turnItems":[
+                {"type":"system_notice","runId":"old","mcpSignIn":{"server":"stale"},"updatedAt":"a"},
+                {"type":"system_notice","runId":"new","mcpSignIn":{"server":"github"},"updatedAt":"b"},
+                {"type":"system_notice","runId":"new","mcpSignIn":{"server":"github"},"updatedAt":"c"},
+                {"type":"system_notice","runId":"new","message":"plain"}]});
+        assert_eq!(mcp_notices(&p), vec![json!({"server":"github","noticeAt":"c"})]);
+        assert_eq!(mcp_input(&p, "t", "github").unwrap(), json!({"threadId":"t","providerThreadId":"pt","server":"github"}));
+        assert!(mcp_input(&p, "t", "stale").is_err());
+        assert!(mcp_input(&p, "t", "github; rm").is_err());
     }
 }
