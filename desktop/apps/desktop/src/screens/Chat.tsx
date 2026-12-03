@@ -123,6 +123,13 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // carries files into another conversation.
   const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
   const textDrafts = useRef(new Map<string, string>());
+  /** Adds text under the current draft (diff comments, terminal output) and puts it in the composer. */
+  const appendDraft = useCallback((text: string) => {
+    const current = textDrafts.current.get(draftScope)?.trimEnd();
+    const next = current ? current + "\n\n" + text : text;
+    textDrafts.current.set(draftScope, next);
+    setSeed(seed => ({ key: (seed?.key ?? 0) + 1, scope: chat.viewGeneration, text: next }));
+  }, [draftScope, chat.viewGeneration]);
   const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
   const reservedFiles = useRef(new Set<string>());
   const attachments = drafts[draftScope]?.filter(file => !reservedFiles.current.has(file.key)) ?? NO_FILES;
@@ -538,7 +545,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
     {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
-      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)}
+      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} onComment={appendDraft}
         onOpenFile={data.readWorkspaceFile ? (path) => showMarkdown(threadFolder && !path.startsWith("/") ? `${threadFolder}/${path}` : path) : undefined} />}
     {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {files && fileScope && !mdFile && !diffPanel && <Suspense fallback={null}><FileBrowser key={fileScope} data={data} scope={fileScope} mode={files} onMode={setFiles} onOpen={showMarkdown} onClose={() => setFiles(null)} /></Suspense>}
