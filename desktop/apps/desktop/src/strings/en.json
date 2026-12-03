@@ -872,6 +872,8 @@
   "previewNewTab": "New tab",
   "previewCloseTab": "Close {name}",
   "previewServers": "Running here:",
+  "renderFull": "Full screen",
+  "renderExitFull": "Exit full screen",
   "previewReload": "Reload preview",
   "previewBrowser": "Open in browser",
   "previewClose": "Close preview",

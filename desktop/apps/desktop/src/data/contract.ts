@@ -181,6 +181,8 @@ export type ChatActivity = {
   result?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
+  /** A visual reply this tool published (T3 html_render); `renderUrl` loads its page. */
+  htmlRender?: { id: string; title: string; height: number } | null;
 };
 /** One command's output, read on demand. `outputTruncated` means the engine sent only the first 256 KiB. */
 export type WorkOutput = { output: string | null; outputTruncated: boolean; exitCode?: number | null; status?: string | null };
@@ -341,6 +343,8 @@ export interface DesktopData {
   sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[], messageId?: string): Promise<void>;
   /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
   attachmentUrl?(threadId: string, attachmentId: string): string;
+  /** Where a visual reply's sandboxed page loads from. */
+  renderUrl?(threadId: string, renderId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;

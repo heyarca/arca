@@ -358,6 +358,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
+    ...(options.baseUrl ? { renderUrl: (threadId: string, renderId: string) =>
+      `${options.baseUrl}${threadPath(threadId)}/renders/${encodeURIComponent(renderId)}` } : {}),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),

@@ -279,6 +279,10 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
         .route("/v3/chat/files/read", get(projects::read_file))
+        .route(
+            "/v3/chat/threads/{id}/renders/{file}",
+            get(projects::render_page),
+        )
         .route("/v3/chat/files/entries", get(projects::entries))
         .route("/v3/chat/files/find", get(projects::find))
         .route("/v3/chat/files/grep", get(projects::grep))
@@ -611,6 +615,7 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         "additions":i["additions"],"deletions":i["deletions"],
         "childThreadId":i["childThreadId"],"result":clip(&i["result"]),
         "startedAt":i["startedAt"],"completedAt":i["completedAt"],
+        "htmlRender":projects::html_render(i),
     }))
 }
 /// The suffix T3 appends to text it cut for transport. Its single-item read keeps the first

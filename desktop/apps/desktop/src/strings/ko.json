@@ -872,6 +872,8 @@
   "previewNewTab": "새 탭",
   "previewCloseTab": "{name} 닫기",
   "previewServers": "실행 중:",
+  "renderFull": "전체 화면",
+  "renderExitFull": "전체 화면 닫기",
   "previewReload": "미리보기 새로고침",
   "previewBrowser": "브라우저에서 열기",
   "previewClose": "미리보기 닫기",

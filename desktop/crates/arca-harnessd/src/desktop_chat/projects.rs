@@ -1070,3 +1070,89 @@ mod file_scope_tests {
         assert!(serde_json::from_value::<FileQuery>(json!({"path":"notes.md"})).is_err());
     }
 }
+
+/// A visual reply (T3 `html_render`): the engine's compacted tool output names a stored page.
+/// Only a well-formed id ending in `-html` passes, so the route can never name another file.
+pub(super) fn html_render(item: &Value) -> Value {
+    let r = &item["output"]["htmlRender"];
+    let Some(id) = r["attachmentId"].as_str().filter(|id| render_id(id)) else {
+        return Value::Null;
+    };
+    let height = r["height"]
+        .as_f64()
+        .filter(|h| h.is_finite())
+        .unwrap_or(320.0);
+    let title: String = r["title"]
+        .as_str()
+        .unwrap_or("HTML")
+        .trim()
+        .chars()
+        .take(200)
+        .collect();
+    json!({"id":id,"title":if title.is_empty() { "HTML".into() } else { title },"height":height.clamp(80.0, 2000.0)})
+}
+
+fn render_id(id: &str) -> bool {
+    id.len() <= 256
+        && id.ends_with("-html")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// `GET /v3/chat/threads/{id}/renders/{file}`: a visual reply's page, only when this thread's own
+/// work log names it, served as a sandboxed document that cannot reach Arca or the daemon.
+pub(super) async fn render_page(
+    State(s): State<App>,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response> {
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let named = p["turnItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|i| html_render(i)["id"] == file.as_str());
+    if !named || !render_id(&file) {
+        return Err(Failure("unknown visual"));
+    }
+    let path = s
+        .state
+        .join("engine/userdata/attachments")
+        .join(format!("{file}.html"));
+    let meta = std::fs::symlink_metadata(&path)?;
+    if !meta.is_file() || meta.len() > 25 * 1024 * 1024 {
+        return Err(Failure("unknown visual"));
+    }
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            // T3's policy for visual replies: scripts run in an opaque origin, never same-origin.
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "sandbox allow-scripts allow-popups",
+            ),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        std::fs::read(&path)?,
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    #[test]
+    fn only_stored_html_pages_named_by_the_engine_are_visual_replies() {
+        let item = |id: &str| json!({"type":"dynamic_tool","output":{"htmlRender":{"attachmentId":id,"title":" Sales ","height":5000}}});
+        assert_eq!(
+            html_render(&item("thread-1b2c-html")),
+            json!({"id":"thread-1b2c-html","title":"Sales","height":2000.0})
+        );
+        for bad in ["../x-html", "x-png", "X-HTML", "a/b-html", "x.html"] {
+            assert!(html_render(&item(bad)).is_null(), "{bad}");
+        }
+        assert!(html_render(&json!({"type":"dynamic_tool","output":{}})).is_null());
+    }
+}
