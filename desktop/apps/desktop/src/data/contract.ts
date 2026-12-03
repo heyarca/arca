@@ -240,6 +240,11 @@ export type SkillEntry = {
 /** Where the composer's `@` and `/` menus look: the open thread's folder, else the chosen project's. */
 export type ComposerScope = { threadId?: string | null; projectId?: string | null; provider?: string | null };
 export type ComposerFile = { path: string; kind: "file" | "directory" };
+/** One file for the viewer. `text` is set for text files (first 2 MiB; `truncated` says it was cut). */
+export type WorkspaceFile = { path: string; relativePath: string; kind: "text" | "image" | "pdf" | "binary"; text?: string; truncated: boolean; size: number; mtimeMs: number };
+export type FileEntry = ComposerFile & { ignored?: boolean };
+export type ContentMatch = { path: string; lineNumber: number; lineContent: string; matchRanges: { start: number; end: number }[] };
+export type ContentSearch = { query: string; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean };
 /** A provider's `/` commands and the skills a person may invoke, as the engine scanned them for the folder. */
 export type ComposerCommands = {
   commands: { name: string; description?: string | null; hint?: string | null }[];
@@ -380,8 +385,18 @@ export interface DesktopData {
   readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */
   markdownImageUrl?(src: string, filePath: string, threadId: string): string | null;
-  /** Opens one file in the first editor found on this Mac. */
-  openFileInEditor?(path: string, threadId: string): Promise<void>;
+  /** Opens one file in an editor found on this Mac (the first unless `editor` names one), at a line when given. */
+  openFileInEditor?(path: string, threadId: string, at?: { editor?: string; line?: number; column?: number }): Promise<void>;
+  /** The editors the engine found on this Mac (T3 editor ids, e.g. "cursor", "vscode", "file-manager"). */
+  listEditors?(): Promise<string[]>;
+  /** Any file of a chat's folder for the viewer. `scope` is a thread id or project:<id>. */
+  readWorkspaceFile?(path: string, scope: string): Promise<WorkspaceFile>;
+  /** One folder level of the file tree ("" is the top). */
+  listFiles?(scope: string, dir: string): Promise<{ entries: FileEntry[]; truncated: boolean }>;
+  /** Files and folders by name (⌘P). */
+  findFiles?(scope: string, query: string): Promise<{ entries: FileEntry[]; truncated: boolean }>;
+  /** Matching lines across the folder (⇧⌘F). */
+  searchFileContents?(scope: string, search: ContentSearch): Promise<{ matches: ContentMatch[]; truncated: boolean; regexError?: string | null }>;
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;

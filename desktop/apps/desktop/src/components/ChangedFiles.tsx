@@ -38,7 +38,7 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, dif
           {data.revealInFinder && <button type="button" className="changed-action" onClick={() => { setError(false); void data.revealInFinder!(thread.id).catch(() => setError(true)); }}>{t("revealInFinder")}</button>}
         </span>
       </div>
-      <ul className="changed-list">{files.map((f) => <li key={f.path}>{onOpenFile && /\.(md|markdown)$/i.test(f.path)
+      <ul className="changed-list">{files.map((f) => <li key={f.path}>{onOpenFile && (data.readWorkspaceFile || /\.(md|markdown)$/i.test(f.path))
         ? <button type="button" className="changed-file-open" onClick={() => onOpenFile(folder && !f.path.startsWith("/") ? `${folder}/${f.path}` : f.path)}><code>{f.path}</code></button>
         : <code>{f.path}</code>}<span className="add">{`+${f.additions}`}</span><span className="del">{`−${f.deletions}`}</span></li>)}</ul>
       {unreadable && <p className="changed-note" role="status">{t(files.length ? "diffIncomplete" : "changesUnreadable")}</p>}

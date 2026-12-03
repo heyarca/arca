@@ -35,3 +35,4 @@
 .checkpoint-confirm p { margin: 0 0 8px; }
 .checkpoint-confirm { max-height: 48vh; overflow: auto; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .checkpoint-confirm ul { overflow-wrap: anywhere; }
+.checkpoint-file-actions { display: inline-flex; gap: 6px; flex-shrink: 0; }

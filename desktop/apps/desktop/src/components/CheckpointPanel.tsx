@@ -29,7 +29,7 @@ function Branch({ tree, selected, select }: { tree: Tree; selected: string; sele
       <span>{file.path.split("/").at(-1)}</span><small>{`+${file.additions} −${file.deletions}`}</small></button></li>)}</ul>;
 }
 
-function PatchBody({ file, copy }: { file: FilePatch; copy: (text: string) => Promise<void> }) {
+function PatchBody({ file, copy, open }: { file: FilePatch; copy: (text: string) => Promise<void>; open?: (path: string) => void }) {
   const { t } = useLanguage();
   const [largeOpen, expand] = useState(false);
   const [copied, setCopied] = useState<"copied" | "clipboardUnavailable" | null>(null);
@@ -52,15 +52,18 @@ function PatchBody({ file, copy }: { file: FilePatch; copy: (text: string) => Pr
       </div>;
     });
   }, [engine, file, visible]);
-  return <section className="checkpoint-file"><header><b>{file.path}</b><button className="changed-action" onClick={async () => {
+  const firstLine = file.lines.find(l => l.next !== undefined)?.next;
+  return <section className="checkpoint-file"><header><b>{file.path}</b><span className="checkpoint-file-actions">
+    {open && <button className="changed-action" onClick={() => open(firstLine ? `${file.path}#L${firstLine}` : file.path)}>{t("diffOpenFile")}</button>}
+    <button className="changed-action" onClick={async () => {
     try { await copy(file.path); setCopied("copied"); } catch { setCopied("clipboardUnavailable"); }
-  }}>{t("diffCopyPath")}</button></header>{copied && <small role="status">{t(copied)}</small>}
+  }}>{t("diffCopyPath")}</button></span></header>{copied && <small role="status">{t(copied)}</small>}
     {large && <button className="changed-action" aria-expanded={largeOpen} onClick={() => expand(!largeOpen)}>{t(largeOpen ? "hideDiff" : "diffExpand")}</button>}
     {visible && <div className="checkpoint-code">{code}</div>}
   </section>;
 }
 
-function Contents({ patch, fallback, copy }: { patch: ChatDiff; fallback: string; copy: (path: string) => Promise<void> }) {
+function Contents({ patch, fallback, copy, open }: { patch: ChatDiff; fallback: string; copy: (path: string) => Promise<void>; open?: (path: string) => void }) {
   const { t } = useLanguage();
   const { files, truncated } = useMemo(() => parsePatch(patch, fallback), [patch, fallback]);
   const [path, select] = useState("");
@@ -68,15 +71,17 @@ function Contents({ patch, fallback, copy }: { patch: ChatDiff; fallback: string
   const file = files.find(f => f.path === path) ?? files[0];
   return <div className="checkpoint-body">{truncated && <p role="status">{t("diffTruncated")}</p>}{file ? <>
     <nav aria-label={t("changedFiles")} className="checkpoint-tree"><Branch tree={tree} selected={file.path} select={select} /></nav>
-    <PatchBody key={file.path} file={file} copy={copy} />
+    <PatchBody key={file.path} file={file} copy={copy} open={open} />
   </> : <p className="md-note">{t("diffEmpty")}</p>}</div>;
 }
 
 /** Where a diff comes from: the agent's turns, or the checkout itself (T3's diff source picker). */
 type Scope = "turn" | "thread" | "working-tree" | "branch-range" | "commits";
 
-export function CheckpointPanel({ data, thread, initialRun, onClose }: {
+export function CheckpointPanel({ data, thread, initialRun, onClose, onOpenFile }: {
   data: DesktopData; thread: ChatThread; initialRun: string | null; onClose: () => void;
+  /** Opens a changed file in the viewer (`path#L<n>` at its first changed line). */
+  onOpenFile?: (path: string) => void;
 }) {
   const { t } = useLanguage();
   const turns = thread.checkpointTurns ?? [];
@@ -130,6 +135,7 @@ export function CheckpointPanel({ data, thread, initialRun, onClose }: {
     {result === "error" ? <p role="alert" className="md-note">{t("diffError")}</p> : result === null
       ? <p role="status" className="md-note">{t("diffLoading")}</p>
       : scope === "commits" && commits && commits !== "error" && !commits.list.length ? <p className="md-note">{t("diffNoCommits")}</p>
-        : <Contents copy={data.copyMarkdownCode} patch={result} fallback={thread.changes?.[0]?.path ?? t("changes")} />}
+        : <Contents copy={data.copyMarkdownCode} patch={result} fallback={thread.changes?.[0]?.path ?? t("changes")}
+          open={onOpenFile && scope !== "commits" ? onOpenFile : undefined} />}
   </aside>;
 }

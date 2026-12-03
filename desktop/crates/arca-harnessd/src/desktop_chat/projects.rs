@@ -95,14 +95,22 @@ pub(super) async fn edit(
     let rpc = s.rpc().await?;
     let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    if !rows(&shell, &scratch["projectId"]).iter().any(|p| p["id"] == id) {
+    if !rows(&shell, &scratch["projectId"])
+        .iter()
+        .any(|p| p["id"] == id)
+    {
         return Err(Failure("unknown project"));
     }
     let mut command = json!({"type":"project.update","commandId":random_id(),"projectId":id});
     if input.remove {
         command["archived"] = json!(true);
     }
-    if let Some(title) = input.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if let Some(title) = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         command["title"] = json!(title.chars().take(80).collect::<String>());
     }
     if let Some(path) = input.path.as_deref() {
@@ -432,11 +440,34 @@ pub(super) struct FileQuery {
 }
 
 async fn resolve(s: &App, q: &FileQuery, kinds: &[&str]) -> Result<PathBuf> {
-    let p = s.detail(&q.thread).await?;
-    let root = folder(s, &p).await?;
-    workspace_file(std::path::Path::new(&root), &q.path, kinds)
+    let root = scope_root(s, &q.thread).await?;
+    workspace_file(&root, &q.path, kinds)
 }
 
+/// The canonical folder a file request may read: a chat thread's folder, or `project:<id>` for
+/// a project before its first chat. Scratch has no files to browse.
+pub(super) async fn scope_root(s: &App, scope: &str) -> Result<PathBuf> {
+    let root = if let Some(id) = scope.strip_prefix("project:") {
+        let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+        shell["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == id && p["archivedAt"].is_null())
+            .and_then(|p| p["workspaceRoot"].as_str())
+            .ok_or(Failure("unknown project"))?
+            .to_owned()
+    } else {
+        s.require_visible(scope)?;
+        let p = s.detail(scope).await?;
+        folder(s, &p).await?
+    };
+    PathBuf::from(root)
+        .canonicalize()
+        .map_err(|_| Failure("unknown workspace"))
+}
+
+/// `kinds` empty means any file.
 fn workspace_file(root: &std::path::Path, name: &str, kinds: &[&str]) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let path = root
@@ -449,7 +480,7 @@ fn workspace_file(root: &std::path::Path, name: &str, kinds: &[&str]) -> Result<
         .map(str::to_ascii_lowercase);
     if !path.starts_with(&root)
         || !path.is_file()
-        || !ext.is_some_and(|e| kinds.contains(&e.as_str()))
+        || !(kinds.is_empty() || ext.is_some_and(|e| kinds.contains(&e.as_str())))
     {
         return Err(Failure("unknown workspace file"));
     }
@@ -525,23 +556,267 @@ pub(super) async fn read_image(
         .into_response())
 }
 
-/// Opens one file from the agent folders in the first editor the engine finds.
+#[derive(Deserialize)]
+pub(super) struct OpenFile {
+    path: String,
+    #[serde(rename = "threadId")]
+    thread: String,
+    /// One of the engine's `availableEditors`; unset picks the first.
+    editor: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
+}
+
+/// The `shell.openInEditor` payload: an editor the engine found, at an optional line and column.
+fn editor_launch(
+    available: &Value,
+    want: Option<&str>,
+    path: &std::path::Path,
+    root: &std::path::Path,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Result<Value> {
+    let names: Vec<&str> = available
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let editor = match want {
+        Some(id) => names.iter().find(|n| **n == id).copied(),
+        None => names.first().copied(),
+    }
+    .ok_or(Failure("no editor found on this Mac"))?;
+    let mut position = json!({});
+    if let Some(line) = line.filter(|n| *n > 0) {
+        position["line"] = json!(line);
+        if let Some(column) = column.filter(|n| *n > 0) {
+            position["column"] = json!(column);
+        }
+    }
+    Ok(json!({"cwd":path,"editor":editor,"position":position,"projectRoot":root}))
+}
+
+/// Opens one file of the chat's folder in an editor, at a line when one is given.
 pub(super) async fn open_file(
     State(s): State<App>,
-    Json(q): Json<FileQuery>,
+    Json(q): Json<OpenFile>,
 ) -> Result<Json<Value>> {
-    let path = resolve(&s, &q, &["md", "markdown"]).await?;
+    let root = scope_root(&s, &q.thread).await?;
+    let path = workspace_file(&root, &q.path, &[])?;
     let rpc = s.rpc().await?;
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
-    let editor = cfg["availableEditors"][0]
-        .as_str()
-        .ok_or(Failure("no editor found on this Mac"))?;
-    rpc.unary(
-        "shell.openInEditor",
-        &json!({"cwd":path,"editor":editor,"position":{}}),
-    )
-    .await?;
-    Ok(Json(json!({"editor":editor})))
+    let launch = editor_launch(
+        &cfg["availableEditors"],
+        q.editor.as_deref(),
+        &path,
+        &root,
+        q.line,
+        q.column,
+    )?;
+    rpc.unary("shell.openInEditor", &launch).await?;
+    Ok(Json(json!({"editor":launch["editor"]})))
+}
+
+/// `GET /v3/chat/editors`: the editors the engine found on this Mac, in its order.
+pub(super) async fn editors(State(s): State<App>) -> Result<Json<Value>> {
+    let cfg = s.rpc().await?.unary("server.getConfig", &json!({})).await?;
+    Ok(Json(json!(
+        cfg["availableEditors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+    )))
+}
+
+/// Largest file the viewer reads; bigger ones show their start.
+const VIEW_MAX: u64 = 2 * 1024 * 1024;
+
+/// What the file viewer shows: text with its first 2 MiB, or which kind of file it is.
+fn file_view(path: &std::path::Path, root: &std::path::Path) -> Result<Value> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let mtime = meta
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let mut view = json!({"path":path,"relativePath":relative,"size":meta.len(),"mtimeMs":mtime,"truncated":false});
+    let kind = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "image",
+        "pdf" => "pdf",
+        _ => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(VIEW_MAX)
+                .read_to_end(&mut bytes)?;
+            if bytes[..bytes.len().min(8192)].contains(&0) {
+                "binary"
+            } else {
+                // A cut can split a UTF-8 sequence; keep only whole characters.
+                let text = match String::from_utf8(bytes) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let valid = e.utf8_error().valid_up_to();
+                        let mut b = e.into_bytes();
+                        if meta.len() <= VIEW_MAX {
+                            view["kind"] = json!("binary");
+                            return Ok(view);
+                        }
+                        b.truncate(valid);
+                        String::from_utf8(b).unwrap_or_default()
+                    }
+                };
+                view["text"] = json!(text);
+                view["truncated"] = json!(meta.len() > VIEW_MAX);
+                "text"
+            }
+        }
+    };
+    view["kind"] = json!(kind);
+    Ok(view)
+}
+
+/// `GET /v3/chat/files/read`: one file of the chat's folder for the viewer.
+pub(super) async fn read_file(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<FileQuery>,
+) -> Result<Json<Value>> {
+    let root = scope_root(&s, &q.thread).await?;
+    let path = workspace_file(&root, &q.path, &[])?;
+    Ok(Json(file_view(&path, &root)?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct BrowseQuery {
+    #[serde(rename = "threadId")]
+    thread: String,
+    #[serde(default)]
+    dir: String,
+    #[serde(default)]
+    q: String,
+    #[serde(default, rename = "caseSensitive")]
+    case_sensitive: bool,
+    #[serde(default, rename = "wholeWord")]
+    whole_word: bool,
+    #[serde(default)]
+    regex: bool,
+}
+
+/// A workspace-relative path the engine returned that really stays in `root` (no `..`, no
+/// absolute path, no symlink out of the folder).
+fn inside(root: &std::path::Path, rel: &str) -> bool {
+    use std::path::Component;
+    let path = std::path::Path::new(rel);
+    !rel.is_empty()
+        && path.components().all(|c| matches!(c, Component::Normal(_)))
+        && root
+            .join(path)
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(root))
+}
+
+/// Engine entries kept only when they stay inside the folder.
+fn entry_rows(root: &std::path::Path, entries: &Value) -> Vec<Value> {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| matches!(e["kind"].as_str(), Some("file" | "directory")))
+        .filter(|e| e["path"].as_str().is_some_and(|p| inside(root, p)))
+        .map(|e| json!({"path":e["path"],"kind":e["kind"],"ignored":e["ignored"] == true}))
+        .collect()
+}
+
+/// `GET /v3/chat/files/entries?dir=`: one folder level of the file tree.
+pub(super) async fn entries(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<BrowseQuery>,
+) -> Result<Json<Value>> {
+    let root = scope_root(&s, &q.thread).await?;
+    let dir = q.dir.trim_matches('/');
+    if !dir.is_empty() && !inside(&root, dir) {
+        return Err(Failure("folder outside the workspace"));
+    }
+    let v = s
+        .rpc()
+        .await?
+        .unary(
+            "projects.listEntries",
+            &json!({"cwd":root,"directoryPath":dir}),
+        )
+        .await?;
+    Ok(Json(
+        json!({"entries":entry_rows(&root, &v["entries"]),"truncated":v["truncated"] == true}),
+    ))
+}
+
+/// `GET /v3/chat/files/find?q=`: files and folders by name (⌘P).
+pub(super) async fn find(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<BrowseQuery>,
+) -> Result<Json<Value>> {
+    let root = scope_root(&s, &q.thread).await?;
+    let query: String = q.q.trim().chars().take(256).collect();
+    if query.is_empty() {
+        return Ok(Json(json!({"entries":[],"truncated":false})));
+    }
+    let v = s
+        .rpc()
+        .await?
+        .unary(
+            "projects.searchEntries",
+            &json!({"cwd":root,"query":query,"limit":100}),
+        )
+        .await?;
+    Ok(Json(
+        json!({"entries":entry_rows(&root, &v["entries"]),"truncated":v["truncated"] == true}),
+    ))
+}
+
+/// The `projects.searchContents` payload; the query keeps its spaces (they matter in code).
+fn grep_input(root: &std::path::Path, q: &BrowseQuery) -> Option<Value> {
+    (!q.q.is_empty() && q.q.chars().count() <= 256).then(|| {
+        json!({"cwd":root,"query":q.q,"limit":300,"caseSensitive":q.case_sensitive,
+            "wholeWord":q.whole_word,"useRegex":q.regex})
+    })
+}
+
+/// `GET /v3/chat/files/grep?q=`: matching lines across the folder (⇧⌘F).
+pub(super) async fn grep(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<BrowseQuery>,
+) -> Result<Json<Value>> {
+    let root = scope_root(&s, &q.thread).await?;
+    let Some(input) = grep_input(&root, &q) else {
+        return Ok(Json(json!({"matches":[],"truncated":false})));
+    };
+    let v = s
+        .rpc()
+        .await?
+        .unary("projects.searchContents", &input)
+        .await?;
+    let matches: Vec<_> = v["matches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["path"].as_str().is_some_and(|p| inside(&root, p)))
+        .map(|m| {
+            let line: String = m["lineContent"].as_str().unwrap_or_default().chars().take(400).collect();
+            json!({"path":m["path"],"lineNumber":m["lineNumber"],"lineContent":line,"matchRanges":m["matchRanges"]})
+        })
+        .collect();
+    Ok(Json(
+        json!({"matches":matches,"truncated":v["truncated"] == true,
+        "regexError":v["regexFallbackError"]}),
+    ))
 }
 
 #[cfg(test)]
@@ -605,6 +880,85 @@ mod file_scope_tests {
         assert_eq!(worktree_branch(root).as_deref(), Some("main"));
         git(&["checkout", "--detach"]);
         assert!(worktree_branch(root).is_none());
+    }
+
+    #[test]
+    fn the_viewer_reads_text_whole_characters_and_names_other_kinds() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::write(root.join("a.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(root.join("b.bin"), [0u8, 1, 2]).unwrap();
+        std::fs::write(root.join("c.pdf"), "%PDF").unwrap();
+        let big = "한".repeat(VIEW_MAX as usize / 3 + 5);
+        std::fs::write(root.join("big.txt"), &big).unwrap();
+        let text = file_view(&root.join("a.rs"), &root).unwrap();
+        assert_eq!(text["kind"], "text");
+        assert_eq!(text["text"], "fn main() {}\n");
+        assert_eq!(text["relativePath"], "a.rs");
+        assert_eq!(
+            file_view(&root.join("b.bin"), &root).unwrap()["kind"],
+            "binary"
+        );
+        assert_eq!(
+            file_view(&root.join("c.pdf"), &root).unwrap()["kind"],
+            "pdf"
+        );
+        let cut = file_view(&root.join("big.txt"), &root).unwrap();
+        assert_eq!(cut["truncated"], true);
+        assert!(cut["text"].as_str().unwrap().chars().all(|c| c == '한'));
+        assert!(workspace_file(&root, "a.rs", &[]).is_ok());
+        assert!(workspace_file(&root, "../x", &[]).is_err());
+    }
+
+    #[test]
+    fn browsing_keeps_only_paths_inside_the_folder_and_editors_must_be_listed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("w");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "").unwrap();
+        std::fs::write(temp.path().join("secret"), "").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("secret"), root.join("leak")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let rows = entry_rows(
+            &root,
+            &json!([
+            {"path":"src","kind":"directory"},{"path":"src/a.ts","kind":"file","ignored":true},
+            {"path":"leak","kind":"file"},{"path":"../secret","kind":"file"},
+            {"path":"/etc/hosts","kind":"file"},{"path":"src","kind":"socket"}]),
+        );
+        assert_eq!(
+            rows,
+            vec![
+                json!({"path":"src","kind":"directory","ignored":false}),
+                json!({"path":"src/a.ts","kind":"file","ignored":true})
+            ]
+        );
+        let q = |text: &str| BrowseQuery {
+            thread: "t".into(),
+            dir: String::new(),
+            q: text.into(),
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        };
+        assert_eq!(
+            grep_input(&root, &q("  fn main")).unwrap()["query"],
+            "  fn main"
+        );
+        assert!(grep_input(&root, &q("")).is_none());
+        assert!(grep_input(&root, &q(&"x".repeat(257))).is_none());
+        let file = root.join("src/a.ts");
+        let editors = json!(["cursor", "vscode", "file-manager"]);
+        let launch =
+            editor_launch(&editors, Some("vscode"), &file, &root, Some(12), Some(3)).unwrap();
+        assert_eq!(launch["editor"], "vscode");
+        assert_eq!(launch["position"], json!({"line":12,"column":3}));
+        assert_eq!(
+            editor_launch(&editors, None, &file, &root, None, Some(3)).unwrap()["position"],
+            json!({})
+        );
+        assert!(editor_launch(&editors, Some("emacs; rm"), &file, &root, None, None).is_err());
+        assert!(editor_launch(&json!([]), None, &file, &root, None, None).is_err());
     }
 
     #[test]

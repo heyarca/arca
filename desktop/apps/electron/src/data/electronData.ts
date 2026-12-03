@@ -458,7 +458,13 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const absolute = src.startsWith("/") ? src : dir + src.replace(/^\.\//, "");
       return `${options.baseUrl}/v3/chat/files/image?path=${encodeURIComponent(absolute)}&threadId=${encodeURIComponent(threadId)}`;
     } } : {}),
-    openFileInEditor: async (path, threadId) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId }); },
+    openFileInEditor: async (path, threadId, at) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId, ...at }); },
+    listEditors: () => daemon().json("GET", "/v3/chat/editors"),
+    readWorkspaceFile: (path, scope) => daemon().json("GET", "/v3/chat/files/read?" + new URLSearchParams({ path, threadId: scope })),
+    listFiles: (scope, dir) => daemon().json("GET", "/v3/chat/files/entries?" + new URLSearchParams({ threadId: scope, dir })),
+    findFiles: (scope, q) => daemon().json("GET", "/v3/chat/files/find?" + new URLSearchParams({ threadId: scope, q })),
+    searchFileContents: (scope, search) => daemon().json("GET", "/v3/chat/files/grep?" + new URLSearchParams({ threadId: scope, q: search.query,
+      caseSensitive: String(Boolean(search.caseSensitive)), wholeWord: String(Boolean(search.wholeWord)), regex: String(Boolean(search.regex)) })),
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),

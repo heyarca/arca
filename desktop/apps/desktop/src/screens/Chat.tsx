@@ -40,7 +40,8 @@ import "../styles/briefing.css";
 
 const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => ({ default: m.PreviewPanel })));
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
-const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then(m => ({ default: m.MarkdownPanel })));
+const FilePanel = lazy(() => import("../components/FilePanel").then(m => ({ default: m.FilePanel })));
+const FileBrowser = lazy(() => import("../components/FileBrowser").then(m => ({ default: m.FileBrowser })));
 const NO_WORK: ChatActivity[] = [];
 const NO_MESSAGES: ChatMessage[] = [];
 const NO_FILES: ComposerAttachment[] = [];
@@ -147,11 +148,13 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // One message id per draft from its first submit, so a retry of the same draft never posts twice.
   const failedDrafts = useRef(new Map<string, string>());
   const [mdFile, setMdFile] = useState<string | null>(null);
+  // The folder's file browser (T3 file pane): tree, ⌘P find by name, ⇧⌘F search contents.
+  const [files, setFiles] = useState<import("../components/FileBrowser").FileMode | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setFiles(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -210,7 +213,26 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
   const terminalContext = JSON.stringify([owner, terminalId]);
-  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setPreview({ context: terminalContext, url }); };
+  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview({ context: terminalContext, url }); };
+  // Files are read from the thread's folder, or the chosen project's before the first message.
+  const fileScope = briefing || !data.listFiles ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : null);
+  const openFiles = (mode: "tree" | "find" | "grep") => { if (!fileScope) return; setMdFile(null); setDiffPanel(null); setPreview(null); setFiles(mode); };
+  const openFilesRef = useRef(openFiles);
+  openFilesRef.current = openFiles;
+  // ⌘P finds a file by name, ⇧⌘F searches file contents (T3); the palette and an IME keep their keys.
+  useEffect(() => {
+    if (!fileScope) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat || imeActive(event)) return;
+      const key = event.key.toLowerCase();
+      if ((key !== "p" || event.shiftKey) && (key !== "f" || !event.shiftKey)) return;
+      if (document.querySelector("[data-testid=\"command-palette\"]")) return;
+      event.preventDefault();
+      openFilesRef.current(key === "p" ? "find" : "grep");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fileScope]);
   const streaming = Boolean(chat.pending && !chat.pending.failed);
   const replies = streaming ? chat.pending?.replies : undefined;
   const lastReply = replies?.at(-1);
@@ -389,6 +411,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   // ⌘K lists what this chat can do now, the same actions the / menu runs.
   useRegisterCommands("chat", [
     { id: "terminal", label: t("cpTerminal"), shortcut: "⌘J", run: () => setTerminal((was) => !was) },
+    ...(fileScope ? [{ id: "files-find", label: t("cpGoToFile"), shortcut: "⌘P", run: () => openFiles("find") },
+      { id: "files-grep", label: t("cpSearchFiles"), shortcut: "⇧⌘F", run: () => openFiles("grep") },
+      { id: "files-tree", label: t("fileBrowser"), run: () => openFiles("tree") }] : []),
     ...(thread && data.threadDiff ? [{ id: "diff", label: t("viewDiff"), shortcut: "⌘D", run: () => press("diff"),
       enabled: () => Boolean(threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]:not(:disabled)")) }] : []),
   ]);
@@ -429,7 +454,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           <header className="chat-canvas-header">
             <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
             <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>
-            <div className="chat-header-tools"><button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
+            <div className="chat-header-tools">{fileScope && <button type="button" className="icon-button subtle" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
+              aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="note" /></button>}
+              <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
           </header>
           <h2 className="visually-hidden">{thread.title}</h2>
           <ol className="thread-messages">{thread.messages.map((message, i) => {
@@ -511,9 +538,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}
     </section>
     {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
-      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} />}
+      <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)}
+        onOpenFile={data.readWorkspaceFile ? (path) => showMarkdown(threadFolder && !path.startsWith("/") ? `${threadFolder}/${path}` : path) : undefined} />}
     {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
-    {mdFile && chat.selectedId && <Suspense fallback={null}><MarkdownPanel key={mdFile} data={data} path={mdFile} threadId={chat.selectedId} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
+    {files && fileScope && !mdFile && !diffPanel && <Suspense fallback={null}><FileBrowser key={fileScope} data={data} scope={fileScope} mode={files} onMode={setFiles} onOpen={showMarkdown} onClose={() => setFiles(null)} /></Suspense>}
+    {mdFile && (fileScope ?? chat.selectedId) && <Suspense fallback={null}><FilePanel key={mdFile} data={data} path={mdFile} threadId={(fileScope ?? chat.selectedId)!} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);
 }
 
