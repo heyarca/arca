@@ -12,6 +12,14 @@ fn clip(v: &Value, max: usize) -> Value {
         .map_or(Value::Null, |s| json!(s.chars().take(max).collect::<String>()))
 }
 
+/// A pending request the user answers with an approval: live, and not one of the kinds T3 handles
+/// itself (`dynamic_tool_call`, `auth_refresh`) or shows as a question (`user_input`).
+pub(super) fn needs_approval(r: &Value) -> bool {
+    r["status"] == "pending"
+        && r["responseCapability"]["type"] == "live"
+        && !matches!(r["kind"].as_str(), Some("user_input" | "dynamic_tool_call" | "auth_refresh"))
+}
+
 /// Requests of one thread projection that wait for the user: pending, answerable now, and not a
 /// question (questions have their own card). The `approval_request` turn item adds the wording.
 pub(super) fn pending(p: &Value) -> Vec<Value> {
@@ -21,12 +29,7 @@ pub(super) fn pending(p: &Value) -> Vec<Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| {
-            r["status"] == "pending"
-                && r["responseCapability"]["type"] == "live"
-                && r["kind"] != "user_input"
-                && r["id"].is_string()
-        })
+        .filter(|r| needs_approval(r) && r["id"].is_string())
         .map(|r| {
             let item = items.iter().find(|i| i["requestId"] == r["id"]);
             let field = |k: &str| item.map_or(&Value::Null, |i| &i[k]);
@@ -269,5 +272,22 @@ mod tests {
         assert_eq!(mcp_input(&p, "t", "github").unwrap(), json!({"threadId":"t","providerThreadId":"pt","server":"github"}));
         assert!(mcp_input(&p, "t", "stale").is_err());
         assert!(mcp_input(&p, "t", "github; rm").is_err());
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn engine_handled_requests_are_not_approvals() {
+        let r = |kind: &str| json!({"kind":kind,"status":"pending","responseCapability":{"type":"live"}});
+        for kind in ["command", "file-change", "permission", "mcp-elicitation"] {
+            assert!(needs_approval(&r(kind)), "{kind}");
+        }
+        for kind in ["user_input", "dynamic_tool_call", "auth_refresh"] {
+            assert!(!needs_approval(&r(kind)), "{kind}");
+        }
+        assert!(!needs_approval(&json!({"kind":"command","status":"resolved","responseCapability":{"type":"live"}})));
     }
 }

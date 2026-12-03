@@ -74,10 +74,12 @@ impl Engine {
             .env("T3CODE_TELEMETRY_ENABLED", "false")
             .stdin(Stdio::piped())
             .kill_on_drop(true);
-        // The engine's own output goes to engine.log so a stuck sign-in or update can be diagnosed.
-        let (out, err) = engine_log(state);
-        cmd.stdout(out).stderr(err);
+        // The engine's output goes to the daemon's stderr, which the shell redacts and writes to
+        // daemon.log (size-capped), so a stuck sign-in or update can be diagnosed without tokens.
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
+        forward_output(child.stdout.take());
+        forward_output(child.stderr.take());
         let mut stdin = child
             .stdin
             .take()
@@ -192,42 +194,16 @@ impl Engine {
             .map_err(|_| Failure("invalid engine snapshot"))
     }
 }
-const LOG_LIMIT: u64 = 5 * 1024 * 1024;
-
-/// Where logs go: the shell's `ARCA_LOG_DIR` (so Settings opens one folder), else the profile.
-pub(super) fn log_dir(state: &Path) -> PathBuf {
-    std::env::var_os("ARCA_LOG_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| state.join("logs"))
-}
-
-/// Opens `name` for appending (owner-only). A log past 5 MiB moves to `name.1` first, so two
-/// generations stay on disk at most.
-pub(super) fn open_log(dir: &Path, name: &str) -> std::io::Result<fs::File> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(name);
-    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
-        fs::rename(&path, dir.join(format!("{name}.1")))?;
-    }
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    writeln!(file, "--- start (unix {secs}) ---")?;
-    Ok(file)
-}
-
-/// stdout and stderr of the engine; a log that cannot be opened must not stop the engine.
-fn engine_log(state: &Path) -> (Stdio, Stdio) {
-    match open_log(&log_dir(state), "engine.log").and_then(|f| Ok((f.try_clone()?, f))) {
-        Ok((a, b)) => (a.into(), b.into()),
-        Err(_) => (Stdio::null(), Stdio::null()),
-    }
+/// Copies one engine output stream to the daemon's stderr line by line, cut to 2,000 characters.
+fn forward_output(stream: Option<impl tokio::io::AsyncRead + Unpin + std::marker::Send + 'static>) {
+    let Some(stream) = stream else { return };
+    tokio::spawn(async move {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(stream).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            eprintln!("[engine] {}", line.chars().take(2000).collect::<String>());
+        }
+    });
 }
 
 pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
@@ -408,32 +384,6 @@ mod tests {
             serde_json::from_slice(&fs::read(fresh.path().join("userdata/settings.json")).unwrap())
                 .unwrap();
         assert_eq!(fresh_settings["continueThreadsAfterServerUpdate"], true);
-    }
-
-    #[test]
-    fn engine_log_is_private_appended_and_rotated_when_large() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let logs = dir.path().join("logs");
-        drop(open_log(&logs, "engine.log").unwrap());
-        let path = logs.join("engine.log");
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        fs::write(&path, vec![b'x'; (LOG_LIMIT + 1) as usize]).unwrap();
-        drop(open_log(&logs, "engine.log").unwrap());
-        assert!(fs::metadata(logs.join("engine.log.1")).unwrap().len() > LOG_LIMIT);
-        assert!(fs::metadata(&path).unwrap().len() < 100);
-        // Appending keeps the earlier run's lines.
-        drop(open_log(&logs, "engine.log").unwrap());
-        assert_eq!(
-            fs::read_to_string(&path)
-                .unwrap()
-                .matches("--- start")
-                .count(),
-            2
-        );
     }
 
     #[test]

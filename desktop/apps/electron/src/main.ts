@@ -24,7 +24,7 @@ import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } 
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
-import { accountHome, createSystemLogin } from "./providerLogin";
+import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -182,7 +182,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     app.isPackaged ? app.getPath("userData") : undefined);
   ipcMain.handle("arca:provider-login:start", (event, driver: unknown, home?: unknown) => {
     trusted(event);
-    if (typeof driver !== "string") throw new Error("invalid driver");
+    if (typeof driver !== "string" || !supportsInAppLogin(driver)) throw new Error("invalid driver");
     const folder = home === undefined ? undefined : accountHome(home, app.getPath("home"));
     if (home !== undefined && !folder) throw new Error("invalid account folder");
     if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });

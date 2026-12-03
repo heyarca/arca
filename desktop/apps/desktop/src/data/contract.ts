@@ -243,7 +243,7 @@ export type ChatActivity = {
   result?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
-  /** A visual reply this tool published (T3 html_render); `renderUrl` loads its page. */
+  /** A visual reply this tool published (T3 html_render); `renderHtml` reads its page. */
   htmlRender?: { id: string; title: string; height: number } | null;
 };
 /** One command's output, read on demand. `outputTruncated` means the engine sent only the first 256 KiB. */
@@ -427,7 +427,8 @@ export interface DesktopData {
   /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
   attachmentUrl?(threadId: string, attachmentId: string): string;
   /** Where a visual reply's sandboxed page loads from. */
-  renderUrl?(threadId: string, renderId: string): string;
+  /** The HTML of a visual reply, shown in a sandboxed srcdoc frame (never by address). */
+  renderHtml?(threadId: string, renderId: string): Promise<string>;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   /** Ends a turn that ignored Stop and kills the agent's processes (shared processes keep running). */

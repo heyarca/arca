@@ -1,5 +1,5 @@
 // Log files for support: what the shell and the private daemon print, kept in one folder the
-// Settings page can open (the engine writes its own engine.log there through ARCA_LOG_DIR).
+// Settings page can open (the engine's output arrives in daemon.log through the daemon's stderr).
 // Two generations of at most 5 MiB per file, owner-only, one line at a time.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";

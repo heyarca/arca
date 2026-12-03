@@ -258,7 +258,7 @@ async fn project_of(s: &App, id: &str) -> Result<Option<Value>> {
 
 /// The engine's `resolveProjectScripts`: the project override, else the machine default once
 /// settings are folded, else the legacy per-project list or the project's own scripts.
-fn saved_scripts<'a>(settings: &'a Value, project: &'a Value) -> &'a Value {
+pub(super) fn saved_scripts<'a>(settings: &'a Value, project: &'a Value) -> &'a Value {
     let id = project["id"].as_str().unwrap_or_default();
     let defaults = &settings["defaultProjectScripts"];
     if let Some(over) = settings["projectSettingsOverrides"][id]
@@ -404,16 +404,13 @@ pub(super) async fn import_actions(
     let settings = rpc.unary("server.getConfig", &json!({})).await?["settings"].take();
     let pid = project["id"].as_str().ok_or(Failure("unknown project"))?;
     let next = merged_scripts(&saved, &importable);
-    let mut entry = settings["projectSettingsOverrides"][pid].clone();
-    if !entry.is_object() {
-        entry = json!({});
-    }
-    entry["defaultProjectScripts"] = next;
+    // One home for a project's actions: `project.scripts`, which Project Settings edits too.
     rpc.unary(
-        "server.updateSettings",
-        &json!({"patch":{"projectSettingsOverrides":{pid:entry}}}),
+        "projects.mutate",
+        &json!({"type":"project.update","commandId":random_id(),"projectId":pid,"scripts":next}),
     )
     .await?;
+    super::admin::drop_script_override(&rpc, &settings, pid).await?;
     actions(State(s), Path(id)).await
 }
 

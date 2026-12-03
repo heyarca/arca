@@ -683,7 +683,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} threadId={threadId} data={data} />}
-    {data.renderUrl && work.some(row => row.htmlRender) && <HtmlRenders rows={work} src={(id) => data.renderUrl!(threadId, id)} />}
+    {data.renderHtml && work.some(row => row.htmlRender) && <HtmlRenders rows={work} load={(id) => data.renderHtml!(threadId, id)} />}
     {workingSince && !message.markdown ? <WorkingRow since={workingSince} />
       : <>
         {message.attachments?.length ? <MessageAttachments items={message.attachments}

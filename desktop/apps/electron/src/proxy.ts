@@ -46,6 +46,13 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       clientResponse.writeHead(404).end();
       return;
     }
+    // The renderer only fetches data and images from here. A page or frame loaded from this address
+    // could read the secret prefix from its own location and use the injected bearer, so refuse them.
+    const dest = String(clientRequest.headers["sec-fetch-dest"] ?? "");
+    if (["document", "iframe", "frame", "embed", "object"].includes(dest)) {
+      clientResponse.writeHead(403).end();
+      return;
+    }
     clientRequest.url = path.slice(prefix.length) || "/";
     forward(clientRequest, clientResponse, options).catch(() => {
       if (!clientResponse.headersSent) {

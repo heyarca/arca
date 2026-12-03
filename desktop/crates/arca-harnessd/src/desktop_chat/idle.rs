@@ -89,8 +89,14 @@ pub(super) async fn request(State(s): State<App>, request: Request, next: Next) 
     next.run(request).await
 }
 
-pub(super) async fn relay_request(State(s): State<App>, request: Request, next: Next) -> Response {
+/// Marks a request as come from the phone relay. An extension, not a header: only this layer,
+/// which wraps the in-process relay router, can set it.
+#[derive(Clone, Copy)]
+pub(super) struct FromPhone;
+
+pub(super) async fn relay_request(State(s): State<App>, mut request: Request, next: Next) -> Response {
     let _activity = s.idle.track();
+    request.extensions_mut().insert(FromPhone);
     next.run(request).await
 }
 

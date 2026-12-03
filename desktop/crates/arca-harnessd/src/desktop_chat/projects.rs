@@ -395,6 +395,30 @@ fn listed_branch<'a>(refs: &'a Value, want: &str) -> Option<&'a str> {
         .find(|name| *name == want)
 }
 
+/// Worktree folders any thread holds, archived ones included (the live shell drops archived
+/// threads), compared by canonical path. None when the archived list can't be read: callers then
+/// treat every worktree as in use rather than risk deleting an archived thread's folder.
+async fn worktrees_in_use(rpc: &T3Client, shell: &Value) -> Option<Vec<String>> {
+    let archived = rpc
+        .unary("orchestration.getArchivedShellSnapshot", &json!({}))
+        .await
+        .ok()?;
+    Some(used_worktrees(&[shell, &archived]))
+}
+
+fn used_worktrees(snapshots: &[&Value]) -> Vec<String> {
+    snapshots
+        .iter()
+        .flat_map(|v| v["threads"].as_array().into_iter().flatten())
+        .filter_map(|t| t["worktreePath"].as_str())
+        .map(canonical)
+        .collect()
+}
+
+fn canonical(path: &str) -> String {
+    std::fs::canonicalize(path).map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
+}
+
 /// The local branches a new worktree can start from, and the checked-out one.
 pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
@@ -405,21 +429,17 @@ pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Re
         .find(|p| p["id"] == id)
         .and_then(|p| p["workspaceRoot"].as_str())
         .ok_or(Failure("unknown project"))?;
-    let refs = super::git::local_refs(&s.rpc().await?, root).await?;
+    let rpc = s.rpc().await?;
+    let refs = super::git::local_refs(&rpc, root).await?;
     let mut list = super::git::branch_list(&refs);
-    // Worktrees no thread uses can be reused or cleaned up; ones a thread uses are left alone.
-    let used: Vec<&str> = shell["threads"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|t| t["worktreePath"].as_str())
-        .collect();
+    // Worktrees no thread uses (archived threads count) can be reused or cleaned up.
+    let used = worktrees_in_use(&rpc, &shell).await;
     list["worktrees"] = json!(
         worktrees(&refs, root)
             .into_iter()
             .map(|mut w| {
-                let path = w["path"].as_str().unwrap_or_default();
-                w["inUse"] = json!(used.contains(&path));
+                let path = canonical(w["path"].as_str().unwrap_or_default());
+                w["inUse"] = json!(used.as_ref().is_none_or(|u| u.contains(&path)));
                 w
             })
             .collect::<Vec<_>>()
@@ -444,16 +464,13 @@ pub(super) async fn cleanup_worktrees(
         .to_owned();
     let rpc = s.rpc().await?;
     let refs = super::git::local_refs(&rpc, &root).await?;
-    let used: Vec<String> = shell["threads"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|t| t["worktreePath"].as_str().map(str::to_owned))
-        .collect();
+    let used = worktrees_in_use(&rpc, &shell)
+        .await
+        .ok_or(Failure("could not read archived chats; nothing was removed"))?;
     let (mut removed, mut kept) = (vec![], vec![]);
     for w in worktrees(&refs, &root) {
         let path = w["path"].as_str().unwrap_or_default().to_owned();
-        if used.contains(&path) {
+        if used.contains(&canonical(&path)) {
             continue;
         }
         if !worktree_clean(&path) {
@@ -1392,5 +1409,24 @@ mod render_tests {
             assert!(html_render(&item(bad)).is_null(), "{bad}");
         }
         assert!(html_render(&json!({"type":"dynamic_tool","output":{}})).is_null());
+    }
+}
+
+#[cfg(test)]
+mod worktree_use_tests {
+    use super::*;
+
+    #[test]
+    fn archived_threads_keep_their_worktrees_and_paths_compare_canonically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir(&wt).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&wt, &link).unwrap();
+        let live = json!({"threads":[{"worktreePath":null}]});
+        let archived = json!({"threads":[{"worktreePath":link.to_str().unwrap()}]});
+        let used = used_worktrees(&[&live, &archived]);
+        assert!(used.contains(&canonical(wt.to_str().unwrap())), "{used:?}");
+        assert_eq!(used_worktrees(&[&live]), Vec::<String>::new());
     }
 }

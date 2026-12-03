@@ -194,8 +194,12 @@ async fn emit(tx: &Frames, kind: &str, data: Value) {
 pub(super) async fn send(
     State(s): State<App>,
     Path(id): Path<String>,
+    phone: Option<axum::Extension<super::idle::FromPhone>>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    // The phone shows questions but not approval cards, so a run started from it declines approvals
+    // (as before cards existed) instead of waiting on a Mac nobody may be at.
+    let decline_approvals = phone.is_some();
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -227,7 +231,7 @@ pub(super) async fn send(
             frames.as_ref(),
             true,
             desktop_alert,
-            false,
+            decline_approvals,
         )
         .await
         {
@@ -688,7 +692,7 @@ fn event_signal(kind: &str, p: &Value) -> Option<&'static str> {
 }
 /// A live approval waits for the person: anything pending that is not a question.
 fn approval_pending(p: &Value) -> bool {
-    p["kind"] != "user_input" && p["status"] == "pending" && p["responseCapability"]["type"] == "live"
+    super::approvals::needs_approval(p)
 }
 fn report_event(kind: &str, thread: &str, p: &Value) {
     if let Some(signal) = event_signal(kind, p) {
@@ -697,10 +701,7 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
 }
 
 async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
-    if p["kind"] != "user_input"
-        && p["status"] == "pending"
-        && p["responseCapability"]["type"] == "live"
-    {
+    if super::approvals::needs_approval(p) {
         let rid = p["id"]
             .as_str()
             .ok_or(Failure("missing approval identity"))?;

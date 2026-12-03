@@ -365,8 +365,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
-    ...(options.baseUrl ? { renderUrl: (threadId: string, renderId: string) =>
-      `${options.baseUrl}${threadPath(threadId)}/renders/${encodeURIComponent(renderId)}` } : {}),
+    // A visual reply is fetched as text and shown with srcdoc: its address would carry the proxy's secret path.
+    renderHtml: (threadId: string, renderId: string) => daemon().text(threadPath(threadId) + "/renders/" + encodeURIComponent(renderId)),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     forceStopChatRun: (id, runId) => daemon().json("POST", threadPath(id) + "/force-stop", runId ? { runId } : {}),

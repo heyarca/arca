@@ -403,6 +403,7 @@ fn environment(input: &Value, stored: &Value) -> std::result::Result<Value, Fail
         if !ident
             || name.starts_with("DYLD_")
             || name.starts_with("LD_")
+            || matches!(name, "NODE_OPTIONS" | "BASH_ENV" | "ENV" | "PATH" | "PYTHONSTARTUP" | "PYTHONPATH" | "PERL5OPT" | "RUBYOPT")
             || !seen.insert(name.to_owned())
         {
             return Err(Fail::Bad("invalid variable name"));
@@ -846,7 +847,8 @@ fn project_settings_view(p: &Value, cfg: &Value) -> Value {
         "defaultThreadEnvMode": p["defaultThreadEnvMode"],
         "autoPull": p["autoPull"] == true,
         "projectIcon": p["projectIcon"],
-        "scripts": p["scripts"].as_array().cloned().unwrap_or_default(),
+        // What Run uses: an older settings override wins over the project's own list.
+        "scripts": super::terminal::saved_scripts(&cfg["settings"], p).as_array().cloned().unwrap_or_default(),
         "worktreeCleanup": {"mode": mode, "rules": rules},
     })
 }
@@ -882,6 +884,7 @@ pub(super) async fn update_project_settings(
         .as_object()
         .ok_or(Fail::Bad("invalid project settings"))?;
     let mut update = json!({"type":"project.update","commandId":random_id(),"projectId":id});
+    let mut drop_override = false;
     let mut cleanup: Option<Value> = None;
     for (key, v) in fields {
         match key.as_str() {
@@ -906,7 +909,10 @@ pub(super) async fn update_project_settings(
             "projectIcon" => {
                 update[key.as_str()] = if v.is_null() { Value::Null } else { icon(v)? }
             }
-            "scripts" => update[key.as_str()] = scripts(v)?,
+            "scripts" => {
+                update[key.as_str()] = scripts(v)?;
+                drop_override = true;
+            }
             "worktreeCleanup" => {
                 cleanup = Some(match v["mode"].as_str() {
                     Some("inherit") => Value::Null,
@@ -920,6 +926,9 @@ pub(super) async fn update_project_settings(
     }
     if update.as_object().is_some_and(|o| o.len() > 3) {
         rpc.unary("projects.mutate", &update).await?;
+        if drop_override {
+            drop_script_override(&rpc, &cfg["settings"], &id).await?;
+        }
     } else if cleanup.is_none() {
         return Err(Fail::Bad("nothing to change"));
     }
@@ -1050,6 +1059,8 @@ mod tests {
             json!({"customModels":[""]}),
             json!({"environment":[{"name":"1BAD","value":"x"}]}),
             json!({"environment":[{"name":"LD_PRELOAD","value":"x"}]}),
+            json!({"environment":[{"name":"NODE_OPTIONS","value":"--require /tmp/x.js"}]}),
+            json!({"environment":[{"name":"PATH","value":"/tmp"}]}),
             json!({"environment":[{"name":"A","value":"x"},{"name":"A","value":"y"}]}),
             json!({"mystery":1}),
             json!({"displayName":"a\nb"}),
@@ -1184,4 +1195,19 @@ mod tests {
         assert!(view["trace"]["error"].is_null());
         assert_eq!(view["host"]["cpuCount"], 8);
     }
+}
+
+/// Removes a project's `defaultProjectScripts` override (left by an older import), so
+/// `project.scripts` is the one list Run and Project Settings both use. Other overrides stay.
+pub(super) async fn drop_script_override(rpc: &T3Client, settings: &Value, id: &str) -> Result<()> {
+    let Some(mut set) = settings["projectSettingsOverrides"][id].as_object().cloned() else {
+        return Ok(());
+    };
+    if set.remove("defaultProjectScripts").is_none() {
+        return Ok(());
+    }
+    let value = if set.is_empty() { Value::Null } else { Value::Object(set) };
+    rpc.unary("server.updateSettings", &json!({"patch":{"projectSettingsOverrides":{id:value}}}))
+        .await?;
+    Ok(())
 }
