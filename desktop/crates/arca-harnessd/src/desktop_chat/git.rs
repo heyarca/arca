@@ -494,6 +494,150 @@ pub(super) async fn act(
     Ok(Json(outcome.unwrap_or_else(|| json!({"error":"failed"}))))
 }
 
+/// A full Git object id; never an option or a ref name, since the engine passes it to git.
+fn object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReviewQuery {
+    /// "working-tree" (Uncommitted), "branch-range" (Changes vs the base branch) or "commit".
+    source: String,
+    commit: Option<String>,
+    #[serde(default, rename = "ignoreWhitespace")]
+    ignore_whitespace: bool,
+}
+
+/// The `review.getDiffPreview` payload for one source of the thread's checkout (T3's diff picker).
+fn review_input(cwd: &str, q: &ReviewQuery) -> std::result::Result<Value, &'static str> {
+    let mut input = json!({"cwd":cwd,"ignoreWhitespace":q.ignore_whitespace});
+    match (q.source.as_str(), q.commit.as_deref()) {
+        (kind @ ("working-tree" | "branch-range"), None) => input["sourceKind"] = json!(kind),
+        ("commit", Some(sha)) if object_id(sha) => input["commitSha"] = json!(sha),
+        _ => return Err("unknown diff source"),
+    }
+    Ok(input)
+}
+
+/// One source of a preview as the diff panel reads it. Outside a repository there is none.
+fn review_source(v: &Value, kind: &str) -> Value {
+    let Some(s) = v["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["kind"] == kind)
+    else {
+        return json!({"diff":"","repositories":[],"truncated":false,"title":null,"baseRef":null});
+    };
+    json!({"diff":s["diff"].as_str().unwrap_or_default(),"repositories":[],"truncated":s["truncated"] == true,
+        "title":s["commitSubject"].as_str().or(s["title"].as_str()),"baseRef":s["baseRef"]})
+}
+
+/// `GET /v3/chat/threads/{id}/review`: Uncommitted, Changes vs base, or one commit of the thread's folder.
+pub(super) async fn review(
+    State(s): State<App>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ReviewQuery>,
+) -> Result<Json<Value>> {
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let input = review_input(&cwd, &q).map_err(Failure)?;
+    let v = s
+        .rpc()
+        .await?
+        .unary("review.getDiffPreview", &input)
+        .await?;
+    let kind = if q.source == "commit" { "commit" } else { q.source.as_str() };
+    Ok(Json(review_source(&v, kind)))
+}
+
+/// The branch's own commits, newest first, as the engine lists them (at most 100).
+fn commit_rows(v: &Value) -> Value {
+    let commits: Vec<_> = v["commits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["sha"].as_str().is_some_and(object_id))
+        .map(|c| json!({"sha":c["sha"],"subject":c["subject"].as_str().unwrap_or_default(),"committedAt":c["committedAt"]}))
+        .collect();
+    json!({"commits":commits,"truncated":v["truncated"] == true})
+}
+
+/// `GET /v3/chat/threads/{id}/review/commits`: the Commits source of the diff panel.
+pub(super) async fn review_commits(
+    State(s): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let v = s
+        .rpc()
+        .await?
+        .unary("review.getBranchCommits", &json!({"cwd":cwd}))
+        .await?;
+    Ok(Json(commit_rows(&v)))
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn review_sources_take_only_known_kinds_and_full_object_ids() {
+        let q = |source: &str, commit: Option<&str>| ReviewQuery {
+            source: source.into(),
+            commit: commit.map(Into::into),
+            ignore_whitespace: true,
+        };
+        assert_eq!(
+            review_input("/w", &q("working-tree", None)).unwrap(),
+            json!({"cwd":"/w","ignoreWhitespace":true,"sourceKind":"working-tree"})
+        );
+        assert_eq!(
+            review_input("/w", &q("branch-range", None)).unwrap()["sourceKind"],
+            "branch-range"
+        );
+        let sha = "a".repeat(40);
+        assert_eq!(
+            review_input("/w", &q("commit", Some(&sha))).unwrap()["commitSha"],
+            sha
+        );
+        for (source, commit) in [
+            ("commit", Some("HEAD")),
+            ("commit", Some("--output=/tmp/x")),
+            ("commit", Some("ABCDEF")),
+            ("commit", None),
+            ("working-tree", Some(sha.as_str())),
+            ("everything", None),
+        ] {
+            assert!(review_input("/w", &q(source, commit)).is_err(), "{source} {commit:?}");
+        }
+    }
+
+    #[test]
+    fn a_preview_source_and_commit_list_reach_the_panel_without_extra_fields() {
+        let preview = json!({"sources":[
+            {"kind":"working-tree","title":"Uncommitted","diff":"diff --git a/x b/x","truncated":false,"baseRef":"HEAD","diffHash":"h"},
+            {"kind":"branch-range","title":"Changes vs main","diff":"","truncated":true,"baseRef":"main"}]});
+        assert_eq!(
+            review_source(&preview, "branch-range"),
+            json!({"diff":"","repositories":[],"truncated":true,"title":"Changes vs main","baseRef":"main"})
+        );
+        assert_eq!(review_source(&json!({"sources":[]}), "commit")["diff"], "");
+        let commit = json!({"sources":[{"kind":"commit","title":"Commit abc","commitSubject":"Fix menu","diff":"d","truncated":false,"baseRef":"p"}]});
+        assert_eq!(review_source(&commit, "commit")["title"], "Fix menu");
+        let sha = "b".repeat(40);
+        assert_eq!(
+            commit_rows(&json!({"commits":[
+                {"sha":sha,"subject":"One","committedAt":"2026-12-01T00:00:00Z"},
+                {"sha":"-x","subject":"bad","committedAt":"t"}],"truncated":true})),
+            json!({"commits":[{"sha":sha,"subject":"One","committedAt":"2026-12-01T00:00:00Z"}],"truncated":true})
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

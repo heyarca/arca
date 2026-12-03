@@ -147,6 +147,12 @@ export type GitResult = { error: GitIssue; message?: string } | { kind: "committ
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
 export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
+/** A diff source of the thread's checkout beside its turns (T3's diff picker). */
+export type ReviewSource = { kind: "working-tree" | "branch-range" } | { kind: "commit"; sha: string };
+/** `title` names the source (the commit subject, or "Changes vs main"); `truncated` means the engine shortened it. */
+export type ReviewDiff = ChatDiff & { truncated: boolean; title: string | null; baseRef: string | null };
+export type BranchCommit = { sha: string; subject: string; committedAt: string };
+export type DiffOptions = { ignoreWhitespace?: boolean };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
   id: string;
@@ -338,8 +344,12 @@ export interface DesktopData {
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
   /** The local branches of a project's folder, for choosing where a new worktree starts. */
   projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
-  threadDiff?(threadId: string): Promise<ChatDiff>;
-  turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
+  threadDiff?(threadId: string, options?: DiffOptions): Promise<ChatDiff>;
+  turnDiff?(threadId: string, runId: string, options?: DiffOptions): Promise<ChatDiff>;
+  /** Uncommitted changes, changes against the base branch, or one commit of the thread's folder. */
+  reviewDiff?(threadId: string, source: ReviewSource, options?: DiffOptions): Promise<ReviewDiff>;
+  /** The branch's own commits for the Commits source, newest first (at most 100). */
+  branchCommits?(threadId: string): Promise<{ commits: BranchCommit[]; truncated: boolean }>;
   workOutput?(threadId: string, itemId: string): Promise<WorkOutput>;
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;

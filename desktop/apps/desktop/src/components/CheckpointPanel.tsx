@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChatDiff, ChatThread, DesktopData } from "../data/contract";
+import type { BranchCommit, ChatDiff, ChatThread, DesktopData, ReviewDiff } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import { parsePatch } from "./checkpointPatch";
@@ -72,33 +72,64 @@ function Contents({ patch, fallback, copy }: { patch: ChatDiff; fallback: string
   </> : <p className="md-note">{t("diffEmpty")}</p>}</div>;
 }
 
+/** Where a diff comes from: the agent's turns, or the checkout itself (T3's diff source picker). */
+type Scope = "turn" | "thread" | "working-tree" | "branch-range" | "commits";
+
 export function CheckpointPanel({ data, thread, initialRun, onClose }: {
   data: DesktopData; thread: ChatThread; initialRun: string | null; onClose: () => void;
 }) {
   const { t } = useLanguage();
   const turns = thread.checkpointTurns ?? [];
   const latest = turns.at(-1)?.runId;
-  const [scope, setScope] = useState<"turn" | "thread">(initialRun ? "turn" : "thread");
+  const [scope, setScope] = useState<Scope>(initialRun ? "turn" : "thread");
   const [chosen, choose] = useState(initialRun);
   const run = scope === "turn" ? (turns.find(item => item.runId === chosen)?.runId ?? latest) : undefined;
-  const [result, setResult] = useState<ChatDiff | "error" | null>(null);
+  const [commits, setCommits] = useState<{ list: BranchCommit[]; truncated: boolean } | "error" | null>(null);
+  const [sha, setSha] = useState<string | null>(null);
+  const commit = scope === "commits" && commits && commits !== "error" ? (commits.list.find(c => c.sha === sha) ?? commits.list[0]) : undefined;
+  const [result, setResult] = useState<ChatDiff | ReviewDiff | "error" | null>(null);
+  useEffect(() => {
+    if (scope !== "commits" || commits || !data.branchCommits) return;
+    let current = true;
+    data.branchCommits(thread.id).then(v => { if (current) setCommits({ list: v.commits, truncated: v.truncated }); },
+      () => { if (current) setCommits("error"); });
+    return () => { current = false; };
+  }, [data, thread.id, scope, commits]);
   useEffect(() => {
     let current = true;
     setResult(null);
-    const promise = run && data.turnDiff ? data.turnDiff(thread.id, run) : data.threadDiff?.(thread.id);
+    const review = data.reviewDiff;
+    const promise = scope === "working-tree" || scope === "branch-range" ? review?.(thread.id, { kind: scope })
+      : scope === "commits" ? (commits === "error" ? Promise.reject(new Error("commits"))
+        : commit && review ? review(thread.id, { kind: "commit", sha: commit.sha })
+          : commits ? Promise.resolve({ diff: "", repositories: [] }) : null)
+        : run && data.turnDiff ? data.turnDiff(thread.id, run) : data.threadDiff?.(thread.id);
     promise?.then(d => { if (current) setResult(d); }, () => { if (current) setResult("error"); });
     return () => { current = false; };
-  }, [data, thread.id, thread.updatedAt, latest, run]);
+  }, [data, thread.id, thread.updatedAt, latest, run, scope, commit, commits]);
+  const source = (key: Scope, label: Parameters<typeof t>[0], disabled = false) =>
+    <button aria-pressed={scope === key} disabled={disabled} onClick={() => setScope(key)}>{t(label)}</button>;
+  const title = result && result !== "error" && "title" in result && scope !== "working-tree" ? result.title : null;
   return <aside className="md-panel checkpoint-panel" aria-label={t("viewDiff")}>
     <header className="md-panel-head"><Icon name="edit" /><b>{t("changedFiles")}</b>
       <button className="icon-button subtle" onClick={onClose} aria-label={t("diffClose")}><Icon name="close" /></button></header>
-    <div className="checkpoint-controls">
-      <button aria-pressed={!!run} disabled={!latest || !data.turnDiff} onClick={() => setScope("turn")}>{t("diffThisTurn")}</button>
-      <button aria-pressed={!run} onClick={() => setScope("thread")}>{t("diffWholeThread")}</button>
+    <div className="checkpoint-controls" role="group" aria-label={t("diffSource")}>
+      {source("turn", "diffThisTurn", !latest || !data.turnDiff)}
+      {source("thread", "diffWholeThread")}
+      {data.reviewDiff && <>
+        {source("working-tree", "diffUncommitted")}
+        {source("branch-range", "diffBranch")}
+        {data.branchCommits && source("commits", "diffCommits")}
+      </>}
       {run && <select aria-label={t("diffThisTurn")} value={run} onChange={e => choose(e.target.value)}>
         {turns.map(turn => <option key={turn.runId} value={turn.runId}>{t("diffTurn").replace("{n}", String(turn.ordinal))}</option>)}</select>}
+      {commit && commits && commits !== "error" && <select aria-label={t("diffCommits")} value={commit.sha} onChange={e => setSha(e.target.value)}>
+        {commits.list.map(c => <option key={c.sha} value={c.sha}>{`${c.sha.slice(0, 7)} ${c.subject}`}</option>)}</select>}
     </div>
+    {title && <p className="checkpoint-source-title" title={title}>{title}</p>}
     {result === "error" ? <p role="alert" className="md-note">{t("diffError")}</p> : result === null
-      ? <p role="status" className="md-note">{t("diffLoading")}</p> : <Contents copy={data.copyMarkdownCode} patch={result} fallback={thread.changes?.[0]?.path ?? t("changes")} />}
+      ? <p role="status" className="md-note">{t("diffLoading")}</p>
+      : scope === "commits" && commits && commits !== "error" && !commits.list.length ? <p className="md-note">{t("diffNoCommits")}</p>
+        : <Contents copy={data.copyMarkdownCode} patch={result} fallback={thread.changes?.[0]?.path ?? t("changes")} />}
   </aside>;
 }

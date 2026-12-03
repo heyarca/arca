@@ -381,8 +381,15 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
-    threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
-    turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),
+    threadDiff: (id, options) => daemon().json("GET", threadPath(id) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    turnDiff: (id, run, options) => daemon().json("GET", runPath(id, run) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    reviewDiff: (id, source, options) => {
+      const q = new URLSearchParams({ source: source.kind });
+      if (source.kind === "commit") q.set("commit", source.sha);
+      if (options?.ignoreWhitespace) q.set("ignoreWhitespace", "true");
+      return daemon().json("GET", threadPath(id) + "/review?" + q);
+    },
+    branchCommits: (id) => daemon().json("GET", threadPath(id) + "/review/commits"),
     workOutput: (id, item) => daemon().json("GET", threadPath(id) + "/work/" + encodeURIComponent(item)),
     previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
     revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),

@@ -80,15 +80,22 @@ async fn scoped(s: &App, id: &str) -> Result<(Value, PathBuf)> {
     Ok((p, root))
 }
 
-async fn patch(s: &App, id: &str, run: Option<&str>) -> Result<Json<Value>> {
+#[derive(Deserialize, Default)]
+pub(super) struct DiffQuery {
+    #[serde(default, rename = "ignoreWhitespace")]
+    ignore_whitespace: bool,
+}
+
+async fn patch(s: &App, id: &str, run: Option<&str>, q: DiffQuery) -> Result<Json<Value>> {
     let (p, _) = scoped(s, id).await?;
+    let ws = q.ignore_whitespace;
     let (method, args) = if let Some(run) = run {
         let n = selected(&p, run)?["appRunOrdinal"]
             .as_u64()
             .ok_or(Failure("missing turn"))?;
         (
             "orchestration.getTurnDiff",
-            json!({"threadId":id,"fromTurnCount":n-1,"toTurnCount":n,"ignoreWhitespace":false}),
+            json!({"threadId":id,"fromTurnCount":n-1,"toTurnCount":n,"ignoreWhitespace":ws}),
         )
     } else {
         let Some(n) = root_turns(&p)
@@ -99,7 +106,7 @@ async fn patch(s: &App, id: &str, run: Option<&str>) -> Result<Json<Value>> {
         };
         (
             "orchestration.getFullThreadDiff",
-            json!({"threadId":id,"toTurnCount":n,"ignoreWhitespace":false}),
+            json!({"threadId":id,"toTurnCount":n,"ignoreWhitespace":ws}),
         )
     };
     let d = s.rpc().await?.unary(method, &args).await?;
@@ -108,14 +115,19 @@ async fn patch(s: &App, id: &str, run: Option<&str>) -> Result<Json<Value>> {
     ))
 }
 
-pub(super) async fn diff(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
-    patch(&s, &id, None).await
+pub(super) async fn diff(
+    State(s): State<App>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Json<Value>> {
+    patch(&s, &id, None, q).await
 }
 pub(super) async fn turn_diff(
     State(s): State<App>,
     Path((id, run)): Path<(String, String)>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
 ) -> Result<Json<Value>> {
-    patch(&s, &id, Some(&run)).await
+    patch(&s, &id, Some(&run), q).await
 }
 
 pub(super) struct Admission(App, String);
