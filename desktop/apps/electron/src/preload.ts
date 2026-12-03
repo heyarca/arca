@@ -52,7 +52,8 @@ contextBridge.exposeInMainWorld(
     deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     loginInTerminal: (driver) => ipcRenderer.invoke("arca:provider-login", driver),
     providerLogin: {
-      start: driver => ipcRenderer.invoke("arca:provider-login:start", driver),
+      start: (driver, home) => ipcRenderer.invoke("arca:provider-login:start", driver, home),
+      signOut: (driver, home) => ipcRenderer.invoke("arca:provider-login:sign-out", driver, home),
       state: () => ipcRenderer.invoke("arca:provider-login:state"),
       cancel: () => ipcRenderer.invoke("arca:provider-login:cancel"),
       submitCode: code => ipcRenderer.invoke("arca:provider-login:code", code),
@@ -78,6 +79,16 @@ contextBridge.exposeInMainWorld(
     revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
     revealProject: (projectId: string) => ipcRenderer.invoke("arca:reveal-project", projectId),
     shareText: (text: string) => ipcRenderer.invoke("arca:share-text", text),
+    system: {
+      openLogs: () => ipcRenderer.invoke("arca:system", "open-logs"),
+      loginItem: () => ipcRenderer.invoke("arca:system", "login-item"),
+      setLoginItem: open => ipcRenderer.invoke("arca:system", "set-login-item", open),
+      updates: {
+        status: () => ipcRenderer.invoke("arca:system", "updates"),
+        check: () => ipcRenderer.invoke("arca:system", "check-updates"),
+        setAuto: auto => ipcRenderer.invoke("arca:system", "set-auto-updates", auto),
+      },
+    },
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
     onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {
       const forward = (_event: IpcRendererEvent, payload: BrowserWindowEvent): void =>

@@ -11,6 +11,7 @@ import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
+import { SecretCard } from "../components/SecretCard";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -461,6 +462,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+          {!briefing && data.answerSecret && chat.detail?.id === thread.id && chat.detail.pendingSecrets?.map(card =>
+            <SecretCard key={card.id} request={card} onOpenLink={url => data.openMarkdownLink(url)}
+              onAnswer={async answer => { await data.answerSecret!(thread.id, card.id, answer); void chat.refresh(thread.id); }} />)}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}

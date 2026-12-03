@@ -4,14 +4,15 @@
 import { chatAlertCoordinator } from "./chatAlerts";
 import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
-import { registerUpdates } from "./updates";
+import { registerUpdates, type UpdateControl } from "./updates";
+import { createLogs } from "./logs";
 import { registerTalkVoice } from "./talkVoice";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -23,14 +24,20 @@ import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } 
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
-import { createSystemLogin } from "./providerLogin";
+import { accountHome, createSystemLogin } from "./providerLogin";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
 const SHUTDOWN_GRACE_MS = 5_000;
 
+// Support logs: ~/Library/Logs/Arca/{main,daemon,engine}.log. The engine's own file is written by the
+// daemon, which learns the folder from ARCA_LOG_DIR.
+const logs = createLogs(app.getPath("logs"));
+process.env.ARCA_LOG_DIR = logs.dir;
+
 function log(line: string): void {
   console.log(`[arca] ${line}`);
+  logs.write("main.log", line);
 }
 
 function markStartup(phase: string): void {
@@ -53,6 +60,9 @@ let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let stopVoice = () => {};
+let updateControl: UpdateControl | null = null;
+// A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
+const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
 
@@ -159,10 +169,39 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
   const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)),
     app.isPackaged ? app.getPath("userData") : undefined);
-  ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
+  ipcMain.handle("arca:provider-login:start", (event, driver: unknown, home?: unknown) => {
     trusted(event);
     if (typeof driver !== "string") throw new Error("invalid driver");
-    return login.start(driver);
+    const folder = home === undefined ? undefined : accountHome(home, app.getPath("home"));
+    if (home !== undefined && !folder) throw new Error("invalid account folder");
+    if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return login.start(driver, folder ?? undefined);
+  });
+  ipcMain.handle("arca:provider-login:sign-out", (event, driver: unknown, home?: unknown) => {
+    trusted(event);
+    if (typeof driver !== "string") throw new Error("invalid driver");
+    const folder = home === undefined ? undefined : accountHome(home, app.getPath("home"));
+    if (home !== undefined && !folder) throw new Error("invalid account folder");
+    return login.signOut(driver, folder ?? undefined);
+  });
+  ipcMain.handle("arca:system", async (event, op: unknown, arg?: unknown) => {
+    trusted(event);
+    if (op === "open-logs") {
+      logs.write("main.log", "opened the log folder");
+      const failure = await shell.openPath(logs.dir);
+      if (failure) throw new Error("could not open the log folder");
+      return;
+    }
+    if (op === "login-item") return app.getLoginItemSettings().openAtLogin;
+    if (op === "set-login-item" && typeof arg === "boolean") {
+      app.setLoginItemSettings({ openAtLogin: arg, args: arg ? ["--hidden"] : [] });
+      return app.getLoginItemSettings().openAtLogin;
+    }
+    if (!updateControl) throw new Error("updates unavailable");
+    if (op === "updates") return updateControl.status();
+    if (op === "check-updates") return updateControl.check();
+    if (op === "set-auto-updates" && typeof arg === "boolean") return updateControl.setAuto(arg);
+    throw new Error("invalid system request");
   });
   ipcMain.handle("arca:provider-login:state", (event) => { trusted(event); return login.state(); });
   ipcMain.handle("arca:provider-login:cancel", (event) => { trusted(event); login.cancel(); });
@@ -321,14 +360,14 @@ function createWindow(): BrowserWindow {
         details.mediaTypes.some(type => type !== "audio")) { callback(false); return; }
     void systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
   });
-  window.webContents.on("render-process-gone", () => stopVoice());
+  window.webContents.on("render-process-gone", (_event, details) => { logs.write("main.log", `window process gone: ${details.reason}`); stopVoice(); });
   window.on("closed", () => stopVoice());
   window.on("focus", () => alerts.clear());
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
   guardShellWindow(window);
   guardPreviewWindow(window);
-  window.once("ready-to-show", () => void window.show());
+  window.once("ready-to-show", () => { if (!startHidden) void window.show(); });
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     void window.loadURL(devServerUrl);
@@ -352,6 +391,7 @@ app.on("window-all-closed", () => {
 
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  else focusMainWindow();
 });
 
 // The quit path owns the sidecar: SIGTERM first, SIGKILL only after the grace
@@ -388,7 +428,7 @@ app.whenReady().then(() => {
     },
   });
 
-  registerUpdates(() => mainWindow, async () => {
+  updateControl = registerUpdates(() => mainWindow, async () => {
     // A separately configured harness has independent admission. Defer its
     // restart until that daemon supports the same reservation contract.
     if (sidecar || !chatProxy) return null;
@@ -420,7 +460,7 @@ app.whenReady().then(() => {
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, log, signal => alerts.receive(signal));
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => alerts.receive(signal));
     attachPhoneLink(store, backend);
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };

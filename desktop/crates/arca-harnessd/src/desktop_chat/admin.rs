@@ -248,6 +248,8 @@ fn instance_view(id: &str, instance: &Value) -> Value {
         "id": id, "driver": driver,
         "displayName": instance["displayName"],
         "enabled": instance["enabled"] != false,
+        // A CLI the engine downloaded itself (the only kind it can remove again).
+        "managed": instance["config"]["setupMode"] == "managed",
         "binaryPath": instance["config"]["binaryPath"],
         "homePath": instance["config"]["homePath"],
         "shadowHomePath": instance["config"]["shadowHomePath"],

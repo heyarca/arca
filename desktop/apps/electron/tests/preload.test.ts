@@ -46,6 +46,7 @@ const members = [
   "revealPath",
   "revealProject",
   "shareText",
+  "system",
   "loadSignInRecord",
   "saveSignInRecord",
   "deleteSignInRecord",
@@ -77,7 +78,20 @@ describe("the window.arca preload surface", () => {
     const login = exposed.api!.providerLogin as Record<string, (...args: unknown[]) => unknown>;
     void login.start!("codex"); void login.state!(); void login.cancel!(); void login.submitCode!("abc");
     const calls = vi.mocked(ipcRenderer.invoke).mock.calls;
-    expect(calls).toEqual([["arca:provider-login:start", "codex"], ["arca:provider-login:state"], ["arca:provider-login:cancel"], ["arca:provider-login:code", "abc"]]);
+    expect(calls).toEqual([["arca:provider-login:start", "codex", undefined], ["arca:provider-login:state"], ["arca:provider-login:cancel"], ["arca:provider-login:code", "abc"]]);
+  });
+
+  it("routes sign-out, the log folder, start at login and updates through the system channels", () => {
+    const login = exposed.api!.providerLogin as Record<string, (...args: unknown[]) => unknown>;
+    const system = exposed.api!.system as { openLogs(): unknown; loginItem(): unknown; setLoginItem(v: boolean): unknown; updates: Record<string, (...args: unknown[]) => unknown> };
+    void login.signOut!("claudeAgent", "~/.claude-arca/work");
+    void system.openLogs(); void system.loginItem(); void system.setLoginItem(true);
+    void system.updates.status!(); void system.updates.check!(); void system.updates.setAuto!(false);
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["arca:provider-login:sign-out", "claudeAgent", "~/.claude-arca/work"],
+      ["arca:system", "open-logs"], ["arca:system", "login-item"], ["arca:system", "set-login-item", true],
+      ["arca:system", "updates"], ["arca:system", "check-updates"], ["arca:system", "set-auto-updates", false],
+    ]);
   });
 
   it("routes browserOpenUrl through the arca:browser-open channel", () => {

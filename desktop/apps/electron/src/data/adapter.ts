@@ -54,6 +54,7 @@ export interface ArcaElectronBridge {
   revealPath?: ArcaBridge["revealPath"];
   revealProject?: ArcaBridge["revealProject"];
   shareText?: ArcaBridge["shareText"];
+  system?: ArcaBridge["system"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -141,13 +142,15 @@ export async function createElectronRuntime(
     client: local ?? client,
     baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
     signIn,
-    shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText },
+    shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
   const built: ElectronRuntime = {
     signIn,
     data: {
       ...desktop,
+      // The Settings routes exist only on the bundled private-chat daemon.
+      ...(local ? {} : { admin: undefined }),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
         const receipt = await desktop.dispatchGesture!(request);

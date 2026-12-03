@@ -79,6 +79,8 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   plan?: ProposedPlan | null;
   /** The reserved read-only Briefings conversation (`arca-briefings`); the daemon owns its content. */
   briefing?: boolean;
+  /** Secret cards the agent is waiting on (thread detail only). */
+  pendingSecrets?: import("./admin").PendingSecret[];
 };
 
 /// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
@@ -208,6 +210,8 @@ export type ChatProvider = {
   message?: string;
   defaultMode?: string;
   setup?: { canAuthenticate: boolean; canInstall: boolean; documentationUrl?: string };
+  /** The engine found a newer CLI it can update. */
+  update?: { current?: string; latest?: string };
   /** The engine confirmed a subscription sign-in (not an API key); absent when the host cannot tell. */
   subscription?: boolean;
   reportedRuntimeModes?: string[];
@@ -233,7 +237,7 @@ export type ComposerCommands = {
   skills: { name: string; label: string; description?: string | null }[];
 };
 
-export type ProviderAction = "enable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete";
+export type ProviderAction = "enable" | "disable" | "refresh" | "sign-in" | "auth-status" | "install" | "install-status" | "cancel" | "respond" | "complete" | "logout" | "remove-method" | "update" | "uninstall" | "remove-instance";
 export type SetupState = {
   phase: string; flowId?: string; authorizationUrl?: string; message?: string;
   methods?: { id: string; name: string }[];
@@ -279,6 +283,12 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  /** Saves or declines a secret the agent asked for; the value goes to the engine and never into the thread. */
+  answerSecret?(thread: string, item: string, answer: import("./admin").SecretAnswer): Promise<void>;
+  /** Settings-side engine data (settings, usage, storage, shortcuts, secrets, project settings…). */
+  admin?: import("./admin").AdminData;
+  /** Electron-only: log folder, start at login, updates. */
+  system?: import("./admin").SystemData;
   snapshots?: import("./snapshots").SnapshotData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
@@ -305,7 +315,10 @@ export interface DesktopData {
   loginInTerminal?(driver: string): Promise<void>;
   /** Sign-in inside Arca for the drivers in IN_APP_LOGIN_DRIVERS; a host without it falls back to loginInTerminal. */
   providerLogin?: {
-    start(driver: string): Promise<ProviderLoginState>;
+    /** `home`: a second account's folder (inside the home folder). */
+    start(driver: string, home?: string): Promise<ProviderLoginState>;
+    /** The CLI's own sign-out (Codex and Claude); true when it worked. */
+    signOut?(driver: string, home?: string): Promise<boolean>;
     state(): Promise<ProviderLoginState | null>;
     cancel(): Promise<void>;
     /** A code pasted back from the browser (Claude). False: not accepted. */
