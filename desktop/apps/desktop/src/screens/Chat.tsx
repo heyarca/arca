@@ -634,7 +634,10 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const { baseRef } = chat.target;
+  const reuse = chat.target.worktreePath ?? null;
   const setBaseRef = chat.setBaseRef;
+  const [reload, setReload] = useState(0);
+  const [cleaned, setCleaned] = useState<{ removed: number; kept: number } | "error" | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     setFound(null);
@@ -643,7 +646,11 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
       (value) => { if (!abort.signal.aborted) setFound(value); },
       () => { if (!abort.signal.aborted) setFound("error"); });
     return () => abort.abort();
-  }, [data, projectId]);
+  }, [data, projectId, reload]);
+  // A remembered worktree that is gone, or now used by a thread, falls back to a new worktree.
+  useEffect(() => {
+    if (reuse && found && found !== "error" && !found.worktrees?.some((w) => w.path === reuse && !w.inUse)) chat.setWorktreePath(null);
+  }, [reuse, found, chat]);
   // A remembered pick that no longer exists falls back to the current branch.
   useEffect(() => {
     if (baseRef && found && found !== "error" && !found.branches.includes(baseRef)) setBaseRef(null);
@@ -653,16 +660,35 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
   const shown = baseRef ?? found.current;
   const needle = filter.trim().toLowerCase();
   const names = found.branches.filter((name) => name.toLowerCase().includes(needle));
+  const free = found.worktrees?.filter((w) => !w.inUse) ?? [];
+  const reused = free.find((w) => w.path === reuse);
+  const cleanup = async () => {
+    if (!data.cleanupWorktrees) return;
+    try {
+      const done = await data.cleanupWorktrees(projectId);
+      setCleaned({ removed: done.removed.length, kept: done.kept.length });
+      setReload((n) => n + 1);
+    } catch { setCleaned("error"); }
+  };
   return <div className="base-branch">
     <div className="runs-in"><span>{t("baseBranch")}</span>
-      <button type="button" className="git-branch" aria-label={t("baseBranchPick")} aria-expanded={open} disabled={found.branches.length < 2}
-        onClick={() => { setOpen(!open); setFilter(""); }}>{shown ?? t("gitDetached")}</button></div>
+      <button type="button" className="git-branch" aria-label={t("baseBranchPick")} aria-expanded={open} disabled={found.branches.length < 2 && !free.length}
+        onClick={() => { setOpen(!open); setFilter(""); }}>{reused ? t("worktreeReuseShown").replace("{branch}", reused.branch) : shown ?? t("gitDetached")}</button></div>
     {open && <>
       {found.branches.length > 8 && <input type="search" className="thread-search" aria-label={t("baseBranchFilter")} placeholder={t("baseBranchFilter")}
         value={filter} onChange={(event) => setFilter(event.target.value)} />}
       <ul className="git-branches" aria-label={t("gitBranchList")}>{names.length === 0 ? <li className="runs-in">{t("baseBranchNone")}</li> : names.map((name) =>
-        <li key={name}><button type="button" className="changed-action" aria-current={name === shown || undefined}
-          onClick={() => { setBaseRef(name === found.current ? null : name); setOpen(false); }}>{name}</button></li>)}</ul></>}
+        <li key={name}><button type="button" className="changed-action" aria-current={(!reused && name === shown) || undefined}
+          onClick={() => { setBaseRef(name === found.current ? null : name); setOpen(false); }}>{name}</button></li>)}</ul>
+      {free.length > 0 && <>
+        <p className="runs-in">{t("worktreeExisting")}</p>
+        <ul className="git-branches" aria-label={t("worktreeExisting")}>{free.map((w) =>
+          <li key={w.path}><button type="button" className="changed-action" title={w.path} aria-current={w.path === reuse || undefined}
+            onClick={() => { chat.setWorktreePath(w.path); setOpen(false); }}>{w.branch}</button></li>)}</ul>
+        {data.cleanupWorktrees && <button type="button" className="text-button" onClick={() => void cleanup()}>{t("worktreeCleanup")}</button>}
+      </>}</>}
+    {cleaned && <p className="runs-in" role="status">{cleaned === "error" ? t("worktreeCleanupError")
+      : t("worktreeCleaned").replace("{removed}", String(cleaned.removed)).replace("{kept}", String(cleaned.kept))}</p>}
   </div>;
 }
 

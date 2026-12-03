@@ -398,6 +398,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       })();
       return () => controller.abort();
     },
+    cleanupWorktrees: (id) => daemon().json("POST", "/v3/chat/projects/" + encodeURIComponent(id) + "/worktrees/cleanup", {}),
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
     threadDiff: (id, options) => daemon().json("GET", threadPath(id) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),

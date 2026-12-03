@@ -136,6 +136,7 @@ pub(super) async fn workspace(
     project: Option<&str>,
     worktree: bool,
     base_ref: Option<&str>,
+    existing: Option<&str>,
 ) -> Result<(Value, Value)> {
     let Some(id) = project else {
         let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
@@ -154,6 +155,18 @@ pub(super) async fn workspace(
     let root = p["workspaceRoot"]
         .as_str()
         .ok_or(Failure("unknown project"))?;
+    // Reuse a worktree the engine lists for this project (T3 "existing worktree").
+    if let Some(path) = existing {
+        let refs = super::git::local_refs(rpc, root).await?;
+        let found = worktrees(&refs, root)
+            .into_iter()
+            .find(|w| w["path"] == path)
+            .ok_or(Failure("choose a worktree of this project"))?;
+        return Ok((
+            p["id"].clone(),
+            json!({"type":"existing_worktree","worktreePath":found["path"]}),
+        ));
+    }
     let branch = match base_ref {
         None => {
             worktree_branch(root).ok_or(Failure("a worktree needs a Git folder on a branch"))?
@@ -166,6 +179,22 @@ pub(super) async fn workspace(
         }
     };
     Ok((p["id"].clone(), json!({"type":"worktree","baseRef":branch})))
+}
+
+/// The project's other worktrees as the engine lists them: each local branch checked out
+/// somewhere other than the project folder.
+fn worktrees(refs: &Value, root: &str) -> Vec<Value> {
+    let root = std::path::Path::new(root);
+    refs["refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["isRemote"] != true)
+        .filter_map(|r| {
+            let path = r["worktreePath"].as_str()?;
+            (std::path::Path::new(path) != root).then(|| json!({"branch":r["name"],"path":path}))
+        })
+        .collect()
 }
 
 /// `want` only if the engine listed it as a local branch, so caller text never reaches git.
@@ -186,7 +215,69 @@ pub(super) async fn branches(State(s): State<App>, Path(id): Path<String>) -> Re
         .and_then(|p| p["workspaceRoot"].as_str())
         .ok_or(Failure("unknown project"))?;
     let refs = super::git::local_refs(&s.rpc().await?, root).await?;
-    Ok(Json(super::git::branch_list(&refs)))
+    let mut list = super::git::branch_list(&refs);
+    // Worktrees no thread uses can be reused or cleaned up; ones a thread uses are left alone.
+    let used: Vec<&str> = shell["threads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["worktreePath"].as_str())
+        .collect();
+    list["worktrees"] = json!(
+        worktrees(&refs, root)
+            .into_iter()
+            .map(|mut w| {
+                let path = w["path"].as_str().unwrap_or_default();
+                w["inUse"] = json!(used.contains(&path));
+                w
+            })
+            .collect::<Vec<_>>()
+    );
+    Ok(Json(list))
+}
+
+/// `POST /v3/chat/projects/{id}/worktrees/cleanup`: removes this project's worktrees that no
+/// thread uses and that hold nothing uncommitted (T3 "clean up now"). Dirty ones stay and are named.
+pub(super) async fn cleanup_worktrees(
+    State(s): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    let root = shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == id && p["archivedAt"].is_null())
+        .and_then(|p| p["workspaceRoot"].as_str())
+        .ok_or(Failure("unknown project"))?
+        .to_owned();
+    let rpc = s.rpc().await?;
+    let refs = super::git::local_refs(&rpc, &root).await?;
+    let used: Vec<String> = shell["threads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["worktreePath"].as_str().map(str::to_owned))
+        .collect();
+    let (mut removed, mut kept) = (vec![], vec![]);
+    for w in worktrees(&refs, &root) {
+        let path = w["path"].as_str().unwrap_or_default().to_owned();
+        if used.contains(&path) {
+            continue;
+        }
+        if !worktree_clean(&path) {
+            kept.push(path);
+            continue;
+        }
+        match rpc
+            .unary("vcs.removeWorktree", &json!({"cwd":root,"path":path}))
+            .await
+        {
+            Ok(_) => removed.push(path),
+            Err(_) => kept.push(path),
+        }
+    }
+    Ok(Json(json!({"removed":removed,"kept":kept})))
 }
 
 /// Whether `git status` shows nothing to lose in the worktree. Unreadable counts as not clean.
@@ -351,6 +442,19 @@ pub(super) async fn open_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_listed_worktrees_outside_the_project_folder_can_be_reused() {
+        let refs = json!({"refs":[
+            {"name":"main","current":true,"worktreePath":"/repo"},
+            {"name":"fix","current":false,"worktreePath":"/wt/fix"},
+            {"name":"idle","current":false,"worktreePath":null},
+            {"name":"origin/x","isRemote":true,"current":false,"worktreePath":"/wt/x"}]});
+        assert_eq!(
+            worktrees(&refs, "/repo"),
+            vec![json!({"branch":"fix","path":"/wt/fix"})]
+        );
+    }
 
     #[test]
     fn a_base_branch_must_be_one_the_engine_listed_as_local() {

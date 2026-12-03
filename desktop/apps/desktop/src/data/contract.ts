@@ -148,7 +148,9 @@ export type GitAction =
   | { kind: "createPr"; branch: string; title: string; body: string };
 export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "failed";
 /** `remotes` are remote branches without a local one; switching to one checks it out as a tracking branch. */
-export type GitBranches = { current: string | null; branches: string[]; remotes?: string[] };
+export type GitBranches = { current: string | null; branches: string[]; remotes?: string[];
+  /** Project branches only: the project's other worktrees; `inUse` means a thread works in it. */
+  worktrees?: { branch: string; path: string; inUse: boolean }[] };
 /** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
 export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string; pushed?: boolean; branch?: string | null; pr?: string | null } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
@@ -195,6 +197,8 @@ export type ChatSelection = {
   workspace?: "folder" | "worktree";
   /** A new worktree starts from this local branch; unset means the project's current branch. */
   baseRef?: string;
+  /** Reuses this existing worktree of the project (one `projectBranches` listed) instead of making one. */
+  worktreePath?: string;
   /** "plan" asks for a plan first; the thread keeps the mode until it changes. */
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
@@ -358,6 +362,8 @@ export interface DesktopData {
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
   /** The local branches of a project's folder, for choosing where a new worktree starts. */
   projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
+  /** Removes the project's worktrees no thread uses and that hold nothing uncommitted; `kept` had changes. */
+  cleanupWorktrees?(projectId: string): Promise<{ removed: string[]; kept: string[] }>;
   threadDiff?(threadId: string, options?: DiffOptions): Promise<ChatDiff>;
   turnDiff?(threadId: string, runId: string, options?: DiffOptions): Promise<ChatDiff>;
   /** Uncommitted changes, changes against the base branch, or one commit of the thread's folder. */

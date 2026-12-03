@@ -245,6 +245,10 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/projects/{id}", post(projects::edit))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
+            "/v3/chat/projects/{id}/worktrees/cleanup",
+            post(projects::cleanup_worktrees),
+        )
+        .route(
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
         )
@@ -791,6 +795,9 @@ pub(super) struct Selection {
     /// A new worktree starts from this local branch; unset means the project's current branch.
     #[serde(default, rename = "baseRef")]
     base_ref: Option<String>,
+    /// Reuse this existing worktree of the project instead of making a new one.
+    #[serde(default, rename = "worktreePath")]
+    worktree_path: Option<String>,
     /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
     #[serde(rename = "interactionMode")]
     interaction: Option<String>,
@@ -851,6 +858,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         sel.project.as_deref(),
         sel.workspace.as_deref() == Some("worktree"),
         sel.base_ref.as_deref(),
+        sel.worktree_path.as_deref(),
     )
     .await?;
     let id = random_id();

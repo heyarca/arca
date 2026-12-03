@@ -113,3 +113,36 @@ describe("deleting a chat that owns a worktree", () => {
     expect(list.queryByText(/\/wt\//)).toBeNull();
   });
 });
+
+describe("existing worktrees", () => {
+  it("continues in an unused worktree and cleans up only on request", async () => {
+    let worktrees = [{ branch: "fix-menu", path: "/wt/fix-menu", inUse: false }, { branch: "busy", path: "/wt/busy", inUse: true }];
+    const cleanupWorktrees = vi.fn(async () => { worktrees = []; return { removed: ["/wt/fix-menu"], kept: ["/wt/dirty"] }; });
+    const { created, data } = setup();
+    const withTrees = { ...data, projectBranches: async () => ({ current: "main", branches: ["main"], worktrees }), cleanupWorktrees } as DesktopData;
+    render(<App data={withTrees} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    await chooseWorktree();
+    fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
+    const existing = within(screen.getByRole("list", { name: labels.worktreeExisting }));
+    expect(existing.getAllByRole("button").map((b) => b.textContent)).toEqual(["fix-menu"]);
+    fireEvent.click(existing.getByRole("button", { name: "fix-menu" }));
+    expect(screen.getByRole("button", { name: labels.baseBranchPick }).textContent).toBe(labels.worktreeReuseShown.replace("{branch}", "fix-menu"));
+    expect(cleanupWorktrees).not.toHaveBeenCalled();
+    send("continue the fix");
+    await waitFor(() => expect(created).toMatchObject([{ projectId: "proj", workspace: "worktree", worktreePath: "/wt/fix-menu" }]));
+    expect(created[0]!.baseRef).toBeUndefined();
+  });
+
+  it("names how many worktrees were removed and kept", async () => {
+    const cleanupWorktrees = vi.fn(async () => ({ removed: ["/wt/a"], kept: ["/wt/dirty"] }));
+    const { data } = setup();
+    render(<App data={{ ...data, projectBranches: async () => ({ current: "main", branches: ["main"], worktrees: [{ branch: "a", path: "/wt/a", inUse: false }] }), cleanupWorktrees } as DesktopData} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    await chooseWorktree();
+    fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
+    fireEvent.click(screen.getByRole("button", { name: labels.worktreeCleanup }));
+    expect(await screen.findByText(labels.worktreeCleaned.replace("{removed}", "1").replace("{kept}", "1"))).toBeTruthy();
+    expect(cleanupWorktrees).toHaveBeenCalledWith("proj");
+  });
+});
