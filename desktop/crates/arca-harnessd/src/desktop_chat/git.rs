@@ -1296,3 +1296,114 @@ mod tests {
         assert!(patched_engine(&binary));
     }
 }
+
+/// `owner/name` and the number from a pull request URL the engine reported for this branch.
+fn pr_ref(url: &str) -> Option<(String, u64)> {
+    let url = url::Url::parse(url).ok()?;
+    let parts: Vec<_> = url.path_segments()?.collect();
+    let [owner, repo, "pull", n, ..] = parts.as_slice() else {
+        return None;
+    };
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (url.scheme() == "https" && ok(owner) && ok(repo))
+        .then(|| n.parse().ok().filter(|n| *n > 0))
+        .flatten()
+        .map(|n| (format!("{owner}/{repo}"), n))
+}
+
+/// The PR view: what the card needs from `pullRequests.detail` and `activity`, nothing more.
+fn pr_view(detail: &Value, activity: &Value) -> Value {
+    let actor = |a: &Value| a["login"].clone();
+    let clip = |v: &Value, n: usize| {
+        json!(
+            v.as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(n)
+                .collect::<String>()
+        )
+    };
+    let checks: Vec<_> = detail["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["placeholder"] != true)
+        .map(|c| json!({"name":clip(&c["name"], 200),"status":c["status"],"url":web_url(&c["url"]),"required":c["required"] == true}))
+        .collect();
+    let comments: Vec<_> = activity["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .take(30)
+        .map(|c| json!({"author":actor(&c["author"]),"body":clip(&c["body"], 4000),"createdAt":c["createdAt"],
+            "path":c["path"],"reviewState":c["reviewState"],"url":web_url(&c["url"])}))
+        .collect();
+    json!({"number":detail["number"],"repository":detail["repository"],"title":clip(&detail["title"], 300),
+        "body":clip(&detail["body"], 20000),"url":web_url(&detail["url"]),"state":detail["state"],"isDraft":detail["isDraft"] == true,
+        "author":actor(&detail["author"]),"mergeability":detail["mergeability"],"additions":detail["additions"],
+        "deletions":detail["deletions"],"changedFiles":detail["changedFiles"],"headBranch":detail["headBranch"],
+        "baseBranch":detail["baseBranch"],"reviewers":detail["reviewers"].as_array().into_iter().flatten().map(actor).collect::<Vec<_>>(),
+        "checks":checks,"comments":comments,"commentCount":activity["commentCount"]})
+}
+
+/// `GET /v3/chat/threads/{id}/pr`: the open pull request of the thread's branch, read-only.
+pub(super) async fn pull_request(
+    State(s): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let cwd = projects::folder(&s, &p).await?;
+    let rpc = s.rpc().await?;
+    let status = read(&rpc, &cwd, false).await?;
+    let Some((repository, number)) = status["pr"]["url"].as_str().and_then(pr_ref) else {
+        return Ok(Json(Value::Null));
+    };
+    let pr = json!({"projectId":p["thread"]["projectId"],"repository":repository,"number":number});
+    let detail = rpc.unary("pullRequests.detail", &pr).await?;
+    let activity = rpc
+        .unary("pullRequests.activity", &pr)
+        .await
+        .unwrap_or(Value::Null);
+    Ok(Json(pr_view(&detail, &activity)))
+}
+
+#[cfg(test)]
+mod pr_tests {
+    use super::*;
+
+    #[test]
+    fn a_pr_url_names_its_repository_and_number_and_the_view_keeps_only_safe_fields() {
+        assert_eq!(
+            pr_ref("https://github.com/o/r.js/pull/42/files"),
+            Some(("o/r.js".into(), 42))
+        );
+        for bad in [
+            "http://github.com/o/r/pull/1",
+            "https://github.com/o/r/issues/1",
+            "https://github.com/o/r/pull/0",
+            "https://github.com/o/r%20x/pull/1",
+            "nope",
+        ] {
+            assert_eq!(pr_ref(bad), None, "{bad}");
+        }
+        let detail = json!({"number":4,"repository":"o/r","title":"Fix","body":"b","url":"https://github.com/o/r/pull/4",
+            "state":"open","isDraft":false,"author":{"login":"me"},"mergeability":"mergeable","additions":3,"deletions":1,
+            "changedFiles":2,"headBranch":"fix","baseBranch":"main","reviewers":[{"login":"you"}],
+            "checks":[{"name":"ci","status":"success","url":"javascript:alert(1)"},{"name":"hidden","status":"pending","url":null,"placeholder":true}]});
+        let activity = json!({"commentCount":1,"comments":[{"author":{"login":"you"},"body":"LGTM","createdAt":"t","path":null,"reviewState":"APPROVED","url":"https://github.com/o/r/pull/4#c"}]});
+        let view = pr_view(&detail, &activity);
+        assert_eq!(
+            view["checks"],
+            json!([{"name":"ci","status":"success","url":null,"required":false}])
+        );
+        assert_eq!(view["reviewers"], json!(["you"]));
+        assert_eq!(view["comments"][0]["reviewState"], "APPROVED");
+        assert_eq!(view["url"], "https://github.com/o/r/pull/4");
+    }
+}

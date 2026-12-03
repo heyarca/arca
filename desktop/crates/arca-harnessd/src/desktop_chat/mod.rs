@@ -268,6 +268,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
         .route("/v3/chat/threads/{id}/git/live", get(git::live))
+        .route("/v3/chat/threads/{id}/pr", get(git::pull_request))
         .route("/v3/chat/threads/{id}/review", get(git::review))
         .route(
             "/v3/chat/threads/{id}/review/commits",

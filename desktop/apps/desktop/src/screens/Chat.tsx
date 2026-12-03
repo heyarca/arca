@@ -43,6 +43,7 @@ const PreviewPanel = lazy(() => import("../components/PreviewPanel").then(m => (
 const TerminalPanel = lazy(() => import("../components/TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 const FilePanel = lazy(() => import("../components/FilePanel").then(m => ({ default: m.FilePanel })));
 const FileBrowser = lazy(() => import("../components/FileBrowser").then(m => ({ default: m.FileBrowser })));
+const PullRequestPanel = lazy(() => import("../components/PullRequestPanel").then(m => ({ default: m.PullRequestPanel })));
 const NO_WORK: ChatActivity[] = [];
 const NO_MESSAGES: ChatMessage[] = [];
 const NO_FILES: ComposerAttachment[] = [];
@@ -158,11 +159,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [mdFile, setMdFile] = useState<string | null>(null);
   // The folder's file browser (T3 file pane): tree, ⌘P find by name, ⇧⌘F search contents.
   const [files, setFiles] = useState<import("../components/FileBrowser").FileMode | null>(null);
+  const [prPanel, setPrPanel] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setFiles(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setFiles(null); setPrPanel(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -498,6 +500,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
+            onShowPr={data.threadPullRequest ? () => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview(null); setPrPanel(thread.id); } : undefined}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={threadFolder} />}
           {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
@@ -549,6 +552,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} onComment={appendDraft}
         onOpenFile={data.readWorkspaceFile ? (path) => showMarkdown(threadFolder && !path.startsWith("/") ? `${threadFolder}/${path}` : path) : undefined} />}
     {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={preview.context} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
+    {prPanel && prPanel === chat.selectedId && !mdFile && !diffPanel && !files && <Suspense fallback={null}><PullRequestPanel key={prPanel} data={data} threadId={prPanel} onClose={() => setPrPanel(null)} /></Suspense>}
     {files && fileScope && !mdFile && !diffPanel && <Suspense fallback={null}><FileBrowser key={fileScope} data={data} scope={fileScope} mode={files} onMode={setFiles} onOpen={showMarkdown} onClose={() => setFiles(null)} /></Suspense>}
     {mdFile && (fileScope ?? chat.selectedId) && <Suspense fallback={null}><FilePanel key={mdFile} data={data} path={mdFile} threadId={(fileScope ?? chat.selectedId)!} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);

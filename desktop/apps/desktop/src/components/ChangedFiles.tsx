@@ -7,7 +7,7 @@ import { Icon } from "./Icon";
 
 /// What the agent changed in this thread: files with +/- counts, the patch on demand, and the
 /// folder in an editor or Finder.
-export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, diffOpen = false, streaming = false }: { data: DesktopData; thread: ChatThread; streaming?: boolean; onViewDiff?: () => void; diffOpen?: boolean; folder: string | null; onOpenFile?: (path: string) => void }) {
+export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, onShowPr, diffOpen = false, streaming = false }: { data: DesktopData; thread: ChatThread; streaming?: boolean; onViewDiff?: () => void; onShowPr?: () => void; diffOpen?: boolean; folder: string | null; onOpenFile?: (path: string) => void }) {
   const { t } = useLanguage();
   const [legacyOpen, setLegacyOpen] = useState(false);
   const expanded = data.turnDiff ? diffOpen : legacyOpen;
@@ -15,7 +15,7 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, dif
   const [error, setError] = useState(false);
   const files = thread.changes ?? [];
   const git = folder && data.threadGit && data.runGit && (files.length > 0 || thread.messages.some((m) => m.role === "assistant"))
-    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} /> : null;
+    ? <GitCard key={thread.id} data={data} thread={thread} turnBusy={streaming || thread.status === "running" || thread.status === "starting"} standalone={!files.length && !thread.missingChanges} onShowPr={onShowPr} /> : null;
   // Only a confirmed empty change list hides the card. A checkpoint the engine could not read means
   // files may have changed, so the card says so instead of going quiet.
   // No folder means a plain chat (the engine's scratch folder): nothing there to review or undo.

@@ -29,11 +29,14 @@ export function GitCard({
   thread,
   standalone,
   turnBusy,
+  onShowPr,
 }: {
   data: DesktopData;
   thread: ChatThread;
   standalone: boolean;
   turnBusy: boolean;
+  /** Opens the branch's pull request (checks, comments) beside the chat. */
+  onShowPr?: () => void;
 }) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -336,7 +339,13 @@ export function GitCard({
             >
               {t("gitOpenPr")}
             </a>
-          ) : (
+          ) : null}
+          {pr && onShowPr && data.threadPullRequest ? (
+            <button type="button" className="changed-action" onClick={onShowPr}>
+              {t("gitPrDetails")}
+            </button>
+          ) : null}
+          {pr ? null : (
             <button
               type="button"
               className="changed-action"

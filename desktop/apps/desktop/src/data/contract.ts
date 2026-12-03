@@ -151,6 +151,12 @@ export type GitAction =
   | { kind: "publish"; branch: string; repository: string; public: boolean };
 export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "hasRemote" | "repositoryName" | "failed";
 /** `remotes` are remote branches without a local one; switching to one checks it out as a tracking branch. */
+/** The open pull request of a thread's branch (read-only view). */
+export type PullRequestView = { number: number; repository: string; title: string; body: string; url: string | null; state: "open" | "closed" | "merged";
+  isDraft: boolean; author: string | null; mergeability: "mergeable" | "conflicting" | "unknown"; additions: number; deletions: number; changedFiles: number;
+  headBranch: string; baseBranch: string; reviewers: string[]; commentCount: number | null;
+  checks: { name: string; status: "pending" | "action-required" | "success" | "failure" | "skipped" | "neutral" | "cancelled"; url: string | null; required: boolean }[];
+  comments: { author: string | null; body: string; createdAt: string; path: string | null; reviewState: string | null; url: string | null }[] };
 export type GitBranches = { current: string | null; branches: string[]; remotes?: string[];
   /** Project branches only: the project's other worktrees; `inUse` means a thread works in it. */
   worktrees?: { branch: string; path: string; inUse: boolean }[] };
@@ -364,6 +370,8 @@ export interface DesktopData {
   revealProject?(projectId: string): Promise<void>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
+  /** The open pull request of the thread's branch, with checks and comments; null when there is none. */
+  threadPullRequest?(id: string): Promise<PullRequestView | null>;
   /** Pushes the card's status whenever the engine sees the checkout change (T3 subscribeVcsStatus); returns a stop function. */
   watchThreadGit?(id: string, onStatus: (status: GitStatus | null) => void): () => void;
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;

@@ -80,3 +80,32 @@ it("publishes a folder with no remote only after the name is confirmed, private 
   expect(runGit).toHaveBeenCalledWith("w", { kind: "publish", branch: "fix", repository: "me/w", public: false });
   expect(openMarkdownLink).toHaveBeenCalledWith("https://github.com/me/w");
 });
+
+it("shows the branch's pull request with checks and comments, read-only", async () => {
+  const { PullRequestPanel } = await import("../components/PullRequestPanel");
+  const url = "https://github.com/o/r/pull/7";
+  const openMarkdownLink = vi.fn(async () => {});
+  const threadPullRequest = vi.fn(async () => ({ number: 7, repository: "o/r", title: "Fix menu", body: "Closes the menu on blur.", url, state: "open" as const,
+    isDraft: false, author: "me", mergeability: "conflicting" as const, additions: 3, deletions: 1, changedFiles: 2, headBranch: "fix", baseBranch: "main",
+    reviewers: ["you"], commentCount: 1,
+    checks: [{ name: "ci / test", status: "failure" as const, url: "https://github.com/o/r/actions/runs/1", required: true }, { name: "lint", status: "success" as const, url: null, required: false }],
+    comments: [{ author: "you", body: "Please add a test.", createdAt: "2026-12-03T00:00:00Z", path: null, reviewState: "CHANGES_REQUESTED", url: null }] }));
+  render(<PullRequestPanel data={fixtureData({ threadPullRequest, openMarkdownLink })} threadId="w" onClose={() => {}} />);
+  expect(await screen.findByText("#7 Fix menu")).toBeTruthy();
+  expect(screen.getByText(labels.prConflicts)).toBeTruthy();
+  expect(screen.getByText(labels.prChecksFailing.replace("{n}", "1"))).toBeTruthy();
+  expect(screen.getByText("Please add a test.")).toBeTruthy();
+  expect(screen.getByText("changes requested")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "ci / test" }));
+  expect(openMarkdownLink).toHaveBeenCalledWith("https://github.com/o/r/actions/runs/1");
+  fireEvent.click(screen.getByRole("button", { name: labels.prOpenGithub }));
+  expect(openMarkdownLink).toHaveBeenLastCalledWith(url);
+  expect(screen.queryByRole("button", { name: /merge$/i })).toBeNull();
+});
+
+it("offers the PR details from the Git card when the branch has an open PR", async () => {
+  const onShowPr = vi.fn();
+  render(<ChangedFiles thread={thread} folder="/w" onShowPr={onShowPr} data={fixtureData({ threadGit: async () => ({ ...status, pr: "https://github.com/o/r/pull/7" }), runGit: vi.fn(), threadPullRequest: async () => null })} />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.gitPrDetails }));
+  expect(onShowPr).toHaveBeenCalled();
+});

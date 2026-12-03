@@ -381,6 +381,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(shell.revealProject ? { revealProject: (id: string) => shell.revealProject!(id) } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
+    threadPullRequest: (id) => daemon().json("GET", threadPath(id) + "/pr"),
     watchThreadGit: (id, onStatus) => {
       const controller = new AbortController();
       void (async () => {
