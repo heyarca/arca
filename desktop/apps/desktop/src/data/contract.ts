@@ -135,15 +135,18 @@ export type TerminalSession = { write(data: string): void; resize(cols: number, 
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
 export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =
-  | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
+  /** An empty `message` lets the engine write it; `then` also pushes, or pushes and opens a PR. */
+  | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean; then?: "push" | "pr" }
   | { kind: "push"; branch: string }
   | { kind: "pull"; branch: string }
   | { kind: "switchBranch"; branch: string; name: string }
+  | { kind: "createBranch"; branch: string; name: string }
   | { kind: "createPr"; branch: string; title: string; body: string };
-export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitBranches = { current: string | null; branches: string[] };
+export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "failed";
+/** `remotes` are remote branches without a local one; switching to one checks it out as a tracking branch. */
+export type GitBranches = { current: string | null; branches: string[]; remotes?: string[] };
 /** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
-export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string; pushed?: boolean; branch?: string | null; pr?: string | null } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
 export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };

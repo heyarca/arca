@@ -17,6 +17,8 @@ const issues = {
   rejected: "gitRejected",
   message: "gitNeedMessage",
   title: "gitNeedTitle",
+  branchName: "gitBranchNameInvalid",
+  branchExists: "gitBranchExists",
   failed: "gitFailed",
 } satisfies Record<GitIssue, StringKey>;
 
@@ -38,11 +40,12 @@ export function GitCard({
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState<GitAction["kind"] | null>(null);
   const [notice, setNotice] = useState<{ key: StringKey; sha?: string; error?: boolean; text?: string } | null>(null);
-  // null = closed; otherwise the local branches read when the chip was opened.
-  const [picker, setPicker] = useState<{ names: string[] | null; error: boolean } | null>(null);
+  // null = closed; otherwise the branches read when the chip was opened.
+  const [picker, setPicker] = useState<{ names: string[] | null; remotes: string[]; error: boolean } | null>(null);
+  const [filter, setFilter] = useState("");
   const [created, setCreated] = useState<{ branch: string; url: string } | null>(null);
   const [draft, setDraft] = useState<
-    | { kind: "commit"; branch: string; message: string; featureBranch: boolean }
+    | { kind: "commit"; branch: string; message: string; featureBranch: boolean; skipped: string[]; then: "commit" | "push" | "pr" }
     | { kind: "pr"; branch: string; title: string; body: string }
     | null
   >(null);
@@ -77,10 +80,11 @@ export function GitCard({
   }, [data, thread.id, turnBusy, updatedAt, replyId, revision]);
   const toggleBranches = () => {
     if (picker) return setPicker(null);
-    setPicker({ names: null, error: false });
+    setPicker({ names: null, remotes: [], error: false });
+    setFilter("");
     data.threadBranches?.(thread.id).then(
-      (value) => setPicker((p) => p && { names: value.branches, error: false }),
-      () => setPicker((p) => p && { names: null, error: true }),
+      (value) => setPicker((p) => p && { names: value.branches, remotes: value.remotes ?? [], error: false }),
+      () => setPicker((p) => p && { names: null, remotes: [], error: true }),
     );
   };
   const open = async (url: string) => {
@@ -105,7 +109,13 @@ export function GitCard({
         setPicker(null);
         if (result.kind === "pulled") setNotice({ key: result.upToDate ? "gitUpToDate" : "gitPulled" });
         if (result.kind === "switched") setNotice({ key: "gitSwitched" });
-        if (result.kind === "committed") setNotice({ key: "gitCommitted", sha: result.sha.slice(0, 8) });
+        if (result.kind === "committed") {
+          setNotice({ key: result.pr ? "gitCommittedPr" : result.pushed ? "gitCommittedPushed" : "gitCommitted", sha: result.sha.slice(0, 8) });
+          if (result.pr) {
+            setCreated({ branch: result.branch ?? action.branch, url: result.pr });
+            await open(result.pr);
+          }
+        }
         if (result.kind === "pushed") setNotice({ key: "gitPushed" });
         if (result.kind === "pr") {
           if (result.status === "opened_existing") setNotice({ key: "gitExistingPr" });
@@ -133,6 +143,10 @@ export function GitCard({
   const disabled = turnBusy || !!busy || reading || readError;
   const full = (key: StringKey, n: number) => t(key).replace("{n}", String(n));
   const pushOff = disabled || !status?.remote || (!!status.upstream && status.ahead === 0);
+  const picked = draft?.kind === "commit" ? files.filter((f) => !draft.skipped.includes(f)) : files;
+  const needle = filter.trim().toLowerCase();
+  const match = (name: string) => name.toLowerCase().includes(needle);
+  const newBranch = filter.trim();
   const pullOff = disabled || !status?.remote || !status.upstream;
   // One primary at a time: catching up beats publishing.
   const primary = status && status.behind > 0 && !pullOff ? "pull" : status && status.ahead > 0 && !pushOff ? "push" : null;
@@ -182,23 +196,64 @@ export function GitCard({
         </div>
       )}
       {picker && branch && (
-        <ul className="git-branches" aria-label={t("gitBranchList")}>
-          {picker.error && <li role="alert">{t("gitBranchesError")}</li>}
-          {!picker.error && !picker.names && <li>{t("gitLoadingBranches")}</li>}
-          {picker.names?.map((name) => (
-            <li key={name}>
-              <button
-                type="button"
-                className="changed-action"
-                aria-current={name === branch || undefined}
-                disabled={disabled || name === branch}
-                onClick={() => void run({ kind: "switchBranch", branch, name })}
-              >
-                {name}
+        <div className="git-picker">
+          <form
+            className="git-branch-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newBranch && !picker.names?.includes(newBranch)) void run({ kind: "createBranch", branch, name: newBranch });
+            }}
+          >
+            <input
+              type="search"
+              autoFocus
+              aria-label={t("gitBranchSearch")}
+              placeholder={t("gitBranchSearch")}
+              value={filter}
+              maxLength={200}
+              spellCheck={false}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {newBranch && picker.names && !picker.names.includes(newBranch) && (
+              <button type="submit" className="changed-action" disabled={disabled}>
+                {t("gitCreateBranch").replace("{name}", newBranch)}
               </button>
-            </li>
-          ))}
-        </ul>
+            )}
+          </form>
+          <ul className="git-branches" aria-label={t("gitBranchList")}>
+            {picker.error && <li role="alert">{t("gitBranchesError")}</li>}
+            {!picker.error && !picker.names && <li>{t("gitLoadingBranches")}</li>}
+            {picker.names?.filter(match).map((name) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  className="changed-action"
+                  aria-current={name === branch || undefined}
+                  disabled={disabled || name === branch}
+                  onClick={() => void run({ kind: "switchBranch", branch, name })}
+                >
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {picker.remotes.some(match) && (
+            <ul className="git-branches" aria-label={t("gitRemoteBranches")}>
+              {picker.remotes.filter(match).map((name) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    className="changed-action git-remote"
+                    disabled={disabled}
+                    onClick={() => void run({ kind: "switchBranch", branch, name })}
+                  >
+                    {name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {branch && status && (
         <div className="git-buttons">
@@ -211,8 +266,10 @@ export function GitCard({
               setDraft({
                 kind: "commit",
                 branch,
-                message: subject,
+                message: "",
                 featureBranch: status.isDefault && !thread.worktreePath,
+                skipped: [],
+                then: "commit",
               });
               setNotice(null);
             }}
@@ -279,8 +336,9 @@ export function GitCard({
                     kind: "commit",
                     branch,
                     message: draft.message,
-                    files,
+                    files: picked,
                     featureBranch: draft.featureBranch,
+                    ...(draft.then === "commit" ? {} : { then: draft.then }),
                   }
                 : { kind: "createPr", branch, title: draft.title, body: draft.body },
             );
@@ -290,24 +348,64 @@ export function GitCard({
             <>
               <label>
                 {t("gitMessage")}
-                <input
+                <textarea
                   autoFocus
+                  rows={2}
                   value={draft.message}
                   maxLength={10000}
+                  placeholder={t("gitMessageAuto")}
                   onChange={(e) => setDraft({ ...draft, message: e.target.value })}
                 />
               </label>
+              {files.length > 1 && (
+                <fieldset className="git-files">
+                  <legend>{t("gitCommitFiles")}</legend>
+                  {files.map((f) => (
+                    <label key={f} className="git-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={!draft.skipped.includes(f)}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            skipped: e.target.checked ? draft.skipped.filter((x) => x !== f) : [...draft.skipped, f],
+                          })
+                        }
+                      />
+                      <code>{f}</code>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               {status.isDefault && !thread.worktreePath && (
                 <label className="git-checkbox">
                   <input
                     type="checkbox"
                     checked={draft.featureBranch}
-                    onChange={(e) => setDraft({ ...draft, featureBranch: e.target.checked })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, featureBranch: e.target.checked, then: !e.target.checked && draft.then === "pr" ? "push" : draft.then })
+                    }
                   />
                   {t("gitFeatureBranch")}
                 </label>
               )}
-              <small>{t("gitCommitCount").replace("{count}", String(files.length))}</small>
+              <small>{t("gitCommitCount").replace("{count}", String(picked.length))}</small>
+              {status.remote && (
+                <span role="radiogroup" aria-label={t("gitAfterCommit")} className="git-then">
+                  {(["commit", "push", "pr"] as const).map((then) => (
+                    <button
+                      key={then}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.then === then}
+                      disabled={then === "pr" && status.isDefault && !draft.featureBranch}
+                      onClick={() => setDraft({ ...draft, then })}
+                    >
+                      {t(then === "commit" ? "gitThenCommit" : then === "push" ? "gitThenPush" : "gitThenPr")}
+                    </button>
+                  ))}
+                </span>
+              )}
             </>
           ) : (
             <>
@@ -338,7 +436,7 @@ export function GitCard({
               type="submit"
               disabled={
                 disabled || draft.branch !== branch ||
-                (draft.kind === "commit" ? !draft.message.trim() || !files.length : !draft.title.trim())
+                (draft.kind === "commit" ? !picked.length : !draft.title.trim())
               }
             >
               {t(
