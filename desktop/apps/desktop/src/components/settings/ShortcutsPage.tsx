@@ -15,7 +15,7 @@ export function ShortcutsPage({ admin }: { admin: Pick<AdminData, "keybindings" 
   const saved = useLoad<KeybindingChoices>(() => admin.keybindings());
   const choices = saved.value ?? {};
   const [recording, setRecording] = useState<string | null>(null);
-  const [problem, setProblem] = useState<{ command: string; key: "saShortcutTaken" | "saShortcutNeedsModifier" | "saSaveFailed"; other?: string } | null>(null);
+  const [problem, setProblem] = useState<{ command: string; key: "saShortcutTaken" | "saShortcutNeedsModifier" | "saShortcutReserved" | "saSaveFailed"; other?: string } | null>(null);
   async function store(command: string, key: string | null) {
     try {
       saved.setValue(await admin.setKeybinding(command, key));

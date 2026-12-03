@@ -124,7 +124,9 @@ describe("the Settings pages the engine backs", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(en.saShortcutTaken.replace("{name}", en.scPalette));
     expect(setKeybinding).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "n", code: "KeyN", altKey: true, metaKey: true });
-    await waitFor(() => expect(setKeybinding).toHaveBeenCalledWith("chat.new", "mod+alt+n"));
+    expect((await screen.findByRole("alert")).textContent).toBe(en.saShortcutReserved);
+    fireEvent.keyDown(window, { key: "j", code: "KeyJ", altKey: true, metaKey: true });
+    await waitFor(() => expect(setKeybinding).toHaveBeenCalledWith("chat.new", "mod+alt+j"));
     fireEvent.click(await screen.findByRole("button", { name: en.saReset }));
     await waitFor(() => expect(setKeybinding).toHaveBeenLastCalledWith("chat.new", null));
     fireEvent.click(screen.getByRole("button", { name: `${en.scNewChat}: ⌘N` }));
