@@ -1,14 +1,24 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import type { ComposerAttachment } from "../data/attachments";
+import { stepRecall, type Recall } from "../data/promptDrafts";
 import { detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
+/** Pasted text this long becomes a file (T3 folds long pastes the same way). */
+export const FOLD_PASTE_CHARS = 32 * 1024;
+
+export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
   onSend: (text: string, queue?: boolean) => void | boolean | Promise<void | boolean>;
+  /** Earlier prompts of this chat, oldest first; ↑ and ↓ step through them when the caret is at the edge. */
+  history?: string[];
+  /** ⌘S sets the draft aside. */
+  onStash?: (text: string) => void;
+  /** ⇧Tab flips Plan mode. */
+  onToggleMode?: () => void;
   initialDraft?: string;
   onDraftChange?: (text: string) => void;
   onDetachedDraft?: (text: string) => void;
@@ -23,7 +33,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   stop?: () => void;
   /** Files above the field; the owner keeps them so a drop anywhere on the chat lands here too. */
   attachments?: ComposerAttachment[];
-  onAttach?: (files: File[]) => void;
+  onAttach?: (files: File[], pasted?: boolean) => void;
   onRemoveAttachment?: (key: string) => void;
   /** `@` files and `/` commands; without it the field is plain text. */
   menu?: ComposerMenuSource;
@@ -113,6 +123,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     }
   }
 
+  const recalling = useRef<Recall | null>(null);
   const submitting = useRef(false);
   const [unsent, setUnsent] = useState<{ id: number; text: string }[]>([]);
   function send(queue = false) {
@@ -123,6 +134,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (!raw.trim() && attachments.length === 0) return;
     const revision = editRevision.current;
     const text = serializeMentions(raw, mentions);
+    recalling.current = null;
     const clear = (accepted: void | boolean) => {
       if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
@@ -179,6 +191,27 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         return;
       }
     }
+    const field = event.currentTarget;
+    if (!ime && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const up = event.key === "ArrowUp";
+      // Only at the edge of the text, so moving the caret inside a long draft keeps working.
+      const atEdge = field.selectionStart === field.selectionEnd && (up ? !field.value.slice(0, field.selectionStart).includes("\n") : !field.value.slice(field.selectionStart).includes("\n"));
+      const step = history?.length && atEdge && (field.value === "" || recalling.current || field.selectionStart === (up ? 0 : field.value.length))
+        ? stepRecall(history, recalling.current, field.value, up ? "back" : "forward") : null;
+      if (step) {
+        event.preventDefault();
+        recalling.current = step.position;
+        write(field, step.text, step.position ? 0 : step.text.length);
+        if (step.position) field.setSelectionRange(step.text.length, step.text.length);
+        return;
+      }
+    }
+    if (!ime && event.key.toLowerCase() === "s" && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && onStash) {
+      event.preventDefault();
+      if (field.value.trim()) { onStash(field.value); write(field, "", 0); }
+      return;
+    }
+    if (!ime && event.key === "Tab" && event.shiftKey && onToggleMode && !open) { event.preventDefault(); onToggleMode(); return; }
     if (event.key !== "Enter") return;
     if (ime || commitFrame.current !== null) return;
     if (event.shiftKey || event.altKey || event.ctrlKey || (event.metaKey && !followUp) || event.repeat) return;
@@ -189,6 +222,13 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   // ⌘V of a screenshot or copied file attaches it; plain text pastes as usual.
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = [...event.clipboardData.files];
+    // Long text goes up as a file, so the message stays readable and the agent opens it only if it needs to.
+    const text = files.length === 0 ? event.clipboardData.getData?.("text/plain") ?? "" : "";
+    if (onAttach && files.length === 0 && text.length >= FOLD_PASTE_CHARS) {
+      event.preventDefault();
+      onAttach([new File([text], "Pasted text.txt", { type: "text/plain" })], true);
+      return;
+    }
     if (!onAttach || files.length === 0) return;
     event.preventDefault();
     onAttach(files);
@@ -232,6 +272,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onInput={(event) => {
           const field = event.currentTarget;
           editRevision.current++;
+          recalling.current = null;
           onDraftChange?.(field.value);
           setHasDraft(field.value.trim().length > 0);
           grow(field);

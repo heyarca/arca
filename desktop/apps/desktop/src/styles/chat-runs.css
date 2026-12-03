@@ -56,3 +56,19 @@ li:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
 .usage-chip { padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--mute); font: 500 11.5px/18px var(--font); white-space: nowrap; }
 .usage-chip[data-level="high"] { color: #c0392b; }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .usage-chip[data-level="high"] { color: #ff8a73; } }
+
+/* Plan mode toggle, the proposed plan, and prompts set aside with ⌘S. */
+.plan-toggle { border: 0; border-radius: 999px; padding: 4px 10px; background: transparent; color: var(--dim); font: 500 12.5px/18px var(--font); cursor: pointer; }
+.plan-toggle:hover { background: var(--surface); color: var(--ink); }
+.plan-toggle[aria-pressed="true"] { background: var(--surface3); color: var(--ink); }
+.chat-plan { width: min(100%, 40rem); box-sizing: border-box; margin: 14px auto; padding: 16px 18px; display: grid; gap: 10px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2); color: var(--ink); font: 500 14px/1.45 var(--font); }
+.chat-plan > small { color: var(--mute); font-size: 12px; }
+.chat-plan-body { max-height: 24rem; overflow: auto; }
+.chat-plan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.chat-plan-actions button { border: 1px solid var(--line2); border-radius: 7px; padding: 7px 14px; background: var(--control); color: var(--ink); font: inherit; cursor: pointer; }
+.chat-plan-actions button[data-tone="primary"] { border-color: transparent; background: var(--primaryButton); color: var(--primaryGlyph); }
+.chat-plan-actions button:disabled { opacity: .5; cursor: default; }
+.composer-stash { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.composer-stash li { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: var(--radius-md); background: var(--surface); color: var(--mute); font: 400 12.5px/18px var(--font); }
+.composer-stash li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-stash button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }

@@ -303,8 +303,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     return options.client;
   }
   // Each file goes up as its own body; the message then names the pending attachments.
-  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file }) =>
-    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType }), file, undefined, "application/octet-stream")));
+  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file, pasted }) =>
+    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType, ...(pasted ? { pasted: "1" } : {}) }), file, undefined, "application/octet-stream")));
   // Welcome, Settings and the picker share one catalog read. While the window is
   // hidden, keep their outstanding refresh pending until the user returns.
   const providers = new Map<boolean, Promise<ReturnType<typeof normalizeCatalog>>>();

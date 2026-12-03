@@ -45,7 +45,10 @@ fn acceptable(a: &ChatAttachment) -> bool {
         "file" => (1..=MAX_FILE_BYTES).contains(&a.size_bytes),
         _ => false,
     };
-    named && sized && a.source.is_none() && !a.mime_type.is_empty() && a.mime_type.len() <= 100
+    // Only long pasted text carries a source, and only on a file (T3 `PastedTextAttachmentSource`).
+    let source = a.source.is_none()
+        || (a.r#type == "file" && a.source.as_ref() == Some(&json!({"_tag":"pasted-text"})));
+    named && sized && source && !a.mime_type.is_empty() && a.mime_type.len() <= 100
 }
 
 /// An id the engine issued for a fresh upload. The engine copies only these into the thread at
@@ -87,6 +90,9 @@ pub(super) struct UploadQuery {
     name: String,
     #[serde(rename = "mimeType")]
     mime_type: String,
+    /// Set for long pasted text kept as a file.
+    #[serde(default)]
+    pasted: Option<String>,
 }
 
 /// Stores one picked, pasted or dropped file in the engine (T3's signed upload) and returns the
@@ -103,7 +109,7 @@ pub(super) async fn upload(
         name: q.name,
         mime_type: q.mime_type.to_ascii_lowercase(),
         size_bytes: body.len() as u64,
-        source: None,
+        source: (q.pasted.as_deref() == Some("1") && q.r#type == "file").then(|| json!({"_tag":"pasted-text"})),
     };
     if !acceptable(&attachment) {
         return Err(Failure("invalid attachment"));
@@ -878,7 +884,21 @@ mod dispatch_mode_tests {
                 source: Some(json!({"kind":"snap-shot"})),
                 ..image(id, 1)
             },
+            // Pasted text is a file thing: an image cannot claim it, and the tag is exact.
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text"})),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text","path":"/etc/passwd"})),
+                ..pdf.clone()
+            },
         ];
+        let pasted = ChatAttachment {
+            source: Some(json!({"_tag":"pasted-text"})),
+            ..pdf.clone()
+        };
+        assert!(check_attachments(std::slice::from_ref(&pasted)).is_ok());
         for a in refused {
             assert!(
                 check_attachments(std::slice::from_ref(&a)).is_err(),

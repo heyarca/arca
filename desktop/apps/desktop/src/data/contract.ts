@@ -47,7 +47,7 @@ export type ChatApproval = {
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
 export type QueueAction = { type: "cancel" } | { type: "edit"; text: string } | { type: "send_now" } | { type: "reorder"; before: string | null };
 /** A file picked, pasted or dropped into the composer; its bytes go up when the message is sent. */
-export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob };
+export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob; /** Long pasted text kept as a file; the agent reads it selectively. */ pasted?: boolean };
 /** A file stored with a sent message (T3 ChatAttachment); `previewUrl` is the local copy before the server has it. */
 export type ChatAttachment = { id: string; type: string; name: string; mimeType: string; sizeBytes: number; previewUrl?: string };
 /** A plan the agent proposed in plan mode and is waiting to run. */

@@ -3,7 +3,9 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
-import { admit, release, type ComposerAttachment } from "../data/attachments";
+import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
+import { prepareImages } from "../data/imageIntake";
+import { createDrafts, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
@@ -13,6 +15,7 @@ import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
 import { ChatApprovalCard } from "../components/ChatApprovalCard";
 import { MessageActions } from "../components/MessageActions";
+import { PlanCard, PLAN_PROMPT } from "../components/PlanCard";
 import { RunBanners } from "../components/RunBanners";
 import { LimitBanner, UsageMeter } from "../components/UsageMeter";
 import { WorkLog } from "../components/WorkLog";
@@ -119,13 +122,20 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
-  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: "default" });
+  // Plan mode is opt-in per message (⇧Tab); Arca still plans inline on its own when it helps.
+  const [planMode, setPlanMode] = useState(false);
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default" });
   const [terminal, setTerminal] = useState(false);
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
   // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
   // carries files into another conversation.
   const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
-  const textDrafts = useRef(new Map<string, string>());
+  const [draftStore] = useState(createDrafts);
+  useEffect(() => {
+    window.addEventListener("pagehide", draftStore.flush);
+    return () => { window.removeEventListener("pagehide", draftStore.flush); draftStore.flush(); };
+  }, [draftStore]);
+  const [stashed, setStashed] = useState(stash.list);
   const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
   const reservedFiles = useRef(new Set<string>());
   const attachments = drafts[draftScope]?.filter(file => !reservedFiles.current.has(file.key)) ?? NO_FILES;
@@ -135,10 +145,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // The reserved Briefings conversation is read-only: no sends, no project or thread mutations.
   const briefing = chat.detail?.briefing === true;
   const canAttach = Boolean(data.attachmentUrl) && !briefing;
-  const attach = useCallback((files: File[]) => {
-    const { added, refusal } = admit(attachmentsRef.current, files);
-    if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
-    if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
+  const attach = useCallback((files: File[], pasted = false) => {
+    // iPhone photos and oversized images are converted first; the rest goes straight through.
+    const convert = !pasted && files.some(file => /^image\/(heic|heif)$/i.test(file.type) || /\.(heic|heif)$/i.test(file.name) || (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES));
+    const take = (ready: File[]) => {
+      const { added, refusal } = admit(attachmentsRef.current, ready, pasted);
+      if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
+      if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
+    };
+    if (convert) void prepareImages(files).then(take); else take(files);
   }, [t, draftScope]);
   const removeAttachment = useCallback((key: string) => setDrafts((current) => {
     const list = current[draftScope] ?? [];
@@ -155,7 +170,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); }, [owner, chat.selectedId, chat.target.projectId]);
+  // A thread left in Plan mode opens in it.
+  const openMode = chat.detail?.id === chat.selectedId ? chat.detail?.interactionMode : undefined;
+  useEffect(() => { if (openMode === "plan") setPlanMode(true); }, [openMode, chat.selectedId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -397,6 +415,9 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     } catch { setNotice({ ok: false, text: t("forkFailed") }); }
   };
   const forkFrom = useCallback((run: string) => forkRef.current(run), []);
+  // What this chat was asked, oldest first, for ↑ recall. Messages of other senders and plan runs are skipped.
+  const promptHistory = useMemo(() => stored.flatMap(m => m.role === "user" && !m.briefing && m.markdown.trim() && !m.markdown.startsWith(PLAN_PROMPT) ? [m.markdown] : [])
+    .filter((text, i, all) => text !== all[i - 1]), [stored]);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
   const press = (command: "diff" | "commit") => {
@@ -471,7 +492,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
                     // The prompt this turn answered goes back into the composer, ahead of anything typed since.
                     const prompt = promptsByRun.current.get(runId);
                     if (prompt) setSeed(current => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration,
-                      text: [prompt, textDrafts.current.get(draftScope)].filter(Boolean).join("\n") }));
+                      text: [prompt, draftStore.get(draftScope)].filter(Boolean).join("\n") }));
                     const generation = chat.viewGeneration;
                     void chat.refresh(thread.id).then(() => {
                       if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
@@ -487,6 +508,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+          {!briefing && chat.detail?.id === thread.id && chat.detail.plan && !chat.busy && <PlanCard key={chat.detail.plan.id} plan={chat.detail.plan} data={data}
+            onRun={() => { const plan = chat.detail!.plan!; return chat.send(PLAN_PROMPT + plan.markdown, { ...selection, interactionMode: "default", sourcePlanId: plan.id }); }} />}
           {!briefing && data.respondApproval && chat.detail?.id === thread.id && chat.detail.pendingApprovals?.map(a =>
             <ChatApprovalCard key={(a.threadId ?? "") + a.requestId} approval={a} onRespond={async decision => {
               await data.respondApproval!(thread.id, a.requestId, decision, a.threadId);
@@ -522,16 +545,27 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
         {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
-        <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || textDrafts.current.get(draftScope) || ""}
-          onDraftChange={text => { textDrafts.current.set(draftScope, text); }}
+        {stashed.length > 0 && <ul className="composer-stash" aria-label={t("stashList")}>{stashed.map(item => <li key={item.id}>
+          <span title={item.text}>{item.text}</span>
+          <button type="button" onClick={() => {
+            const current = draftStore.get(draftScope);
+            setSeed(s => ({ key: (s?.key ?? 0) + 1, scope: chat.viewGeneration, text: current ? current + "\n" + item.text : item.text }));
+            setStashed(stash.remove(item.id));
+          }}>{t("stashRestore")}</button>
+          <button type="button" aria-label={t("stashDelete")} onClick={() => setStashed(stash.remove(item.id))}>{t("cancel")}</button>
+        </li>)}</ul>}
+        <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
+          history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
+          onDraftChange={text => { draftStore.set(draftScope, text); }}
           onDetachedDraft={text => {
-            const current = textDrafts.current.get(draftScope);
-            textDrafts.current.set(draftScope, current ? current + "\n" + text : text);
+            const current = draftStore.get(draftScope);
+            draftStore.set(draftScope, current ? current + "\n" + text : text);
           }} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={ai.ready === true || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
+            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={() => setPlanMode(on => !on)}>{t("planMode")}</button></>}
           trailing={<>
             <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />
             {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
