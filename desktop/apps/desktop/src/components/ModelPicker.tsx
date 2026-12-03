@@ -209,7 +209,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   shortcut.current = { cycle, toggle: () => onOpenChange(!open) };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
+      if (!event.metaKey || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
       if ((event.target as Element | null)?.closest?.(".terminal-panel")) return;
       const key = event.key.toLowerCase();
       if (key === "m") { event.preventDefault(); shortcut.current.toggle(); }
@@ -237,7 +237,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onOpenChange(false); return; }
       // ⌘1…⌘9 pick a model while the picker is open; the shell's thread jump stands down.
-      if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
+      if (event.metaKey && /^[1-9]$/.test(event.key)) {
         const row = rows[Number(event.key) - 1];
         event.preventDefault();
         event.stopImmediatePropagation();

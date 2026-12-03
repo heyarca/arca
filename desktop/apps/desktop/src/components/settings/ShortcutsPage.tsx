@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AdminData, KeybindingChoices } from "../../data/admin";
-import { chordFor, chordLabel, chordOf, conflictFor, savable, SHORTCUTS, type ShortcutRow } from "../../data/shortcuts";
+import { chordFor, chordLabel, chordOf, conflictFor, RESERVED_CHORDS, savable, SHORTCUTS, type ShortcutRow } from "../../data/shortcuts";
 import { useLoad } from "../../data/useLoad";
 import { useLanguage } from "../../strings/language";
 import "../../styles/settings-admin.css";
@@ -32,6 +32,7 @@ export function ShortcutsPage({ admin }: { admin: Pick<AdminData, "keybindings" 
       const chord = chordOf(event);
       if (!chord) return;
       const command = recording!;
+      if (RESERVED_CHORDS.has(chord)) { setProblem({ command, key: "saShortcutReserved" }); return; }
       if (!savable(chord)) { setProblem({ command, key: "saShortcutNeedsModifier" }); return; }
       const clash = conflictFor(command, chord, choices);
       if (clash) { setProblem({ command, key: "saShortcutTaken", other: t(clash.label) }); return; }

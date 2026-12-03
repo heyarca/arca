@@ -142,6 +142,11 @@ describe("existing worktrees", () => {
     await chooseWorktree();
     fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
     fireEvent.click(screen.getByRole("button", { name: labels.worktreeCleanup }));
+    // A second press inside the confirmation, which names what goes, does the deleting.
+    expect(cleanupWorktrees).not.toHaveBeenCalled();
+    const confirm = within(screen.getByRole("alertdialog", { name: labels.worktreeCleanup }));
+    expect(confirm.getByText("/wt/a")).toBeTruthy();
+    fireEvent.click(confirm.getByRole("button", { name: labels.worktreeCleanup }));
     expect(await screen.findByText(labels.worktreeCleaned.replace("{removed}", "1").replace("{kept}", "1"))).toBeTruthy();
     expect(cleanupWorktrees).toHaveBeenCalledWith("proj");
   });

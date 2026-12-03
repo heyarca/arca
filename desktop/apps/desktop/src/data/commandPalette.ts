@@ -29,7 +29,7 @@ export function useRegisterCommands(owner: string, commands: PaletteCommand[]) {
 export const imeActive = (event: { isComposing?: boolean; keyCode?: number }) => Boolean(event.isComposing) || event.keyCode === 229;
 
 export const isPaletteShortcut = (event: KeyboardEvent) =>
-  (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && (event.key.toLowerCase() === "k" || event.code === "KeyK");
+  event.metaKey && !event.shiftKey && !event.altKey && (event.key.toLowerCase() === "k" || event.code === "KeyK");
 
 /** The thread one step up (-1) or down (+1) the list; nothing at either end or when no thread is open. */
 export const neighbourThread = (ids: string[], selectedId: string | null, step: -1 | 1) => {

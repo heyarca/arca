@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRegisterCommands } from "../data/commandPalette";
 import type { ChatProject, ChatThread, ThreadAction, ThreadSearchHit } from "../data/contract";
@@ -110,7 +110,8 @@ export function ThreadList({ chat, active, onOpen }: {
   const [showArchived, setShowArchived] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [only, setOnly] = useState<string | null>(null);
+  const only = prefs.onlyProject;
+  const setOnly = useCallback((id: string | null) => setSidebarPrefs({ onlyProject: id }), []);
   const undoId = useRef(0);
   const searchInput = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -142,7 +143,7 @@ export function ThreadList({ chat, active, onOpen }: {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(null), 5000);
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+      if (!event.metaKey || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
       event.preventDefault();
@@ -170,7 +171,7 @@ export function ThreadList({ chat, active, onOpen }: {
   useEffect(() => {
     if (!active || !open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
+      if (!event.metaKey || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true], .xterm")) return;
       const key = event.key.toLowerCase();
       if (key === "s" && chat.manage && !isSystem(open)) {
@@ -193,19 +194,8 @@ export function ThreadList({ chat, active, onOpen }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [active, open, chat.projects, chat.manage, chat.updateProject]);
   useEffect(() => { if (searching) searchInput.current?.focus(); }, [searching]);
-  // ⌘F searches chats (T3), here and in message text.
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "f") return;
-      event.preventDefault();
-      setSearching(true);
-      searchInput.current?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active]);
-  useRegisterCommands("threads", active ? [{ id: "search-chats", label: t("searchChats"), shortcut: t("searchShortcut"),
+  // Chat search opens from its button and ⌘K; ⌘F is left to find text in the page (T3: chat.find).
+  useRegisterCommands("threads", active ? [{ id: "search-chats", label: t("searchChats"),
     run: () => { setSearching(true); searchInput.current?.focus(); } }] : []);
 
   const messageSearch = useMessageSearch(chat.searchMessages, query);
@@ -296,7 +286,7 @@ export function ThreadList({ chat, active, onOpen }: {
     <section className="thread-list" aria-label={t("recentChats")}>
       <header className="thread-list-header">
         <h2>{t("chats")}</h2>
-        <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={`${t("searchChats")} ${t("searchShortcut")}`} onClick={toggleSearch}><Icon name="search" /></button>
+        <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={t("searchChats")} onClick={toggleSearch}><Icon name="search" /></button>
         <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
           onClick={() => { setQuery(""); onOpen(null); }}><Icon name="plus" /></button>
       </header>

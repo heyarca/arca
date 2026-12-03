@@ -86,11 +86,11 @@ describe("thread management", () => {
     await waitFor(() => expect(list.queryByRole("button", { name: "Weekend plan" })).toBeNull());
   });
 
-  it("⌘F opens search, which matches message text through the engine and shows the snippet", async () => {
+  it("the search button opens search, which matches message text through the engine and shows the snippet", async () => {
     const { searchChatThreads } = setup();
     const list = await sidebar();
     await list.findByRole("button", { name: "Design review" });
-    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    fireEvent.click(list.getByRole("button", { name: labels.searchChats }));
     const box = list.getByRole("searchbox");
     expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: "rollout" } });

@@ -3,8 +3,9 @@
 import { useSyncExternalStore } from "react";
 
 const KEY = "arcaSidebarPrefs";
-export type SidebarPrefs = { collapsedProjects: string[]; snoozedOpen: boolean; settledOpen: boolean };
-const DEFAULTS: SidebarPrefs = { collapsedProjects: [], snoozedOpen: true, settledOpen: false };
+/** `onlyProject`: the "show only this project" filter; the sidebar and ⌘1-9 both read it. */
+export type SidebarPrefs = { collapsedProjects: string[]; snoozedOpen: boolean; settledOpen: boolean; onlyProject: string | null };
+const DEFAULTS: SidebarPrefs = { collapsedProjects: [], snoozedOpen: true, settledOpen: false, onlyProject: null };
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; value: SidebarPrefs } = { raw: null, value: DEFAULTS };
 
@@ -19,6 +20,7 @@ function snapshot(): SidebarPrefs {
       collapsedProjects: Array.isArray(parsed.collapsedProjects) ? parsed.collapsedProjects.filter((id): id is string => typeof id === "string") : [],
       snoozedOpen: parsed.snoozedOpen ?? DEFAULTS.snoozedOpen,
       settledOpen: parsed.settledOpen ?? DEFAULTS.settledOpen,
+      onlyProject: typeof parsed.onlyProject === "string" ? parsed.onlyProject : null,
     };
   } catch { /* defaults */ }
   cache = { raw, value };

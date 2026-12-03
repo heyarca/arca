@@ -151,7 +151,7 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     setRename(null);
   };
   return <section className="terminal-panel" aria-label={t("terminal")} onKeyDownCapture={e => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    if (!e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
     const run = !e.repeat && !imeActive(e.nativeEvent);
     if (!e.shiftKey && (key === "t" || key === "n")) {

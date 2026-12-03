@@ -48,7 +48,7 @@ const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "OS"]);
 export function chordOf(event: Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
   const parts: string[] = [];
-  if (event.metaKey || event.ctrlKey) parts.push("mod");
+  if event.metaKey parts.push("mod");
   if (event.altKey) parts.push("alt");
   if (event.shiftKey) parts.push("shift");
   parts.push(keyOf(event));
@@ -56,10 +56,23 @@ export function chordOf(event: Pick<KeyboardEvent, "code" | "key" | "metaKey" | 
 }
 
 /** A chord a person may save: it needs ⌘, Ctrl or Option, except the function keys. */
+/**
+ * Chords other parts of the app (or macOS) already use. A choice may not take them: the built-in
+ * action would still run beside it, and ⌘C/⌘V/⌘Q-type keys would stop working app-wide.
+ */
+export const RESERVED_CHORDS: ReadonlySet<string> = new Set([
+  // macOS and editing
+  "mod+c", "mod+v", "mod+x", "mod+a", "mod+z", "mod+shift+z", "mod+q", "mod+w", "mod+h", "mod+m", "mod+alt+h", "mod+s", "mod+f",
+  // the chat, sidebar, terminal and files
+  "mod+j", "mod+d", "mod+shift+d", "mod+t", "mod+p", "mod+shift+f", "mod+b", "mod+[", "mod+]",
+  "mod+shift+s", "mod+shift+p", "mod+shift+c", "mod+shift+m", "mod+shift+e", "mod+alt+n",
+  ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(n => `mod+${n}`),
+]);
+
 export function savable(chord: string): boolean {
   const parts = chord.split("+");
   const key = parts[parts.length - 1] ?? "";
-  if (key === "escape" || !key) return false;
+  if (key === "escape" || !key || RESERVED_CHORDS.has(chord)) return false;
   return /^f\d{1,2}$/.test(key) || parts.includes("mod") || parts.includes("alt");
 }
 

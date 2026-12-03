@@ -144,7 +144,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   };
   const sidebarPrefs = useSidebarPrefs();
   const pinnedProjects = useMemo(() => new Set(chat.projects.filter((p) => p.pinned).map(({ id }) => id)), [chat.projects]);
-  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { collapsed: sidebarPrefs.collapsedProjects, pinnedProjects });
+  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { collapsed: sidebarPrefs.collapsedProjects, pinnedProjects, only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();
   const goVisited = useCallback((step: -1 | 1) => {
     const trail = visited.current;
@@ -190,10 +190,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           "thread.next": () => { const target = neighbourThread(order, chat.selectedId, 1); if (target !== undefined) openChat(target); },
         };
         const action = run[choice.command];
-        if (action && (!palette || choice.command === "commandPalette.toggle")) { event.preventDefault(); action(); }
+        if (action && (!palette || choice.command === "commandPalette.toggle")) { event.preventDefault(); event.stopImmediatePropagation(); action(); }
         return;
       }
-      if (!(event.metaKey || event.ctrlKey) || event.repeat) return;
+      if (!event.metaKey || event.repeat || imeActive(event)) return;
       // ⌥⌘N: a new chat without a project (T3 chat.newLocal).
       if (event.altKey) {
         if (!palette && !event.shiftKey && (event.code === "KeyN" || event.key.toLowerCase() === "n")) { event.preventDefault(); openScratch(); }

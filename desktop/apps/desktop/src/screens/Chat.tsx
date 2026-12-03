@@ -144,13 +144,17 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     return () => { window.removeEventListener("pagehide", draftStore.flush); draftStore.flush(); };
   }, [draftStore]);
   const [stashed, setStashed] = useState(stash.list);
+  /** Puts text in the composer and saves it as this scope's draft, so a switch away and back keeps it. */
+  const seedDraft = useCallback((text: string) => {
+    draftStore.set(draftScope, text);
+    noteDraft(chat.selectedId, text);
+    setSeed(seed => ({ key: (seed?.key ?? 0) + 1, scope: chat.viewGeneration, text }));
+  }, [draftStore, draftScope, chat.selectedId, chat.viewGeneration]);
   /** Adds text under the current draft (diff comments, terminal output) and puts it in the composer. */
   const appendDraft = useCallback((text: string) => {
     const current = draftStore.get(draftScope)?.trimEnd();
-    const next = current ? current + "\n\n" + text : text;
-    draftStore.set(draftScope, next);
-    setSeed(seed => ({ key: (seed?.key ?? 0) + 1, scope: chat.viewGeneration, text: next }));
-  }, [draftStore, draftScope, chat.viewGeneration]);
+    seedDraft(current ? current + "\n\n" + text : text);
+  }, [draftStore, draftScope, seedDraft]);
   const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
   const reservedFiles = useRef(new Set<string>());
   const attachments = drafts[draftScope]?.filter(file => !reservedFiles.current.has(file.key)) ?? NO_FILES;
@@ -206,7 +210,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   useEffect(() => {
     if (briefing) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") { event.preventDefault(); setTerminal((open) => !open); }
+      if (event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") { event.preventDefault(); setTerminal((open) => !open); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -263,17 +267,17 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const terminalId = waitingForWorktree ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : "scratch");
   const [preview, setPreview] = useState<{ context: string; url: string } | null>(null);
   const terminalContext = JSON.stringify([owner, terminalId]);
-  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview({ context: terminalContext, url }); };
+  const openPreview = (url: string) => { setMdFile(null); setDiffPanel(null); setFiles(null); setPrPanel(null); setPreview({ context: terminalContext, url }); };
   // Files are read from the thread's folder, or the chosen project's before the first message.
   const fileScope = briefing || !data.listFiles ? null : chat.selectedId ?? (projectId ? `project:${projectId}` : null);
-  const openFiles = (mode: "tree" | "find" | "grep") => { if (!fileScope) return; setMdFile(null); setDiffPanel(null); setPreview(null); setFiles(mode); };
+  const openFiles = (mode: "tree" | "find" | "grep") => { if (!fileScope) return; setMdFile(null); setDiffPanel(null); setPreview(null); setPrPanel(null); setFiles(mode); };
   const openFilesRef = useRef(openFiles);
   openFilesRef.current = openFiles;
   // ⌘P finds a file by name, ⇧⌘F searches file contents (T3); the palette and an IME keep their keys.
   useEffect(() => {
     if (!fileScope) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat || imeActive(event)) return;
+      if (!event.metaKey || event.altKey || event.repeat || imeActive(event)) return;
       const key = event.key.toLowerCase();
       if ((key !== "p" || event.shiftKey) && (key !== "f" || !event.shiftKey)) return;
       if (document.querySelector("[data-testid=\"command-palette\"]")) return;
@@ -382,7 +386,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }
   function editQueued() {
     if (!queued) return;
-    setSeed(current => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration, text: queued.text }));
+    seedDraft(queued.text);
     setQueued(null);
     setFailedQueueId(null);
   }
@@ -487,7 +491,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   useEffect(() => {
     if (briefing) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat || event.key.toLowerCase() !== "d") return;
+      if (!event.metaKey || event.shiftKey || event.altKey || event.repeat || event.key.toLowerCase() !== "d") return;
       if (imeActive(event) || document.querySelector("[data-testid=\"command-palette\"]") || (event.target as Element | null)?.closest?.(".terminal-panel")) return;
       const button = threadRef.current?.querySelector<HTMLButtonElement>("[data-command=\"diff\"]");
       if (!button || button.disabled) return;
@@ -551,8 +555,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
                     const result = kept ? "undoKeepDone" : partial ? "undoPartial" : "undoDone";
                     // The prompt this turn answered goes back into the composer, ahead of anything typed since.
                     const prompt = promptsByRun.current.get(runId);
-                    if (prompt) setSeed(current => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration,
-                      text: [prompt, draftStore.get(draftScope)].filter(Boolean).join("\n") }));
+                    if (prompt) seedDraft([prompt, draftStore.get(draftScope)].filter(Boolean).join("\n"));
                     const generation = chat.viewGeneration;
                     void chat.refresh(thread.id).then(() => {
                       if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
@@ -586,11 +589,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={threadFolder} />}
           {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }}
-            onQuote={quote => setSeed(current => {
+            onQuote={quote => {
               const typed = draftStore.get(draftScope);
               const block = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
-              return { key: (current?.key ?? 0) + 1, scope: chat.viewGeneration, text: typed ? typed.replace(/\s*$/, "\n\n") + block : block };
-            })} />}
+              seedDraft(typed ? typed.replace(/\s*$/, "\n\n") + block : block);
+            }} />}
         </article> : (!chat.selectedId || (Array.isArray(chat.messages) && chat.messages.length === 0)) ? <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
@@ -620,10 +623,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           <span title={item.text}>{item.text}</span>
           <button type="button" onClick={() => {
             const current = draftStore.get(draftScope);
-            setSeed(s => ({ key: (s?.key ?? 0) + 1, scope: chat.viewGeneration, text: current ? current + "\n" + item.text : item.text }));
+            seedDraft(current ? current + "\n" + item.text : item.text);
             setStashed(stash.remove(item.id));
           }}>{t("stashRestore")}</button>
-          <button type="button" aria-label={t("stashDelete")} onClick={() => setStashed(stash.remove(item.id))}>{t("cancel")}</button>
+          <button type="button" aria-label={t("stashDelete")} onClick={() => setStashed(stash.remove(item.id))}>{t("stashDeleteShort")}</button>
         </li>)}</ul>}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
@@ -755,6 +758,7 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
   const setBaseRef = chat.setBaseRef;
   const [reload, setReload] = useState(0);
   const [cleaned, setCleaned] = useState<{ removed: number; kept: number } | "error" | null>(null);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     setFound(null);
@@ -802,7 +806,15 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
         <ul className="git-branches" aria-label={t("worktreeExisting")}>{free.map((w) =>
           <li key={w.path}><button type="button" className="changed-action" title={w.path} aria-current={w.path === reuse || undefined}
             onClick={() => { chat.setWorktreePath(w.path); setOpen(false); }}>{w.branch}</button></li>)}</ul>
-        {data.cleanupWorktrees && <button type="button" className="text-button" onClick={() => void cleanup()}>{t("worktreeCleanup")}</button>}
+        {data.cleanupWorktrees && (confirmCleanup
+          ? <div className="thread-confirm" role="alertdialog" aria-label={t("worktreeCleanup")}>
+            <p>{t("worktreeCleanupConfirm").replace("{count}", String(free.length))}</p>
+            <ul className="git-branches">{free.map((w) => <li key={w.path} className="runs-in" title={w.path}>{w.path}</li>)}</ul>
+            <div>
+              <button type="button" className="button" onClick={() => setConfirmCleanup(false)}>{t("cancel")}</button>
+              <button type="button" className="button danger" onClick={() => { setConfirmCleanup(false); void cleanup(); }}>{t("worktreeCleanup")}</button>
+            </div></div>
+          : <button type="button" className="text-button" onClick={() => setConfirmCleanup(true)}>{t("worktreeCleanup")}</button>)}
       </>}</>}
     {cleaned && <p className="runs-in" role="status">{cleaned === "error" ? t("worktreeCleanupError")
       : t("worktreeCleaned").replace("{removed}", String(cleaned.removed)).replace("{kept}", String(cleaned.kept))}</p>}

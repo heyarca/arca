@@ -80,10 +80,10 @@ describe("command palette: IME guard", () => {
     expect(imeActive({ isComposing: false, keyCode: 13 })).toBe(false);
   });
 
-  it("recognises ⌘K and Ctrl+K on a Korean layout, and nothing else", () => {
+  it("recognises ⌘K on a Korean layout, and nothing else (Ctrl+K stays a text-editing key)", () => {
     const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
     expect(isPaletteShortcut(key({ key: "k", metaKey: true }))).toBe(true);
-    expect(isPaletteShortcut(key({ key: "K", ctrlKey: true }))).toBe(true);
+    expect(isPaletteShortcut(key({ key: "k", ctrlKey: true }))).toBe(false);
     expect(isPaletteShortcut(key({ key: "ㅏ", code: "KeyK", metaKey: true }))).toBe(true);
     expect(isPaletteShortcut(key({ key: "k" }))).toBe(false);
     expect(isPaletteShortcut(key({ key: "k", metaKey: true, shiftKey: true }))).toBe(false);
@@ -98,7 +98,7 @@ const selected = () => screen.getByRole("option", { selected: true }).textConten
 const renderApp = (extra: Parameters<typeof fixtureData>[0] = {}) => render(<App data={fixtureData({ listChatThreads: async () => threads, ...extra })} />);
 
 describe("command palette in the app", () => {
-  it("opens on ⌘K and Ctrl+K, closes on Esc and on ⌘K again, and focuses the field", async () => {
+  it("opens on ⌘K, closes on Esc and on ⌘K again, ignores Ctrl+K, and focuses the field", async () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     expect(palette()).toBeNull();
@@ -108,8 +108,10 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(search(), { key: "Escape" });
     expect(palette()).toBeNull();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(palette()).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(palette()).not.toBeNull();
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(palette()).toBeNull();
   });
 
