@@ -71,10 +71,22 @@ final class OnDeviceChatTests: XCTestCase {
 }
 
 @MainActor
+final class OnDeviceMemoryBlockTests: XCTestCase {
+    func testMemoryBlockKeepsBrainFirstAndFitsBudget() {
+        let block = OnDeviceChat.memoryBlock(facts: (0..<200).map { "사실 \($0) 락인커피" },
+                                             brain: "## Essentials\n민성은 Arca를 만든다", bytes: 600)
+        XCTAssertTrue(block.hasPrefix("## Essentials"))
+        XCTAssertTrue(block.contains("- 사실 0"))
+        XCTAssertLessThanOrEqual(block.utf8.count, 600)
+        XCTAssertEqual(OnDeviceChat.memoryBlock(facts: [], brain: "  "), "")
+    }
+}
+
+@MainActor
 private final class StubModel: OnDeviceChatModel {
     var availability: SystemLanguageModel.Availability = .available
 
-    func stream(_ text: String, history: [OnDeviceChat.Turn], update: (String) -> Void) async throws {
+    func stream(_ text: String, history: [OnDeviceChat.Turn], memory: String, update: (String) -> Void) async throws {
         update("Hello")
         update("Hello there.")
     }

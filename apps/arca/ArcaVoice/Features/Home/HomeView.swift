@@ -149,30 +149,8 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 18) {
                 if !isSearching {
-                    VStack(spacing: 12) {
-                        ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
-                                onTap: tapFace, onLongPress: holdFace)
-                            .frame(width: 240, height: 196)
-                            .background {
-                                Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
-                                    .frame(width: 180, height: 180).blur(radius: 44)
-                                    .accessibilityHidden(true)
-                            }
-                            .accessibilityElement()
-                            .accessibilityLabel(L("Arca", "Arca"))
-                            .accessibilityHint(phase == .recording
-                                ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                                : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { tapFace() }
-                            .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
-                        LibraryProgressPill()
-                        statusLine
-                    }
-                    if !askingTasks.isEmpty { delegationCard }
-                    conditionCard
                     ArcaSegmented(selection: $pane, options: [
-                        (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                        (.meetings, L("녹음", "Recordings")), (.wiki, L("위키", "Wiki"))
                     ])
                 }
                 if isSearching || pane == .meetings {
@@ -183,7 +161,7 @@ struct HomeView: View {
                             .padding(.top, isSearching ? 0 : -8)
                     }
                 } else {
-                    WikiIndexView()
+                    MemoryWikiPane()
                 }
                 #if DEBUG && targetEnvironment(simulator)
                 if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {

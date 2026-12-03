@@ -23,6 +23,14 @@ struct ChatTabView: View {
             .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, snapshot in
                 projects.refresh(fromSnapshot: snapshot)
             }
+            .task {
+                // Land on the main chat with Arca, not an empty scratch thread.
+                guard !SidebarFixtureMode.isActive, chat.messages.isEmpty,
+                      !PhoneChatStorage.isLocal(chat.conversationId) else { return }
+                let main = ChatSession(conversationId: PhoneChatStorage.mainID)
+                main.restore(from: log.filter { $0.conversationId == PhoneChatStorage.mainID })
+                chat = main
+            }
     }
 }
 

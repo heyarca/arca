@@ -171,13 +171,17 @@ enum ArcaPhoneTab: String, CaseIterable, Identifiable {
         case .world: L("월드", "World")
         }
     }
+    /// Tab glyphs: one weight, outline at rest, filled when selected.
     var symbol: String {
         switch self {
         case .chat: "bubble.left"
-        case .memory: "books.vertical"
-        case .insights: "chart.bar"
+        case .memory: "tray.full"
+        case .insights: "sparkles"
         case .connect: "person.2"
-        case .world: "globe"
+        case .world: "safari"
         }
+    }
+    var selectedSymbol: String {
+        self == .insights ? symbol : symbol + ".fill"
     }
 }

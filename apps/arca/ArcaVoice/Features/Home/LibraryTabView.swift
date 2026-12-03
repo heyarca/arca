@@ -170,7 +170,7 @@ struct LibraryTabView: View {
                             if !isSearching { searchText = ""; searchFocused = false }
                         }
                     } center: {
-                        ArcaHeaderTitlePill(title: L("라이브러리", "Library"))
+                        ArcaHeaderTitlePill(title: L("메모리", "Memory"))
                     } trailing: {
                         ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
                             selectedSession = nil
