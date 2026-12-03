@@ -14,6 +14,7 @@ import { QuestionCard } from "../components/QuestionCard";
 import { ChatApprovalCard } from "../components/ChatApprovalCard";
 import { MessageActions } from "../components/MessageActions";
 import { RunBanners } from "../components/RunBanners";
+import { LimitBanner, UsageMeter } from "../components/UsageMeter";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -518,6 +519,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
         {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || textDrafts.current.get(draftScope) || ""}
@@ -531,6 +533,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
           trailing={<>
+            <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />
             {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}

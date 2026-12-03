@@ -50,3 +50,9 @@ li:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
 }
 /* My own bubble is colored; its code keeps the bubble's ink. */
 [data-role="user"] .arca-markdown-code [class^="hljs-"], [data-role="user"] .arca-markdown-code [class*=" hljs-"] { color: inherit !important; font-style: normal; }
+
+/* Usage and context chips beside the composer controls. */
+.usage-meter { display: inline-flex; align-items: center; gap: 6px; }
+.usage-chip { padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--mute); font: 500 11.5px/18px var(--font); white-space: nowrap; }
+.usage-chip[data-level="high"] { color: #c0392b; }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .usage-chip[data-level="high"] { color: #ff8a73; } }

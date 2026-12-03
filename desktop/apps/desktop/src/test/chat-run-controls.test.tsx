@@ -52,3 +52,25 @@ it("resumes a paused queue, sends a queued message now, reorders it, and force-s
   fireEvent.click(screen.getByRole("button", { name: labels.forceStop }));
   await waitFor(() => expect(forceStopChatRun).toHaveBeenCalledWith("t", "r1"));
 });
+
+it("shows the provider's busiest usage window and the context fill only when they are worth a glance, and says when a limit frees up", async () => {
+  const reset = new Date(Date.now() + 3 * 3600_000).toISOString();
+  const thread: ChatThread = { id: "t", title: "Heavy", status: "failed", provider: "codex", createdAt: at, updatedAt: at,
+    contextUsage: { usedTokens: 90_000, maxTokens: 100_000, autoCompact: false }, limitHit: { runId: "r1", message: "Weekly limit", resetAt: reset },
+    messages: [user("m0", "r1", "Go")] };
+  const provider = { id: "codex", name: "Codex", available: true, authStatus: "authenticated" as const, accessModes: ["full-access"], models: [],
+    usageWindows: [{ id: "five", label: "5h", usedPercent: 20 }, { id: "week", label: "Weekly", usedPercent: 93, resetsAt: reset }] };
+  const quiet = { ...provider, usageWindows: [{ id: "five", label: "5h", usedPercent: 20 }] };
+  const { unmount } = render(<Chat data={fixtureData({ listChatProviders: async () => [provider], listChatThreads: async () => [thread],
+    readChatThread: async () => structuredClone({ ...thread, contextUsage: { usedTokens: 10, maxTokens: 100_000 } }) })} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Heavy" }));
+  expect(await screen.findByText("Weekly 93% used")).toBeTruthy();
+  expect(screen.queryByText(/^Context/)).toBeNull();
+  expect(screen.queryByText("5h 20% used")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/hit its usage limit\. It frees up/);
+  unmount();
+  render(<Chat data={fixtureData({ listChatProviders: async () => [quiet], listChatThreads: async () => [thread], readChatThread: async () => structuredClone(thread) })} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Heavy" }));
+  expect(await screen.findByText("Context 90%")).toBeTruthy();
+  expect(screen.queryByText(/used$/)).toBeNull();
+});
