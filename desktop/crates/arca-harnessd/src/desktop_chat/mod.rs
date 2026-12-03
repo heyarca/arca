@@ -1,4 +1,5 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
+mod approvals;
 mod brain;
 mod briefing;
 mod chat_sync;
@@ -224,6 +225,10 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/questions/{request}",
             post(questions::answer),
         )
+        .route(
+            "/v3/chat/threads/{id}/approvals/{request}",
+            post(approvals::respond),
+        )
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route(
             "/v3/chat/attachments",
@@ -260,6 +265,10 @@ fn chat_router(app: App) -> Router {
         .route(
             "/v3/chat/threads/{id}/runs/{run}/revert/{request}",
             get(checkpoints::status),
+        )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/rewind",
+            post(checkpoints::rewind_keep),
         )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
@@ -678,6 +687,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
             .collect::<Vec<_>>()
     );
+    view["pendingApprovals"] = json!(approvals::for_thread(&s, &p).await);
     view["reactions"] = reaction_state(receipts);
     view["plan"] = threads::active_plan(&p);
     view["runInProgress"] = json!(

@@ -11,6 +11,7 @@ import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
+import { ChatApprovalCard } from "../components/ChatApprovalCard";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -148,7 +149,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const failedDrafts = useRef(new Map<string, string>());
   const [mdFile, setMdFile] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
-  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
+  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
   useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
@@ -195,6 +196,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }
   const stored = Array.isArray(chat.messages) ? chat.messages : NO_MESSAGES;
   const storedIds = useMemo(() => new Set(stored.map(message => message.id)), [stored]);
+  // What each turn was asked, kept past a rewind that hides the turn, so Undo can put the prompt back.
+  const promptsByRun = useRef(new Map<string, string>());
+  useEffect(() => { for (const m of stored) if (m.role === "user" && m.runId) promptsByRun.current.set(m.runId, m.markdown); }, [stored]);
   // The folder a turn can change: the thread's worktree or its project. A plain chat has neither.
   const threadFolder = chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === chat.detail?.projectId)?.workspaceRoot ?? null;
   const lastReplies = useMemo(() => {
@@ -444,8 +448,12 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
-                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
-                    const result = partial ? "undoPartial" : "undoDone";
+                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={(partial, kept) => {
+                    const result = kept ? "undoKeepDone" : partial ? "undoPartial" : "undoDone";
+                    // The prompt this turn answered goes back into the composer, ahead of anything typed since.
+                    const prompt = promptsByRun.current.get(runId);
+                    if (prompt) setSeed(current => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration,
+                      text: [prompt, textDrafts.current.get(draftScope)].filter(Boolean).join("\n") }));
                     const generation = chat.viewGeneration;
                     void chat.refresh(thread.id).then(() => {
                       if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
@@ -461,6 +469,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
             <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+          {!briefing && data.respondApproval && chat.detail?.id === thread.id && chat.detail.pendingApprovals?.map(a =>
+            <ChatApprovalCard key={(a.threadId ?? "") + a.requestId} approval={a} onRespond={async decision => {
+              await data.respondApproval!(thread.id, a.requestId, decision, a.threadId);
+              void chat.refresh(thread.id).catch(() => {});
+            }} />)}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}

@@ -36,6 +36,14 @@ export type ChatQuestion = {
 };
 export type PendingQuestion = { requestId: string; questions: ChatQuestion[] };
 export type ChatAnswers = Record<string, string | string[]>;
+export type ApprovalDecision = "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel";
+/** A tool request waiting for the user's yes (T3 approval_request). `threadId` is set for a sub-agent's request. */
+export type ChatApproval = {
+  requestId: string; kind: string; runId?: string | null; appName?: string | null; prompt?: string | null; reason?: string | null;
+  fullAccessOverride?: "ask_rule" | "provider_check" | null;
+  options: { decision: ApprovalDecision; label?: string | null; warning?: string | null }[];
+  threadId?: string; threadTitle?: string;
+};
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
 export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
 /** A file picked, pasted or dropped into the composer; its bytes go up when the message is sent. */
@@ -53,6 +61,7 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   activeRunId?: string | null;
   activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];
+  pendingApprovals?: ChatApproval[];
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   checkpointTurns?: { runId: string; ordinal: number }[];
@@ -279,6 +288,8 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  /** Answers a tool approval; `childThread` is the sub-agent thread that raised it. */
+  respondApproval?(thread: string, request: string, decision: ApprovalDecision, childThread?: string): Promise<void>;
   snapshots?: import("./snapshots").SnapshotData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
@@ -344,6 +355,8 @@ export interface DesktopData {
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
   revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
+  /** Rewinds the conversation to before a turn and leaves the files as they are; poll `revertStatus` with the request. */
+  keepTurn?(threadId: string, runId: string): Promise<{ requestId: string }>;
   /** GET /v3/chat/composer/files: files and folders inside the scope's folder matching an `@` query. */
   composerFiles?(scope: ComposerScope, query: string, signal?: AbortSignal): Promise<{ entries: ComposerFile[]; truncated: boolean }>;
   /** GET /v3/chat/composer/commands: the provider's slash commands and skills for `/`. */

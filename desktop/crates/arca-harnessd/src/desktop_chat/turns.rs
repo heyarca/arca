@@ -459,7 +459,7 @@ pub(super) async fn background(
 }
 
 pub(super) async fn follow(
-    rpc: &T3Client,
+    _rpc: &T3Client,
     stream: &mut ThreadStream,
     id: &str,
     mid: &str,
@@ -520,14 +520,6 @@ pub(super) async fn follow(
                     return Err(Failure("run ended without an assistant reply"));
                 }
                 _ => {}
-            }
-            for req in projection["runtimeRequests"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| r["runId"] == run)
-            {
-                handle_request(rpc, id, req).await?;
             }
         }
         let ThreadItem::Event { event, .. } = item else {
@@ -602,7 +594,10 @@ pub(super) async fn follow(
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
-                handle_request(rpc, id, &p).await?
+                // An approval waits for the user's card; it is never answered here.
+                if desktop_alert && p["kind"] != "user_input" {
+                    report_event("request", id, &p);
+                }
             }
             _ => {}
         }
@@ -639,18 +634,6 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
     desktop_event(signal, thread, &p["id"]);
 }
 
-async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
-    if p["kind"] != "user_input"
-        && p["status"] == "pending"
-        && p["responseCapability"]["type"] == "live"
-    {
-        let rid = p["id"]
-            .as_str()
-            .ok_or(Failure("missing approval identity"))?;
-        rpc.unary("orchestration.dispatchCommand",&json!({"type":"runtime-request.respond","commandId":format!("decline-{rid}"),"threadId":id,"requestId":rid,"decision":arca_harness_t3::ApprovalPolicy::current_decision_wire()})).await?;
-    }
-    Ok(())
-}
 pub(super) fn in_progress(run: &Value) -> bool {
     matches!(
         run["status"].as_str(),
@@ -921,30 +904,41 @@ mod dispatch_mode_tests {
 pub(super) mod fake_engine;
 
 #[cfg(test)]
-mod question_tests {
+mod approval_tests {
     use super::*;
-    use arca_t3::T3Auth;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
 
+    /// A tool approval waits for the user's card. Nothing the daemon sends may answer it: the old
+    /// code declined it at once and the agent never got to ask again.
     #[tokio::test]
-    async fn waiting_for_user_input() {
-        let server = super::fake_engine::start_fake_server().await;
-        let rpc = T3Client::connect(
-            server.url.parse().unwrap(),
-            T3Auth::Bearer("fixture".into()),
-        )
-        .await
-        .unwrap();
-        let conn = server.next_connection().await;
-        let task = tokio::spawn(async move {
-            let request = json!({"kind":"user_input","id":"r1","status":"pending","responseCapability":{"type":"live"}});
-            handle_request(&rpc, "thread", &request).await.unwrap();
+    async fn a_pending_approval_is_never_answered_by_the_daemon() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let event = |i: usize, kind: &str, payload: Value| json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}});
+            let values = vec![
+                event(1, "run.created", json!({"id":"r","status":"running","userMessageId":"m"})),
+                event(2, "runtime-request.created", json!({"id":"approve-me","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}})),
+                event(3, "message.updated", json!({"runId":"r","role":"assistant","text":"done"})),
+                event(4, "run.updated", json!({"id":"r","status":"completed","userMessageId":"m"})),
+            ];
+            ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
+            // Anything the daemon writes after the subscription is an answer to the approval.
+            let sent = tokio::time::timeout(Duration::from_millis(400), ws.next()).await;
+            assert!(!matches!(sent, Ok(Some(Ok(Message::Text(_))))), "daemon answered an approval: {sent:?}");
         });
-        let wire = conn.next_request_within(Duration::from_secs(2)).await;
-        assert!(
-            wire.is_none(),
-            "unsolicited response: {:?}",
-            wire.map(|r| r["payload"].clone())
-        );
-        task.await.unwrap();
+        let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
+        let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
+        let reply = follow(&rpc, &mut stream, "chat", "m", None, false, false).await.unwrap();
+        assert_eq!(reply["markdown"], "done");
+        engine.await.unwrap();
     }
 }

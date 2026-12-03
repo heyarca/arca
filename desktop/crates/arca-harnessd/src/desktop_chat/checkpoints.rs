@@ -142,13 +142,12 @@ pub(super) struct Preview {
     possibly_cleaned: BTreeSet<String>,
 }
 
-fn target<'a>(p: &'a Value, run: &str) -> Result<&'a Value> {
+/// The checkpoint a turn rewinds to: the one before it. Needs no worktree when only the
+/// conversation is rewound.
+fn rewind_target<'a>(p: &'a Value, run: &str) -> Result<&'a Value> {
     require_settled(p)?;
     if rows(p, "runs").any(turns::in_progress) {
         return Err(Failure("thread is busy"));
-    }
-    if p["thread"]["worktreePath"].as_str().is_none() {
-        return Err(Failure("file restore needs an isolated worktree"));
     }
     let chosen = selected(p, run)?;
     rows(p, "checkpoints")
@@ -160,6 +159,24 @@ fn target<'a>(p: &'a Value, run: &str) -> Result<&'a Value> {
                 && matches!(c["status"].as_str(), Some("ready" | "missing"))
         })
         .ok_or(Failure("preceding checkpoint unavailable"))
+}
+
+fn target<'a>(p: &'a Value, run: &str) -> Result<&'a Value> {
+    if p["thread"]["worktreePath"].as_str().is_none() {
+        return Err(Failure("file restore needs an isolated worktree"));
+    }
+    rewind_target(p, run)
+}
+
+/// `checkpoint.rollback`. With `restore_before` the files go back to that turn's start; without it
+/// only the conversation rewinds and the files stay as they are.
+fn rollback(request: &str, thread: &str, before: &Value, restore_before: Option<&str>) -> Value {
+    let mut command = json!({"type":"checkpoint.rollback","commandId":request,"threadId":thread,
+        "scopeId":before["scopeId"],"checkpointId":before["id"],"restoreFiles":restore_before.is_some()});
+    if let Some(run) = restore_before {
+        command["restoreBeforeRunId"] = json!(run);
+    }
+    command
 }
 
 fn turn_start_ref<'a>(p: &'a Value, run: &str) -> Result<&'a str> {
@@ -377,7 +394,26 @@ pub(super) async fn revert(
         return Err(Failure("workspace changed; review again"));
     }
     let request = format!("arca-rewind:{}:{run}", random_id());
-    let command = json!({"type":"checkpoint.rollback","commandId":request,"threadId":id,"scopeId":target(&p,&run)?["scopeId"],"checkpointId":checked.checkpoint_id,"restoreFiles":true,"restoreBeforeRunId":run});
+    let command = rollback(&request, &id, target(&p, &run)?, Some(&run));
+    s.rpc()
+        .await?
+        .unary("orchestration.dispatchCommand", &command)
+        .await?;
+    Ok(Json(json!({"requestId":request})))
+}
+
+/// Rewinds the conversation to before `run` and leaves every file as it is. Works in a plain
+/// project folder too, where no file restore is offered.
+pub(super) async fn rewind_keep(
+    State(s): State<App>,
+    Path((id, run)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let _guard = admit(&s, &id)?;
+    let _update_guard = s.admit_turn()?;
+    s.require_visible(&id)?;
+    let p = s.detail(&id).await?;
+    let request = format!("arca-rewind:{}:{run}", random_id());
+    let command = rollback(&request, &id, rewind_target(&p, &run)?, None);
     s.rpc()
         .await?
         .unary("orchestration.dispatchCommand", &command)
@@ -439,6 +475,30 @@ mod tests {
         p["thread"]["rollbackUnrestored"] = json!({"requestId":request});
         assert_eq!(outcome(&p, "run:2", request), "partial");
         assert!(require_settled(&p).is_ok());
+    }
+
+    #[test]
+    fn keeping_files_rewinds_the_conversation_without_a_worktree() {
+        let p = json!({
+            "thread":{"id":"t","worktreePath":null},
+            "runs":[{"id":"a","status":"completed"},{"id":"b","status":"completed"}],
+            "checkpointScopes":[{"kind":"root_run","id":"root"}],
+            "checkpoints":[
+                {"id":"base","status":"ready","runId":"a","appRunOrdinal":0,"scopeId":"root","threadId":"t"},
+                {"id":"c1","status":"ready","runId":"a","appRunOrdinal":1,"scopeId":"root","threadId":"t","parentCheckpointId":"base"},
+                {"id":"c2","status":"ready","runId":"b","appRunOrdinal":2,"scopeId":"root","threadId":"t","parentCheckpointId":"c1"}]});
+        // File restore still needs the isolated worktree; a plain rewind does not.
+        assert!(target(&p, "b").is_err());
+        let before = rewind_target(&p, "b").unwrap();
+        assert_eq!(
+            rollback("req", "t", before, None),
+            json!({"type":"checkpoint.rollback","commandId":"req","threadId":"t","scopeId":"root","checkpointId":"c1","restoreFiles":false})
+        );
+        assert_eq!(rollback("req", "t", before, Some("b"))["restoreBeforeRunId"], "b");
+        assert_eq!(rollback("req", "t", before, Some("b"))["restoreFiles"], true);
+        let mut busy = p.clone();
+        busy["runs"][1]["status"] = json!("running");
+        assert!(rewind_target(&busy, "b").is_err());
     }
 
     #[test]
