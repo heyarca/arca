@@ -158,9 +158,16 @@ pub(super) async fn workspace(
     // Reuse a worktree the engine lists for this project (T3 "existing worktree").
     if let Some(path) = existing {
         let refs = super::git::local_refs(rpc, root).await?;
+        // Compared as real paths, so `/tmp/x` and the `/private/tmp/x` the engine lists match.
+        let want = std::path::Path::new(path).canonicalize().ok();
         let found = worktrees(&refs, root)
             .into_iter()
-            .find(|w| w["path"] == path)
+            .find(|w| {
+                let listed = w["path"]
+                    .as_str()
+                    .map(|p| std::path::Path::new(p).canonicalize().ok());
+                want.is_some() && listed == Some(want.clone())
+            })
             .ok_or(Failure("choose a worktree of this project"))?;
         return Ok((
             p["id"].clone(),
