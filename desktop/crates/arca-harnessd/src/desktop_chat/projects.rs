@@ -31,7 +31,7 @@ fn worktree_branch(root: &str) -> Option<String> {
         .filter(|b| !b.is_empty() && b != "HEAD")
 }
 
-fn rows(shell: &Value, scratch: &Value) -> Vec<Value> {
+pub(super) fn rows(shell: &Value, scratch: &Value) -> Vec<Value> {
     let mut rows = shell["projects"]
         .as_array()
         .into_iter()

@@ -582,6 +582,10 @@ pub(super) async fn follow(
                     arca_relay_link::questions_changed(id);
                     desktop_event("refresh", id, &p["requestId"]);
                 }
+                // A secret card the agent opened must show up without a reload.
+                if notify_phone && p["type"] == "secret_request" {
+                    desktop_event("refresh", id, &p["id"]);
+                }
                 if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
                     emit(tx, "activity", row).await;
                 }

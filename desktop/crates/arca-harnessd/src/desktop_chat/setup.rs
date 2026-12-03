@@ -5,7 +5,7 @@ pub(super) async fn action(
     State(s): State<App>,
     Path((id, action)): Path<(String, String)>,
     Json(mut input): Json<Value>,
-) -> Result<Json<Value>> {
+) -> admin::R {
     let rpc = s.rpc().await?;
     let fields = input
         .as_object_mut()
@@ -20,19 +20,46 @@ pub(super) async fn action(
             .await?;
             Value::Null
         }
-        "enable" => {
-            let cfg = rpc.unary("server.getConfig", &json!({})).await?;
-            let row = cfg["providers"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|p| p["instanceId"] == id))
-                .ok_or(Failure("unknown provider"))?;
-            let mut instance = cfg["settings"]["providerInstances"]
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| json!({"driver":row["driver"]}));
-            instance["enabled"] = json!(true);
-            rpc.unary("server.updateSettings",&json!({"patch":{},"providerInstanceMutation":{"operation":"upsert","instanceId":id,"instance":instance}})).await?;
+        "enable" | "disable" => {
+            set_enabled(&rpc, &id, action == "enable").await?;
             Value::Null
+        }
+        // Forget this instance's sign-in (T3's "Sign out"); the CLI itself stays installed.
+        "logout" => {
+            rpc.unary("provider.auth.logout", &json!({"instanceId":id}))
+                .await?
+        }
+        // Drop one saved account of a provider that keeps several.
+        "remove-method" => {
+            let method = input["methodId"]
+                .as_str()
+                .filter(|m| !m.is_empty() && m.len() <= 128)
+                .ok_or(admin::Fail::Bad("invalid account"))?;
+            rpc.unary(
+                "provider.auth.removeMethod",
+                &json!({"instanceId":id,"methodId":method}),
+            )
+            .await?
+        }
+        // Asks the engine to update the CLI through the way it was installed.
+        "update" => {
+            let driver = provider_driver(&rpc, &id).await?;
+            rpc.unary(
+                "server.updateProvider",
+                &json!({"provider":driver,"instanceId":id}),
+            )
+            .await?;
+            Value::Null
+        }
+        // Takes down an account added in Settings; the built-in account of each driver stays.
+        "remove-instance" => {
+            admin::remove_instance(&rpc, &id).await?;
+            Value::Null
+        }
+        // Removes a CLI the engine installed itself; a CLI installed by hand is left alone.
+        "uninstall" => {
+            rpc.unary("provider.install.remove", &json!({"instanceId":id}))
+                .await?
         }
         "auth-status" => {
             rpc.first_snapshot("provider.auth.subscribe", &input)
@@ -47,9 +74,34 @@ pub(super) async fn action(
         "complete" => rpc.unary("provider.auth.complete", &input).await?,
         "cancel" => rpc.unary("provider.auth.cancel", &input).await?,
         "install" => rpc.unary("provider.install.start", &input).await?,
-        _ => return Err(Failure("unknown setup operation")),
+        _ => return Err(admin::Fail::Bad("unknown setup operation")),
     };
     Ok(Json(result))
+}
+
+async fn provider_driver(rpc: &T3Client, id: &str) -> Result<Value> {
+    let cfg = rpc.unary("server.getConfig", &json!({})).await?;
+    cfg["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|p| p["instanceId"] == id))
+        .map(|row| row["driver"].clone())
+        .ok_or(Failure("unknown provider"))
+}
+
+/// Turns one provider instance on or off, keeping the rest of its saved settings.
+async fn set_enabled(rpc: &T3Client, id: &str, enabled: bool) -> Result<()> {
+    let cfg = rpc.unary("server.getConfig", &json!({})).await?;
+    let row = cfg["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|p| p["instanceId"] == id))
+        .ok_or(Failure("unknown provider"))?;
+    let mut instance = cfg["settings"]["providerInstances"]
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| json!({"driver":row["driver"]}));
+    instance["enabled"] = json!(enabled);
+    rpc.unary("server.updateSettings",&json!({"patch":{},"providerInstanceMutation":{"operation":"upsert","instanceId":id,"instance":instance}})).await?;
+    Ok(())
 }
 
 /// Import saved connections through the engine so credentials enter its secret store.

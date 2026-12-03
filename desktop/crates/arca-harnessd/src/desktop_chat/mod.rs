@@ -1,4 +1,5 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
+mod admin;
 mod brain;
 mod briefing;
 mod chat_sync;
@@ -9,6 +10,7 @@ mod git;
 mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
+mod ops;
 mod picker;
 mod projects;
 mod questions;
@@ -210,7 +212,14 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
-        .route("/v3/chat/providers", get(providers))
+        .route(
+            "/v3/chat/providers",
+            get(providers).post(admin::add_instance),
+        )
+        .route(
+            "/v3/chat/providers/{id}/instance",
+            get(admin::instance).post(admin::update_instance),
+        )
         .route("/v3/chat/providers/t3/import", post(setup::import_t3))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
@@ -268,6 +277,41 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
+        .route(
+            "/v3/chat/settings",
+            get(admin::settings).post(admin::update_settings),
+        )
+        .route("/v3/chat/diagnostics", get(admin::diagnostics))
+        .route("/v3/chat/storage", get(ops::storage))
+        .route("/v3/chat/storage/cleanup", post(ops::run_cleanup))
+        .route("/v3/chat/usage", get(ops::usage))
+        .route("/v3/chat/usage/prices", post(ops::refresh_prices))
+        .route(
+            "/v3/chat/keybindings",
+            get(ops::keybindings).post(ops::set_keybinding),
+        )
+        .route(
+            "/v3/chat/secrets",
+            get(ops::secrets).post(ops::add_secret_provider),
+        )
+        .route("/v3/chat/secrets/check", post(ops::check_secret))
+        .route(
+            "/v3/chat/secrets/{id}/remove",
+            post(ops::remove_secret_provider),
+        )
+        .route(
+            "/v3/chat/agent-sessions",
+            get(ops::scan_sessions).post(ops::import_sessions),
+        )
+        .route("/v3/chat/acp", get(ops::acp_search).post(ops::acp_add))
+        .route(
+            "/v3/chat/projects/{id}/settings",
+            get(admin::project_settings).post(admin::update_project_settings),
+        )
+        .route(
+            "/v3/chat/threads/{id}/secrets/{item}",
+            post(admin::answer_secret),
+        )
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
         .route("/v3/chat/terminal/{id}/close", post(terminal::close))
@@ -673,6 +717,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["missingChanges"] = json!(false);
         view["checkpointTurns"] = json!([]);
     }
+    view["pendingSecrets"] = admin::pending_secrets(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))

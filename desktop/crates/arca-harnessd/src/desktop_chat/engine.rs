@@ -73,9 +73,10 @@ impl Engine {
             .env("LANG", "en_US.UTF-8")
             .env("T3CODE_TELEMETRY_ENABLED", "false")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .kill_on_drop(true);
+        // The engine's own output goes to engine.log so a stuck sign-in or update can be diagnosed.
+        let (out, err) = engine_log(state);
+        cmd.stdout(out).stderr(err);
         let mut child = cmd.spawn()?;
         let mut stdin = child
             .stdin
@@ -191,6 +192,44 @@ impl Engine {
             .map_err(|_| Failure("invalid engine snapshot"))
     }
 }
+const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// Where logs go: the shell's `ARCA_LOG_DIR` (so Settings opens one folder), else the profile.
+pub(super) fn log_dir(state: &Path) -> PathBuf {
+    std::env::var_os("ARCA_LOG_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| state.join("logs"))
+}
+
+/// Opens `name` for appending (owner-only). A log past 5 MiB moves to `name.1` first, so two
+/// generations stay on disk at most.
+pub(super) fn open_log(dir: &Path, name: &str) -> std::io::Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        fs::rename(&path, dir.join(format!("{name}.1")))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    writeln!(file, "--- start (unix {secs}) ---")?;
+    Ok(file)
+}
+
+/// stdout and stderr of the engine; a log that cannot be opened must not stop the engine.
+fn engine_log(state: &Path) -> (Stdio, Stdio) {
+    match open_log(&log_dir(state), "engine.log").and_then(|f| Ok((f.try_clone()?, f))) {
+        Ok((a, b)) => (a.into(), b.into()),
+        Err(_) => (Stdio::null(), Stdio::null()),
+    }
+}
+
 pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = vec![home.join(".local/bin"), home.join(".npm-global/bin")];
@@ -209,15 +248,31 @@ const LANGUAGE_RULE: &str = "Reply in the same language as the latest user messa
 // Both launch-argument forms quote this string. Keep the embedded schema free of quotes.
 const CHOICE_RULE: &str = "When asking the user to choose among options or offering a concrete next step, end your reply with a fenced arca-choice block containing valid JSON. For several options use kind=choices, title (the question), and options (an array of objects with label, optional emoji icon, optional reply to send, and recommended=true on the preferred option). For a single next step use kind=action and label, with optional reply. Localize the title, labels and replies. Put any explanation before the block.";
 
-fn language_args(driver: &str) -> String {
+pub(super) fn language_args(driver: &str) -> String {
     match driver {
         "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE}\"'"),
         _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE}\""),
     }
 }
 
+/// The launch arguments someone added after Arca's rule, e.g. ` --chrome`. None when the
+/// arguments do not start with an Arca rule (user-written arguments stay untouched).
+pub(super) fn arca_extras<'a>(driver: &str, args: &'a str) -> Option<&'a str> {
+    let (head, close) = match driver {
+        "codex" => (
+            "-c 'developer_instructions=\"Reply in the same language",
+            "\"'",
+        ),
+        _ => ("--append-system-prompt \"Reply in the same language", "\""),
+    };
+    let rest = args.strip_prefix(head)?;
+    // The rule text holds no quote, so the first closing quote ends it.
+    let end = rest.find(close)? + close.len();
+    Some(&rest[end..])
+}
+
 /// Adds the language rule to an instance whose launch arguments are unset or an earlier Arca
-/// rule. Launch arguments someone wrote themselves stay untouched.
+/// rule. Arguments someone wrote themselves stay untouched; ones added after the rule are kept.
 fn ensure_language(settings: &mut Value) {
     for driver in ["codex", "claudeAgent"] {
         let instance = &mut settings["providerInstances"][driver];
@@ -225,7 +280,11 @@ fn ensure_language(settings: &mut Value) {
             *instance = json!({"driver":driver});
         }
         let current = instance["config"]["launchArgs"].as_str().unwrap_or("");
-        if current.trim().is_empty() || current.contains("Reply in the same language") {
+        if current.trim().is_empty() {
+            instance["config"]["launchArgs"] = json!(language_args(driver));
+        } else if let Some(extras) = arca_extras(driver, current) {
+            instance["config"]["launchArgs"] = json!(format!("{}{extras}", language_args(driver)));
+        } else if current.contains("Reply in the same language") {
             instance["config"]["launchArgs"] = json!(language_args(driver));
         }
     }
@@ -252,8 +311,15 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
         settings
     } else {
         json!({"providerInstances":{"codex":{"driver":"codex","config":{"setupMode":"existing"}}},
-            "continueThreadsAfterServerUpdate":false,"autoResumeLimitedThreads":false})
+            "continueThreadsAfterServerUpdate":true,"autoResumeLimitedThreads":false})
     };
+    // Threads carry on after an update by default (Settings can turn it off). Profiles seeded
+    // before that default get it once; a later choice is never overwritten.
+    let marker = dir.join("userdata/arca-seed-v2");
+    let first_v2 = !marker.exists();
+    if first_v2 {
+        settings["continueThreadsAfterServerUpdate"] = json!(true);
+    }
     ensure_language(&mut settings);
     let codex = home.join(".npm-global/bin/codex");
     if codex.is_file() && settings["providerInstances"]["codex"]["config"]["binaryPath"].is_null() {
@@ -268,6 +334,9 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
         .open(&tmp)?;
     write!(f, "{settings}")?;
     fs::rename(tmp, path)?;
+    if first_v2 {
+        fs::write(marker, "")?;
+    }
     Ok(())
 }
 
@@ -292,6 +361,79 @@ mod tests {
                 "{driver}: {args}"
             );
         }
+    }
+
+    #[test]
+    fn arguments_added_after_the_rule_survive_a_restart() {
+        for driver in ["codex", "claudeAgent"] {
+            let args = format!("{} --chrome", language_args(driver));
+            assert_eq!(arca_extras(driver, &args), Some(" --chrome"), "{driver}");
+            assert_eq!(arca_extras(driver, &language_args(driver)), Some(""));
+            let mut settings = json!({"providerInstances":{driver:{"driver":driver,"config":{"launchArgs":args}}}});
+            ensure_language(&mut settings);
+            assert_eq!(
+                settings["providerInstances"][driver]["config"]["launchArgs"],
+                json!(format!("{} --chrome", language_args(driver)))
+            );
+        }
+        assert_eq!(arca_extras("claudeAgent", "--model opus"), None);
+    }
+
+    #[test]
+    fn threads_continue_after_an_update_unless_the_user_turned_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("userdata")).unwrap();
+        let path = dir.path().join("userdata/settings.json");
+        // A profile seeded before the default changed.
+        fs::write(
+            &path,
+            r#"{"providerInstances":{},"continueThreadsAfterServerUpdate":false}"#,
+        )
+        .unwrap();
+        seed_settings(dir.path(), home.path()).unwrap();
+        let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read()["continueThreadsAfterServerUpdate"], true);
+        // The user turns it off in Settings; the next start keeps their choice.
+        let mut settings = read();
+        settings["continueThreadsAfterServerUpdate"] = json!(false);
+        fs::write(&path, settings.to_string()).unwrap();
+        seed_settings(dir.path(), home.path()).unwrap();
+        assert_eq!(read()["continueThreadsAfterServerUpdate"], false);
+        // A new profile starts on.
+        let fresh = tempfile::tempdir().unwrap();
+        fs::create_dir_all(fresh.path().join("userdata")).unwrap();
+        seed_settings(fresh.path(), home.path()).unwrap();
+        let fresh_settings: Value =
+            serde_json::from_slice(&fs::read(fresh.path().join("userdata/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(fresh_settings["continueThreadsAfterServerUpdate"], true);
+    }
+
+    #[test]
+    fn engine_log_is_private_appended_and_rotated_when_large() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        drop(open_log(&logs, "engine.log").unwrap());
+        let path = logs.join("engine.log");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::write(&path, vec![b'x'; (LOG_LIMIT + 1) as usize]).unwrap();
+        drop(open_log(&logs, "engine.log").unwrap());
+        assert!(fs::metadata(logs.join("engine.log.1")).unwrap().len() > LOG_LIMIT);
+        assert!(fs::metadata(&path).unwrap().len() < 100);
+        // Appending keeps the earlier run's lines.
+        drop(open_log(&logs, "engine.log").unwrap());
+        assert_eq!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .matches("--- start")
+                .count(),
+            2
+        );
     }
 
     #[test]
