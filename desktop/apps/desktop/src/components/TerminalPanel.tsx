@@ -3,11 +3,11 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { imeActive, useRegisterCommands } from "../data/commandPalette";
-import type { DesktopData } from "../data/contract";
+import type { DesktopData, ProjectAction, ProjectActions } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import { readTabs, saveTabs, terminalLimit } from "./terminalTabs";
-import { terminalUrlDetector } from "./previewUrl";
+import { previewUrl, terminalUrlDetector } from "./previewUrl";
 import "../styles/terminal-preview.css";
 
 function theme() {
@@ -34,6 +34,46 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
   const active = tabs.active;
   const enabled = Boolean(threadId && data.openTerminal);
   useEffect(() => { saveTabs(key, tabs); }, [key, tabs]);
+  // Project actions (T3 scripts): each run gets its own tab when one is free and types the saved
+  // command once that tab's shell is attached.
+  const [actions, setActions] = useState<ProjectActions | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
+  const pending = useRef(new Map<number, ProjectAction>());
+  useEffect(() => {
+    if (!threadId || !data.projectActions) { setActions(null); return; }
+    let live = true;
+    data.projectActions(threadId).then(v => { if (live) setActions(v); }, () => { if (live) setActions(null); });
+    return () => { live = false; };
+  }, [data, threadId]);
+  const runAction = (action: ProjectAction) => {
+    setActionsOpen(false); setActionFailed(false);
+    if (!threadId || !action.id || !data.runProjectAction || closing) return;
+    const url = action.previewUrl ? previewUrl(action.previewUrl) : null;
+    if (url) { if (action.autoOpenPreview) onPreview(url); else setServer(url); }
+    if (tabs.items.length < terminalLimit) {
+      let slot = 0;
+      while (tabs.items.some(tab => tab.slot === slot)) slot++;
+      pending.current.set(slot, action);
+      select(slot);
+      setFresh(slot);
+      setTabs(value => ({ ...value, items: [...value.items, { slot, name: action.name }], active: slot }));
+    } else {
+      data.runProjectAction(threadId, active, action.id).catch(() => setActionFailed(true));
+    }
+  };
+  const ready = (slot: number) => {
+    const action = pending.current.get(slot);
+    if (!action?.id || !threadId || !data.runProjectAction) return;
+    pending.current.delete(slot);
+    data.runProjectAction(threadId, slot, action.id).catch(() => setActionFailed(true));
+  };
+  const importActions = async () => {
+    if (!threadId || !data.importProjectActions) return;
+    setActionFailed(false);
+    try { setActions(await data.importProjectActions(threadId)); } catch { setActionFailed(true); }
+  };
+  const saved = actions?.actions.filter(a => a.id) ?? [];
   const select = (slot: number) => {
     setFresh(null); setRename(null); setServer(null); setCwd(null); setCloseFailed(false);
     setTabs(value => ({ ...value, active: slot }));
@@ -46,7 +86,10 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
     setFresh(slot);
     setTabs(value => ({ ...value, items: [...value.items, { slot, name: "" }] }));
   };
-  useRegisterCommands("terminal", enabled && !closing && tabs.items.length < terminalLimit ? [{ id: "terminal-new", label: t("terminalNew"), shortcut: "⌘T", run: add }] : []);
+  useRegisterCommands("terminal", [
+    ...(enabled && !closing && tabs.items.length < terminalLimit ? [{ id: "terminal-new", label: t("terminalNew"), shortcut: "⌘T", run: add }] : []),
+    ...(enabled && !closing ? saved.map(a => ({ id: "action-" + a.id, label: t("actionRun").replace("{name}", a.name), run: () => runAction(a) })) : []),
+  ]);
   const closeTab = async () => {
     if (!threadId || !data.closeTerminal || closing) return;
     setClosing(true); setCloseFailed(false);
@@ -84,6 +127,19 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
       <button type="button" className="icon-button subtle" aria-label={t("terminalNew")} title={t("terminalNew") + " (⌘T)"} disabled={!enabled || closing || tabs.items.length >= terminalLimit} onClick={add}><Icon name="plus" /></button>
       {enabled && <button type="button" className="icon-button subtle" aria-label={t("terminalRename")} title={t("terminalRename")} disabled={closing} onClick={() => setRename(tabName(tabs.items.find(tab => tab.slot === active)!))}><Icon name="edit" /></button>}
       {data.closeTerminal && enabled && <button type="button" className="icon-button subtle" aria-label={t("terminalCloseTab")} title={t("terminalCloseTab")} disabled={closing} onClick={() => void closeTab()}><Icon name="close" /></button>}
+      {enabled && actions && (saved.length > 0 || actions.importable.length > 0 || actions.file === "invalid") && <span className="term-actions"
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActionsOpen(false); }}>
+        <button type="button" className="preview-text" aria-haspopup="menu" aria-expanded={actionsOpen} disabled={closing} onClick={() => setActionsOpen(open => !open)}>
+          <Icon name="play" />{t("actions")}</button>
+        {actionsOpen && <div role="menu" aria-label={t("actions")} className="term-actions-menu" onKeyDown={e => { if (e.key === "Escape") setActionsOpen(false); }}>
+          {saved.map(a => <button key={a.id} type="button" role="menuitem" title={a.command} onClick={() => runAction(a)}>
+            <b>{a.name}</b>{a.runOnWorktreeCreate && <small>{t("actionOnWorktree")}</small>}</button>)}
+          {actions.importable.length > 0 && data.importProjectActions && <button type="button" role="menuitem" className="term-actions-import" onClick={() => void importActions()}
+            title={actions.importable.map(a => a.name + ": " + a.command).join("\n")}>
+            {t("actionImport").replace("{count}", String(actions.importable.length))}</button>}
+          {actions.file === "invalid" && <p className="terminal-note" role="note">{t("actionFileInvalid")}</p>}
+        </div>}
+      </span>}
       <span className="terminal-folder" title={shownFolder ?? undefined}>{shownFolder && t("terminalIn").replace("{folder}", shownFolder.split("/").filter(Boolean).at(-1) ?? shownFolder)}</span>
       {data.closeTerminal && <><button className="preview-text" type="button" onClick={() => onPreview("")}>{t("previewManual")}</button>
       {server && <button className="preview-text detected-server" type="button" title={server} onClick={() => onPreview(server)}>{t("previewOpen")}</button>}</>}
@@ -94,16 +150,19 @@ export function TerminalPanel({ data, owner, threadId, folder, onClose, onPrevie
         onBlur={commitName} onKeyDown={e => { if (e.key === "Escape") setRename(null); }} />
     </form>}
     {closeFailed && <p role="alert" className="terminal-note">{t("terminalCloseFailed")}</p>}
+    {actionFailed && <p role="alert" className="terminal-note">{t("actionFailed")}</p>}
     {!threadId ? <p className="terminal-note">{t("terminalNoWorktree")}</p> : !data.openTerminal
       ? <p className="terminal-note">{t("terminalUnavailable")}</p>
-      : <TerminalBody key={active} open={data.openTerminal} threadId={threadId} slot={active} fresh={fresh === active} onUrl={setServer} onFolder={setCwd} />}
+      : <TerminalBody key={active} open={data.openTerminal} threadId={threadId} slot={active} fresh={fresh === active} onUrl={setServer} onFolder={setCwd} onReady={ready} />}
   </section>;
 }
 
-function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder }: {
+function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder, onReady }: {
   open: NonNullable<DesktopData["openTerminal"]>; threadId: string; slot: number; fresh: boolean;
-  onUrl(url: string): void; onFolder(cwd: string): void;
+  onUrl(url: string): void; onFolder(cwd: string): void; onReady?(slot: number): void;
 }) {
+  const readyRef = useRef(onReady);
+  readyRef.current = onReady;
   const { t } = useLanguage();
   const host = useRef<HTMLDivElement>(null);
   const [ended, setEnded] = useState<"exit" | "error" | null>(null);
@@ -121,7 +180,7 @@ function TerminalBody({ open, threadId, slot, fresh, onUrl, onFolder }: {
       term.write(chunk);
       const url = detect(chunk);
       if (url) onUrl(url);
-    }, reason => { term.options.disableStdin = true; setEnded(reason); }, onFolder);
+    }, reason => { term.options.disableStdin = true; setEnded(reason); }, cwd => { onFolder(cwd); readyRef.current?.(slot); });
     const typed = term.onData(chunk => session.write(chunk));
     const resized = term.onResize(({ cols, rows }) => session.resize(cols, rows));
     const observer = new ResizeObserver(() => { try { fit.fit(); } catch { /* hidden */ } });

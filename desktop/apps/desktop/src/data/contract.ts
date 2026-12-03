@@ -131,6 +131,10 @@ export type BriefingSource = {
 };
 export type BriefingMessageMeta = { id: string; kind: "morning" | "deadline" | "manual"; sources: BriefingSource[] };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
+/** A project action (T3 `scripts`): `id` is null for a `t3.json` action not saved yet. */
+export type ProjectAction = { id: string | null; name: string; command: string; icon: "play" | "test" | "lint" | "configure" | "build" | "debug";
+  runOnWorktreeCreate: boolean; previewUrl: string | null; autoOpenPreview: boolean };
+export type ProjectActions = { actions: ProjectAction[]; file: "missing" | "invalid" | "valid"; importable: ProjectAction[] };
 /** A folder the chat works in (a T3 project). */
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
 export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
@@ -366,6 +370,12 @@ export interface DesktopData {
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
   openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
   closeTerminal?(threadId: string, slot: number): Promise<void>;
+  /** The project actions for a terminal's folder (thread, project:<id>); none for Scratch. */
+  projectActions?(terminalId: string): Promise<ProjectActions>;
+  /** Saves the `t3.json` actions for the project; new worktrees then run its setup action. */
+  importProjectActions?(terminalId: string): Promise<ProjectActions>;
+  /** Types a saved action's command into a terminal tab. */
+  runProjectAction?(terminalId: string, slot: number, actionId: string): Promise<void>;
   /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
   readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */

@@ -19,3 +19,12 @@
 .dev-preview webview { display: flex; flex: 1; min-height: 0; }
 .chat-stage:has(.dev-preview) .quest-panel { display: none; }
 @media (max-width: 860px) { .dev-preview { position: absolute; inset: 0 0 0 auto; width: min(100%, 560px); z-index: 30; } }
+.term-actions { position: relative; flex-shrink: 0; }
+.term-actions > .preview-text { display: inline-flex; align-items: center; gap: 4px; }
+.term-actions > .preview-text .icon { width: 12px; height: 12px; }
+.term-actions-menu { position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 20; display: grid; min-width: 220px; max-width: 320px; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 14%); }
+.term-actions-menu [role="menuitem"] { display: grid; gap: 1px; padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: 13px/18px var(--font); text-align: start; cursor: pointer; }
+.term-actions-menu [role="menuitem"]:hover, .term-actions-menu [role="menuitem"]:focus-visible { background: var(--surface3); }
+.term-actions-menu b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-actions-menu small { color: var(--mute); font-size: 11px; }
+.term-actions-import { color: var(--link) !important; border-top: 1px solid var(--line) !important; border-radius: 0 0 7px 7px !important; }

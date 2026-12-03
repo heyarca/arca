@@ -277,6 +277,12 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
         .route("/v3/chat/terminal/{id}/close", post(terminal::close))
         .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
+        .route("/v3/chat/terminal/{id}/actions", get(terminal::actions))
+        .route(
+            "/v3/chat/terminal/{id}/actions/import",
+            post(terminal::import_actions),
+        )
+        .route("/v3/chat/terminal/{id}/run", post(terminal::run))
         .route(
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),
