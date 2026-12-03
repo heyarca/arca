@@ -30,7 +30,7 @@ export function useChat(data: DesktopData) {
   const [detail, setDetail] = useState<ChatThread | null>(null);
   const [projects, setProjects] = useState<ChatProject[]>([]);
   /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
-  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
+  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null; worktreePath?: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
   const targetRef = useRef(target);
   targetRef.current = target;
   const mounted = useRef(true);
@@ -336,7 +336,8 @@ export function useChat(data: DesktopData) {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}) });
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
+          ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
@@ -506,9 +507,11 @@ export function useChat(data: DesktopData) {
     target,
     /// Opens a new chat in this project (null: Scratch).
     newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder", baseRef: null }); },
-    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null })),
+    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null, worktreePath: null })),
     /// The branch a new worktree starts from (null: the project's current branch).
-    setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef })),
+    setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef, worktreePath: null })),
+    /// Reuse this existing worktree of the project instead of making a new one (null: make one).
+    setWorktreePath: (worktreePath: string | null) => setTarget((current) => ({ ...current, worktreePath, baseRef: null })),
     /// The worktree a deleted chat left behind because it held unsaved changes.
     keptWorktree, dismissKeptWorktree: () => setKeptWorktree(null),
     pending,

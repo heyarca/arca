@@ -124,3 +124,14 @@
 .git-form .git-checkbox { display: flex; align-items: center; }
 .git-primary, .git-primary:hover { background: var(--primaryButton); color: var(--primaryGlyph); }
 .git-card button:disabled { opacity: .45; }
+.git-picker { display: grid; gap: 6px; }
+.git-branch-search { display: flex; gap: 6px; align-items: center; }
+.git-branch-search input { flex: 1; min-width: 0; padding: 5px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--surface); font: inherit; }
+.git-remote { color: var(--dim); }
+.git-files { display: grid; gap: 2px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; max-height: 160px; overflow: auto; }
+.git-files legend { padding: 0 4px; color: var(--dim); font-size: 12px; }
+.git-files code { overflow-wrap: anywhere; }
+.git-then { justify-self: start; display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.git-then [role="radio"] { padding: 3px 10px; border: 0; border-radius: 999px; background: none; color: var(--dim); font: 500 12px/16px var(--font); cursor: pointer; }
+.git-then [aria-checked="true"] { background: var(--bg, var(--surface2)); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+.git-then [role="radio"]:disabled { opacity: .45; cursor: default; }

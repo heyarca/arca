@@ -266,6 +266,10 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/projects/{id}", post(projects::edit))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
         .route(
+            "/v3/chat/projects/{id}/worktrees/cleanup",
+            post(projects::cleanup_worktrees),
+        )
+        .route(
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
         )
@@ -288,15 +292,39 @@ fn chat_router(app: App) -> Router {
         )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
+        .route("/v3/chat/threads/{id}/git/live", get(git::live))
+        .route("/v3/chat/threads/{id}/pr", get(git::pull_request))
+        .route("/v3/chat/threads/{id}/review", get(git::review))
+        .route(
+            "/v3/chat/threads/{id}/review/commits",
+            get(git::review_commits),
+        )
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
+        .route("/v3/chat/files/read", get(projects::read_file))
+        .route(
+            "/v3/chat/threads/{id}/renders/{file}",
+            get(projects::render_page),
+        )
+        .route("/v3/chat/files/entries", get(projects::entries))
+        .route("/v3/chat/files/find", get(projects::find))
+        .route("/v3/chat/files/grep", get(projects::grep))
+        .route("/v3/chat/editors", get(projects::editors))
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
         .route("/v3/chat/terminal/{id}/close", post(terminal::close))
         .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
+        .route("/v3/chat/terminal/{id}/actions", get(terminal::actions))
+        .route(
+            "/v3/chat/terminal/{id}/actions/import",
+            post(terminal::import_actions),
+        )
+        .route("/v3/chat/terminal/{id}/run", post(terminal::run))
+        .route("/v3/chat/terminal/{id}/clear", post(terminal::clear))
+        .route("/v3/chat/preview/servers", get(terminal::servers))
         .route(
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),
@@ -621,6 +649,7 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         "additions":i["additions"],"deletions":i["deletions"],
         "childThreadId":i["childThreadId"],"result":clip(&i["result"]),"steps":steps,
         "startedAt":i["startedAt"],"completedAt":i["completedAt"],
+        "htmlRender":projects::html_render(i),
     }))
 }
 /// The suffix T3 appends to text it cut for transport. Its single-item read keeps the first
@@ -809,6 +838,9 @@ pub(super) struct Selection {
     /// A new worktree starts from this local branch; unset means the project's current branch.
     #[serde(default, rename = "baseRef")]
     base_ref: Option<String>,
+    /// Reuse this existing worktree of the project instead of making a new one.
+    #[serde(default, rename = "worktreePath")]
+    worktree_path: Option<String>,
     /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
     #[serde(rename = "interactionMode")]
     interaction: Option<String>,
@@ -872,6 +904,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         sel.project.as_deref(),
         sel.workspace.as_deref() == Some("worktree"),
         sel.base_ref.as_deref(),
+        sel.worktree_path.as_deref(),
     )
     .await?;
     let id = random_id();

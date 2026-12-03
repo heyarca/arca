@@ -177,24 +177,48 @@ export type BriefingSource = {
 };
 export type BriefingMessageMeta = { id: string; kind: "morning" | "deadline" | "manual"; sources: BriefingSource[] };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
+export type LocalServer = { url: string; port: number; processName: string | null; fromTerminal: boolean; fromAgent: boolean };
+/** A project action (T3 `scripts`): `id` is null for a `t3.json` action not saved yet. */
+export type ProjectAction = { id: string | null; name: string; command: string; icon: "play" | "test" | "lint" | "configure" | "build" | "debug";
+  runOnWorktreeCreate: boolean; previewUrl: string | null; autoOpenPreview: boolean };
+export type ProjectActions = { actions: ProjectAction[]; file: "missing" | "invalid" | "valid"; importable: ProjectAction[] };
 /** A folder the chat works in (a T3 project). */
 export type ProjectIcon = { kind: "emoji"; emoji: string } | { kind: "monogram"; text: string; color: string };
 export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean; pinned?: boolean; projectIcon?: ProjectIcon | null; archived?: boolean };
 export type ProjectChange = { title?: string; remove?: boolean; restore?: boolean; pinned?: boolean; projectIcon?: ProjectIcon; clearIcon?: boolean };
 export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =
-  | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
+  /** An empty `message` lets the engine write it; `then` also pushes, or pushes and opens a PR. */
+  | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean; then?: "push" | "pr" }
   | { kind: "push"; branch: string }
   | { kind: "pull"; branch: string }
   | { kind: "switchBranch"; branch: string; name: string }
-  | { kind: "createPr"; branch: string; title: string; body: string };
-export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "failed";
-export type GitBranches = { current: string | null; branches: string[] };
+  | { kind: "createBranch"; branch: string; name: string }
+  | { kind: "createPr"; branch: string; title: string; body: string }
+  /** Creates a GitHub repository for a folder with no remote and pushes it; private unless `public`. */
+  | { kind: "publish"; branch: string; repository: string; public: boolean };
+export type GitIssue = "busy" | "updateRequired" | "otherStaged" | "ghMissing" | "credentials" | "nothing" | "filesChanged" | "branchChanged" | "noRemote" | "auth" | "rejected" | "message" | "title" | "branchName" | "branchExists" | "hasRemote" | "repositoryName" | "failed";
+/** `remotes` are remote branches without a local one; switching to one checks it out as a tracking branch. */
+/** The open pull request of a thread's branch (read-only view). */
+export type PullRequestView = { number: number; repository: string; title: string; body: string; url: string | null; state: "open" | "closed" | "merged";
+  isDraft: boolean; author: string | null; mergeability: "mergeable" | "conflicting" | "unknown"; additions: number; deletions: number; changedFiles: number;
+  headBranch: string; baseBranch: string; reviewers: string[]; commentCount: number | null;
+  checks: { name: string; status: "pending" | "action-required" | "success" | "failure" | "skipped" | "neutral" | "cancelled"; url: string | null; required: boolean }[];
+  comments: { author: string | null; body: string; createdAt: string; path: string | null; reviewState: string | null; url: string | null }[] };
+export type GitBranches = { current: string | null; branches: string[]; remotes?: string[];
+  /** Project branches only: the project's other worktrees; `inUse` means a thread works in it. */
+  worktrees?: { branch: string; path: string; inUse: boolean }[] };
 /** `message` is the engine's own text for pull/switch failures (dirty tree, conflicts); shown as-is. */
-export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null };
+export type GitResult = { error: GitIssue; message?: string } | { kind: "committed"; sha: string; pushed?: boolean; branch?: string | null; pr?: string | null } | { kind: "pushed" } | { kind: "pulled"; upToDate: boolean } | { kind: "switched"; branch: string } | { kind: "pr"; status: "opened_existing" | "created"; url: string | null } | { kind: "published"; url: string | null; repository: string | null };
 export type RevertPreview = { checkpointId: string; latestRunId: string; files: string[]; possiblyCleaned?: string[] };
 export type RevertStatus = "pending" | "restored" | "partial" | "failed" | "superseded";
 export type ChatDiff = { diff: string; repositories: { name: string; relativePath: string; diff: string }[] };
+/** A diff source of the thread's checkout beside its turns (T3's diff picker). */
+export type ReviewSource = { kind: "working-tree" | "branch-range" } | { kind: "commit"; sha: string };
+/** `title` names the source (the commit subject, or "Changes vs main"); `truncated` means the engine shortened it. */
+export type ReviewDiff = ChatDiff & { truncated: boolean; title: string | null; baseRef: string | null };
+export type BranchCommit = { sha: string; subject: string; committedAt: string };
+export type DiffOptions = { ignoreWhitespace?: boolean };
 /** One work-log row (T3's work log), streamed while a turn runs and stored on the thread. */
 export type ChatActivity = {
   id: string;
@@ -215,6 +239,8 @@ export type ChatActivity = {
   result?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
+  /** A visual reply this tool published (T3 html_render); `renderUrl` loads its page. */
+  htmlRender?: { id: string; title: string; height: number } | null;
 };
 /** One command's output, read on demand. `outputTruncated` means the engine sent only the first 256 KiB. */
 export type WorkOutput = { output: string | null; outputTruncated: boolean; exitCode?: number | null; status?: string | null };
@@ -232,6 +258,8 @@ export type ChatSelection = {
   workspace?: "folder" | "worktree";
   /** A new worktree starts from this local branch; unset means the project's current branch. */
   baseRef?: string;
+  /** Reuses this existing worktree of the project (one `projectBranches` listed) instead of making one. */
+  worktreePath?: string;
   /** "plan" asks for a plan first; the thread keeps the mode until it changes. */
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
@@ -279,6 +307,11 @@ export type SkillEntry = {
 /** Where the composer's `@` and `/` menus look: the open thread's folder, else the chosen project's. */
 export type ComposerScope = { threadId?: string | null; projectId?: string | null; provider?: string | null };
 export type ComposerFile = { path: string; kind: "file" | "directory" };
+/** One file for the viewer. `text` is set for text files (first 2 MiB; `truncated` says it was cut). */
+export type WorkspaceFile = { path: string; relativePath: string; kind: "text" | "image" | "pdf" | "binary"; text?: string; truncated: boolean; size: number; mtimeMs: number };
+export type FileEntry = ComposerFile & { ignored?: boolean };
+export type ContentMatch = { path: string; lineNumber: number; lineContent: string; matchRanges: { start: number; end: number }[] };
+export type ContentSearch = { query: string; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean };
 /** A provider's `/` commands and the skills a person may invoke, as the engine scanned them for the folder. */
 export type ComposerCommands = {
   commands: { name: string; description?: string | null; hint?: string | null }[];
@@ -378,6 +411,8 @@ export interface DesktopData {
   sendFollowUp?(threadId: string, text: string, mode: FollowUpMode, selection?: ChatSelection, attachments?: ChatUpload[], messageId?: string): Promise<void>;
   /** Where a sent image of this thread loads from. Present only where the host sends attachments, so it also turns them on. */
   attachmentUrl?(threadId: string, attachmentId: string): string;
+  /** Where a visual reply's sandboxed page loads from. */
+  renderUrl?(threadId: string, renderId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
   /** Ends a turn that ignored Stop and kills the agent's processes (shared processes keep running). */
@@ -411,11 +446,21 @@ export interface DesktopData {
   revealProject?(projectId: string): Promise<void>;
   threadGit?(id: string, signal?: AbortSignal): Promise<GitStatus | null>;
   runGit?(id: string, action: GitAction): Promise<GitResult>;
+  /** The open pull request of the thread's branch, with checks and comments; null when there is none. */
+  threadPullRequest?(id: string): Promise<PullRequestView | null>;
+  /** Pushes the card's status whenever the engine sees the checkout change (T3 subscribeVcsStatus); returns a stop function. */
+  watchThreadGit?(id: string, onStatus: (status: GitStatus | null) => void): () => void;
   threadBranches?(id: string, signal?: AbortSignal): Promise<GitBranches>;
   /** The local branches of a project's folder, for choosing where a new worktree starts. */
   projectBranches?(projectId: string, signal?: AbortSignal): Promise<GitBranches>;
-  threadDiff?(threadId: string): Promise<ChatDiff>;
-  turnDiff?(threadId: string, runId: string): Promise<ChatDiff>;
+  /** Removes the project's worktrees no thread uses and that hold nothing uncommitted; `kept` had changes. */
+  cleanupWorktrees?(projectId: string): Promise<{ removed: string[]; kept: string[] }>;
+  threadDiff?(threadId: string, options?: DiffOptions): Promise<ChatDiff>;
+  turnDiff?(threadId: string, runId: string, options?: DiffOptions): Promise<ChatDiff>;
+  /** Uncommitted changes, changes against the base branch, or one commit of the thread's folder. */
+  reviewDiff?(threadId: string, source: ReviewSource, options?: DiffOptions): Promise<ReviewDiff>;
+  /** The branch's own commits for the Commits source, newest first (at most 100). */
+  branchCommits?(threadId: string): Promise<{ commits: BranchCommit[]; truncated: boolean }>;
   workOutput?(threadId: string, itemId: string): Promise<WorkOutput>;
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
@@ -431,12 +476,32 @@ export interface DesktopData {
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
   openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
   closeTerminal?(threadId: string, slot: number): Promise<void>;
+  /** Local dev servers the engine found listening on this Mac (loopback only). */
+  localServers?(): Promise<{ servers: LocalServer[] }>;
+  /** Clears a terminal tab's scrollback (T3 terminal.clear). */
+  clearTerminal?(threadId: string, slot: number): Promise<void>;
+  /** The project actions for a terminal's folder (thread, project:<id>); none for Scratch. */
+  projectActions?(terminalId: string): Promise<ProjectActions>;
+  /** Saves the `t3.json` actions for the project; new worktrees then run its setup action. */
+  importProjectActions?(terminalId: string): Promise<ProjectActions>;
+  /** Types a saved action's command into a terminal tab. */
+  runProjectAction?(terminalId: string, slot: number, actionId: string): Promise<void>;
   /** Reads a Markdown file the agent linked or wrote; `watch` reports later changes. */
   readMarkdownFile?(path: string, threadId: string): Promise<{ path: string; markdown: string; mtimeMs: number }>;
   /** A loadable URL for an image a Markdown file shows (served from the agent folders). */
   markdownImageUrl?(src: string, filePath: string, threadId: string): string | null;
-  /** Opens one file in the first editor found on this Mac. */
-  openFileInEditor?(path: string, threadId: string): Promise<void>;
+  /** Opens one file in an editor found on this Mac (the first unless `editor` names one), at a line when given. */
+  openFileInEditor?(path: string, threadId: string, at?: { editor?: string; line?: number; column?: number }): Promise<void>;
+  /** The editors the engine found on this Mac (T3 editor ids, e.g. "cursor", "vscode", "file-manager"). */
+  listEditors?(): Promise<string[]>;
+  /** Any file of a chat's folder for the viewer. `scope` is a thread id or project:<id>. */
+  readWorkspaceFile?(path: string, scope: string): Promise<WorkspaceFile>;
+  /** One folder level of the file tree ("" is the top). */
+  listFiles?(scope: string, dir: string): Promise<{ entries: FileEntry[]; truncated: boolean }>;
+  /** Files and folders by name (⌘P). */
+  findFiles?(scope: string, query: string): Promise<{ entries: FileEntry[]; truncated: boolean }>;
+  /** Matching lines across the folder (⇧⌘F). */
+  searchFileContents?(scope: string, search: ContentSearch): Promise<{ matches: ContentMatch[]; truncated: boolean; regexError?: string | null }>;
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;

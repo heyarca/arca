@@ -361,6 +361,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
+    ...(options.baseUrl ? { renderUrl: (threadId: string, renderId: string) =>
+      `${options.baseUrl}${threadPath(threadId)}/renders/${encodeURIComponent(renderId)}` } : {}),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
     forceStopChatRun: (id, runId) => daemon().json("POST", threadPath(id) + "/force-stop", runId ? { runId } : {}),
@@ -393,10 +395,38 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(shell.revealProject ? { revealProject: (id: string) => shell.revealProject!(id) } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
+    threadPullRequest: (id) => daemon().json("GET", threadPath(id) + "/pr"),
+    watchThreadGit: (id, onStatus) => {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await daemon().openEvents(threadPath(id) + "/git/live", null, controller.signal);
+          const reader = response.body?.getReader();
+          if (!reader) return;
+          const parser = createSseParser((event) => {
+            if (event.name !== "status" || controller.signal.aborted) return;
+            // "null" means the folder is no longer a Git checkout; anything unreadable is skipped.
+            if (event.data.trim() === "null") { onStatus(null); return; }
+            const status = parseJson<import("../../../desktop/src/data/contract").GitStatus>(event.data);
+            if (status && typeof status === "object") onStatus(status);
+          });
+          for (;;) { const part = await reader.read(); if (part.done) break; parser.push(part.value); }
+        } catch { /* The card keeps its last read; the next turn reads again. */ }
+      })();
+      return () => controller.abort();
+    },
+    cleanupWorktrees: (id) => daemon().json("POST", "/v3/chat/projects/" + encodeURIComponent(id) + "/worktrees/cleanup", {}),
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
-    threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
-    turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),
+    threadDiff: (id, options) => daemon().json("GET", threadPath(id) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    turnDiff: (id, run, options) => daemon().json("GET", runPath(id, run) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    reviewDiff: (id, source, options) => {
+      const q = new URLSearchParams({ source: source.kind });
+      if (source.kind === "commit") q.set("commit", source.sha);
+      if (options?.ignoreWhitespace) q.set("ignoreWhitespace", "true");
+      return daemon().json("GET", threadPath(id) + "/review?" + q);
+    },
+    branchCommits: (id) => daemon().json("GET", threadPath(id) + "/review/commits"),
     workOutput: (id, item) => daemon().json("GET", threadPath(id) + "/work/" + encodeURIComponent(item)),
     previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
     revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),
@@ -405,6 +435,11 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
     closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
+    localServers: () => daemon().json("GET", "/v3/chat/preview/servers"),
+    clearTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/clear", { slot }),
+    projectActions: (id) => daemon().json("GET", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions"),
+    importProjectActions: (id) => daemon().json("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions/import", {}),
+    runProjectAction: (id, slot, action) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/run", { slot, action }),
     openTerminal: (id, size, onOutput, onEnd, onFolder) => {
       const path = "/v3/chat/terminal/" + encodeURIComponent(id);
       const slot = size.slot ?? 0;
@@ -426,6 +461,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
             const frame = parseJson<{ type: string; data?: string; snapshot?: { history?: string; cwd?: string; status?: string } }>(event.data);
             if (frame?.type === "exited" || frame?.type === "closed") { finish("exit"); return; }
             if (frame?.type === "error") { finish("error"); return; }
+            // Scrollback cleared in the engine (any viewer): wipe screen and saved lines here too.
+            if (frame?.type === "cleared") { onOutput("\x1b[H\x1b[2J\x1b[3J"); return; }
             if (frame?.type === "output" && frame.data) onOutput(frame.data);
             else if (frame?.snapshot) {
               if (frame.snapshot.cwd) onFolder?.(frame.snapshot.cwd);
@@ -463,7 +500,13 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const absolute = src.startsWith("/") ? src : dir + src.replace(/^\.\//, "");
       return `${options.baseUrl}/v3/chat/files/image?path=${encodeURIComponent(absolute)}&threadId=${encodeURIComponent(threadId)}`;
     } } : {}),
-    openFileInEditor: async (path, threadId) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId }); },
+    openFileInEditor: async (path, threadId, at) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId, ...at }); },
+    listEditors: () => daemon().json("GET", "/v3/chat/editors"),
+    readWorkspaceFile: (path, scope) => daemon().json("GET", "/v3/chat/files/read?" + new URLSearchParams({ path, threadId: scope })),
+    listFiles: (scope, dir) => daemon().json("GET", "/v3/chat/files/entries?" + new URLSearchParams({ threadId: scope, dir })),
+    findFiles: (scope, q) => daemon().json("GET", "/v3/chat/files/find?" + new URLSearchParams({ threadId: scope, q })),
+    searchFileContents: (scope, search) => daemon().json("GET", "/v3/chat/files/grep?" + new URLSearchParams({ threadId: scope, q: search.query,
+      caseSensitive: String(Boolean(search.caseSensitive)), wholeWord: String(Boolean(search.wholeWord)), regex: String(Boolean(search.regex)) })),
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
