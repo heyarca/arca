@@ -131,6 +131,7 @@ export type BriefingSource = {
 };
 export type BriefingMessageMeta = { id: string; kind: "morning" | "deadline" | "manual"; sources: BriefingSource[] };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
+export type LocalServer = { url: string; port: number; processName: string | null; fromTerminal: boolean; fromAgent: boolean };
 /** A project action (T3 `scripts`): `id` is null for a `t3.json` action not saved yet. */
 export type ProjectAction = { id: string | null; name: string; command: string; icon: "play" | "test" | "lint" | "configure" | "build" | "debug";
   runOnWorktreeCreate: boolean; previewUrl: string | null; autoOpenPreview: boolean };
@@ -383,6 +384,8 @@ export interface DesktopData {
   /** The engine PTY for a thread, project:<id> or scratch. Its snapshot reports the actual cwd. */
   openTerminal?(threadId: string, size: { cols: number; rows: number; slot?: number; resume?: boolean }, onOutput: (data: string) => void, onEnd: (reason: "exit" | "error") => void, onFolder?: (cwd: string) => void): TerminalSession;
   closeTerminal?(threadId: string, slot: number): Promise<void>;
+  /** Local dev servers the engine found listening on this Mac (loopback only). */
+  localServers?(): Promise<{ servers: LocalServer[] }>;
   /** Clears a terminal tab's scrollback (T3 terminal.clear). */
   clearTerminal?(threadId: string, slot: number): Promise<void>;
   /** The project actions for a terminal's folder (thread, project:<id>); none for Scratch. */

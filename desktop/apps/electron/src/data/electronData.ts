@@ -417,6 +417,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
     closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
+    localServers: () => daemon().json("GET", "/v3/chat/preview/servers"),
     clearTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/clear", { slot }),
     projectActions: (id) => daemon().json("GET", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions"),
     importProjectActions: (id) => daemon().json("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions/import", {}),

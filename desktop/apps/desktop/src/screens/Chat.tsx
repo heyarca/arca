@@ -547,7 +547,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     {diffPanel && diffPanel.thread === chat.selectedId && chat.detail?.id === diffPanel.thread &&
       <CheckpointPanel key={diffPanel.thread + (diffPanel.run ?? "") + (restore?.revision ?? 0)} data={data} thread={chat.detail} initialRun={diffPanel.run} onClose={() => setDiffPanel(null)} onComment={appendDraft}
         onOpenFile={data.readWorkspaceFile ? (path) => showMarkdown(threadFolder && !path.startsWith("/") ? `${threadFolder}/${path}` : path) : undefined} />}
-    {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={JSON.stringify(preview)} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
+    {preview?.context === terminalContext && !mdFile && !diffPanel && <Suspense fallback={null}><PreviewPanel key={preview.context} initial={preview.url} data={data} onClose={() => setPreview(null)} /></Suspense>}
     {files && fileScope && !mdFile && !diffPanel && <Suspense fallback={null}><FileBrowser key={fileScope} data={data} scope={fileScope} mode={files} onMode={setFiles} onOpen={showMarkdown} onClose={() => setFiles(null)} /></Suspense>}
     {mdFile && (fileScope ?? chat.selectedId) && <Suspense fallback={null}><FilePanel key={mdFile} data={data} path={mdFile} threadId={(fileScope ?? chat.selectedId)!} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
   </>);

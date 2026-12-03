@@ -527,3 +527,58 @@ mod action_tests {
         assert_eq!(script_id("!!!", &[]), "script");
     }
 }
+
+/// A local dev server the engine found listening (T3 `subscribeDiscoveredLocalServers`), kept
+/// only when it is a loopback http(s) URL the preview may load.
+fn local_servers(list: &Value) -> Vec<Value> {
+    list["servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let url = url::Url::parse(s["url"].as_str()?).ok()?;
+            let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
+            (matches!(url.scheme(), "http" | "https") && loopback && url.port().is_some()).then(
+                || {
+                    json!({"url":url.as_str(),"port":s["port"],"processName":s["processName"],
+                    "fromTerminal":!s["terminal"].is_null(),"fromAgent":s["agent"].is_object()})
+                },
+            )
+        })
+        .collect()
+}
+
+/// `GET /v3/chat/preview/servers`: the engine's current scan of local dev servers.
+pub(super) async fn servers(State(s): State<App>) -> Result<Json<Value>> {
+    let mut stream = s
+        .rpc()
+        .await?
+        .stream("subscribeDiscoveredLocalServers", &json!({}))
+        .await?;
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .map_err(|_| Failure("local server scan timed out"))?
+        .ok_or(Failure("local server scan ended"))??;
+    Ok(Json(json!({"servers":local_servers(&first)})))
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    #[test]
+    fn only_loopback_dev_servers_reach_the_preview() {
+        let list = json!({"scannedAt":"t","servers":[
+            {"host":"127.0.0.1","port":5173,"url":"http://127.0.0.1:5173/","processName":"node","pid":1,"terminal":{"threadId":"t","terminalId":"arca"}},
+            {"host":"localhost","port":3000,"url":"http://localhost:3000/","processName":null,"pid":null,"terminal":null,"agent":{"threadId":"t"}},
+            {"host":"0.0.0.0","port":8080,"url":"http://192.168.0.2:8080/","processName":"x","pid":2,"terminal":null},
+            {"host":"localhost","port":1,"url":"file:///etc/passwd","processName":null,"pid":null,"terminal":null}]});
+        assert_eq!(
+            local_servers(&list),
+            vec![
+                json!({"url":"http://127.0.0.1:5173/","port":5173,"processName":"node","fromTerminal":true,"fromAgent":false}),
+                json!({"url":"http://localhost:3000/","port":3000,"processName":null,"fromTerminal":false,"fromAgent":true}),
+            ]
+        );
+    }
+}
