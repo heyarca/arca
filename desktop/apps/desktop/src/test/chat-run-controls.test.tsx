@@ -74,3 +74,23 @@ it("shows the provider's busiest usage window and the context fill only when the
   expect(await screen.findByText("Context 90%")).toBeTruthy();
   expect(screen.queryByText(/used$/)).toBeNull();
 });
+
+it("quotes selected reply text into the composer, after what was already typed", async () => {
+  const thread: ChatThread = { id: "t", title: "Notes", status: "completed", createdAt: at, updatedAt: at,
+    messages: [user("q", "r1", "Say something"), { id: "a", runId: "r1", role: "assistant", markdown: "Ship the small version first.", createdAt: at }] };
+  render(<Chat data={fixtureData({ listChatThreads: async () => [thread], readChatThread: async () => structuredClone(thread) })} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+  const reply = await screen.findByText("Ship the small version first.");
+  const field = screen.getByLabelText(labels.talkToArca) as HTMLTextAreaElement;
+  fireEvent.input(field, { target: { value: "Why?" } });
+  const text = reply.firstChild!;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, 4);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(document);
+  fireEvent.click(await screen.findByRole("button", { name: labels.quoteReply }));
+  await waitFor(() => expect((screen.getByLabelText(labels.talkToArca) as HTMLTextAreaElement).value).toBe("Why?\n\n> Ship\n\n"));
+});

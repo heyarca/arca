@@ -112,11 +112,13 @@ function selectionAnchor(): { top: number; left: number } {
 // Floating selection bar (📌 Remember · ✨ Taste · ⚡ Execute) rendered as an
 // absolute overlay near the selection. The parent positions a relative
 // container; the chat keeps message refs on each message host element.
-export function HighlightBar({ container, onGesture }: {
+export function HighlightBar({ container, onGesture, onQuote }: {
   container: RefObject<HTMLElement | null>;
   onGesture: (action: HighlightAction, selection: HighlightSelection) => void;
+  /** Puts the selected text into the composer as a quote. */
+  onQuote?: (quote: string) => void;
 }) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [open, setOpen] = useState<{ selection: HighlightSelection; anchor: { top: number; left: number } } | null>(null);
 
   const refresh = useCallback(() => {
@@ -158,6 +160,11 @@ export function HighlightBar({ container, onGesture }: {
             <span>{brainLabel(ACTION_LABELS[action], lang)}</span>
           </button>
         ))}
+        {onQuote && <button type="button" className="gesture-highlight-action" onClick={() => {
+          onQuote(open.selection.quote);
+          document.getSelection()?.removeAllRanges();
+          setOpen(null);
+        }}><span className="gesture-emoji" aria-hidden="true">❝</span><span>{t("quoteReply")}</span></button>}
       </div>
     </div>
   );

@@ -9,6 +9,7 @@
   "questionSend": "답변 보내기",
   "questionAnswered": "답변을 보냈습니다",
   "questionAnswerFailed": "답변을 보내지 못했습니다. 다시 시도해 주세요.",
+  "quoteReply": "인용",
   "workStopWorker": "중지",
   "imageSave": "이미지 저장",
   "modelEffortNow": "추론 강도: {level}",

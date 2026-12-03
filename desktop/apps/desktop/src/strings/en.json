@@ -9,6 +9,7 @@
   "questionSend": "Send answer",
   "questionAnswered": "Answer sent",
   "questionAnswerFailed": "Could not send your answer. Try again.",
+  "quoteReply": "Quote",
   "workStopWorker": "Stop",
   "imageSave": "Save image",
   "modelEffortNow": "Effort: {level}",
