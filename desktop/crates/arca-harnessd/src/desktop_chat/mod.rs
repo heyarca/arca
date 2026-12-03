@@ -13,6 +13,7 @@ mod meetings;
 mod picker;
 mod projects;
 mod questions;
+mod runs;
 mod setup;
 mod talk;
 mod terminal;
@@ -230,6 +231,9 @@ fn chat_router(app: App) -> Router {
             post(approvals::respond),
         )
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
+        .route("/v3/chat/threads/{id}/queue-resume", post(runs::resume_queue))
+        .route("/v3/chat/threads/{id}/fork", post(runs::fork))
         .route(
             "/v3/chat/attachments",
             post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(
@@ -688,6 +692,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
             .collect::<Vec<_>>()
     );
     view["pendingApprovals"] = json!(approvals::for_thread(&s, &p).await);
+    runs::annotate(&mut view, &p);
     view["reactions"] = reaction_state(receipts);
     view["plan"] = threads::active_plan(&p);
     view["runInProgress"] = json!(

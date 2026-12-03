@@ -45,7 +45,7 @@ export type ChatApproval = {
   threadId?: string; threadTitle?: string;
 };
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
-export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
+export type QueueAction = { type: "cancel" } | { type: "edit"; text: string } | { type: "send_now" } | { type: "reorder"; before: string | null };
 /** A file picked, pasted or dropped into the composer; its bytes go up when the message is sent. */
 export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob };
 /** A file stored with a sent message (T3 ChatAttachment); `previewUrl` is the local copy before the server has it. */
@@ -62,6 +62,16 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];
   pendingApprovals?: ChatApproval[];
+  /** Queued runs in delivery order (user messages only). */
+  queuedRuns?: string[];
+  /** The queue is paused (after Stop): nothing starts until it is resumed. */
+  queueHeld?: boolean;
+  /** How full the model's context window is (thread detail only). */
+  contextUsage?: { usedTokens: number; maxTokens: number; autoCompact?: boolean } | null;
+  /** The newest run ended on a provider usage limit; `resetAt` is when it frees up. */
+  limitHit?: { runId: string; message?: string | null; resetAt?: string | null } | null;
+  /** The run that ignored Stop; Force stop is offered for it. */
+  stopUnresponsive?: string | null;
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   checkpointTurns?: { runId: string; ordinal: number }[];
@@ -331,6 +341,12 @@ export interface DesktopData {
   attachmentUrl?(threadId: string, attachmentId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
+  /** Ends a turn that ignored Stop and kills the agent's processes (shared processes keep running). */
+  forceStopChatRun?(threadId: string, runId?: string | null): Promise<{ outcome: "killed" | "released" | "releasing" | "shared"; sharedWithThreadIds: string[] }>;
+  /** Starts a paused queue again. */
+  resumeChatQueue?(threadId: string): Promise<void>;
+  /** Copies the conversation up to a finished reply into a new thread; returns its id. */
+  forkChatThread?(threadId: string, runId: string): Promise<{ id: string }>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
   /** Adapters with keyed replies can send full snapshots to onReply instead of text deltas. */
   sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection,

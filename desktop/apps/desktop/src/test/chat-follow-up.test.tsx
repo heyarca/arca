@@ -18,7 +18,7 @@ it("queues and edits a follow-up, steers the active run, and cancels only the qu
   });
   const updateQueued = vi.fn<NonNullable<DesktopData["updateQueued"]>>(async (_id, run, action) => {
     if (action.type === "cancel") thread.messages = thread.messages.filter(m => m.runId !== run);
-    else thread.messages = thread.messages.map(m => m.runId === run ? { ...m, markdown: action.text } : m);
+    else if (action.type === "edit") thread.messages = thread.messages.map(m => m.runId === run ? { ...m, markdown: action.text } : m);
   });
   const stopChatRun = vi.fn();
   render(<Chat data={fixtureData({ sendFollowUp, updateQueued, stopChatRun,

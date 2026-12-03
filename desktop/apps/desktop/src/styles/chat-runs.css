@@ -20,3 +20,33 @@
 .chat-approval-actions button[data-tone="danger"] { color: #c0392b; }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .chat-approval-actions button[data-tone="danger"] { color: #ff8a73; } }
 .chat-approval-actions button:disabled { opacity: .5; cursor: default; }
+
+/* Copy and fork under a message; visible on hover or keyboard focus. */
+.message-actions { display: flex; align-items: center; gap: 10px; min-height: 18px; opacity: 0; transition: opacity .12s; color: var(--mute); font: 400 12px/18px var(--font); }
+[data-role="user"] .message-actions { justify-self: end; }
+li:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
+@media (hover: none) { .message-actions { opacity: 1; } }
+.message-actions button, .run-banner button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
+.message-actions button:disabled, .run-banner button:disabled { opacity: .5; cursor: default; }
+
+/* Paused queue and Force stop above the composer. */
+.run-banners { display: grid; gap: 6px; margin-bottom: 8px; }
+.run-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2); color: var(--ink); font: 500 13px/1.4 var(--font); }
+.run-banner-note { margin: 0; color: var(--mute); font: 500 12.5px/1.4 var(--font); }
+
+/* Syntax colors in chat code blocks (highlight.js tokens on the app palette). */
+.arca-markdown-code .hljs-keyword, .arca-markdown-code .hljs-selector-tag, .arca-markdown-code .hljs-built_in { color: #c0392b; }
+.arca-markdown-code .hljs-string, .arca-markdown-code .hljs-attr, .arca-markdown-code .hljs-regexp { color: #2f7d4f; }
+.arca-markdown-code .hljs-number, .arca-markdown-code .hljs-literal { color: #b45309; }
+.arca-markdown-code .hljs-comment, .arca-markdown-code .hljs-quote { color: var(--mute); font-style: italic; }
+.arca-markdown-code .hljs-title, .arca-markdown-code .hljs-function { color: #2563eb; }
+.arca-markdown-code .hljs-type, .arca-markdown-code .hljs-class { color: #7c3aed; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .arca-markdown-code .hljs-keyword, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-selector-tag, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-built_in { color: #ff8a73; }
+  :root:not([data-appearance="light"]) .arca-markdown-code .hljs-string, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-attr, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-regexp { color: #7ad89b; }
+  :root:not([data-appearance="light"]) .arca-markdown-code .hljs-number, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-literal { color: #f6b35e; }
+  :root:not([data-appearance="light"]) .arca-markdown-code .hljs-title, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-function { color: #82aaff; }
+  :root:not([data-appearance="light"]) .arca-markdown-code .hljs-type, :root:not([data-appearance="light"]) .arca-markdown-code .hljs-class { color: #c4a7ff; }
+}
+/* My own bubble is colored; its code keeps the bubble's ink. */
+[data-role="user"] .arca-markdown-code [class^="hljs-"], [data-role="user"] .arca-markdown-code [class*=" hljs-"] { color: inherit !important; font-style: normal; }

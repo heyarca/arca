@@ -12,6 +12,8 @@ import { ChatChoiceCard } from "../components/ChatChoiceCard";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
 import { ChatApprovalCard } from "../components/ChatApprovalCard";
+import { MessageActions } from "../components/MessageActions";
+import { RunBanners } from "../components/RunBanners";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -382,6 +384,18 @@ const askAboutRef = useRef(onAskAbout);
 askAboutRef.current = onAskAbout;
 const askAboutMessage = useCallback((message: ChatMessage) =>
     askAboutRef.current?.(`\n---\n${message.markdown.split("\n").map((line) => `> ${line}`).join("\n")}`), []);
+  // Stable across renders so memoized rows stay put while a reply streams.
+  const forkRef = useRef<(run: string) => Promise<void>>(async () => {});
+  forkRef.current = async (run: string) => {
+    const id = chat.selectedId;
+    if (!id || !data.forkChatThread) return;
+    try {
+      const forked = await data.forkChatThread(id, run);
+      void chat.loadThreads();
+      await chat.openThread(forked.id);
+    } catch { setNotice({ ok: false, text: t("forkFailed") }); }
+  };
+  const forkFrom = useCallback((run: string) => forkRef.current(run), []);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
   const press = (command: "diff" | "commit") => {
@@ -444,7 +458,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const runId = message.runId;
             const lastOfRun = runId && runId !== lastReply?.runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
+            const order = chat.detail?.id === thread.id ? chat.detail.queuedRuns : undefined;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
+              queue={message.delivery === "queued" ? order : undefined} canSteerNow={message.delivery === "queued" && Boolean(chat.detail?.activeRunId)}
+              onFork={data.forkChatThread ? forkFrom : undefined} forkRun={message.role === "assistant" && runId && lastOfRun && !briefing ? runId : undefined}
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
@@ -501,6 +518,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || textDrafts.current.get(draftScope) || ""}
           onDraftChange={text => { textDrafts.current.set(draftScope, text); }}
@@ -530,8 +548,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, queue, canSteerNow, onFork, forkRun }: {
   checkpoint?: ReactNode;
+  queue?: string[]; canSteerNow?: boolean;
+  /** Forks the conversation from a finished reply (a new thread opens). */
+  onFork?: (run: string) => Promise<void>; forkRun?: string;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
@@ -556,7 +577,9 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} />}
-        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
+        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
+        {!briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown && <MessageActions text={message.markdown} data={data}
+          onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {!briefingThread && message.role === "user" && (!message.delivery || message.delivery === "sending" && !message.attachments?.length) && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
@@ -567,11 +590,13 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   </li>;
 });
 
-function QueueControls({ message, run, update }: { message: ChatMessage; run: string; update: ChatState["updateQueued"] }) {
+function QueueControls({ message, run, update, queue, sendNow }: { message: ChatMessage; run: string; update: ChatState["updateQueued"]; queue?: string[]; sendNow?: boolean }) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const position = queue?.indexOf(run) ?? -1;
+  const act = async (action: Parameters<ChatState["updateQueued"]>[1]) => { setSaving(true); setFailed(!await update(run, action)); setSaving(false); };
   async function apply(text?: string) {
     setSaving(true);
     const ok = await update(run, text === undefined ? { type: "cancel" } : { type: "edit", text: text.trim() });
@@ -583,6 +608,9 @@ function QueueControls({ message, run, update }: { message: ChatMessage; run: st
     <span>{t("queueBadge")}</span>
     {draft === null ? <>
       <button type="button" disabled={saving} onClick={() => setDraft(message.markdown)}>{t("queuedEdit")}</button>
+      {sendNow && <button type="button" disabled={saving} onClick={() => void act({ type: "send_now" })}>{t("queueSendNow")}</button>}
+      {position > 0 && <button type="button" disabled={saving} onClick={() => void act({ type: "reorder", before: queue![position - 1]! })}>{t("queueMoveUp")}</button>}
+      {position >= 0 && position < queue!.length - 1 && <button type="button" disabled={saving} onClick={() => void act({ type: "reorder", before: queue![position + 2] ?? null })}>{t("queueMoveDown")}</button>}
       <button type="button" disabled={saving} onClick={() => void apply()}>{t("cancel")}</button>
     </> : <>
       <textarea aria-label={t("queuedEdit")} value={draft} onChange={e => setDraft(e.target.value)} />

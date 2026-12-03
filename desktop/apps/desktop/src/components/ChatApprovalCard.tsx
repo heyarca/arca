@@ -24,7 +24,7 @@ export function ChatApprovalCard({ approval, onRespond }: {
   const { t } = useLanguage();
   const [status, setStatus] = useState<"idle" | "saving" | "sent" | "error">("idle");
   const [why, setWhy] = useState(false);
-  const options = approval.options.length ? approval.options : DEFAULTS.map(decision => ({ decision }));
+  const options: ChatApproval["options"] = approval.options.length ? approval.options : DEFAULTS.map(decision => ({ decision }));
   const warning = approval.options.find(option => option.warning)?.warning;
   const busy = status === "saving" || status === "sent";
   const title = approval.appName || t(KIND[approval.kind] ?? "approvalKindRequest");
@@ -43,7 +43,7 @@ export function ChatApprovalCard({ approval, onRespond }: {
         onClick={async () => {
           setStatus("saving");
           try { await onRespond(option.decision); setStatus("sent"); } catch { setStatus("error"); }
-        }}>{("label" in option && option.label) || t(LABEL[option.decision])}</button>)}
+        }}>{option.label || t(LABEL[option.decision])}</button>)}
     </div>
     {status === "error" && <p role="alert" className="chat-approval-note">{t("questionAnswerFailed")}</p>}
   </section>;

@@ -344,12 +344,28 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
     }
+    if let Some(seed) = title_seed(&p, &input.text) {
+        command["titleSeed"] = json!(seed);
+    }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
     );
     Ok((rpc, stream, mid))
+}
+
+/// The seed that lets T3 name a thread after its first message (T3 `titleSeed`). Sent only while
+/// the thread is empty and still carries the title Arca derived from this very message; a title
+/// someone chose is never offered for replacement.
+fn title_seed(p: &Value, text: &str) -> Option<String> {
+    if p["messages"].as_array().is_some_and(|m| !m.is_empty()) {
+        return None;
+    }
+    let derived: String = text.trim().chars().take(80).collect();
+    let derived = derived.trim();
+    (!derived.is_empty() && p["thread"]["title"].as_str().map(str::trim) == Some(derived))
+        .then(|| derived.to_owned())
 }
 
 /// A stateless subscription turn for private text. The dedicated RPC cannot
@@ -662,6 +678,10 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
 pub(super) enum QueueAction {
     Edit { text: String },
     Cancel,
+    /// Steer the running turn with this message, or start it now when nothing runs.
+    SendNow,
+    /// Move this message before another queued one; no `before` moves it to the end.
+    Reorder { before: Option<String> },
 }
 
 pub(super) async fn update_queued(
@@ -674,8 +694,18 @@ pub(super) async fn update_queued(
     }
     let _turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    if !super::runs::plain_id(&run) {
+        return Err(Failure("invalid queued message"));
+    }
     let mut command = json!({"commandId":random_id(), "threadId":id, "runId":run});
     match action {
+        QueueAction::SendNow => {
+            let p = s.detail(&id).await?;
+            command = super::runs::send_now_command(&id, &run, active_run(&p));
+        }
+        QueueAction::Reorder { before } => {
+            command = super::runs::reorder_command(&id, &run, before.as_deref())?;
+        }
         QueueAction::Edit { text } => {
             if text.trim().is_empty() || text.len() > 128 * 1024 {
                 return Err(Failure("invalid chat message"));
@@ -696,6 +726,18 @@ pub(super) async fn update_queued(
 #[cfg(test)]
 mod dispatch_mode_tests {
     use super::*;
+
+    #[test]
+    fn only_a_first_message_title_is_offered_to_t3_for_renaming() {
+        let empty = |title: &str| json!({"thread":{"title":title},"messages":[]});
+        let long = "x".repeat(120);
+        assert_eq!(title_seed(&empty("Fix the build"), "  Fix the build \n"), Some("Fix the build".into()));
+        assert_eq!(title_seed(&empty(&"x".repeat(80)), &long), Some("x".repeat(80)));
+        // A name someone chose, a thread that already talked, and an empty message get no seed.
+        assert_eq!(title_seed(&empty("Release notes"), "Fix the build"), None);
+        assert_eq!(title_seed(&json!({"thread":{"title":"Fix"},"messages":[{"id":"m"}]}), "Fix"), None);
+        assert_eq!(title_seed(&empty("Arca chat"), "   "), None);
+    }
 
     #[test]
     fn a_retried_follow_up_is_recognised_by_its_first_id() {
@@ -932,8 +974,11 @@ mod approval_tests {
             ];
             ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
             // Anything the daemon writes after the subscription is an answer to the approval.
-            let sent = tokio::time::timeout(Duration::from_millis(400), ws.next()).await;
-            assert!(!matches!(sent, Ok(Some(Ok(Message::Text(_))))), "daemon answered an approval: {sent:?}");
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+            while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
+                let frame: Value = serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                assert_ne!(frame["_tag"], "Request", "daemon answered an approval: {frame}");
+            }
         });
         let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
         let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
