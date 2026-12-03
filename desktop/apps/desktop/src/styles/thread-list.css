@@ -126,3 +126,5 @@ li[data-drop="after"] { box-shadow: 0 2px 0 0 var(--accent); }
 .project-icon-colors button[data-on] { border-color: var(--ink); }
 .project-removed { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-inline: 10px 6px; }
 .thread-row:focus-visible, .thread-group-fold:focus-visible, .thread-archived-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.thread-draft { color: var(--accent); font-weight: 600; }
+li[data-file-over] > .thread-row { background: var(--surface3); box-shadow: inset 0 0 0 2px var(--accent); }

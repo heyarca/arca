@@ -1230,13 +1230,13 @@
   "projectRemoveConfirm": "Remove {project} from the list? Its chats and files stay.",
   "threadStatusApproval": "Needs approval",
   "threadStatusInput": "Needs your answer",
-  "threadStatusWorking": "Working",
+  "threadStatusWorking": "Running",
   "threadStatusConnecting": "Starting",
   "threadStatusFailed": "Failed",
   "threadStatusPlan": "Plan ready",
   "threadStatusCompleted": "Finished",
   "threadStatusAnnounce": "{title}: {status}",
-  "sectionWorking": "Working",
+  "sectionWorking": "In progress",
   "sectionSnoozed": "Snoozed",
   "sectionSettled": "Settled",
   "threadMarkUnread": "Mark as unread",
@@ -1309,5 +1309,6 @@
   "cpMessages": "In messages",
   "cpActionsOnly": "Commands only",
   "addProjectMore": "More ways to add a project",
-  "undoShortcut": "⌘Z"
+  "undoShortcut": "⌘Z",
+  "threadDraft": "Draft"
 }

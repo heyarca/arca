@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRegisterCommands } from "../data/commandPalette";
 import type { ChatProject, ChatThread, ThreadAction, ThreadSearchHit } from "../data/contract";
+import { useDraftThreads } from "../data/sidebarDrafts";
 import { setSidebarPrefs, toggleProjectCollapsed, useSidebarPrefs } from "../data/sidebarPrefs";
 import { groupThreads, isBriefingThread, isMainThread, isSystem, planReorder, sectionOrder, visibleThreads } from "../data/threadSections";
 import { isWorking, nextWake, threadStatus } from "../data/threadStatus";
@@ -350,7 +351,7 @@ export function ThreadList({ chat, active, onOpen }: {
         <span>{t(undo.label)}</span>
         <button type="button" onClick={runUndo}>{t("undo")}<kbd aria-hidden="true">{t("undoShortcut")}</kbd></button>
       </div>}
-      <p className="visually-hidden" role="status" aria-live="polite">{announcement}</p>
+      <p className="visually-hidden" aria-live="polite">{announcement}</p>
       {menu && <ThreadMenu chat={chat} menu={menu} rowState={rowState} />}
     </section>
   );
@@ -515,6 +516,8 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
   thread: ChatThread; grouped: boolean; archived?: boolean; group?: string;
 }) {
   const { t } = useLanguage();
+  const hasDraft = useDraftThreads().has(thread.id);
+  const [fileOver, setFileOver] = useState(false);
   const extra = thread as ChatThread & ThreadExtras;
   const main = isMainThread(thread);
   const project = grouped ? null : text(extra.project) ?? text(extra.projectName) ?? thread.projectTitle ?? projectLabel(thread.projectId ?? null);
@@ -528,7 +531,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
   const snippet = snippets.get(thread.id);
   const wakes = thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now ? new Date(thread.snoozedUntil).toLocaleString(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
   const rest = [text(extra.device) ?? t("threadOnMac"), text(thread.model) ?? text(thread.provider), status === "working" || status === "connecting" ? null : when];
-  const meta = snippet ?? (wakes && !snippet ? t("snoozeUntil").replace("{time}", wakes) : rest.filter(Boolean).join(" · "));
+  const meta = snippet ?? (wakes ? t("snoozeUntil").replace("{time}", wakes) : rest.filter(Boolean).join(" · "));
   // The reserved Briefings thread is read-only: the daemon rejects its management.
   const manageable = Boolean(chat.manage) && !isSystem(thread);
   const openMenu = (x: number, y: number) => { if (manageable) rowState.setMenu({ id: thread.id, x, y }); };
@@ -539,17 +542,24 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
   if (rowState.renaming === thread.id) return <li><RenameField title={thread.title}
     onDone={(next) => { rowState.setRenaming(null); if (next && next !== thread.title) void chat.manage?.(thread.id, { action: "rename", title: next }); }} /></li>;
   const drag = draggable && reorder && group ? { reorder, group } : null;
+  // Files dragged from Finder onto a row open that chat and attach them to its composer.
+  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const fileDrop = Boolean(chat.attachFiles) && !archived && !isBriefingThread(thread);
   const onDragOver = (event: DragEvent<HTMLLIElement>) => {
+    if (fileDrop && hasFiles(event)) { event.preventDefault(); setFileOver(true); return; }
     const dragging = drag?.reorder.drag;
     if (!drag || !dragging || dragging.group !== group || dragging.id === thread.id) return;
     event.preventDefault();
     const box = event.currentTarget.getBoundingClientRect();
     drag.reorder.over(thread.id, event.clientY < box.top + box.height / 2 ? "before" : "after");
   };
-  return <li data-drop={dropEdge} data-dragging={reorder?.drag?.id === thread.id || undefined}
+  return <li data-drop={dropEdge} data-dragging={reorder?.drag?.id === thread.id || undefined} data-file-over={fileOver || undefined}
+    onDragLeave={() => setFileOver(false)}
     draggable={drag ? true : undefined}
     onDragStart={(event) => { if (!drag) return; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", thread.id); drag.reorder.start(thread.id, drag.group); }}
-    onDragOver={onDragOver} onDrop={(event) => { if (drag) { event.preventDefault(); drag.reorder.drop_(drag.group); } }} onDragEnd={() => reorder?.end()}>
+    onDragOver={onDragOver} onDrop={(event) => {
+      if (fileDrop && hasFiles(event)) { event.preventDefault(); setFileOver(false); const files = [...event.dataTransfer.files]; onOpen(thread.id); if (files.length) chat.attachFiles!(thread.id, files); return; }
+      if (drag) { event.preventDefault(); drag.reorder.drop_(drag.group); } }} onDragEnd={() => reorder?.end()}>
     <button type="button" className="thread-row" data-nav aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
       aria-label={title} aria-describedby={status ? `status-${thread.id}` : undefined} onClick={() => onOpen(thread.id)}
       data-main={main || undefined} data-running={running || undefined} data-status={status ?? undefined} data-archived={archived || undefined} data-briefing={isBriefingThread(thread) || undefined}
@@ -579,6 +589,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         <span className="thread-meta" data-snippet={snippet ? true : undefined}>
           {status && <span className="thread-status" id={`status-${thread.id}`} data-status={status}>{t(STATUS_KEY[status])}</span>}
           {status && meta ? " · " : ""}{meta}
+          {hasDraft && (status || meta) ? " · " : ""}{hasDraft && <span className="thread-draft">{t("threadDraft")}</span>}
         </span>
         {where && <span className="thread-where" title={thread.worktreePath ?? undefined}>{where}</span>}
       </span>

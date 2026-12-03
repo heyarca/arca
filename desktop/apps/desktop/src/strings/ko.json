@@ -1230,13 +1230,13 @@
   "projectRemoveConfirm": "{project}를 목록에서 뺄까요? 대화와 파일은 그대로 남아요.",
   "threadStatusApproval": "승인 필요",
   "threadStatusInput": "답변 필요",
-  "threadStatusWorking": "작업 중",
+  "threadStatusWorking": "실행 중",
   "threadStatusConnecting": "시작 중",
   "threadStatusFailed": "실패",
   "threadStatusPlan": "계획 준비됨",
   "threadStatusCompleted": "작업 끝남",
   "threadStatusAnnounce": "{title}: {status}",
-  "sectionWorking": "작업 중",
+  "sectionWorking": "진행 중",
   "sectionSnoozed": "나중에 볼 대화",
   "sectionSettled": "정리됨",
   "threadMarkUnread": "읽지 않음으로 표시",
@@ -1309,5 +1309,6 @@
   "cpMessages": "대화 내용",
   "cpActionsOnly": "명령만",
   "addProjectMore": "프로젝트를 더 추가하는 방법",
-  "undoShortcut": "⌘Z"
+  "undoShortcut": "⌘Z",
+  "threadDraft": "쓰던 글"
 }

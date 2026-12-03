@@ -40,7 +40,7 @@ describe("sidebar status and read state", () => {
       row(4, "Old news", { latestRun: done, lastVisitedAt: "2026-12-03T11:00:00Z" }),
     ]);
     const list = await sidebar();
-    const pill = (name: string) => within(list.getByRole("button", { name })).queryByText(/Needs approval|Failed|Finished|Working/)?.textContent ?? null;
+    const pill = (name: string) => within(list.getByRole("button", { name })).queryByText(/Needs approval|Failed|Finished|Running/)?.textContent ?? null;
     expect(await list.findByRole("button", { name: "Needs a yes" })).toBeTruthy();
     expect(pill("Needs a yes")).toBe(labels.threadStatusApproval);
     expect(pill("Broken run")).toBe(labels.threadStatusFailed);
@@ -259,5 +259,24 @@ describe("shortcuts and the palette", () => {
     ], { chatAlerts: { enabled: async () => true, setEnabled: async () => {}, setAttention: async (n) => { counts.push(n); }, onOpen: () => () => {}, onQuestionsChanged: () => () => {} } });
     await sidebar();
     await waitFor(() => expect(counts.at(-1)).toBe(2));
+  });
+});
+
+describe("drafts and dropped files", () => {
+  it("marks a chat that holds unsent text and attaches files dropped on a row", async () => {
+    setup([row(1, "First chat"), row(2, "Second chat", { updatedAt: "2026-12-02T09:00:00Z" })], { attachmentUrl: () => "blob:none" });
+    const list = await sidebar();
+    fireEvent.click(await list.findByRole("button", { name: "First chat" }));
+    const field = await screen.findByRole("textbox");
+    fireEvent.input(field, { target: { value: "half a thought" } });
+    await waitFor(() => expect(within(list.getByRole("button", { name: "First chat" })).getByText(labels.threadDraft)).toBeTruthy());
+    fireEvent.input(field, { target: { value: "" } });
+    await waitFor(() => expect(within(list.getByRole("button", { name: "First chat" })).queryByText(labels.threadDraft)).toBeNull());
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    const target = list.getByRole("button", { name: "Second chat" }).closest("li")!;
+    fireEvent.dragOver(target, { dataTransfer: { types: ["Files"], files: [file] } });
+    fireEvent.drop(target, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(await screen.findByText("Body Second chat")).toBeTruthy();
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
   });
 });

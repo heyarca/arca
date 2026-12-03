@@ -1,6 +1,7 @@
 import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
+import { dropFiles } from "./sidebarDrafts";
 import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
@@ -486,6 +487,16 @@ export function useChat(data: DesktopData) {
     cloneProject: data.cloneProject ? async (url: string) => projectAdded(await data.cloneProject!(url)) : undefined,
     createProject: data.createProject ? async (name: string) => projectAdded(await data.createProject!(name)) : undefined,
     projectFromThread: data.projectFromThread ? async (id: string) => { const made = await projectAdded(await data.projectFromThread!(id)); return made; } : undefined,
+    /// Files dropped on a sidebar row (the row has just opened that chat): hand them to its composer once it shows.
+    attachFiles: data.attachmentUrl ? (id: string, files: File[]) => {
+      const started = Date.now();
+      const deliver = () => {
+        if (selectedRef.current !== id || Date.now() - started > 5000) { if (selectedRef.current === id) dropFiles(id, files); return; }
+        if (detailRef.current?.id === id) { requestAnimationFrame(() => dropFiles(id, files)); return; }
+        setTimeout(deliver, 50);
+      };
+      deliver();
+    } : undefined,
     archivedProjects, loadArchivedProjects, listArchivedProjects: Boolean(data.listArchivedProjects),
     updateProject: data.editProject ? updateProject : undefined,
     renameProject: data.editProject ? (id: string, title: string) => changeProject(id, () => data.editProject!(id, { title })) : undefined,
