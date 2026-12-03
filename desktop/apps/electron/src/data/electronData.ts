@@ -303,8 +303,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     return options.client;
   }
   // Each file goes up as its own body; the message then names the pending attachments.
-  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file }) =>
-    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType }), file, undefined, "application/octet-stream")));
+  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file, pasted }) =>
+    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType, ...(pasted ? { pasted: "1" } : {}) }), file, undefined, "application/octet-stream")));
   // Welcome, Settings and the picker share one catalog read. While the window is
   // hidden, keep their outstanding refresh pending until the user returns.
   const providers = new Map<boolean, Promise<ReturnType<typeof normalizeCatalog>>>();
@@ -345,6 +345,9 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
     listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
     answerQuestion: (thread, request, answers) => daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request), { answers }),
+    dismissQuestion: async (thread, request) => { await daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request) + "/dismiss", {}); },
+    mcpSignIn: (thread, step, server, callbackUrl) => daemon().json("POST", threadPath(thread) + "/mcp-sign-in/" + step, { server, ...(callbackUrl ? { callbackUrl } : {}) }),
+    respondApproval: async (thread, request, decision, child) => { await daemon().json("POST", threadPath(thread) + "/approvals/" + encodeURIComponent(request), { decision, ...(child ? { threadId: child } : {}) }); },
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
@@ -360,6 +363,10 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
+    forceStopChatRun: (id, runId) => daemon().json("POST", threadPath(id) + "/force-stop", runId ? { runId } : {}),
+    stopSubagent: (id, child) => daemon().json<void>("POST", threadPath(id) + "/subagents/" + encodeURIComponent(child) + "/stop", {}),
+    resumeChatQueue: (id) => daemon().json<void>("POST", threadPath(id) + "/queue-resume", {}),
+    forkChatThread: (id, runId) => daemon().json("POST", threadPath(id) + "/fork", { runId }),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
     manageChatThread: (id, action) => daemon().json("POST", threadPath(id) + "/manage", action),
     listArchivedChatThreads: () => daemon().json("GET", "/v3/chat/archived"),
@@ -393,6 +400,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     workOutput: (id, item) => daemon().json("GET", threadPath(id) + "/work/" + encodeURIComponent(item)),
     previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
     revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),
+    keepTurn: (id, run) => daemon().json("POST", runPath(id, run) + "/rewind", {}),
     revertStatus: (id, run, request) => daemon().json("GET", runPath(id, run) + "/revert/" + encodeURIComponent(request)),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),

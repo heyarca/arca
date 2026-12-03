@@ -36,10 +36,18 @@ export type ChatQuestion = {
 };
 export type PendingQuestion = { requestId: string; questions: ChatQuestion[] };
 export type ChatAnswers = Record<string, string | string[]>;
+export type ApprovalDecision = "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel";
+/** A tool request waiting for the user's yes (T3 approval_request). `threadId` is set for a sub-agent's request. */
+export type ChatApproval = {
+  requestId: string; kind: string; runId?: string | null; appName?: string | null; prompt?: string | null; reason?: string | null;
+  fullAccessOverride?: "ask_rule" | "provider_check" | null;
+  options: { decision: ApprovalDecision; label?: string | null; warning?: string | null }[];
+  threadId?: string; threadTitle?: string;
+};
 export type FollowUpMode = { type: "queue_after_active" } | { type: "steer_active"; targetRunId: string };
-export type QueueAction = { type: "cancel" } | { type: "edit"; text: string };
+export type QueueAction = { type: "cancel" } | { type: "edit"; text: string } | { type: "send_now" } | { type: "reorder"; before: string | null };
 /** A file picked, pasted or dropped into the composer; its bytes go up when the message is sent. */
-export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob };
+export type ChatUpload = { type: "image" | "file"; name: string; mimeType: string; file: Blob; /** Long pasted text kept as a file; the agent reads it selectively. */ pasted?: boolean };
 /** A file stored with a sent message (T3 ChatAttachment); `previewUrl` is the local copy before the server has it. */
 export type ChatAttachment = { id: string; type: string; name: string; mimeType: string; sizeBytes: number; previewUrl?: string };
 /** A plan the agent proposed in plan mode and is waiting to run. */
@@ -60,6 +68,19 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   activeRunId?: string | null;
   activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];
+  pendingApprovals?: ChatApproval[];
+  /** MCP servers the newest run needs a sign-in for (thread detail only). */
+  mcpSignIns?: { server: string; noticeAt: string }[];
+  /** Queued runs in delivery order (user messages only). */
+  queuedRuns?: string[];
+  /** The queue is paused (after Stop): nothing starts until it is resumed. */
+  queueHeld?: boolean;
+  /** How full the model's context window is (thread detail only). */
+  contextUsage?: { usedTokens: number; maxTokens: number; autoCompact?: boolean } | null;
+  /** The newest run ended on a provider usage limit; `resetAt` is when it frees up. */
+  limitHit?: { runId: string; message?: string | null; resetAt?: string | null } | null;
+  /** The run that ignored Stop; Force stop is offered for it. */
+  stopUnresponsive?: string | null;
   reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   checkpointTurns?: { runId: string; ordinal: number }[];
@@ -179,6 +200,8 @@ export type ChatActivity = {
   id: string;
   runId?: string | null;
   type: "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "subagent" | "todo_list";
+  /** A to-do list's steps, in order. */
+  steps?: { text: string; status: "pending" | "running" | "completed" }[] | null;
   title?: string | null;
   status?: string | null;
   detail?: string | number | null;
@@ -213,6 +236,8 @@ export type ChatSelection = {
   interactionMode?: "default" | "plan";
   /** Runs this proposed plan ("Run this plan"); the engine marks it done. */
   sourcePlanId?: string;
+  /** Starts a fresh provider session without the earlier conversation (`/clear`). */
+  freshContext?: boolean;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -306,6 +331,12 @@ export interface DesktopData {
   listMeetings(): Promise<Scoped<MeetingList>>;
   readMeeting(uid: string): Promise<Scoped<MeetingRead>>;
   answerQuestion?(thread: string, request: string, answers: ChatAnswers): Promise<void>;
+  /** Sets a pending question aside so the agent goes on without an answer. */
+  dismissQuestion?(thread: string, request: string): Promise<void>;
+  /** Signs an MCP server in: `start` returns the page to approve on (null: already signed in); `complete` takes the address the browser landed on. */
+  mcpSignIn?(thread: string, step: "start" | "complete", server: string, callbackUrl?: string): Promise<{ authorizationUrl: string | null; signedInAt: string | null }>;
+  /** Answers a tool approval; `childThread` is the sub-agent thread that raised it. */
+  respondApproval?(thread: string, request: string, decision: ApprovalDecision, childThread?: string): Promise<void>;
   snapshots?: import("./snapshots").SnapshotData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
@@ -349,6 +380,14 @@ export interface DesktopData {
   attachmentUrl?(threadId: string, attachmentId: string): string;
   updateQueued?(threadId: string, runId: string, action: QueueAction): Promise<void>;
   stopChatRun?(threadId: string): Promise<void>;
+  /** Ends a turn that ignored Stop and kills the agent's processes (shared processes keep running). */
+  forceStopChatRun?(threadId: string, runId?: string | null): Promise<{ outcome: "killed" | "released" | "releasing" | "shared"; sharedWithThreadIds: string[] }>;
+  /** Stops a sub-agent this thread started (its task and its own run). */
+  stopSubagent?(threadId: string, childThreadId: string): Promise<void>;
+  /** Starts a paused queue again. */
+  resumeChatQueue?(threadId: string): Promise<void>;
+  /** Copies the conversation up to a finished reply into a new thread; returns its id. */
+  forkChatThread?(threadId: string, runId: string): Promise<{ id: string }>;
   createChatThread(selection?: ChatSelection): Promise<ChatThread>;
   /** Adapters with keyed replies can send full snapshots to onReply instead of text deltas. */
   sendChatMessage(threadId: string, text: string, onDelta: (delta: string) => void, selection?: ChatSelection,
@@ -381,6 +420,8 @@ export interface DesktopData {
   previewRevert?(threadId: string, runId: string): Promise<RevertPreview>;
   revertTurn?(threadId: string, runId: string, preview: RevertPreview): Promise<{ requestId: string }>;
   revertStatus?(threadId: string, runId: string, requestId: string): Promise<{ status: RevertStatus }>;
+  /** Rewinds the conversation to before a turn and leaves the files as they are; poll `revertStatus` with the request. */
+  keepTurn?(threadId: string, runId: string): Promise<{ requestId: string }>;
   /** GET /v3/chat/composer/files: files and folders inside the scope's folder matching an `@` query. */
   composerFiles?(scope: ComposerScope, query: string, signal?: AbortSignal): Promise<{ entries: ComposerFile[]; truncated: boolean }>;
   /** GET /v3/chat/composer/commands: the provider's slash commands and skills for `/`. */

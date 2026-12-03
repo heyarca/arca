@@ -4,6 +4,7 @@ import { App } from "../App";
 import { modelLabel } from "../components/ModelPicker";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
+import { LanguageProvider } from "../strings/language";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
@@ -135,7 +136,7 @@ describe("composer controls", () => {
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
     const bar = within(await screen.findByRole("toolbar", { name: "Selection actions" }));
-    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute"]);
+    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute", labels.quoteReply]);
     fireEvent.click(bar.getByRole("button", { name: /Remember/ }));
     expect((await screen.findByRole("alert")).textContent).toBe(labels.highlightFailed.replace("{action}", "Remember"));
   });
@@ -479,4 +480,22 @@ describe("model labels follow the UI language", () => {
     expect(modelLabel("GPT-6.2-Sol · API", en)).toBe("GPT-6.2-Sol · API");
     expect(modelLabel("Opus 5.5", ko)).toBe("Opus 5.5");
   });
+});
+
+it("steps effort with ⌘⇧E and opens the picker with ⌘⇧M", async () => {
+  const chosen: (string | undefined)[] = [];
+  const open = vi.fn();
+  const provider = { id: "codex", name: "Codex", driver: "codex", available: true, authStatus: "authenticated" as const, accessModes: ["full-access"],
+    models: [{ id: "m", name: "GPT", isDefault: true, speedTiers: [], reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }] }] };
+  const { ModelPicker } = await import("../components/ModelPicker");
+  render(<LanguageProvider><ModelPicker data={fixtureData({ listChatProviders: async () => [provider] })} threadId={null} open={false} onOpenChange={open}
+    onSelection={(s) => chosen.push(s?.reasoningLevel)} /></LanguageProvider>);
+  await waitFor(() => expect(chosen.at(-1)).toBe("medium"));
+  fireEvent.keyDown(window, { key: "e", metaKey: true, shiftKey: true });
+  await waitFor(() => expect(chosen.at(-1)).toBe("high"));
+  expect(screen.getByText("Effort: High")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "e", metaKey: true, shiftKey: true });
+  await waitFor(() => expect(chosen.at(-1)).toBe("low"));
+  fireEvent.keyDown(window, { key: "m", metaKey: true, shiftKey: true });
+  expect(open).toHaveBeenCalledWith(true);
 });

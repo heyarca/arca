@@ -188,3 +188,12 @@ describe("composer @ and / menus", () => {
     expect(send).toHaveBeenCalledExactlyOnceWith("@a");
   });
 });
+
+it("opens skills with $, and offers /clear, /model and /usage-limits as Arca commands", async () => {
+  const { detectTrigger } = await import("../data/composerMenu");
+  expect(detectTrigger("use $rev", 8)).toMatchObject({ kind: "skill", query: "rev" });
+  expect(detectTrigger("it costs $5", 11)).toBeNull();
+  expect(detectTrigger("$", 1)).toMatchObject({ kind: "skill", query: "" });
+  const { BUILTIN_ORDER } = await import("../data/composerMenu");
+  expect(BUILTIN_ORDER).toEqual(expect.arrayContaining(["clear", "model", "usage-limits"]));
+});

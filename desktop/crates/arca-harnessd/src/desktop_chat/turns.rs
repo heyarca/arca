@@ -45,7 +45,10 @@ fn acceptable(a: &ChatAttachment) -> bool {
         "file" => (1..=MAX_FILE_BYTES).contains(&a.size_bytes),
         _ => false,
     };
-    named && sized && a.source.is_none() && !a.mime_type.is_empty() && a.mime_type.len() <= 100
+    // Only long pasted text carries a source, and only on a file (T3 `PastedTextAttachmentSource`).
+    let source = a.source.is_none()
+        || (a.r#type == "file" && a.source.as_ref() == Some(&json!({"_tag":"pasted-text"})));
+    named && sized && source && !a.mime_type.is_empty() && a.mime_type.len() <= 100
 }
 
 /// An id the engine issued for a fresh upload. The engine copies only these into the thread at
@@ -87,6 +90,9 @@ pub(super) struct UploadQuery {
     name: String,
     #[serde(rename = "mimeType")]
     mime_type: String,
+    /// Set for long pasted text kept as a file.
+    #[serde(default)]
+    pasted: Option<String>,
 }
 
 /// Stores one picked, pasted or dropped file in the engine (T3's signed upload) and returns the
@@ -97,13 +103,14 @@ pub(super) async fn upload(
     body: axum::body::Bytes,
 ) -> Result<Json<ChatAttachment>> {
     let _turn = s.admit_turn()?;
+    let pasted = q.pasted.as_deref() == Some("1") && q.r#type == "file";
     let mut attachment = ChatAttachment {
         r#type: q.r#type,
         id: String::new(),
         name: q.name,
         mime_type: q.mime_type.to_ascii_lowercase(),
         size_bytes: body.len() as u64,
-        source: None,
+        source: pasted.then(|| json!({"_tag":"pasted-text"})),
     };
     if !acceptable(&attachment) {
         return Err(Failure("invalid attachment"));
@@ -220,6 +227,7 @@ pub(super) async fn send(
             frames.as_ref(),
             true,
             desktop_alert,
+            false,
         )
         .await
         {
@@ -282,6 +290,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
+    let fresh_context = requested.fresh_context;
     let interaction = super::threads::interaction_mode(&requested)?;
     let source_plan = super::threads::plan_ref(id, &requested)?;
     let original_provider = saved["instanceId"]
@@ -344,12 +353,32 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
     }
+    // T3 never steers a fresh-context message, so it only goes with a message that starts its own run.
+    if fresh_context && immediate {
+        command["freshContext"] = json!(true);
+    }
+    if let Some(seed) = title_seed(&p, &input.text) {
+        command["titleSeed"] = json!(seed);
+    }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
     );
     Ok((rpc, stream, mid))
+}
+
+/// The seed that lets T3 name a thread after its first message (T3 `titleSeed`). Sent only while
+/// the thread is empty and still carries the title Arca derived from this very message; a title
+/// someone chose is never offered for replacement.
+fn title_seed(p: &Value, text: &str) -> Option<String> {
+    if p["messages"].as_array().is_some_and(|m| !m.is_empty()) {
+        return None;
+    }
+    let derived: String = text.trim().chars().take(80).collect();
+    let derived = derived.trim();
+    (!derived.is_empty() && p["thread"]["title"].as_str().map(str::trim) == Some(derived))
+        .then(|| derived.to_owned())
 }
 
 /// A stateless subscription turn for private text. The dedicated RPC cannot
@@ -455,9 +484,11 @@ pub(super) async fn background(
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible, visible).await
+    follow(&rpc, &mut stream, id, &mid, None, visible, visible, true).await
 }
 
+/// Follows one turn to its end. `decline_approvals` is for runs nobody watches (memory and meeting
+/// jobs): a tool request there is declined at once. A chat the user can see leaves it to the card.
 pub(super) async fn follow(
     rpc: &T3Client,
     stream: &mut ThreadStream,
@@ -466,6 +497,7 @@ pub(super) async fn follow(
     tx: Option<&Frames>,
     notify_phone: bool,
     desktop_alert: bool,
+    decline_approvals: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
@@ -521,13 +553,15 @@ pub(super) async fn follow(
                 }
                 _ => {}
             }
-            for req in projection["runtimeRequests"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| r["runId"] == run)
-            {
-                handle_request(rpc, id, req).await?;
+            if decline_approvals {
+                for req in projection["runtimeRequests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["runId"] == run)
+                {
+                    decline_request(rpc, id, req).await?;
+                }
             }
         }
         let ThreadItem::Event { event, .. } = item else {
@@ -606,7 +640,12 @@ pub(super) async fn follow(
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
-                handle_request(rpc, id, &p).await?
+                // A visible chat leaves an approval to the user's card; an unwatched job declines it.
+                if decline_approvals {
+                    decline_request(rpc, id, &p).await?;
+                } else if desktop_alert && p["kind"] != "user_input" {
+                    report_event("request", id, &p);
+                }
             }
             _ => {}
         }
@@ -653,7 +692,7 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
     }
 }
 
-async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
+async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
     if p["kind"] != "user_input"
         && p["status"] == "pending"
         && p["responseCapability"]["type"] == "live"
@@ -693,6 +732,10 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
 pub(super) enum QueueAction {
     Edit { text: String },
     Cancel,
+    /// Steer the running turn with this message, or start it now when nothing runs.
+    SendNow,
+    /// Move this message before another queued one; no `before` moves it to the end.
+    Reorder { before: Option<String> },
 }
 
 pub(super) async fn update_queued(
@@ -705,8 +748,18 @@ pub(super) async fn update_queued(
     }
     let _turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    if !super::runs::plain_id(&run) {
+        return Err(Failure("invalid queued message"));
+    }
     let mut command = json!({"commandId":random_id(), "threadId":id, "runId":run});
     match action {
+        QueueAction::SendNow => {
+            let p = s.detail(&id).await?;
+            command = super::runs::send_now_command(&id, &run, active_run(&p));
+        }
+        QueueAction::Reorder { before } => {
+            command = super::runs::reorder_command(&id, &run, before.as_deref())?;
+        }
         QueueAction::Edit { text } => {
             if text.trim().is_empty() || text.len() > 128 * 1024 {
                 return Err(Failure("invalid chat message"));
@@ -727,6 +780,18 @@ pub(super) async fn update_queued(
 #[cfg(test)]
 mod dispatch_mode_tests {
     use super::*;
+
+    #[test]
+    fn only_a_first_message_title_is_offered_to_t3_for_renaming() {
+        let empty = |title: &str| json!({"thread":{"title":title},"messages":[]});
+        let long = "x".repeat(120);
+        assert_eq!(title_seed(&empty("Fix the build"), "  Fix the build \n"), Some("Fix the build".into()));
+        assert_eq!(title_seed(&empty(&"x".repeat(80)), &long), Some("x".repeat(80)));
+        // A name someone chose, a thread that already talked, and an empty message get no seed.
+        assert_eq!(title_seed(&empty("Release notes"), "Fix the build"), None);
+        assert_eq!(title_seed(&json!({"thread":{"title":"Fix"},"messages":[{"id":"m"}]}), "Fix"), None);
+        assert_eq!(title_seed(&empty("Arca chat"), "   "), None);
+    }
 
     #[test]
     fn a_retried_follow_up_is_recognised_by_its_first_id() {
@@ -802,7 +867,7 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false, false),
+            follow(&rpc, &mut stream, "chat", "later", None, false, false, false),
         )
         .await
         .unwrap()
@@ -867,7 +932,21 @@ mod dispatch_mode_tests {
                 source: Some(json!({"kind":"snap-shot"})),
                 ..image(id, 1)
             },
+            // Pasted text is a file thing: an image cannot claim it, and the tag is exact.
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text"})),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text","path":"/etc/passwd"})),
+                ..pdf.clone()
+            },
         ];
+        let pasted = ChatAttachment {
+            source: Some(json!({"_tag":"pasted-text"})),
+            ..pdf.clone()
+        };
+        assert!(check_attachments(std::slice::from_ref(&pasted)).is_ok());
         for a in refused {
             assert!(
                 check_attachments(std::slice::from_ref(&a)).is_err(),
@@ -935,31 +1014,83 @@ mod dispatch_mode_tests {
 pub(super) mod fake_engine;
 
 #[cfg(test)]
-mod question_tests {
+mod approval_tests {
     use super::*;
-    use arca_t3::T3Auth;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
 
+    /// A tool approval waits for the user's card. Nothing the daemon sends may answer it: the old
+    /// code declined it at once and the agent never got to ask again.
     #[tokio::test]
-    async fn waiting_for_user_input() {
-        let server = super::fake_engine::start_fake_server().await;
-        let rpc = T3Client::connect(
-            server.url.parse().unwrap(),
-            T3Auth::Bearer("fixture".into()),
-        )
-        .await
-        .unwrap();
-        let conn = server.next_connection().await;
-        let task = tokio::spawn(async move {
-            let request = json!({"kind":"user_input","id":"r1","status":"pending","responseCapability":{"type":"live"}});
-            handle_request(&rpc, "thread", &request).await.unwrap();
+    async fn a_pending_approval_is_never_answered_by_the_daemon() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let event = |i: usize, kind: &str, payload: Value| json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}});
+            let values = vec![
+                event(1, "run.created", json!({"id":"r","status":"running","userMessageId":"m"})),
+                event(2, "runtime-request.created", json!({"id":"approve-me","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}})),
+                event(3, "message.updated", json!({"runId":"r","role":"assistant","text":"done"})),
+                event(4, "run.updated", json!({"id":"r","status":"completed","userMessageId":"m"})),
+            ];
+            ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
+            // Anything the daemon writes after the subscription is an answer to the approval.
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+            while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
+                let frame: Value = serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                assert_ne!(frame["_tag"], "Request", "daemon answered an approval: {frame}");
+            }
         });
-        let wire = conn.next_request_within(Duration::from_secs(2)).await;
-        assert!(
-            wire.is_none(),
-            "unsolicited response: {:?}",
-            wire.map(|r| r["payload"].clone())
-        );
-        task.await.unwrap();
+        let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
+        let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
+        let reply = follow(&rpc, &mut stream, "chat", "m", None, false, false, false).await.unwrap();
+        assert_eq!(reply["markdown"], "done");
+        engine.await.unwrap();
+    }
+
+    /// A memory or meeting job has nobody to ask, so its tool request is declined at once.
+    #[tokio::test]
+    async fn an_unwatched_job_still_declines_a_tool_request() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            let event = |i: usize, kind: &str, payload: Value| json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}});
+            let values = vec![
+                event(1, "run.created", json!({"id":"r","status":"running","userMessageId":"m"})),
+                event(2, "runtime-request.created", json!({"id":"ask","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}})),
+            ];
+            ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
+            while let Some(Ok(frame)) = ws.next().await {
+                let frame: Value = serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                if frame["_tag"] == "Request" {
+                    assert_eq!(frame["payload"]["type"], "runtime-request.respond");
+                    assert_eq!(frame["payload"]["requestId"], "ask");
+                    assert_eq!(frame["payload"]["decision"], "decline");
+                    return;
+                }
+            }
+            panic!("the unwatched job never declined the request");
+        });
+        let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
+        let mut stream = rpc.subscribe_thread(ThreadId::new("chat"), None, true).await.unwrap();
+        let waiting = tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(3), follow(&rpc, &mut stream, "chat", "m", None, false, false, true)).await;
+        });
+        engine.await.unwrap();
+        waiting.abort();
     }
 }
 

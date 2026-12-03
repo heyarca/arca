@@ -3,8 +3,10 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
-import { admit, release, type ComposerAttachment } from "../data/attachments";
+import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
 import { DROP_FILES_EVENT, noteDraft } from "../data/sidebarDrafts";
+import { prepareImages } from "../data/imageIntake";
+import { createDrafts, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
@@ -12,6 +14,12 @@ import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
+import { ChatApprovalCard } from "../components/ChatApprovalCard";
+import { MessageActions } from "../components/MessageActions";
+import { PlanCard, PLAN_PROMPT } from "../components/PlanCard";
+import { RunBanners } from "../components/RunBanners";
+import { LimitBanner, UsageMeter } from "../components/UsageMeter";
+import { McpSignIn } from "../components/McpSignIn";
 import { WorkLog } from "../components/WorkLog";
 import { UndoTurn } from "../components/UndoTurn";
 import { CheckpointPanel } from "../components/CheckpointPanel";
@@ -116,13 +124,22 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
-  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: "default" });
+  // Plan mode is opt-in per message (⇧Tab); Arca still plans inline on its own when it helps.
+  const [planMode, setPlanMode] = useState(false);
+  // `/clear`: the next message starts a fresh agent session without the earlier conversation.
+  const [freshNext, setFreshNext] = useState(false);
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}) });
   const [terminal, setTerminal] = useState(false);
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
   // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
   // carries files into another conversation.
   const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
-  const textDrafts = useRef(new Map<string, string>());
+  const [draftStore] = useState(createDrafts);
+  useEffect(() => {
+    window.addEventListener("pagehide", draftStore.flush);
+    return () => { window.removeEventListener("pagehide", draftStore.flush); draftStore.flush(); };
+  }, [draftStore]);
+  const [stashed, setStashed] = useState(stash.list);
   const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
   const reservedFiles = useRef(new Set<string>());
   const attachments = drafts[draftScope]?.filter(file => !reservedFiles.current.has(file.key)) ?? NO_FILES;
@@ -132,10 +149,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // The reserved Briefings conversation is read-only: no sends, no project or thread mutations.
   const briefing = chat.detail?.briefing === true;
   const canAttach = Boolean(data.attachmentUrl) && !briefing;
-  const attach = useCallback((files: File[]) => {
-    const { added, refusal } = admit(attachmentsRef.current, files);
-    if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
-    if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
+  const attach = useCallback((files: File[], pasted = false) => {
+    // iPhone photos and oversized images are converted first; the rest goes straight through.
+    const convert = !pasted && files.some(file => /^image\/(heic|heif)$/i.test(file.type) || /\.(heic|heif)$/i.test(file.name) || (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES));
+    const take = (ready: File[]) => {
+      const { added, refusal } = admit(attachmentsRef.current, ready, pasted);
+      if (added.length) setDrafts((current) => ({ ...current, [draftScope]: [...(current[draftScope] ?? []), ...added] }));
+      if (refusal) setNotice({ ok: false, text: t(refusal.reason).replace("{name}", refusal.name) });
+    };
+    if (convert) void prepareImages(files).then(take); else take(files);
   }, [t, draftScope]);
   // Files dropped on a sidebar row land in that thread's composer once it is the open one.
   useEffect(() => {
@@ -159,10 +181,13 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const failedDrafts = useRef(new Map<string, string>());
   const [mdFile, setMdFile] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
-  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoRefreshError"; revision: number } | null>(null);
+  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number } | null>(null);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); }, [owner, chat.selectedId, chat.target.projectId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); setFreshNext(false); }, [owner, chat.selectedId, chat.target.projectId]);
+  // A thread left in Plan mode opens in it.
+  const openMode = chat.detail?.id === chat.selectedId ? chat.detail?.interactionMode : undefined;
+  useEffect(() => { if (openMode === "plan") setPlanMode(true); }, [openMode, chat.selectedId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -206,6 +231,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }
   const stored = Array.isArray(chat.messages) ? chat.messages : NO_MESSAGES;
   const storedIds = useMemo(() => new Set(stored.map(message => message.id)), [stored]);
+  // What each turn was asked, kept past a rewind that hides the turn, so Undo can put the prompt back.
+  const promptsByRun = useRef(new Map<string, string>());
+  useEffect(() => { for (const m of stored) if (m.role === "user" && m.runId) promptsByRun.current.set(m.runId, m.markdown); }, [stored]);
   // The folder a turn can change: the thread's worktree or its project. A plain chat has neither.
   const threadFolder = chat.detail?.worktreePath ?? chat.projects.find((p) => p.id === chat.detail?.projectId)?.workspaceRoot ?? null;
   const lastReplies = useMemo(() => {
@@ -365,6 +393,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
         onAccepted: () => {
           accepted = true;
+          if (freshNext && !followUp) setFreshNext(false);
           releaseFiles();
           dropSent(sent);
           resolve(true);
@@ -389,6 +418,21 @@ const askAboutRef = useRef(onAskAbout);
 askAboutRef.current = onAskAbout;
 const askAboutMessage = useCallback((message: ChatMessage) =>
     askAboutRef.current?.(`\n---\n${message.markdown.split("\n").map((line) => `> ${line}`).join("\n")}`), []);
+  // Stable across renders so memoized rows stay put while a reply streams.
+  const forkRef = useRef<(run: string) => Promise<void>>(async () => {});
+  forkRef.current = async (run: string) => {
+    const id = chat.selectedId;
+    if (!id || !data.forkChatThread) return;
+    try {
+      const forked = await data.forkChatThread(id, run);
+      void chat.loadThreads();
+      await chat.openThread(forked.id);
+    } catch { setNotice({ ok: false, text: t("forkFailed") }); }
+  };
+  const forkFrom = useCallback((run: string) => forkRef.current(run), []);
+  // What this chat was asked, oldest first, for ↑ recall. Messages of other senders and plan runs are skipped.
+  const promptHistory = useMemo(() => stored.flatMap(m => m.role === "user" && !m.briefing && m.markdown.trim() && !m.markdown.startsWith(PLAN_PROMPT) ? [m.markdown] : [])
+    .filter((text, i, all) => text !== all[i - 1]), [stored]);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
   const press = (command: "diff" | "commit") => {
@@ -422,6 +466,13 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
     builtins: {
       new: chat.selectedId ? chat.newChat : undefined,
+      clear: chat.selectedId ? () => { setFreshNext(true); setNotice({ ok: true, text: t("clearArmed") }); } : undefined,
+      model: () => setPicker(true),
+      "usage-limits": () => {
+        const provider = ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider));
+        const windows = (provider?.usageWindows ?? []).filter(w => !w.resetsAt || Date.parse(w.resetsAt) > Date.now());
+        setNotice({ ok: true, text: windows.length ? windows.map(w => t("usageLine").replace("{label}", w.label).replace("{percent}", String(Math.round(w.usedPercent)))).join(" · ") : t("usageNone") });
+      },
       "clear-queue": chat.selectedId && queuedRuns.length ? () => { for (const run of queuedRuns) void chat.updateQueued(run, { type: "cancel" }); } : undefined,
       terminal: () => setTerminal((was) => !was),
       diff: thread && data.threadDiff ? () => press("diff") : undefined,
@@ -451,12 +502,19 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const runId = message.runId;
             const lastOfRun = runId && runId !== lastReply?.runId && lastReplies.get(runId) === message.id;
             const work = pendingReply ? chat.pending?.activity ?? NO_WORK : message.role === "assistant" && runId && lastOfRun ? byRun.get(runId) ?? NO_WORK : NO_WORK;
+            const order = chat.detail?.id === thread.id ? chat.detail.queuedRuns : undefined;
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
+              queue={message.delivery === "queued" ? order : undefined} canSteerNow={message.delivery === "queued" && Boolean(chat.detail?.activeRunId)}
+              onFork={data.forkChatThread ? forkFrom : undefined} forkRun={message.role === "assistant" && runId && lastOfRun && !briefing ? runId : undefined}
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
-                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={partial => {
-                    const result = partial ? "undoPartial" : "undoDone";
+                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={(partial, kept) => {
+                    const result = kept ? "undoKeepDone" : partial ? "undoPartial" : "undoDone";
+                    // The prompt this turn answered goes back into the composer, ahead of anything typed since.
+                    const prompt = promptsByRun.current.get(runId);
+                    if (prompt) setSeed(current => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration,
+                      text: [prompt, draftStore.get(draftScope)].filter(Boolean).join("\n") }));
                     const generation = chat.viewGeneration;
                     void chat.refresh(thread.id).then(() => {
                       if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
@@ -471,12 +529,26 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
-            <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)} />)}
+            <QuestionCard key={q.requestId} request={q} onAnswer={answers => data.answerQuestion!(thread.id, q.requestId, answers)}
+              onDismiss={data.dismissQuestion ? async () => { await data.dismissQuestion!(thread.id, q.requestId); void chat.refresh(thread.id).catch(() => {}); } : undefined} />)}
+          {!briefing && chat.detail?.id === thread.id && chat.detail.plan && !chat.busy && <PlanCard key={chat.detail.plan.id} plan={chat.detail.plan} data={data}
+            onRun={() => { const plan = chat.detail!.plan!; return chat.send(PLAN_PROMPT + plan.markdown, { ...selection, interactionMode: "default", sourcePlanId: plan.id }); }} />}
+          {!briefing && data.mcpSignIn && chat.detail?.id === thread.id && chat.detail.mcpSignIns?.map(n => <McpSignIn key={n.server + n.noticeAt} data={data} thread={thread.id} server={n.server} />)}
+          {!briefing && data.respondApproval && chat.detail?.id === thread.id && chat.detail.pendingApprovals?.map(a =>
+            <ChatApprovalCard key={(a.threadId ?? "") + a.requestId} approval={a} onRespond={async decision => {
+              await data.respondApproval!(thread.id, a.requestId, decision, a.threadId);
+              void chat.refresh(thread.id).catch(() => {});
+            }} />)}
           {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={threadFolder} />}
-          {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }} />}
+          {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }}
+            onQuote={quote => setSeed(current => {
+              const typed = draftStore.get(draftScope);
+              const block = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
+              return { key: (current?.key ?? 0) + 1, scope: chat.viewGeneration, text: typed ? typed.replace(/\s*$/, "\n\n") + block : block };
+            })} />}
         </article> : (!chat.selectedId || (Array.isArray(chat.messages) && chat.messages.length === 0)) ? <div className="chat-welcome">
           <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
@@ -499,18 +571,32 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
-        <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || textDrafts.current.get(draftScope) || ""}
-          onDraftChange={text => { textDrafts.current.set(draftScope, text); noteDraft(chat.selectedId, text); }}
+        {stashed.length > 0 && <ul className="composer-stash" aria-label={t("stashList")}>{stashed.map(item => <li key={item.id}>
+          <span title={item.text}>{item.text}</span>
+          <button type="button" onClick={() => {
+            const current = draftStore.get(draftScope);
+            setSeed(s => ({ key: (s?.key ?? 0) + 1, scope: chat.viewGeneration, text: current ? current + "\n" + item.text : item.text }));
+            setStashed(stash.remove(item.id));
+          }}>{t("stashRestore")}</button>
+          <button type="button" aria-label={t("stashDelete")} onClick={() => setStashed(stash.remove(item.id))}>{t("cancel")}</button>
+        </li>)}</ul>}
+        <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
+          history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
+          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
           onDetachedDraft={text => {
-            const current = textDrafts.current.get(draftScope);
-            textDrafts.current.set(draftScope, current ? current + "\n" + text : text);
+            const current = draftStore.get(draftScope);
+            draftStore.set(draftScope, current ? current + "\n" + text : text);
           }} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={ai.ready === true || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} /></>}
+            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={() => setPlanMode(on => !on)}>{t("planMode")}</button></>}
           trailing={<>
+            <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />
             {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
@@ -528,8 +614,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, queue, canSteerNow, onFork, forkRun }: {
   checkpoint?: ReactNode;
+  queue?: string[]; canSteerNow?: boolean;
+  /** Forks the conversation from a finished reply (a new thread opens). */
+  onFork?: (run: string) => Promise<void>; forkRun?: string;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
@@ -554,7 +643,9 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} />}
-        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} />}
+        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
+        {!briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown && <MessageActions text={message.markdown} data={data}
+          onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {!briefingThread && message.role === "user" && (!message.delivery || message.delivery === "sending" && !message.attachments?.length) && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
@@ -565,11 +656,13 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   </li>;
 });
 
-function QueueControls({ message, run, update }: { message: ChatMessage; run: string; update: ChatState["updateQueued"] }) {
+function QueueControls({ message, run, update, queue, sendNow }: { message: ChatMessage; run: string; update: ChatState["updateQueued"]; queue?: string[]; sendNow?: boolean }) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const position = queue?.indexOf(run) ?? -1;
+  const act = async (action: Parameters<ChatState["updateQueued"]>[1]) => { setSaving(true); setFailed(!await update(run, action)); setSaving(false); };
   async function apply(text?: string) {
     setSaving(true);
     const ok = await update(run, text === undefined ? { type: "cancel" } : { type: "edit", text: text.trim() });
@@ -581,6 +674,9 @@ function QueueControls({ message, run, update }: { message: ChatMessage; run: st
     <span>{t("queueBadge")}</span>
     {draft === null ? <>
       <button type="button" disabled={saving} onClick={() => setDraft(message.markdown)}>{t("queuedEdit")}</button>
+      {sendNow && <button type="button" disabled={saving} onClick={() => void act({ type: "send_now" })}>{t("queueSendNow")}</button>}
+      {position > 0 && <button type="button" disabled={saving} onClick={() => void act({ type: "reorder", before: queue![position - 1]! })}>{t("queueMoveUp")}</button>}
+      {position >= 0 && position < queue!.length - 1 && <button type="button" disabled={saving} onClick={() => void act({ type: "reorder", before: queue![position + 2] ?? null })}>{t("queueMoveDown")}</button>}
       <button type="button" disabled={saving} onClick={() => void apply()}>{t("cancel")}</button>
     </> : <>
       <textarea aria-label={t("queuedEdit")} value={draft} onChange={e => setDraft(e.target.value)} />
