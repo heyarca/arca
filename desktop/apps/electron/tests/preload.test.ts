@@ -44,6 +44,7 @@ const members = [
   "microphoneAccess",
   "notes",
   "revealPath",
+  "revealProject",
   "shareText",
   "loadSignInRecord",
   "saveSignInRecord",
