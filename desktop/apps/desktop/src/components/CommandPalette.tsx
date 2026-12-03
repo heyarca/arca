@@ -2,15 +2,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { filterPalette, imeActive } from "../data/commandPalette";
 import type { PaletteCommand, PaletteThread } from "../data/commandPalette";
+import type { ThreadSearchHit } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import "../styles/swift-chat.css";
 import "../styles/command-palette.css";
 
-type Row = (PaletteCommand | PaletteThread) & { section: "commands" | "threads" };
+type Row = (PaletteCommand | PaletteThread) & { section: "commands" | "threads" | "messages" };
+const SECTION_LABEL = { commands: "cpCommands", threads: "recentChats", messages: "cpMessages" } as const;
 
 /** ⌘K: a centered, fuzzy-filtered list of the app's own commands and recent chats. The field keeps focus; the list follows it. */
-export function CommandPalette({ commands, threads, onRun, onClose }: {
+export function CommandPalette({ commands, threads, search, onRun, onClose }: {
   commands: PaletteCommand[]; threads: PaletteThread[]; onRun: (row: PaletteCommand | PaletteThread) => void; onClose: () => void;
+  /** The engine's message search: chats whose text matches show under "In messages". */
+  search?: (query: string) => Promise<ThreadSearchHit[]>;
 }) {
   const { t } = useLanguage();
   const [query, setQuery] = useState("");
@@ -20,9 +24,29 @@ export function CommandPalette({ commands, threads, onRun, onClose }: {
   const list = useRef<HTMLUListElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const shown = filterPalette(commands, threads, query);
+  const [found, setFound] = useState<{ query: string; hits: ThreadSearchHit[] } | null>(null);
+  const needle = query.trim();
+  const messageQuery = !needle.startsWith(">") && needle.length >= 2 ? needle : null;
+  useEffect(() => {
+    if (!search || !messageQuery) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      search(messageQuery).then((hits) => { if (current) setFound({ query: messageQuery, hits }); }, () => { if (current) setFound({ query: messageQuery, hits: [] }); });
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [search, messageQuery]);
+  const titled = new Map(threads.map((thread) => [thread.id, thread]));
+  const listed = new Set(shown.threads.map(({ id }) => id));
+  const byMessage = (messageQuery && found?.query === messageQuery ? found.hits : []).flatMap((hit) => {
+    const thread = titled.get(hit.threadId);
+    if (!thread || listed.has(hit.threadId)) return [];
+    listed.add(hit.threadId);
+    return [{ ...thread, shortcut: undefined, detail: hit.snippet }];
+  });
   const rows: Row[] = [
     ...shown.commands.map((row): Row => ({ ...row, section: "commands" })),
     ...shown.threads.map((row): Row => ({ ...row, section: "threads" })),
+    ...byMessage.map((row): Row => ({ ...row, section: "messages" })),
   ];
   const current = Math.min(active, Math.max(rows.length - 1, 0));
   // Focus returns to where it was when the palette closes.
@@ -63,10 +87,10 @@ export function CommandPalette({ commands, threads, onRun, onClose }: {
         onKeyDown={keyDown} />
       {rows.length > 0 ? <ul ref={list} id={`${id}-list`} className="cp-list" role="listbox" aria-label={t("cpTitle")}>
         {rows.map((row, i) => <li key={`${row.section}:${row.id}`} role="presentation">
-          {(i === 0 || rows[i - 1]!.section !== row.section) && <span className="composer-menu-group" aria-hidden="true">{t(row.section === "commands" ? "cpCommands" : "recentChats")}</span>}
+          {(i === 0 || rows[i - 1]!.section !== row.section) && <span className="composer-menu-group" aria-hidden="true">{t(SECTION_LABEL[row.section])}</span>}
           <div role="option" id={`${id}-${i}`} aria-selected={i === current} className="composer-menu-item cp-item"
             onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => onRun(row)}>
-            <span className="composer-menu-name cp-label">{row.label}</span>
+            <span className="composer-menu-name cp-label">{row.label}{"detail" in row && row.detail && <span className="cp-detail">{row.detail}</span>}</span>
             {row.shortcut && <kbd className="cp-key">{row.shortcut}</kbd>}
           </div>
         </li>)}

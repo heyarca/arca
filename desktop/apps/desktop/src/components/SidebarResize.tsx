@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useLanguage } from "../strings/language";
 
 const STORAGE_KEY = "arcaSidebarWidth";
+const HIDDEN_KEY = "arcaSidebarHidden";
 const DEFAULT_WIDTH = 272;
 const MIN_WIDTH = 200;
 const MAX_WIDTH = 420;
@@ -21,7 +22,16 @@ function readWidth() {
   } catch { return DEFAULT_WIDTH; }
 }
 
+function readHidden() {
+  try { return localStorage.getItem(HIDDEN_KEY) === "1"; } catch { return false; }
+}
+
 export function useSidebarResize() {
+  const [hidden, setHidden] = useState(readHidden);
+  const toggleHidden = () => setHidden((current) => {
+    try { localStorage.setItem(HIDDEN_KEY, current ? "0" : "1"); } catch { /* applies this session only */ }
+    return !current;
+  });
   const [preferredWidth, setPreferredWidth] = useState(readWidth);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const widthRef = useRef(preferredWidth);
@@ -78,8 +88,8 @@ export function useSidebarResize() {
   }
   const { t } = useLanguage();
   return {
-    width, collapsed,
-    separator: !collapsed && <div ref={grip} role="separator" aria-label={t("sidebarResizeLabel")} aria-orientation="vertical"
+    width, collapsed, hidden, toggleHidden,
+    separator: !collapsed && !hidden && <div ref={grip} role="separator" aria-label={t("sidebarResizeLabel")} aria-orientation="vertical"
       aria-valuemin={MIN_WIDTH} aria-valuemax={max} aria-valuenow={width}
       title={t("sidebarResizeHint")}
       tabIndex={0} className="sidebar-resize-handle"

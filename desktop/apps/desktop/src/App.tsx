@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneOffer } from "./components/PhoneOffer";
 import { AccountSheet } from "./components/AccountSheet";
 import { ArcaPet } from "./components/ArcaPet";
@@ -9,8 +9,8 @@ import { RecordControl } from "./components/RecordControl";
 import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
-import { AppearanceProvider } from "./design/appearance";
-import { CommandRegistryContext, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
+import { AppearanceProvider, useAppearance } from "./design/appearance";
+import { CommandRegistryContext, extraCommands, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
 import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
@@ -18,6 +18,8 @@ import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingData, RecordingStatus } from "./data/recording";
+import { useSidebarPrefs } from "./data/sidebarPrefs";
+import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
@@ -94,7 +96,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
   function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
+  // ⌘[ and ⌘] walk the chats visited, like a browser (T3 navigation.back / forward).
+  const visited = useRef<{ stack: (string | null)[]; at: number; replaying: boolean }>({ stack: [null], at: 0, replaying: false });
   const openChat = useCallback((id: string | null) => {
+    const trail = visited.current;
+    if (!trail.replaying && trail.stack[trail.at] !== id) {
+      trail.stack = [...trail.stack.slice(0, trail.at + 1), id].slice(-50);
+      trail.at = trail.stack.length - 1;
+    }
     setDraft("");
     setPlace("chat");
     setSheet(null);
@@ -129,10 +138,46 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet(null);
     setRecordingRequest((request) => request + 1);
   };
-  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id));
+  const sidebarPrefs = useSidebarPrefs();
+  const pinnedProjects = useMemo(() => new Set(chat.projects.filter((p) => p.pinned).map(({ id }) => id)), [chat.projects]);
+  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { collapsed: sidebarPrefs.collapsedProjects, pinnedProjects });
+  const { setChoice: setTheme } = useAppearance();
+  const goVisited = useCallback((step: -1 | 1) => {
+    const trail = visited.current;
+    const to = trail.at + step;
+    if (to < 0 || to >= trail.stack.length) return;
+    trail.at = to;
+    trail.replaying = true;
+    try { openChat(trail.stack[to] ?? null); } finally { trail.replaying = false; }
+  }, [openChat]);
+  const openScratch = useCallback(() => { chat.newChatIn(null); openChat(null); }, [chat, openChat]);
+  // The Dock badge counts the chats that need the person: approvals, questions, failures and unread results.
+  const { chatAlerts } = data;
+  const attention = Array.isArray(chat.threads) ? chat.threads.filter((thread) => isListed(thread) && !thread.archived && !isSettled(thread) && !isSnoozed(thread) && needsAttention(thread)).length : 0;
+  useEffect(() => { void chatAlerts?.setAttention?.(attention).catch(() => undefined); }, [chatAlerts, attention]);
+  // F6 moves between the sidebar and the workspace (⇧F6 back).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F6" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const areas = [...document.querySelectorAll<HTMLElement>(".sidebar, .workspace")].filter((area) => area.offsetParent !== null || area.getClientRects().length > 0);
+      if (areas.length < 2) return;
+      event.preventDefault();
+      const at = areas.findIndex((area) => area.contains(document.activeElement));
+      const next = areas[(at + (event.shiftKey ? areas.length - 1 : 1)) % areas.length]!;
+      const field = next.matches(".workspace") ? next.querySelector<HTMLElement>("textarea, [contenteditable=true]") : null;
+      (field ?? next.querySelector<HTMLElement>("[aria-current], [data-nav], button, [tabindex]") ?? next).focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
+      if (!(event.metaKey || event.ctrlKey) || event.repeat) return;
+      // ⌥⌘N: a new chat without a project (T3 chat.newLocal).
+      if (event.altKey) {
+        if (!palette && !event.shiftKey && (event.code === "KeyN" || event.key.toLowerCase() === "n")) { event.preventDefault(); openScratch(); }
+        return;
+      }
       // ⌘K toggles the palette; a Korean IME mid-composition keeps its keys. While it is open nothing else fires behind it.
       if (isPaletteShortcut(event)) { if (!event.isComposing && event.keyCode !== 229) { event.preventDefault(); setPalette((open) => !open); } return; }
       if (palette) return;
@@ -145,6 +190,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         event.preventDefault();
         openChat(target);
         return;
+      }
+      if (!event.shiftKey && (event.key === "[" || event.key === "]")) { event.preventDefault(); goVisited(event.key === "[" ? -1 : 1); return; }
+      if (!event.shiftKey && event.key.toLowerCase() === "b" && !(event.ctrlKey && (event.target as HTMLElement | null)?.closest(".terminal-panel, .xterm"))) {
+        event.preventDefault(); sidebarLayout.toggleHidden(); return;
       }
       if (event.shiftKey) return;
       // ⌘N is a new chat (T3 Code); recording moved to ⇧⌘N (RecordControl).
@@ -159,16 +208,20 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order, palette, chat.selectedId]);
+  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId]);
   const closePalette = useCallback(() => setPalette(false), []);
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <CommandRegistryContext.Provider value={registry}>
-      <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined}
+      <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined} data-sidebar-hidden={sidebarLayout.hidden || undefined}
         style={{ "--sidebar-width": `${sidebarLayout.width}px` } as React.CSSProperties}>
         <div className="window-drag-strip" data-tauri-drag-region="true" />
+        {sidebarLayout.hidden && <button type="button" className="icon-button sidebar-reveal" aria-label={t("sidebarShow")} title={`${t("sidebarShow")} ⌘B`}
+          onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
         <aside className="sidebar">
+          {!sidebarLayout.collapsed && <button type="button" className="icon-button subtle sidebar-hide" aria-label={t("sidebarHide")} title={`${t("sidebarHide")} ⌘B`}
+            onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {places.map((location) => (
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
@@ -209,8 +262,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
           ...[...registry.values()].flat(),
-        ]} threads={threadEntries({ t, threads: Array.isArray(chat.threads) ? chat.threads : [], threadIds: order, openThread: openChat })}
-          onRun={runPalette} onClose={closePalette} />}
+          ...extraCommands({
+            t, projects: chat.projects, addProject: chat.addProject ? () => void chat.addProject!().then((added) => { if (added) openChat(null); }) : undefined,
+            newScratch: openScratch, toggleSidebar: sidebarLayout.toggleHidden, newChatIn: (id) => { chat.newChatIn(id); openChat(null); },
+            pinProject: chat.updateProject ? (id, pinned) => void chat.updateProject!(id, { pinned }) : undefined, setTheme,
+          }),
+        ]} threads={threadEntries({ t, threads: Array.isArray(chat.threads) ? chat.threads.map((thread) => ({ id: thread.id, title: thread.title,
+            project: chat.projects.find((p) => p.id === thread.projectId)?.title ?? thread.projectTitle ?? null, branch: thread.branch ?? null })) : [], threadIds: order, openThread: openChat })}
+          search={chat.searchMessages} onRun={runPalette} onClose={closePalette} />}
       </div>
       </CommandRegistryContext.Provider>
     </OwnerGenerationContext.Provider>

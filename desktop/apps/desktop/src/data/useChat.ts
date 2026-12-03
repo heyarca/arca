@@ -1,8 +1,10 @@
 import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, QueueAction, ThreadAction } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
+import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
+const LIST_POLL_MS = 4000;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
 
 export type PendingReply = {
@@ -67,13 +69,17 @@ export function useChat(data: DesktopData) {
   const loadThreads = useCallback(async () => {
     try {
       const value = await data.listChatThreads();
-      if (mounted.current) setThreads(value);
+      // The list is polled: an unchanged answer leaves the sidebar alone.
+      if (mounted.current) setThreads((current) => Array.isArray(current) && JSON.stringify(current) === JSON.stringify(value) ? current : value);
     } catch {
-      if (mounted.current) setThreads("error");
+      // A failed poll keeps the list the person is looking at.
+      if (mounted.current) setThreads((current) => Array.isArray(current) ? current : "error");
     }
   }, [data]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
+  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
+  useEffect(() => pollWhileVisible(() => { void loadThreads(); }, LIST_POLL_MS, false), [loadThreads]);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   const loadProjects = useCallback(() => {
     if (!data.listProjects) return Promise.resolve();
@@ -139,6 +145,27 @@ export function useChat(data: DesktopData) {
     return true;
   }, [loadProjects, loadThreads]);
 
+  const [archivedProjects, setArchivedProjects] = useState<ChatProject[] | null>(null);
+  const loadArchivedProjects = useCallback(async () => {
+    if (!data.listArchivedProjects) return;
+    try { const value = await data.listArchivedProjects(); if (mounted.current) setArchivedProjects(value); }
+    catch { if (mounted.current) setArchivedProjects([]); }
+  }, [data]);
+  /** Pin, icon, restore and the like; both project lists reload from the engine after. */
+  const updateProject = useCallback(async (id: string, change: ProjectChange) => {
+    const done = await changeProject(id, () => data.editProject!(id, change), change.remove === true);
+    if (done && (change.remove || change.restore)) await loadArchivedProjects();
+    return done;
+  }, [data, changeProject, loadArchivedProjects]);
+  /** Clone a repository, make a new repo, or turn a chat's folder into a project; the project list reloads after. */
+  const projectAdded = useCallback(async (made: { id: string } | null) => {
+    if (!made) return null;
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
+    await Promise.all([loadProjects(), loadThreads()]);
+    return made;
+  }, [loadProjects, loadThreads]);
+
   const reloadThreads = useCallback(() => {
     setThreads(null);
     projectRequest.current?.controller.abort();
@@ -149,7 +176,15 @@ export function useChat(data: DesktopData) {
     void loadThreads();
   }, [loadThreads, loadProjects]);
 
+  /** Marks a thread as seen (T3 `thread.visit`); the reserved Briefings thread and phone-only chats have no engine record. */
+  const visit = useCallback(async (id: string, opened: boolean) => {
+    if (!data.manageChatThread || id === "arca-briefings" || !/^[0-9a-f]{64}$/i.test(id)) return;
+    try { await data.manageChatThread(id, { action: "visit", opened }); } catch { return; }
+    await loadThreads();
+  }, [data, loadThreads]);
+
   const openThread = useCallback(async (id: string) => {
+    void visit(id, true);
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -167,7 +202,7 @@ export function useChat(data: DesktopData) {
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
-  }, [data]);
+  }, [data, visit]);
 
   const newChat = useCallback(() => {
     viewGeneration.current++;
@@ -201,7 +236,7 @@ export function useChat(data: DesktopData) {
     return true;
   }, [loadThreads, loadArchived, archived, newChat]);
   const manage = useCallback((id: string, action: ThreadAction) =>
-    changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive"), [data, changeThread]);
+    changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive" || action.action === "settle" || action.action === "snooze"), [data, changeThread]);
   const remove = useCallback((id: string) => {
     setKeptWorktree(null);
     return changeThread(id, async () => {
@@ -372,6 +407,17 @@ export function useChat(data: DesktopData) {
     }
   }, [data, loadThreads, loadProjects, refresh, wasStored]);
 
+  // A run that finishes in the thread being read is seen: mark it visited once per result.
+  const seenResult = useRef("");
+  useEffect(() => {
+    const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
+    if (!open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    const key = `${open.id}:${open.latestRun?.completedAt}`;
+    if (seenResult.current === key) return;
+    seenResult.current = key;
+    void visit(open.id, false);
+  }, [threads, selectedId, visit]);
+
   // Chat-event pipe: a committed message (a question, or a published briefing)
   // refreshes the open thread's stored messages in place and the thread list,
   // so the new content appears without switching conversations.
@@ -437,6 +483,11 @@ export function useChat(data: DesktopData) {
     detail,
     projects,
     addProject: data.addProject ? addProject : undefined,
+    cloneProject: data.cloneProject ? async (url: string) => projectAdded(await data.cloneProject!(url)) : undefined,
+    createProject: data.createProject ? async (name: string) => projectAdded(await data.createProject!(name)) : undefined,
+    projectFromThread: data.projectFromThread ? async (id: string) => { const made = await projectAdded(await data.projectFromThread!(id)); return made; } : undefined,
+    archivedProjects, loadArchivedProjects, listArchivedProjects: Boolean(data.listArchivedProjects),
+    updateProject: data.editProject ? updateProject : undefined,
     renameProject: data.editProject ? (id: string, title: string) => changeProject(id, () => data.editProject!(id, { title })) : undefined,
     removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
     moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,

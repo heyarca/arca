@@ -103,3 +103,29 @@ export function keyBetween(before: string | null, after: string | null): string 
   if (before !== null && after !== null && before >= after) throw new Error("keys out of order");
   return midpoint(before ?? "", after);
 }
+
+/**
+ * The order keys to write after moving `from` next to `to` inside one ordered group. Rows that already
+ * sort correctly keep their key; a row without one (or out of order) gets a key after its neighbour,
+ * so one drag writes a handful of keys, never the whole list.
+ */
+export function planReorder(rows: ChatThread[], from: string, to: string, edge: "before" | "after", keyOf: (thread: ChatThread) => string | null | undefined) {
+  const moved = rows.find((row) => row.id === from);
+  if (!moved || from === to) return [];
+  const rest = rows.filter((row) => row.id !== from);
+  const at = rest.findIndex((row) => row.id === to);
+  if (at < 0) return [];
+  const order = [...rest.slice(0, at + (edge === "after" ? 1 : 0)), moved, ...rest.slice(at + (edge === "after" ? 1 : 0))];
+  const writes: { id: string; orderKey: string }[] = [];
+  let previous: string | null = null;
+  for (const [i, row] of order.entries()) {
+    const own = keyOf(row) ?? null;
+    const next = order.slice(i + 1).map((other) => keyOf(other) ?? null).find((value) => value !== null) ?? null;
+    let key: string;
+    if (row.id !== from && own && (previous === null || own > previous)) key = own;
+    else key = keyBetween(previous, next !== null && (previous === null || next > previous) ? next : null);
+    if (key !== own) writes.push({ id: row.id, orderKey: key });
+    previous = key;
+  }
+  return writes;
+}

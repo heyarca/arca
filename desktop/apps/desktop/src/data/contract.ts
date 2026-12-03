@@ -157,7 +157,9 @@ export type BriefingSource = {
 export type BriefingMessageMeta = { id: string; kind: "morning" | "deadline" | "manual"; sources: BriefingSource[] };
 export type TerminalSession = { write(data: string): void; resize(cols: number, rows: number): void; close(): void };
 /** A folder the chat works in (a T3 project). */
-export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean };
+export type ProjectIcon = { kind: "emoji"; emoji: string } | { kind: "monogram"; text: string; color: string };
+export type ChatProject = { id: string; title: string; workspaceRoot: string; canWorktree?: boolean; pinned?: boolean; projectIcon?: ProjectIcon | null; archived?: boolean };
+export type ProjectChange = { title?: string; remove?: boolean; restore?: boolean; pinned?: boolean; projectIcon?: ProjectIcon; clearIcon?: boolean };
 export type GitStatus = { prText: boolean; branch: string | null; head: string | null; remote: boolean; isDefault: boolean; upstream: boolean; ahead: number; behind: number; files: string[]; pr: string | null };
 export type GitAction =
   | { kind: "commit"; branch: string; message: string; files: string[]; featureBranch: boolean }
@@ -356,7 +358,15 @@ export interface DesktopData {
   /** Asks for a folder with the system picker and adds it as a project; null when cancelled. */
   addProject?(): Promise<ChatProject | null>;
   /** Renames a project or takes it off the list (the engine keeps its threads and files). */
-  editProject?(projectId: string, change: { title?: string; remove?: boolean }): Promise<void>;
+  editProject?(projectId: string, change: ProjectChange): Promise<void>;
+  /** The projects taken off the list; `editProject(id, { restore: true })` puts one back. */
+  listArchivedProjects?(): Promise<ChatProject[]>;
+  /** Clones an https/ssh repository into a folder the person picks and adds it; null when cancelled. */
+  cloneProject?(url: string): Promise<ChatProject | null>;
+  /** A new empty Git project under the engine's projects folder. */
+  createProject?(name: string): Promise<ChatProject>;
+  /** Turns a plain chat's folder into a project and moves the chat into it; the new project's id. */
+  projectFromThread?(threadId: string): Promise<{ id: string }>;
   /** Asks for a folder and points the project at it; false when cancelled. */
   moveProject?(projectId: string): Promise<boolean>;
   revealProject?(projectId: string): Promise<void>;
