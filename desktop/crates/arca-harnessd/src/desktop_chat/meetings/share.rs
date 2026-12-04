@@ -4,9 +4,9 @@
 //! user's approval click.
 use super::*;
 use async_trait::async_trait;
+use axum::extract::Extension;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use axum::extract::Extension;
 
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 const MAX_RECIPIENTS: usize = 25;
@@ -215,7 +215,8 @@ fn connections_path(owner: &str, state: &FsPath, home: Option<PathBuf>) -> Optio
 }
 
 fn home_connections(home: Option<PathBuf>) -> Option<PathBuf> {
-    home.filter(|h| h.is_absolute()).map(|h| h.join(".arca/connections.json"))
+    home.filter(|h| h.is_absolute())
+        .map(|h| h.join(".arca/connections.json"))
 }
 
 fn adoptable(s: &Meetings) -> Option<Vec<String>> {
@@ -227,7 +228,11 @@ fn adoptable(s: &Meetings) -> Option<Vec<String>> {
     let accounts = value.get("connectedAccounts")?.as_object()?;
     let mut toolkits: Vec<String> = accounts
         .iter()
-        .filter_map(|(name, id)| id.as_str().filter(|id| !id.is_empty()).map(|_| name.clone()))
+        .filter_map(|(name, id)| {
+            id.as_str()
+                .filter(|id| !id.is_empty())
+                .map(|_| name.clone())
+        })
         .collect();
     toolkits.sort();
     (!toolkits.is_empty()).then_some(toolkits)
@@ -235,28 +240,48 @@ fn adoptable(s: &Meetings) -> Option<Vec<String>> {
 
 fn adopt_connections(s: &Meetings) -> Result<Vec<String>> {
     if s.chat.owner == "local" {
-        return Err(Failure("meeting sharing adoption requires a signed-in account"));
+        return Err(Failure(
+            "meeting sharing adoption requires a signed-in account",
+        ));
     }
     let target = s.dir.join("connections.json");
     if target.exists() {
         return Err(Failure("meeting sharing is already connected"));
     }
-    let source = home_connections(std::env::home_dir()).ok_or(Failure("home connections are unavailable"))?;
-    let value: Value = serde_json::from_slice(&fs::read(source).map_err(|_| Failure("home connections are unavailable"))?)
-        .map_err(|_| Failure("home connections are invalid"))?;
+    let source = home_connections(std::env::home_dir())
+        .ok_or(Failure("home connections are unavailable"))?;
+    let value: Value = serde_json::from_slice(
+        &fs::read(source).map_err(|_| Failure("home connections are unavailable"))?,
+    )
+    .map_err(|_| Failure("home connections are invalid"))?;
     let mut copied = serde_json::Map::new();
-    for key in ["composioApiKey", "connectedAccounts", "authConfigs", "userId"] {
+    for key in [
+        "composioApiKey",
+        "connectedAccounts",
+        "authConfigs",
+        "userId",
+    ] {
         if let Some(value) = value.get(key) {
             copied.insert(key.into(), value.clone());
         }
     }
-    if copied.get("composioApiKey").and_then(Value::as_str).is_none()
-        || copied.get("connectedAccounts").and_then(Value::as_object).is_none()
+    if copied
+        .get("composioApiKey")
+        .and_then(Value::as_str)
+        .is_none()
+        || copied
+            .get("connectedAccounts")
+            .and_then(Value::as_object)
+            .is_none()
     {
         return Err(Failure("home connections are incomplete"));
     }
     let temp = target.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    fs::write(&temp, serde_json::to_vec(&Value::Object(copied)).map_err(|_| Failure("could not serialize connections"))?)?;
+    fs::write(
+        &temp,
+        serde_json::to_vec(&Value::Object(copied))
+            .map_err(|_| Failure("could not serialize connections"))?,
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -576,7 +601,8 @@ async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
 }
 
 pub(super) async fn get_settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    let mut value = serde_json::to_value(checked_settings(&s).await?.0).map_err(|_| Failure("could not serialize sharing settings"))?;
+    let mut value = serde_json::to_value(checked_settings(&s).await?.0)
+        .map_err(|_| Failure("could not serialize sharing settings"))?;
     if let Some(toolkits) = adoptable(&s) {
         value["adoptableConnections"] = json!(toolkits);
     }
@@ -588,10 +614,14 @@ pub(super) async fn adopt(
     phone: Option<Extension<super::super::idle::FromPhone>>,
 ) -> Result<Json<Value>> {
     if phone.is_some() {
-        return Err(Failure("meeting sharing adoption is available on this Mac only"));
+        return Err(Failure(
+            "meeting sharing adoption is available on this Mac only",
+        ));
     }
     let toolkits = adopt_connections(&s)?;
-    Ok(Json(json!({"adopted": true, "connectedToolkits": toolkits})))
+    Ok(Json(
+        json!({"adopted": true, "connectedToolkits": toolkits}),
+    ))
 }
 pub(super) async fn set_settings(
     State(s): State<MeetingsApp>,

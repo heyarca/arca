@@ -66,6 +66,22 @@ describe("the Settings pages the engine backs", () => {
     expect(toggle.checked).toBe(false);
   });
 
+  it("turns the automatic follow-up on unfinished asks off, and hides the switch from a daemon without it", async () => {
+    const save = vi.fn(async () => engine({ askFollowUp: false }));
+    const { unmount } = render(<App data={fixtureData({ admin: admin({ settings: async () => engine({ askFollowUp: true }), updateSettings: save }) })} />);
+    await openSettings(en.saGeneral);
+    const toggle = (await screen.findByRole("switch", { name: en.saAskFollowUp })) as HTMLInputElement;
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.checked).toBe(false));
+    expect(save).toHaveBeenCalledWith({ askFollowUp: false });
+    unmount();
+    render(<App data={fixtureData({ admin: admin() })} />);
+    await openSettings(en.saGeneral);
+    await screen.findByRole("switch", { name: en.saContinue });
+    expect(screen.queryByRole("switch", { name: en.saAskFollowUp })).toBeNull();
+  });
+
   it("opens the log folder and starts Arca at login from the shell", async () => {
     const openLogs = vi.fn(async () => {});
     const setLoginItem = vi.fn(async (open: boolean) => open);

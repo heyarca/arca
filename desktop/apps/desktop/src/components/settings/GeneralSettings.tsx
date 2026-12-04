@@ -47,6 +47,8 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
         onSave={next => save({ continueThreadsAfterServerUpdate: next })} />
       <Switch label={t("saAwake")} note={t("saAwakeNote")} value={settings.value?.keepAwakeWhileAgentsWork}
         onSave={next => save({ keepAwakeWhileAgentsWork: next })} />
+      {settings.value && "askFollowUp" in settings.value && <Switch label={t("saAskFollowUp")} note={t("saAskFollowUpNote")} value={settings.value.askFollowUp}
+        onSave={next => save({ askFollowUp: next })} />}
       {settings.failed && !settings.value && <p className="sa-error" role="alert">{t("loadError")}</p>}
     </section>}
     {system && <section className="sa-section" aria-label={t("saApp")}>

@@ -22,6 +22,9 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"failed","thread":"${hex}","id":"run-2"}`)?.kind).toBe("failed");
     expect(readChatSignal(`chat-event {"kind":"approval","thread":"${hex}","id":"req-1"}`)?.kind).toBe("approval");
     expect(readChatSignal(`chat-event {"kind":"approval","thread":"short","id":"req-1"}`)).toBeNull();
+    // A past-due ask alerts like any chat event, keyed by its ask id so it never alerts twice.
+    expect(readChatSignal(`chat-event {"kind":"overdue","thread":"${hex}","id":"ask-1"}`)?.kind).toBe("overdue");
+    expect(readChatSignal(`chat-event {"kind":"overdue","thread":"short","id":"ask-1"}`)).toBeNull();
   });
 
   it("accepts the briefing event only with the reserved thread id", () => {

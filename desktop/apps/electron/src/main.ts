@@ -120,6 +120,8 @@ const alerts = chatAlertCoordinator({
           ? (ko ? "작업이 실패했습니다." : "Your chat run failed.")
           : kind === "briefing"
             ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+            : kind === "overdue"
+              ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
             : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);

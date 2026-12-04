@@ -63,7 +63,7 @@ export interface MeetingSharing {
   approve(id: string, approval: ShareApproval): Promise<SharedNotes>;
   settings(): Promise<ShareSettings>;
   setSettings(settings: ShareSettings): Promise<ShareSettings>;
-  adopt(): Promise<{ adopted: boolean; connectedToolkits: string[] }>;
+  adopt?(): Promise<{ adopted: boolean; connectedToolkits: string[] }>;
   slack(): Promise<SlackTargets>;
 }
 

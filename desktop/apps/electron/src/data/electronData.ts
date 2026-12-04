@@ -518,6 +518,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
+    actOnAsk: (thread, ask, action) => daemon().json("POST", threadPath(thread) + "/asks/" + encodeURIComponent(ask), action),
+    listOpenAsks: () => daemon().json("GET", "/v3/chat/asks"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),

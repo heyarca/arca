@@ -252,7 +252,7 @@ describe("desktop shell navigation", () => {
       listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
         messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
       brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
-      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0 }),
+      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0, asks: { kept: 4, missed: 1 } }),
       skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
         requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
     })} />);

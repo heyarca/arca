@@ -273,15 +273,15 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
   }
   async function adopt() {
     setFailed(false);
-    try { await api.adopt(); setValue(await api.settings()); } catch { setFailed(true); }
+    try { await api.adopt?.(); setValue(await api.settings()); } catch { setFailed(true); }
   }
   if (!value) return failed ? <p role="alert">{t("meetingLoadError")}</p> : null;
   return (
     <div className="meeting-setting meeting-share-settings">
       {value.adoptableConnections?.length ? <section aria-label="meeting sharing adoption">
-        <p>이 Mac에 연결된 Gmail·Slack을 이 계정에서 쓸까요?</p>
+        <p>{t("meetingShareAdoptPrompt")}</p>
         <small>{value.adoptableConnections.join(", ")}</small>
-        <button type="button" onClick={() => void adopt()}>쓰기</button>
+        <button type="button" onClick={() => void adopt()}>{t("meetingShareAdopt")}</button>
       </section> : null}
       <label>
         <input type="checkbox" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />{" "}
