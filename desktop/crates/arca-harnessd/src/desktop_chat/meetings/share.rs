@@ -11,6 +11,10 @@ use std::collections::HashMap;
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 const MAX_RECIPIENTS: usize = 25;
 const MAX_SUMMARY: usize = 200_000;
+/// The meeting PDF the card attaches to the email. Gmail allows 25 MB; notes stay far below this.
+const MAX_ATTACHMENT: usize = 10 * 1024 * 1024;
+/// The approval body: the summary and the base64 PDF.
+pub(super) const MAX_APPROVAL_BYTES: usize = MAX_ATTACHMENT * 4 / 3 + 1024 * 1024;
 /// A send whose outcome is not known: cut off mid-flight, timed out, or a 5xx
 /// after the request left. It may have been delivered, so it is never sent
 /// again without the user's explicit "send again" confirmation.
@@ -98,6 +102,16 @@ struct Shared {
     summary: String,
     emails: Vec<Delivery>,
     slack: Option<Delivery>,
+    /// The PDF that went with the emails: its name, size and hash, never its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment: Option<AttachmentRecord>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentRecord {
+    name: String,
+    bytes: usize,
+    sha256: String,
 }
 
 /// A failed tool call. `maybe_sent` is true when the request may have reached
@@ -128,7 +142,66 @@ pub(super) trait Connections: Send + Sync {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError>;
+    /// Uploads a file for one tool's file argument; the returned value goes in that argument.
+    async fn upload(
+        &self,
+        _toolkit: &str,
+        _slug: &str,
+        _file: &Attachment,
+    ) -> std::result::Result<Value, ToolError> {
+        Err(ToolError::not_sent("attachments are not supported"))
+    }
     async fn calendar(&self) -> Vec<arca_connectors::Item>;
+}
+
+/// A file sent with the approval, already checked.
+pub(super) struct Attachment {
+    name: String,
+    mimetype: &'static str,
+    bytes: Vec<u8>,
+}
+impl Attachment {
+    /// Only a PDF under the size limit, with a plain file name, is accepted.
+    fn pdf(raw: &AttachmentInput) -> Result<Self> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let bytes = STANDARD
+            .decode(raw.data.as_bytes())
+            .map_err(|_| Failure("invalid attachment"))?;
+        if bytes.is_empty() || bytes.len() > MAX_ATTACHMENT || !bytes.starts_with(b"%PDF-") {
+            return Err(Failure("invalid attachment"));
+        }
+        let stem: String = raw
+            .name
+            .trim()
+            .trim_end_matches(".pdf")
+            .chars()
+            .filter(|c| {
+                !c.is_control()
+                    && !matches!(c, '/' | '\\' | ':' | '"' | '<' | '>' | '|' | '?' | '*')
+            })
+            .take(120)
+            .collect();
+        let stem = stem.split_whitespace().collect::<Vec<_>>().join(" ");
+        Ok(Self {
+            name: format!(
+                "{}.pdf",
+                if stem.is_empty() {
+                    "Meeting notes"
+                } else {
+                    &stem
+                }
+            ),
+            mimetype: "application/pdf",
+            bytes,
+        })
+    }
+    fn record(&self) -> AttachmentRecord {
+        AttachmentRecord {
+            name: self.name.clone(),
+            bytes: self.bytes.len(),
+            sha256: format!("{:x}", Sha256::digest(&self.bytes)),
+        }
+    }
 }
 
 pub(super) struct Share {
@@ -360,6 +433,60 @@ impl Connections for Composio {
             fields.insert("log_id".into(), log.into());
         }
         Ok(data)
+    }
+    /// Composio's presigned upload (the flow the Swift app verified): ask for an upload URL with
+    /// the file's md5, PUT the bytes there, then pass `{name, mimetype, s3key}` to the tool.
+    async fn upload(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        file: &Attachment,
+    ) -> std::result::Result<Value, ToolError> {
+        use md5::{Digest as _, Md5};
+        let config = self
+            .config()
+            .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
+        let key = config
+            .composio_api_key
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
+        let md5 = Md5::digest(&file.bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let failed = || ToolError::not_sent("could not upload the attachment");
+        let response = self
+            .http
+            .post(format!("{}/files/upload/request", self.base))
+            .header("x-api-key", key)
+            .json(&json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5}))
+            .send()
+            .await
+            .map_err(|_| failed())?;
+        if !response.status().is_success() {
+            return Err(failed());
+        }
+        let body: Value = response.json().await.map_err(|_| failed())?;
+        let (Some(s3key), Some(url)) = (
+            body["key"].as_str(),
+            body["new_presigned_url"]
+                .as_str()
+                .or(body["newPresignedUrl"].as_str()),
+        ) else {
+            return Err(failed());
+        };
+        let put = self
+            .http
+            .put(url)
+            .header("content-type", file.mimetype)
+            .body(file.bytes.clone())
+            .send()
+            .await
+            .map_err(|_| failed())?;
+        if !put.status().is_success() {
+            return Err(failed());
+        }
+        Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":s3key}))
     }
     async fn calendar(&self) -> Vec<arca_connectors::Item> {
         use arca_connectors::Source;
@@ -736,6 +863,15 @@ pub(super) struct Approval {
     /// The user confirmed sending again to targets whose first send is unknown.
     #[serde(default)]
     resend_unknown: bool,
+    /// The meeting as a PDF, attached to each email. Slack posts carry the text only.
+    #[serde(default)]
+    attachment: Option<AttachmentInput>,
+}
+#[derive(Deserialize)]
+pub(super) struct AttachmentInput {
+    name: String,
+    /// Base64 bytes.
+    data: String,
 }
 
 /// The approval click. Each address and channel goes out at most once:
@@ -771,6 +907,7 @@ pub(super) async fn approve(
     if recipients.is_empty() && channel.is_none() {
         return Err(Failure("no recipient"));
     }
+    let attachment = a.attachment.as_ref().map(Attachment::pdf).transpose()?;
     let _sending = s.share.lock.lock().await;
     let mut shared = load(&s, id)?.unwrap_or_default();
     // Another device already claimed this meeting: never send from here too.
@@ -841,6 +978,26 @@ pub(super) async fn approve(
     sync::record_share(&s, id, &claimed_at, None, None, None)?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
+    // The PDF is uploaded once for every email in this click. If that fails the emails are not
+    // sent (they stay retryable); a Slack post still goes.
+    let mut uploaded = None;
+    let mut upload_failed = None;
+    if let Some(file) = &attachment
+        && queue.iter().any(Option::is_some)
+    {
+        match s
+            .share
+            .tools(&s)
+            .upload("GMAIL", "GMAIL_SEND_EMAIL", file)
+            .await
+        {
+            Ok(value) => {
+                uploaded = Some(value);
+                shared.attachment = Some(file.record());
+            }
+            Err(e) => upload_failed = Some(e.message),
+        }
+    }
     for target in queue {
         // Re-check the Slack destination against Slack itself right before posting.
         let refused = match target {
@@ -870,6 +1027,12 @@ pub(super) async fn approve(
             write(&path, &shared)?;
             continue;
         }
+        if let (Some(_), Some(message)) = (target, &upload_failed) {
+            delivery.started_at = None;
+            delivery.error = Some(message.clone());
+            write(&path, &shared)?;
+            continue;
+        }
         let kind = if target.is_some() { "gmail" } else { "slack" };
         // The pending claim, with its key, is on disk before Composio is called.
         delivery.key = Some(idempotency_key(id, kind, &delivery.to, &subject, &summary));
@@ -879,13 +1042,13 @@ pub(super) async fn approve(
         write(&path, &shared)?;
         let result = match target {
             Some(_) => {
+                let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
+                if let Some(file) = &uploaded {
+                    args["attachment"] = file.clone();
+                }
                 s.share
                     .tools(&s)
-                    .tool(
-                        "GMAIL",
-                        "GMAIL_SEND_EMAIL",
-                        json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true}),
-                    )
+                    .tool("GMAIL", "GMAIL_SEND_EMAIL", args)
                     .await
             }
             None => {
@@ -965,6 +1128,8 @@ mod tests {
         fail: std::sync::Mutex<Vec<String>>,
         lost: std::sync::Mutex<Vec<String>>,
         events: Vec<arca_connectors::Item>,
+        uploads: std::sync::Mutex<Vec<(String, String, usize)>>,
+        refuse_upload: std::sync::atomic::AtomicBool,
     }
     #[async_trait]
     impl Connections for Fake {
@@ -1009,6 +1174,21 @@ mod tests {
             }
             Ok(json!({"id":format!("msg-{}", self.calls.lock().unwrap().len())}))
         }
+        async fn upload(
+            &self,
+            toolkit: &str,
+            slug: &str,
+            file: &Attachment,
+        ) -> std::result::Result<Value, ToolError> {
+            if self.refuse_upload.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(ToolError::not_sent("could not upload the attachment"));
+            }
+            self.uploads
+                .lock()
+                .unwrap()
+                .push((toolkit.into(), slug.into(), file.bytes.len()));
+            Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":"fixture/key"}))
+        }
         async fn calendar(&self) -> Vec<arca_connectors::Item> {
             self.events
                 .iter()
@@ -1046,6 +1226,7 @@ mod tests {
             slack_channel: slack.map(str::to_owned),
             send,
             resend_unknown: false,
+            attachment: None,
         }
     }
     fn complete(s: &MeetingsApp) -> Meeting {
@@ -1543,5 +1724,75 @@ mod tests {
         assert_eq!(fake.calls.lock().unwrap().len(), 4);
         let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
         assert_eq!(sync::wire(&saved).unwrap()["sharedAt"], claim.as_str());
+    }
+
+    fn pdf(name: &str, body: &[u8]) -> AttachmentInput {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        AttachmentInput {
+            name: name.into(),
+            data: STANDARD.encode(body),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_meeting_pdf_is_uploaded_once_and_attached_to_every_email_but_not_slack() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let mut a = approval(
+            &["one@example.com", "two@example.com"],
+            Some("U0SELF"),
+            true,
+        );
+        a.attachment = Some(pdf("Review / notes", b"%PDF-1.7 synthetic"));
+        let shared = send(&s, &m, a).await.unwrap();
+        assert_eq!(
+            *fake.uploads.lock().unwrap(),
+            vec![("GMAIL".to_owned(), "GMAIL_SEND_EMAIL".to_owned(), 18)]
+        );
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        for (slug, args) in calls.iter().take(2) {
+            assert_eq!(slug, "GMAIL_SEND_EMAIL");
+            assert_eq!(
+                args["attachment"],
+                json!({"name":"Review notes.pdf","mimetype":"application/pdf","s3key":"fixture/key"})
+            );
+        }
+        assert_eq!(calls[2].0, "SLACK_SEND_MESSAGE");
+        assert!(calls[2].1.get("attachment").is_none());
+        assert_eq!(shared["attachment"]["bytes"], 18);
+        let stored = fs::read_to_string(s.folder(m.id).join("share.json")).unwrap();
+        assert!(
+            !stored.contains("synthetic") && !stored.contains("JVBER"),
+            "no PDF bytes on disk"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_attachment_is_refused_and_a_failed_upload_holds_only_the_emails() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let mut a = approval(&["one@example.com"], None, true);
+        a.attachment = Some(pdf("x", b"<html>not a pdf</html>"));
+        assert!(send(&s, &m, a).await.is_err());
+        assert!(fake.calls.lock().unwrap().is_empty());
+        fake.refuse_upload
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut a = approval(&["one@example.com"], Some("U0SELF"), true);
+        a.attachment = Some(pdf("Review", b"%PDF-1.7 synthetic"));
+        let shared = send(&s, &m, a).await.unwrap();
+        assert_eq!(
+            shared["emails"][0]["error"],
+            "could not upload the attachment"
+        );
+        assert!(shared["emails"][0]["startedAt"].is_null());
+        assert!(shared["slack"]["sentAt"].is_i64());
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "SLACK_SEND_MESSAGE");
     }
 }

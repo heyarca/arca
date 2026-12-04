@@ -609,7 +609,10 @@ export interface DesktopData {
   skillCatalog?(): Promise<SkillEntry[]>;
   /** The macOS share menu (Messages, Mail, AirDrop…) for a piece of text. */
   shareText?(text: string): Promise<void>;
+  /** Prints a self-contained HTML document to an A4 PDF on this Mac (no network, no scripts). */
+  printPdf?(html: string): Promise<PrintedPdf>;
 }
+export interface PrintedPdf { base64: string; pages: number; bytes: number }
 
 async function unwrap<T, E>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: E }>): Promise<T> {
   const result = await promise;

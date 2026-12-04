@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import type { LocalMeeting, MeetingSharing, ShareApproval, ShareDelivery, ShareSettings, ShareState, SlackTargets } from "../data/localMeetings";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { PrintedPdf } from "../data/contract";
+import type { LocalMeeting, MeetingSharing, ShareApproval, ShareAttachment, ShareDelivery, ShareSettings, ShareState, SlackTargets } from "../data/localMeetings";
+import { formatBytes, pdfName } from "../data/meetingPdf";
 import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
@@ -27,6 +29,17 @@ const en = {
   suggested: "Invited to {title} on your calendar",
   addSuggested: "Add {email}",
   elsewhere: "Already sent from another device.",
+  pdfBadge: "PDF",
+  pdfMaking: "Making the PDF…",
+  pdfFailed: "Couldn't make the PDF. The notes still go out as text.",
+  pdfPages: "PDF · {pages} pages · {size}",
+  pdfPage: "PDF · 1 page · {size}",
+  pdfOpen: "Open {name}",
+  pdfPreview: "Preview",
+  pdfAttached: "Attached to each email. Slack gets the text.",
+  pdfAttachedEmail: "Attached to each email.",
+  pdfSentWith: "Sent with {name}",
+  close: "Close",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -37,6 +50,17 @@ const ko: typeof en = {
   suggested: "캘린더 일정 {title} 참석자",
   addSuggested: "{email} 추가",
   elsewhere: "다른 기기에서 이미 보냈어요.",
+  pdfBadge: "PDF",
+  pdfMaking: "PDF를 만들고 있어요…",
+  pdfFailed: "PDF를 만들지 못했어요. 회의록은 글로 보내져요.",
+  pdfPages: "PDF · {pages}쪽 · {size}",
+  pdfPage: "PDF · 1쪽 · {size}",
+  pdfOpen: "{name} 열기",
+  pdfPreview: "미리보기",
+  pdfAttached: "이메일마다 첨부돼요. Slack에는 글만 가요.",
+  pdfAttachedEmail: "이메일마다 첨부돼요.",
+  pdfSentWith: "{name} 첨부해서 보냈어요",
+  close: "닫기",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -46,6 +70,68 @@ type CardState = ShareState & {
   elsewhere?: { sharedAt: string; sharedTo: string | null } | null;
 };
 type Approval = ShareApproval & { resendUnknown?: true };
+type Words = typeof en;
+/** The meeting as a PDF, made on this Mac when the card opens. */
+export type MeetingPdf = { make(): Promise<PrintedPdf> };
+type PdfState = { status: "making" } | { status: "ready"; pdf: PrintedPdf; url: string } | { status: "failed" };
+
+function pdfBlobUrl(base64: string) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+}
+
+/** Makes the PDF once per meeting view and keeps a blob URL for the preview. */
+function useMeetingPdf(source: MeetingPdf | undefined) {
+  const [state, setState] = useState<PdfState | null>(source ? { status: "making" } : null);
+  useEffect(() => {
+    if (!source) return;
+    let active = true;
+    let url: string | null = null;
+    setState({ status: "making" });
+    source.make().then((pdf) => {
+      if (!active) return;
+      url = pdfBlobUrl(pdf.base64);
+      setState({ status: "ready", pdf, url });
+    }, () => { if (active) setState({ status: "failed" }); });
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [source]);
+  return state;
+}
+
+/** The attachment chip: file icon, name, pages and size. Clicking opens the preview. */
+function PdfChip({ name, state, words, lang, onOpen }: { name: string; state: PdfState; words: Words; lang: Language; onOpen: () => void }) {
+  const ready = state.status === "ready" ? state : null;
+  const meta = ready ? (ready.pdf.pages === 1 ? words.pdfPage : words.pdfPages.replace("{pages}", String(ready.pdf.pages)))
+    .replace("{size}", formatBytes(ready.pdf.bytes, lang)) : state.status === "making" ? words.pdfMaking : words.pdfFailed;
+  if (state.status === "failed") return <p className="meeting-share-hint" role="status">{meta}</p>;
+  return (
+    <button type="button" className="meeting-pdf-chip" disabled={!ready} onClick={onOpen}
+      aria-label={words.pdfOpen.replace("{name}", name)} aria-busy={state.status === "making" || undefined}>
+      <svg aria-hidden="true" className="meeting-pdf-icon" viewBox="0 0 28 34">
+        <path d="M3 1h15l7 7v23a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" />
+        <path d="M18 1v5a2 2 0 0 0 2 2h5" className="meeting-pdf-fold" />
+        <text x="14" y="25" textAnchor="middle">{words.pdfBadge}</text>
+      </svg>
+      <span className="meeting-pdf-text"><strong>{name}</strong><small>{meta}</small></span>
+    </button>
+  );
+}
+
+function PdfPreview({ name, url, words, action, onClose }: { name: string; url: string; words: Words; action?: ReactNode; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return (
+    <dialog ref={dialog} className="meeting-pdf-preview" aria-label={name} onClose={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <header>
+        <strong>{name}</strong>
+        <button type="button" className="icon-button subtle" aria-label={words.close} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+      </header>
+      <iframe title={words.pdfPreview} src={url} />
+      {action && <footer>{action}</footer>}
+    </dialog>
+  );
+}
 
 const pending = (d: ShareDelivery) => d.startedAt !== null && d.sentAt === null && d.error === null;
 /** It may have gone out (cut off, timed out): never sent again without an explicit confirm. */
@@ -68,10 +154,13 @@ function SlackPicker({ targets, value, onChange, label, none }: {
   );
 }
 
-export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meeting: LocalMeeting }) {
+export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf }) {
   const { t, lang } = useLanguage();
   const words = copy[lang];
   const notes = meeting.notes;
+  const pdfState = useMeetingPdf(pdf);
+  const [previewing, setPreviewing] = useState(false);
+  const fileName = pdfName(notes?.title || t("meetingUntitled"));
   const [state, setState] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [summary, setSummary] = useState(() => (notes ? shareSummary(notes, t) : ""));
@@ -108,6 +197,17 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
     const timer = setTimeout(() => void read(), 1500);
     return () => clearTimeout(timer);
   }, [sending, busy, read, state]);
+  const sentAttachment = shared?.attachment ?? null;
+  /** The attachment chip and its preview; `action` is the send button repeated in the preview. */
+  const pdfBlock = (hint: string | null, action?: ReactNode) => pdfState && (
+    <div className="meeting-pdf">
+      <PdfChip name={fileName} state={pdfState} words={words} lang={lang} onOpen={() => setPreviewing(true)} />
+      {hint && pdfState.status === "ready" && <p className="meeting-share-hint">{hint}</p>}
+      {previewing && pdfState.status === "ready" && (
+        <PdfPreview name={fileName} url={pdfState.url} words={words} action={action} onClose={() => setPreviewing(false)} />
+      )}
+    </div>
+  );
   if (!notes) return null;
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
   if (state.elsewhere && !shared) {
@@ -120,7 +220,7 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
     );
   }
   if (!state.gmail && !state.slack && !shared) {
-    return <section className="swiftLib-card meeting-share"><p className="meeting-share-hint">{t("meetingShareConnect")}</p></section>;
+    return <section className="swiftLib-card meeting-share"><p className="meeting-share-hint">{t("meetingShareConnect")}</p>{pdfBlock(null)}</section>;
   }
 
   function add(raw: string) {
@@ -132,11 +232,15 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
   async function approve(list: string[], channel: string | null, send: boolean, resendUnknown = false) {
     if (!notes) return;
     setBusy(true); setFailed(false); setConfirming(false);
+    const attachment: ShareAttachment | null = send && list.length > 0 && pdfState?.status === "ready"
+      ? { name: fileName, data: pdfState.pdf.base64 } : null;
     const body: Approval = {
       subject: shared?.subject || notes.title || t("meetingUntitled"),
       summary: shared?.summary || summary, recipients: list, slackChannel: channel, send,
       ...(resendUnknown ? { resendUnknown: true as const } : {}),
+      ...(attachment ? { attachment } : {}),
     };
+    setPreviewing(false);
     try {
       const next = await api.approve(meeting.id, body);
       setState((previous) => previous && { ...previous, shared: next });
@@ -161,6 +265,7 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
     ? (d.to === targets?.me ? t("meetingShareSlackMe") : "#" + (targets?.channels.find((c) => c.id === d.to)?.name ?? d.to))
     : d.to;
 
+
   if (shared) {
     const last = Math.max(0, ...sent.map((d) => d.sentAt ?? 0));
     return (
@@ -171,6 +276,7 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
             {t("meetingShareSent").replace("{count}", String(sent.length)).replace("{time}", time(last))}
           </p>
         )}
+        {pdfBlock(sentAttachment && sent.some((d) => d !== shared.slack) ? words.pdfSentWith.replace("{name}", sentAttachment.name) : null)}
         {sending && <p role="status">{t("meetingShareSending")}</p>}
         {!sending && unsent.length > 0 && sent.length === 0 && broken.length === 0 && <p>{t("meetingShareApproved")}</p>}
         <ul className="meeting-share-list">
@@ -208,6 +314,12 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
   }
 
   const ready = (state.gmail && recipients.length > 0) || (state.slack && slack !== null);
+  const sendButton = (
+    <button type="button" className="button primary" disabled={busy || !ready || !summary.trim() || pdfState?.status === "making"}
+      onClick={() => void approve(state.gmail ? recipients : [], state.slack ? slack : null, state.autoSend)}>
+      {t(busy ? "meetingShareSending" : state.autoSend ? "meetingShareApprove" : "meetingShareApproveOnly")}
+    </button>
+  );
   const suggestion = state.suggestion;
   const suggested = suggestion?.emails.filter((e) => !recipients.some((r) => r.toLowerCase() === e.toLowerCase())) ?? [];
   return (
@@ -247,10 +359,8 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
         : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")}</p>}
-      <button type="button" className="button primary" disabled={busy || !ready || !summary.trim()}
-        onClick={() => void approve(state.gmail ? recipients : [], state.slack ? slack : null, state.autoSend)}>
-        {t(busy ? "meetingShareSending" : state.autoSend ? "meetingShareApprove" : "meetingShareApproveOnly")}
-      </button>
+      {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
+      {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}
     </section>
   );

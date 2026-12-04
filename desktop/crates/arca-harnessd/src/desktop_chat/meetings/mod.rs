@@ -9,6 +9,7 @@ use std::{
 use uuid::Uuid;
 
 mod capture;
+mod diagram;
 mod inference;
 mod notes;
 mod share;
@@ -108,7 +109,12 @@ struct Meetings {
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
     share: share::Share,
+    /// Meetings whose diagram is being drawn right now.
+    drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
+    /// Tests replace the subscription call with a fixture reply.
+    model_call: std::sync::OnceLock<ModelCall>,
 }
+type ModelCall = Arc<dyn Fn(String) -> Result<String> + Send + Sync>;
 type MeetingsApp = Arc<Meetings>;
 fn now() -> i64 {
     SystemTime::now()
@@ -265,6 +271,17 @@ impl Meetings {
     fn brain(&self) -> &arca_brain::BrainStore {
         &self.chat.memory.store
     }
+    /// One toolless subscription turn (no thread, no tools).
+    async fn call(&self, prompt: &str) -> Result<String> {
+        if let Some(call) = self.model_call.get() {
+            return call(prompt.to_owned());
+        }
+        super::turns::toolless(&self.chat, prompt).await
+    }
+    #[cfg(test)]
+    fn set_model_call(&self, call: impl Fn(String) -> Result<String> + Send + Sync + 'static) {
+        let _ = self.model_call.set(Arc::new(call));
+    }
 }
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     let dir = chat.state.join("meetings");
@@ -284,6 +301,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
         share: share::Share::composio(),
+        drawing: Default::default(),
+        model_call: Default::default(),
     });
     if let Ok(ids) = app.ids() {
         for id in ids {
@@ -335,6 +354,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
         .route("/v3/meetings/{id}/retry", post(retry))
+        .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
         .route(
             "/v3/meetings/sharing",
             get(share::get_settings).post(share::set_settings),
@@ -343,7 +363,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route(
             "/v3/meetings/{id}/share",
-            get(share::state).post(share::approve),
+            get(share::state)
+                .post(share::approve)
+                .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
         )
         .route("/v3/meetings/capture/{action}", post(capture::command))
         .with_state(app))
@@ -440,8 +462,11 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
 async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let m = s.get(id)?;
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
+    // Finished notes get their one diagram in the background (a no-op once it is cached).
+    diagram::ensure(&s, &m, false);
+    let (diagram, drawing) = diagram::cached(&s, id);
     Ok(Json(
-        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES}),
+        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing}),
     ))
 }
 async fn import(
@@ -486,6 +511,11 @@ async fn retry(
     Ok(Json(id))
 }
 async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+    process_notes(s, m).await?;
+    diagram::ensure(s, m, false);
+    Ok(())
+}
+async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.segments.is_empty() {
         inference::transcribe(s, m).await?;
     }
@@ -547,6 +577,8 @@ mod tests {
             talk_worker: Mutex::new(None),
             capture: Mutex::new(None),
             share,
+            drawing: Default::default(),
+            model_call: Default::default(),
         })
     }
     pub(super) fn fixture(s: &MeetingsApp) -> Meeting {

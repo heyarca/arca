@@ -46,6 +46,7 @@ const members = [
   "revealPath",
   "revealProject",
   "shareText",
+  "printPdf",
   "system",
   "loadSignInRecord",
   "saveSignInRecord",
@@ -92,6 +93,11 @@ describe("the window.arca preload surface", () => {
       ["arca:system", "open-logs"], ["arca:system", "login-item"], ["arca:system", "set-login-item", true],
       ["arca:system", "updates"], ["arca:system", "check-updates"], ["arca:system", "set-auto-updates", false],
     ]);
+  });
+
+  it("prints a meeting PDF over its own channel", () => {
+    void (exposed.api!.printPdf as (html: string) => Promise<unknown>)("<!doctype html><p>x</p>");
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:print-pdf", "<!doctype html><p>x</p>");
   });
 
   it("reports the sidebar's attention count over its own channel", () => {

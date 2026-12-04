@@ -81,10 +81,6 @@
   margin-top: 4px;
 }
 
-.meeting-library .swiftLib-list {
-  flex: 0 0 50%;
-  width: 50%;
-}
 .meeting-library .swiftLib-detail {
   min-width: 0;
   display: flex;

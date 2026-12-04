@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   promisesThisWeek,
   type LocalDetail,
@@ -8,12 +8,31 @@ import {
   type MeetingRow,
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
+import { MeetingDiagram } from "../components/MeetingDiagram";
+import { meetingPdfHtml } from "../data/meetingPdf";
+import "../styles/meeting-diagram.css";
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
-import { MeetingShareCard, SharePreferences } from "./MeetingShare";
+import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+
+const diagramCopy = {
+  en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
+  ko: { title: "한눈에 보기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
+};
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf">;
+
+/** Scrolls to the part of the note a diagram node points at and marks it briefly. */
+function showNoteRef(ref: string) {
+  const target = [...document.querySelectorAll<HTMLElement>("[data-note-ref]")].find((node) => node.dataset.noteRef === ref);
+  if (!target) return;
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  target.classList.add("meeting-note-flash");
+  setTimeout(() => target.classList.remove("meeting-note-flash"), 1400);
+}
 
 const phases: Record<MeetingPhase, StringKey> = {
   queued: "meetingQueued",
@@ -142,7 +161,7 @@ export function LocalLibrary({
   initial = null,
 }: {
   api: LocalMeetings;
-  data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
+  data: NoteData;
   chrome: ReactNode;
   query: string;
   liveStage: ReactNode;
@@ -235,15 +254,29 @@ export function LocalLibrary({
     </div>
   );
 }
-function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
   const { t, lang } = useLanguage();
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
+  const [redrawing, setRedrawing] = useState(false);
+  const words = diagramCopy[lang];
+  // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
+  const done = value?.meeting.phase === "complete" ? value.meeting : null;
+  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, value?.diagram ?? null, lang]) : "";
+  const pdf = useMemo<MeetingPdf | undefined>(() => {
+    if (!pdfKey || !data.printPdf || !done) return undefined;
+    const meeting = done, diagram = value?.diagram, print = data.printPdf;
+    return { make: async () => print(await meetingPdfHtml(meeting, diagram, {
+      summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), noDue: t("meetingNoDue"), footer: words.footer,
+    }, lang, t("meetingUntitled"))) };
+    // pdfKey stands for the meeting, diagram and language it is made from.
+  }, [pdfKey, data.printPdf]);
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const diagram = m.phase === "complete" ? value.diagram : null;
   return (
     <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
@@ -322,16 +355,33 @@ function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "co
       ) : (
         notes && (
           <>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} />}
-            <section className="swiftLib-card">
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} />}
+            <section className="swiftLib-card" data-note-ref="summary">
               <h3>{t("summary")}</h3>
               <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
             </section>
+            {diagram && (
+              <section className="swiftLib-card meeting-diagram-card">
+                <div className="meeting-diagram-head">
+                  <h3>{words.title}</h3>
+                  {api.redrawDiagram && (
+                    <button type="button" className="meeting-diagram-redraw" disabled={redrawing || value.drawing}
+                      onClick={async () => {
+                        setRedrawing(true);
+                        try { await api.redrawDiagram!(m.id); } catch { /* the current diagram stays */ } finally { setRedrawing(false); }
+                      }}>
+                      {redrawing || value.drawing ? words.drawing : words.redraw}
+                    </button>
+                  )}
+                </div>
+                <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
+              </section>
+            )}
             {notes.decisions.length > 0 && (
               <section className="swiftLib-card">
                 <h3>{t("decisions")}</h3>
                 {notes.decisions.map((d, i) => (
-                  <p key={i}>
+                  <p key={i} data-note-ref={"decision:" + i}>
                     <strong>{d}</strong>
                   </p>
                 ))}
@@ -343,7 +393,7 @@ function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "co
                 {notes.promises.map((p, i) => {
                   const span = m.segments[p.segment];
                   return (
-                    <p key={i}>
+                    <p key={i} data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
@@ -369,8 +419,8 @@ function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "co
                 })}
               </section>
             )}
-            {notes.topics.filter((topic) => !["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) || !row).map((topic, i) => (
-              <section key={i} className="swiftLib-card">
+            {notes.topics.map((topic, i) => ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (
+              <section key={i} className="swiftLib-card" data-note-ref={"topic:" + i}>
                 <h3>{topic.title}</h3>
                 <MarkdownContent data={data} variant="wiki" source={topic.body} />
               </section>
