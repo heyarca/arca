@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
+import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions, specialEpisodeKind } from "../data/memory";
 import type { MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
@@ -45,6 +45,13 @@ function index(): MemoryIndex {
 }
 
 describe("Memory data mapping", () => {
+  it("marks a small set of memorable episode types deterministically", () => {
+    const shape = { decisions: [], promises: [], people: [] };
+    expect(specialEpisodeKind({ eventId: "found", channel: "t3", occurredAt: NOW.getTime(), threadId: "t", title: "Company founding", tldr: null }, shape)).toBe("founding");
+    expect(specialEpisodeKind({ eventId: "deal", channel: "t3", occurredAt: NOW.getTime(), threadId: "t", title: "Signed contract", tldr: null }, shape)).toBe("deal");
+    expect(specialEpisodeKind({ eventId: "quiet", channel: "t3", occurredAt: NOW.getTime(), threadId: "t", title: "A chat", tldr: null }, { ...shape, decisions: [decision("d", "Launch", NOW.getTime())] })).toBe("moment");
+    expect(specialEpisodeKind({ eventId: "plain", channel: "t3", occurredAt: NOW.getTime(), threadId: "t", title: "A chat", tldr: null }, shape)).toBeNull();
+  });
   it("pins people with open promises in Needs you, overdue first, then the nearest due date", () => {
     const { needsYou, rest } = buildSection(index(), "person", NOW);
     expect(needsYou.map((r) => r.id)).toEqual(["late", "soon"]);
