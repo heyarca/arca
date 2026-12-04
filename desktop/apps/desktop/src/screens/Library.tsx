@@ -69,7 +69,7 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
   /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
@@ -78,6 +78,8 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   focus?: string | null;
   /** Open with the search field ready (Memory's "See all"). */
   startSearching?: boolean;
+  /** ⌘I: open the Wiki side on a new blank note. */
+  newNote?: number; onNewNoteTaken?: () => void;
 }) {
   const { t } = useLanguage();
   // Recordings and Wiki are one place: the toggle swaps the list column in place, never the page.
@@ -108,6 +110,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
       setRecordStage(false);
     }
   }, [recording]);
+  useEffect(() => { if (newNote) setWiki(true); }, [newNote]);
   const stage = recordStage;
   const live = recording ? livePhases.has(recording.phase) : false;
   function closeSearch() {
@@ -135,7 +138,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
       </div>
     </>
   );
-  if (wiki) return <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat}
+  if (wiki) return <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote} onNewNoteTaken={onNewNoteTaken}
     onOpenLibrary={(id) => { setOpened(id); setSearching(id === null); setWiki(false); }} />;
   if (data.localMeetings) return <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
   if (relay && connected) {

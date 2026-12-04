@@ -24,7 +24,7 @@ import { queueNewChatFiles } from "./data/sidebarDrafts";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
 import { requestSettingsSection } from "./data/settingsNav";
-import { resolveChoice, useLoadShortcuts } from "./data/shortcuts";
+import { keyOf, resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
 import { useRecaps } from "./data/recaps";
@@ -65,6 +65,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [memoryPromiseId, setMemoryPromiseId] = useState<string>();
+  // ⌘I: a count the Memory screen takes once to open a new blank note (0: none pending).
+  const [newNote, setNewNote] = useState(0);
+  const takeNewNote = useCallback(() => setNewNote(0), []);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [palette, setPalette] = useState(false);
   const [registry] = useState<CommandRegistry>(() => new Map());
@@ -116,6 +119,15 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
   function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
+  const startNote = useCallback(() => {
+    if (!data.myNotes) return;
+    setSheet(null);
+    setPlace((current) => {
+      if (current !== "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); }
+      return "memory";
+    });
+    setNewNote((n) => n + 1);
+  }, [data.myNotes]);
   // ⌘[ and ⌘] walk the chats visited, like a browser (T3 navigation.back / forward).
   const visited = useRef<{ stack: (string | null)[]; at: number; replaying: boolean }>({ stack: [null], at: 0, replaying: false });
   const openChat = useCallback((id: string | null) => {
@@ -210,6 +222,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         const run: Record<string, (() => void) | undefined> = {
           "commandPalette.toggle": () => setPalette((open) => !open),
           "chat.new": () => openChat(null),
+          "note.new": () => startNote(),
           "settings.open": openSettings,
           "usage.open": () => { requestSettingsSection("usage"); openSettings(); },
           "thread.previous": () => { const target = neighbourThread(order, chat.selectedId, -1); if (target !== undefined) openChat(target); },
@@ -244,6 +257,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         event.preventDefault(); sidebarLayout.toggleHidden(); return;
       }
       if (event.shiftKey) return;
+      // ⌘I is a new note in Memory, from anywhere in the app.
+      if (keyOf(event) === "i" && !event.ctrlKey) { event.preventDefault(); startNote(); return; }
       // ⌘N is a new chat (T3 Code); recording moved to ⇧⌘N (RecordControl).
       if (event.key.toLowerCase() === "n") { event.preventDefault(); openChat(null); return; }
       // ⌘1…⌘9 open the Nth row of the thread list, main control first.
@@ -256,7 +271,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId, data.admin]);
+  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId, data.admin, startNote]);
   const closePalette = useCallback(() => setPalette(false), []);
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (
@@ -301,12 +316,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+            newNote={newNote} onNewNoteTaken={takeNewNote} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+              newNote={newNote} onNewNoteTaken={takeNewNote} />}
         </main>
         {recaps.fresh && place !== "insights" && <RecapToast doc={recaps.fresh} onDismiss={recaps.dismissFresh}
           onWatch={() => { const id = recaps.fresh!.id; recaps.dismissFresh(); selectPlace("insights"); setRecapToOpen(id); }} />}
@@ -341,6 +358,8 @@ type WorkspaceProps = {
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
   recaps: import("./data/recaps").Recaps; openRecap: string | null; onOpenedRecap: () => void;
+  /** ⌘I: a pending new note for Memory (0: none). */
+  newNote: number; onNewNoteTaken: () => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -360,8 +379,10 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
           recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
           : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
-            recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat} />
-          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
+            recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat}
+            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
+          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
+            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
               onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />

@@ -60,6 +60,8 @@ pub(super) struct Memory {
     pub(super) extracting: Mutex<()>,
     executing: Mutex<()>,
     thread_file: PathBuf,
+    /// Notes written in Memory waiting to be sorted (`notes.rs`).
+    pub(super) notes: Arc<super::notes::Queue>,
 }
 
 /// What the extraction pass returns for one chat turn.
@@ -201,6 +203,7 @@ impl Memory {
             extracting: Mutex::new(()),
             executing: Mutex::new(()),
             thread_file,
+            notes: Default::default(),
         })
     }
 
@@ -886,7 +889,7 @@ TURN>>>"#,
             ),
         };
         json!({"eventId": e.id, "channel": e.channel.as_str(), "occurredAt": e.occurred_at,
-               "threadId": e.source_ref["threadId"], "meetingId": meeting_id, "title": title,
+               "threadId": e.source_ref["threadId"], "meetingId": meeting_id, "noteId": e.source_ref["noteId"], "title": title,
                "durationMs": duration, "tldr": tldr})
     }
 

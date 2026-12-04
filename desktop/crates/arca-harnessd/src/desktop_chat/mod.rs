@@ -14,6 +14,7 @@ mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
 mod memory_import;
+mod notes;
 mod ops;
 mod overlap;
 mod picker;
@@ -183,6 +184,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let update_state = app.clone();
     let reaper = idle::reap(app.clone());
     let _due = asks::watch_due(app.clone());
+    let _notes = notes::spawn(app.clone());
     let routes = chat_router(app.clone());
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
@@ -425,6 +427,17 @@ fn chat_router(app: App) -> Router {
         .route("/v3/memory/days", get(brain::days))
         .route("/v3/memory/entities/{id}", get(brain::entity))
         .route("/v3/memory/documents", get(memory_import::documents))
+        .route("/v3/notes", get(notes::list))
+        .route("/v3/notes/search", get(notes::search))
+        .route(
+            "/v3/notes/{id}",
+            get(notes::read)
+                .post(notes::save)
+                .layer(axum::extract::DefaultBodyLimit::max(notes::BODY_LIMIT)),
+        )
+        .route("/v3/notes/{id}/settle", post(notes::settle))
+        .route("/v3/notes/{id}/delete", post(notes::delete))
+        .route("/v3/notes/{id}/sorting/undo", post(notes::undo))
         .route(
             "/v3/memory/import",
             get(memory_import::status).post(memory_import::start),
