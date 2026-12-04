@@ -18,6 +18,8 @@ private var profileDesktopGlass: Bool {
 }
 
 struct ProfileTabView: View {
+    /// A deep link (`arca://insights`, `arca://world`) asking for a screen inside Profile.
+    var screen: Binding<PhoneRoute.ProfileScreen?> = .constant(nil)
     /// World's skill cards hand a prompt to the main chat.
     var onAskArca: ((String) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -91,19 +93,11 @@ struct ProfileTabView: View {
                 ArcaListCard {
                     ProfileCardTitle(title: L("둘러보기", "Explore"), symbol: "sparkles")
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
-                    NavigationLink {
-                        DayLogView { insightSession = $0 }
-                            .navigationTitle(L("인사이트", "Insights"))
-                            .navigationBarTitleDisplayMode(.inline)
-                    } label: {
+                    NavigationLink { insightsScreen } label: {
                         ProfileSettingsRow(title: L("인사이트", "Insights"), value: L("하루 기록", "Your days"))
                     }
                     .accessibilityIdentifier("profile.insights")
-                    NavigationLink {
-                        SkillsView { prompt in onAskArca?(prompt) }
-                            .navigationTitle(L("월드", "World"))
-                            .navigationBarTitleDisplayMode(.inline)
-                    } label: {
+                    NavigationLink { worldScreen } label: {
                         ProfileSettingsRow(title: L("월드", "World"), value: L("스킬", "Skills"), separator: false)
                     }
                     .accessibilityIdentifier("profile.world")
@@ -165,6 +159,14 @@ struct ProfileTabView: View {
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
             .navigationDestination(item: $insightSession) { SessionDetailView(session: $0) }
+            #if os(iOS)
+            .navigationDestination(item: screen) { destination in
+                switch destination {
+                case .insights: insightsScreen
+                case .world: worldScreen
+                }
+            }
+            #endif
             .navigationDestination(item: $connectEditor) { request in
                 ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile))
                     .onDisappear { Task { await connect.load() } }
@@ -211,6 +213,20 @@ struct ProfileTabView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var insightsScreen: some View {
+        DayLogView { insightSession = $0 }
+            .navigationTitle(L("인사이트", "Insights"))
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var worldScreen: some View {
+        SkillsView { prompt in onAskArca?(prompt) }
+            .navigationTitle(L("월드", "World"))
+            .navigationBarTitleDisplayMode(.inline)
+    }
+    #endif
 
     private var accountLabel: String {
         guard let linkStatus else { return L("확인 필요", "Check status") }

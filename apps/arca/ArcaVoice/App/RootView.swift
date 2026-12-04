@@ -18,6 +18,7 @@ struct RootView: View {
     @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
     @State private var selectedTab: ArcaPhoneTab = .chat
+    @State private var profileScreen: PhoneRoute.ProfileScreen?
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
     @State private var toasts: [ArcaToast] = []
@@ -47,7 +48,7 @@ struct RootView: View {
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(ArcaPhoneTab.actions.title, image: "TabTasks") }
                 Tab(value: ArcaPhoneTab.profile) {
-                    ProfileTabView(onAskArca: { prompt in
+                    ProfileTabView(screen: $profileScreen, onAskArca: { prompt in
                         iPhoneChatDraft = prompt
                         selectedTab = .chat
                     }).analyticsScreen("프로필")
@@ -256,13 +257,14 @@ struct RootView: View {
     #if os(iOS)
     // MARK: - Screenshot flow
 
-    /// Old routes (insights/connect/world) land on Profile, where those rows live now.
+    /// Insights and World open their own screen inside Profile.
     private func openPhonePlace(_ route: String) {
-        switch route {
-        case "tasks", "actions": selectedTab = .actions
-        case "library", "home", "memory": selectedTab = .memory
-        case "profile", "insights", "connect", "world": selectedTab = .profile
-        default: selectedTab = .chat
+        switch PhoneRoute.resolve(route) {
+        case .tab(let tab):
+            selectedTab = ArcaPhoneTab(rawValue: tab.rawValue) ?? .chat
+        case .profile(let screen):
+            selectedTab = .profile
+            profileScreen = screen
         }
     }
 
