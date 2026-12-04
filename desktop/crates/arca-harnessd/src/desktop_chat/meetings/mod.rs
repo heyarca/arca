@@ -11,6 +11,7 @@ use uuid::Uuid;
 mod capture;
 mod inference;
 mod notes;
+mod share;
 mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -106,6 +107,7 @@ struct Meetings {
     worker: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
+    share: share::Share,
 }
 type MeetingsApp = Arc<Meetings>;
 fn now() -> i64 {
@@ -281,6 +283,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         worker: Mutex::new(()),
         talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
+        share: share::Share::composio(),
     });
     if let Ok(ids) = app.ids() {
         for id in ids {
@@ -332,6 +335,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
         .route("/v3/meetings/{id}/retry", post(retry))
+        .route("/v3/meetings/sharing", get(share::get_settings).post(share::set_settings))
+        .route("/v3/meetings/sharing/slack", get(share::slack))
+        .route("/v3/meetings/{id}/share", get(share::state).post(share::approve))
         .route("/v3/meetings/capture/{action}", post(capture::command))
         .with_state(app))
 }
@@ -501,6 +507,9 @@ mod tests {
     use tempfile::tempdir;
 
     fn service(path: &FsPath) -> MeetingsApp {
+        service_with(path, share::Share::composio())
+    }
+    pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -530,9 +539,10 @@ mod tests {
             worker: Mutex::new(()),
             talk_worker: Mutex::new(None),
             capture: Mutex::new(None),
+            share,
         })
     }
-    fn fixture(s: &MeetingsApp) -> Meeting {
+    pub(super) fn fixture(s: &MeetingsApp) -> Meeting {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
