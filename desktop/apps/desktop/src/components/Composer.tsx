@@ -7,6 +7,7 @@ import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
+import { SeasonalEdge } from "./SeasonalEdge";
 
 /** Pasted text this long becomes a file (T3 folds long pastes the same way). */
 export const FOLD_PASTE_CHARS = 32 * 1024;
@@ -257,6 +258,7 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
       }}>{t("restoreUnsent")}</button>
     </div>)}
     <div className="composer">
+      <SeasonalEdge />
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
       <div className="composer-writing-row">
