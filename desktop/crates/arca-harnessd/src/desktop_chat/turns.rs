@@ -219,7 +219,6 @@ pub(super) async fn send(
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
     // Every ask in the message is tracked outside the model (asks.rs). Runs started from the phone
     // have nobody at the Mac to see a follow-up, so their messages are never checked.
-    let captured = (!decline_approvals).then(|| super::asks::capture(&s, &id, &mid, &text));
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
     // Put a frame on the wire now. The renderer can dispatch follow-ups as
@@ -257,12 +256,25 @@ pub(super) async fn send(
                 } else {
                     Some(text)
                 };
+                let capture_text = text.clone();
+                let capture_message_id = mid.clone();
                 // `arca-note` blocks at the end of the reply go to the threads they name.
                 super::captain::from_reply(&s, &id, &answer).await;
                 if let Some(text) = text {
-                    super::brain::after_turn(s.clone(), id.clone(), mid, text, answer);
+                    super::brain::after_turn(s.clone(), id.clone(), mid.clone(), text, answer);
                 }
-                if let Some(captured) = captured {
+                // Promise extraction uses the engine's subscription-only, toolless path. Start it
+                // only after the foreground run has reached a terminal state. The engine shares
+                // keep-awake and provider fibers between these calls, so starting extraction
+                // while the coding run is still streaming can interrupt that run and leave its
+                // projection stuck in `running`.
+                if !decline_approvals {
+                    let captured = super::asks::capture(
+                        &s,
+                        &id,
+                        &capture_message_id,
+                        &capture_text.unwrap_or_default(),
+                    );
                     tokio::spawn(super::asks::after_run(s, id, captured, reply));
                 }
             }
@@ -594,8 +606,17 @@ pub(super) async fn follow(
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
-    while let Some(item) = stream.next().await {
-        let item = item?;
+    loop {
+        let Some(item) = stream.next().await else {
+            return finish_disconnected(rpc, id, &run).await;
+        };
+        let item = match item {
+            Ok(item) => item,
+            Err(error) => {
+                eprintln!("Arca chat stream interrupted for {id}: {error}");
+                return finish_disconnected(rpc, id, &run).await;
+            }
+        };
         if let ThreadItem::Snapshot { projection, .. } = &item
             && projection["turnItems"]
                 .as_array()
@@ -746,8 +767,22 @@ pub(super) async fn follow(
             _ => {}
         }
     }
+}
+
+/// A stream can be interrupted after the engine has accepted a run. Do not leave the daemon's
+/// caller staring at a live run forever. Ask the engine to close that run, then surface the
+/// failure through the SSE stream so the UI can render a terminal error.
+async fn finish_disconnected(rpc: &T3Client, thread: &str, run: &str) -> Result<Value> {
+    if !run.is_empty() {
+        let _ = rpc
+            .unary(
+                "orchestration.forceStopThread",
+                &json!({"threadId":thread,"runId":run}),
+            )
+            .await;
+    }
     Err(Failure(
-        "engine stream disconnected; check the thread before retrying",
+        "the engine stream ended before this run finished; the run was stopped",
     ))
 }
 pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
@@ -1280,6 +1315,32 @@ mod approval_tests {
         });
         engine.await.unwrap();
         waiting.abort();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_stream_force_stops_the_accepted_run() {
+        let server = fake_engine::start_fake_server().await;
+        let rpc = T3Client::connect(
+            server.url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let connection = server.next_connection().await;
+        let task = tokio::spawn(async move { finish_disconnected(&rpc, "chat", "run-1").await });
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.forceStopThread");
+        assert_eq!(
+            request["payload"],
+            json!({"threadId":"chat","runId":"run-1"})
+        );
+        connection
+            .send_exit(request["id"].as_str().unwrap(), Value::Null)
+            .await;
+        assert_eq!(
+            task.await.unwrap().unwrap_err().0,
+            "the engine stream ended before this run finished; the run was stopped"
+        );
     }
 }
 
