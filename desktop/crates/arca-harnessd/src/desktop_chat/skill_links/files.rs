@@ -96,14 +96,16 @@ pub(super) struct Workspace {
 
 impl Workspace {
     pub(super) fn open(path: PathBuf) -> Result<Self> {
-        // The shell record contains the project path, not a path supplied to this endpoint.
-        // Walk and pin its components without letting a replacement symlink redefine the project.
-        let mut parts = path.components();
-        if parts.next() != Some(Component::RootDir) {
+        // Only the T3 record may name a symlinked workspace. Once resolved, pin its
+        // physical directory and never follow symlinks when opening catalog directories.
+        if !path.is_absolute() {
             return Err(Errno::INVAL);
         }
+        let path = path
+            .canonicalize()
+            .map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
         let mut root = fs::open("/", OPEN_DIR, Mode::empty())?;
-        for component in parts {
+        for component in path.components().skip(1) {
             let Component::Normal(name) = component else {
                 return Err(Errno::INVAL);
             };
@@ -406,15 +408,34 @@ mod tests {
     }
 
     #[test]
-    fn ignores_source_symlinks_and_refuses_a_symlinked_workspace_component() {
+    fn a_symlinked_workspace_path_resolves_to_the_real_project() {
+        let (temp, root) = project();
+        let source = add_skill(&root, "review");
+        let parent_alias = temp.path().join("parent-alias");
+        symlink(root.parent().unwrap(), &parent_alias).unwrap();
+        let workspace = Workspace::open(parent_alias.join("project")).unwrap();
+        assert_eq!(
+            statuses(&workspace.list().unwrap()),
+            [("review", &Status::Ready)]
+        );
+        assert_eq!(
+            statuses(&workspace.link("review").unwrap().unwrap()),
+            [("review", &Status::Linked)]
+        );
+        let target = root.join(TARGET).join("review");
+        assert_eq!(
+            fs::read_link(&target).unwrap(),
+            Path::new("../../.agents/skills/review")
+        );
+        assert_eq!(target.canonicalize().unwrap(), source);
+    }
+
+    #[test]
+    fn ignores_source_symlinks() {
         let (temp, root) = project();
         let workspace = Workspace::open(root.clone()).unwrap();
         let outside = temp.path().join("outside");
         let outside_skill = add_skill(&outside, "external");
-        let root_alias = root.join("root-alias");
-        symlink(&outside, &root_alias).unwrap();
-        assert!(Workspace::open(root_alias).is_err());
-
         let agents = root.join(".agents");
         symlink(outside.join(".agents"), &agents).unwrap();
         assert!(workspace.list().unwrap().skills.is_empty());
