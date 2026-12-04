@@ -261,6 +261,13 @@ export function electronBriefings(client: DaemonClient): NonNullable<DesktopData
   };
 }
 
+export function electronAgentSkillLinks(client: DaemonClient): NonNullable<DesktopData["agentSkillLinks"]> {
+  return {
+    preview: (projectId) => client.json("GET", "/v3/chat/skill-links?" + new URLSearchParams({ projectId })),
+    link: (projectId, name) => client.json("POST", "/v3/chat/skill-links?" + new URLSearchParams({ projectId }), { name }),
+  };
+}
+
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
@@ -445,10 +452,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
-    agentSkillLinks: {
-      preview: (projectId) => daemon().json("GET", "/v3/chat/skill-links?" + new URLSearchParams({ projectId })),
-      link: (projectId, name) => daemon().json("POST", "/v3/chat/skill-links?" + new URLSearchParams({ projectId }), { name }),
-    },
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),

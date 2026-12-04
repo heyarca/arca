@@ -140,6 +140,41 @@ describe("adapter runtime selection", () => {
     expect(data.copyMarkdownCode).toBeTypeOf("function");
   });
 
+  it.each(["private only", "both"])("uses the private project skill routes with %s", async (mode) => {
+    const privateUrl = "http://127.0.0.1:45202";
+    const configuredUrl = "http://127.0.0.1:45201";
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      requests.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Response.json({ skills: [] });
+    }));
+    const runtime = await createElectronRuntime({
+      ...bridge(),
+      harnessEndpoint: async () => mode === "private only"
+        ? { baseUrl: privateUrl, chatBaseUrl: privateUrl, chatOnly: true }
+        : { baseUrl: configuredUrl, chatBaseUrl: privateUrl },
+    });
+    try {
+      expect(runtime.data.agentSkillLinks).toBeDefined();
+      await expect(runtime.data.agentSkillLinks!.preview("p 1")).resolves.toEqual({ skills: [] });
+      await expect(runtime.data.agentSkillLinks!.link("p 1", "review")).resolves.toEqual({ skills: [] });
+      expect(requests).toEqual([
+        { method: "GET", url: `${privateUrl}/v3/chat/skill-links?projectId=p+1`, body: null },
+        { method: "POST", url: `${privateUrl}/v3/chat/skill-links?projectId=p+1`, body: { name: "review" } },
+      ]);
+    } finally { runtime.dispose(); }
+  });
+
+  it("omits the Agent Skills capability from a configured-only host without probing", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const runtime = await createElectronRuntime(bridge());
+    try {
+      expect(runtime.data.agentSkillLinks).toBeUndefined();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { runtime.dispose(); }
+  });
+
   it("keeps the electron marker out of the tauri path", () => {
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh) Chrome/130 Safari/537" });
     expect(isElectronRuntime()).toBe(false);

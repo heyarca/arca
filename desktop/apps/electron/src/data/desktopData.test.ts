@@ -211,22 +211,6 @@ describe("electronDesktopData", () => {
     ]);
   });
 
-  it("previews and links a project's agent skills through the daemon", async () => {
-    const calls: { method: string | undefined; url: string; body: unknown }[] = [];
-    const transport = vi.fn<typeof fetch>(async (url, init) => {
-      calls.push({ method: init?.method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
-      return Response.json({ skills: [] });
-    });
-    const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
-      signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
-    await data.agentSkillLinks!.preview("p 1");
-    await data.agentSkillLinks!.link("p 1", "review");
-    expect(calls).toEqual([
-      { method: "GET", url: "http://127.0.0.1:1234/v3/chat/skill-links?projectId=p+1", body: null },
-      { method: "POST", url: "http://127.0.0.1:1234/v3/chat/skill-links?projectId=p+1", body: { name: "review" } },
-    ]);
-  });
-
   it("keeps chat threads empty like the native implementation", async () => {
     const data = electronDesktopData({
       signIn: signIn(),
