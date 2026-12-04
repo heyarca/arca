@@ -15,7 +15,6 @@ struct SettingsView: View {
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var localeID = "auto"
-    @AppStorage("autoEmailSummary") private var autoEmailSummary = true
     @AppStorage("autoObsidianExport") private var autoObsidianExport = true
     @AppStorage("autoRosterCapture") private var autoRosterCapture = true
     @AppStorage("chatHotkey") private var chatHotkey = "rightCommand"
@@ -869,14 +868,10 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle(L("회의가 끝나면 요약 메일 보내기",
-                         "Email a summary when a meeting ends"),
-                       isOn: $autoEmailSummary)
-                TextField(L("받는 사람 이메일", "Recipient email"), text: $emailRecipient)
+                TextField(L("내 메일 주소", "My email"), text: $emailRecipient)
                 #if os(macOS)
-                .macSettingsField(L("받는 사람 이메일", "Recipient email"))
+                .macSettingsField(L("내 메일 주소", "My email"))
                 #endif
-                    .disabled(!autoEmailSummary)
                     .onChange(of: emailRecipient) { _, value in
                         AccountDefaults.set(value, for: "summaryEmailRecipient")
                     }
@@ -1155,8 +1150,8 @@ struct SettingsView: View {
         let vaultText = vault.isEmpty
             ? L("커넥터에서 볼트를 연결해주세요", "Connect a vault in Connectors")
             : vault
-        return L("~/.arca에 있는 Arca의 Gmail 연결(Composio)로 보내요. 요약, 결정 사항, 실행 계획이 함께 들어가요.\nObsidian: \(vaultText)",
-                 "Sent with Arca's Gmail connection (Composio) in ~/.arca. It includes the summary, decisions and action plan.\nObsidian: \(vaultText)")
+        return L("회의록은 회의 화면에서 승인해야 나가요. 이 주소는 받는 사람 목록에 미리 체크돼요. 요약, 결정 사항, 할 일이 함께 들어가요.\nObsidian: \(vaultText)",
+                 "Notes go out only after you approve them on the meeting. This address starts checked in the recipients. It includes the summary, decisions and to-dos.\nObsidian: \(vaultText)")
     }
 
     private func reloadAccounts() {

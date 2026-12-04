@@ -503,7 +503,8 @@ enum FinalPassRunner {
                 }
                 MeetingDelegation.plan(record: record)
                 sendToWatchIfWatchMemo(record: record, notes: notes)
-                await autoSendEmailIfEnabled(record: record, notes: notes)
+                // No automatic mail: notes leave only through the approve card
+                // (MeetingShare), on whichever device the user taps it.
                 autoExportToObsidianIfEnabled(record: record)
                 #if os(macOS)
                 await NotionDBAutoSync.runIfEnabled(
@@ -1266,30 +1267,6 @@ enum FinalPassRunner {
             title: record.title,
             summaryMarkdown: notes.summaryMarkdown,
             actionItems: Array(actions))
-        #endif
-    }
-
-    /// macOS only — sends the summary through the ARCA Composio Gmail connection.
-    private static func autoSendEmailIfEnabled(record: RecordingSession, notes: MeetingNotes) async {
-        #if os(macOS)
-        // A pass that stays pending (partial channel failure, live fallback)
-        // runs again on the next launch. Without this the same meeting mails
-        // itself out on every retry.
-        guard record.note?.summaryEmailedAt == nil else { return }
-        let defaults = UserDefaults.standard
-        let enabled = defaults.object(forKey: "autoEmailSummary") as? Bool ?? true
-        guard enabled else { return }
-        let recipient = AccountDefaults.string("summaryEmailRecipient") ?? ""
-        guard !recipient.isEmpty, let sender = ComposioEmailSender.fromArcaConfig() else { return }
-        do {
-            try await sender.sendSummary(to: recipient, sessionTitle: record.title,
-                                         notes: notes, date: record.createdAt)
-            record.note?.summaryEmailedAt = .now
-            try? record.modelContext?.save()
-        } catch {
-            record.processingError = UserFacingError.message(for: error)
-            try? record.modelContext?.save()
-        }
         #endif
     }
 

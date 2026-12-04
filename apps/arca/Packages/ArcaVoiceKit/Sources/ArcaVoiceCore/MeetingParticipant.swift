@@ -228,12 +228,6 @@ public struct MeetingEmailRecipient: Identifiable {
 
     public static func options(planned: [MeetingParticipant], remembered: [MeetingParticipant],
                                fallback: String, fallbackName: String) -> [Self] {
-        var addressesByName: [String: Set<String>] = [:]
-        for participant in planned + remembered {
-            if let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
-                addressesByName[participant.name.lowercased(), default: []].insert(email.lowercased())
-            }
-        }
         enum Source { case remembered, planned, fallback }
         // A calendar address always requires consent. An explicitly entered planned address
         // can override a remembered suggestion; a default can only add a new option.
@@ -243,9 +237,11 @@ public struct MeetingEmailRecipient: Identifiable {
         func append(_ participant: MeetingParticipant, source: Source) {
             guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !email.isEmpty else { return }
+            // A remembered speaker is matched by name only — never proof the
+            // address belongs to someone in this meeting, so it is offered unchecked.
             let option = Self(name: participant.name, email: email, isCalendar: participant.isCalendarAddress,
                               isFallback: source == .fallback, isInitiallySelected: participant.isInitiallySelectedForEmail
-                                  && (source != .remembered || addressesByName[participant.name.lowercased()]?.count == 1))
+                                  && source != .remembered)
             let priority: Priority
             if option.isCalendar { priority = .calendarVeto }
             else if source == .planned, (participant.emailOrigin ?? participant.origin) == .typed { priority = .explicit }

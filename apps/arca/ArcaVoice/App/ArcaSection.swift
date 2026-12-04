@@ -158,30 +158,27 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
     #endif
 }
 
-/// The iPhone navigation bar. Desktop sections retain their existing destinations.
+/// The iPhone navigation bar: four places, custom glyphs. Insights and World
+/// live as rows inside Profile.
 enum ArcaPhoneTab: String, CaseIterable, Identifiable {
-    case chat, memory, insights, connect, world
+    case chat, memory, actions, profile
     var id: String { rawValue }
     var title: String {
         switch self {
         case .chat: L("채팅", "Chat")
         case .memory: L("메모리", "Memory")
-        case .insights: L("인사이트", "Insights")
-        case .connect: L("연결", "Connect")
-        case .world: L("월드", "World")
+        case .actions: L("액션", "Actions")
+        case .profile: L("프로필", "Profile")
         }
     }
-    /// Tab glyphs: one weight, outline at rest, filled when selected.
-    var symbol: String {
+    var asset: String? {
         switch self {
-        case .chat: "bubble.left"
-        case .memory: "tray.full"
-        case .insights: "sparkles"
-        case .connect: "person.2"
-        case .world: "safari"
+        case .chat: nil
+        case .memory: "TabLibrary"
+        case .actions: "TabTasks"
+        case .profile: "TabProfile"
         }
     }
-    var selectedSymbol: String {
-        self == .insights ? symbol : symbol + ".fill"
-    }
+    /// UI tests predate the rename; keep their handles stable.
+    var accessibilityID: String { self == .memory ? "tab-library" : "tab-\(rawValue)" }
 }

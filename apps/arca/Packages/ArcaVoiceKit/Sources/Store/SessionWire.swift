@@ -34,6 +34,13 @@ public struct SessionWire: Codable, Sendable {
     public var summaryMarkdown: String?
     public var decisionsJSON: Data?
     public var actionItemsJSON: Data?
+    /// The per-meeting "approved and sent" flag (see `SessionNote.sharedAt`).
+    /// Absent in older payloads. The Mac app reads the same keys.
+    public var sharedAt: Date?
+    public var sharedTo: String?
+    public var sharedSlackChannel: String?
+    /// Per-target state and receipts (`MeetingShareLedger` JSON).
+    public var sharedReceipts: String?
 
     /// Recording and processing rows stay local, even if they have words.
     public static func forFinishedSession(_ session: RecordingSession) -> Self? {
@@ -67,6 +74,10 @@ public struct SessionWire: Codable, Sendable {
         summaryMarkdown = session.note?.summaryMarkdown
         decisionsJSON = session.note?.decisionsJSON
         actionItemsJSON = session.note?.actionItemsJSON
+        sharedAt = session.note?.sharedAt
+        sharedTo = session.note?.sharedTo
+        sharedSlackChannel = session.note?.sharedSlackChannel
+        sharedReceipts = session.note?.sharedReceipts
     }
 
     /// Applies wire content onto a local record. Audio is never relayed — only
@@ -97,6 +108,21 @@ public struct SessionWire: Codable, Sendable {
         note.decisionsJSON = decisionsJSON ?? note.decisionsJSON
         note.actionItemsJSON = actionItemsJSON ?? note.actionItemsJSON
         session.note = note
+        adoptShare(into: session)
+    }
+
+    /// "Sent" only ever spreads, whichever side is newer: a device that
+    /// approved must never be overruled by one that hasn't heard yet.
+    /// Returns whether anything changed.
+    @discardableResult
+    public func adoptShare(into session: RecordingSession) -> Bool {
+        guard sharedAt != nil else { return false }
+        let note = session.note ?? SessionNote()
+        guard MeetingShareLedger.adopt(sharedAt: sharedAt, sharedTo: sharedTo,
+                                       sharedSlackChannel: sharedSlackChannel,
+                                       sharedReceipts: sharedReceipts, into: note) else { return false }
+        session.note = note
+        return true
     }
 
     /// Merges the remote transcript in, refusing the two trades that lose words.

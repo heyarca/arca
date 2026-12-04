@@ -656,6 +656,7 @@
 		BC25C739BF3CC0D4C88A842C /* MacMemoryPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8CDF6D124A89E3F4A6C126B /* MacMemoryPreviews.swift */; };
 		BC7B6C4CA76068BD506E97DE /* PretendardToday-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DBE148C38B287EA5C1F8EBD3 /* PretendardToday-Medium.ttf */; };
 		BD3ABAC4ED248599F82E5DA3 /* NowCardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF47E70D6A9D033917E8025 /* NowCardSync.swift */; };
+		BD7C27388B06508B29C3A72C /* ApproveSendCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C066C64D140FF960173E40F5 /* ApproveSendCard.swift */; };
 		BDAC7E79F997527C47E9E678 /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
 		BDCBA473A4D4FD427FA3E224 /* ArcaVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A33D78D5CB16004B3F0AFE2 /* ArcaVault.swift */; };
 		BDFD1A073BD0CD8A4BD11617 /* FocusMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1242AE25F7831562835F5E0F /* FocusMode.swift */; };
@@ -724,6 +725,7 @@
 		D4BAE0F2AEFCFB38C767664A /* ArcaLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 702C7B66059D3CCACE8ACDE9 /* ArcaLanguage.swift */; };
 		D4F5AA02C2669362984C0B27 /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9CD810BE1ED43842A522D9E0 /* OFL.txt */; };
 		D5393BAFEA45E2339134A318 /* ArcaMaxApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FDF371D4CA0CA82D81F966 /* ArcaMaxApp.swift */; };
+		D5C39926CF07F051C18DC821 /* ApproveSendCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C066C64D140FF960173E40F5 /* ApproveSendCard.swift */; };
 		D5E80D02445580309E60F0F8 /* PhoneReactionChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4872CC9A2D40B7961816552 /* PhoneReactionChip.swift */; };
 		D6182F5CB02733891032677D /* MeetingDelegation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF842C8DFF404FC80539511 /* MeetingDelegation.swift */; };
 		D63AF15FB89A515DA15C9CE1 /* PretendardToday-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DBE148C38B287EA5C1F8EBD3 /* PretendardToday-Medium.ttf */; };
@@ -811,6 +813,7 @@
 		F02C529E261CC98DF1C8B78C /* CodexBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488E853E67519340E1F4AD47 /* CodexBridge.swift */; };
 		F0957C723B191A4F455B01D2 /* MacStoragePreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 428E37F58435CABA0BA75862 /* MacStoragePreviews.swift */; };
 		F09589FD7D2836CCE2993B64 /* EngineFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E297C0A34F32907C8096A8 /* EngineFactory.swift */; };
+		F0FAD666A5E1E931D4736705 /* ApproveSendCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C066C64D140FF960173E40F5 /* ApproveSendCard.swift */; };
 		F1CA8FE8941896507914E1A5 /* ChatSidebarUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1FE2248F0B9987265804CD /* ChatSidebarUITests.swift */; };
 		F2506724CEE24F11719072B9 /* OpsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EE7FD61A7FCB124D824768 /* OpsViews.swift */; };
 		F27383C9CD5CE2D53DF656E0 /* DevicePresenceBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C836252A8CB8F19F63BB5339 /* DevicePresenceBar.swift */; };
@@ -1164,6 +1167,7 @@
 		BC9395DA7E94BAF1D9587E31 /* TodayPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPreviews.swift; sourceTree = "<group>"; };
 		BCC12FE9A2DA81CF2B8379B6 /* MacProposalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacProposalViews.swift; sourceTree = "<group>"; };
 		C05EC8DE279C3EEDF20375A6 /* ARCA-Test.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ARCA-Test.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C066C64D140FF960173E40F5 /* ApproveSendCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApproveSendCard.swift; sourceTree = "<group>"; };
 		C0A3ECFFA9D79E7275FC8563 /* ChatLibrarySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLibrarySync.swift; sourceTree = "<group>"; };
 		C0DDCF20A4A4EA9B0B6B9FD0 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C22048F7D139B6DD943BAB8A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -1695,6 +1699,7 @@
 			isa = PBXGroup;
 			children = (
 				E9761DED7F3249BF6EBC3063 /* ActionItemsCard.swift */,
+				C066C64D140FF960173E40F5 /* ApproveSendCard.swift */,
 				CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */,
 				0DB808142AB4ECBBEC19ACFF /* LibraryCardViews.swift */,
 				4DDEBEB802E7F6D6302AB32E /* MacLibraryCardPreviews.swift */,
@@ -2743,6 +2748,7 @@
 				622840CF2F6E8C3DFB776B68 /* Analytics.swift in Sources */,
 				BA2A47750E904DB8E7D8E69F /* AppServices.swift in Sources */,
 				6AFC54ED26C9E27096FFD8E6 /* AppleSignIn.swift in Sources */,
+				F0FAD666A5E1E931D4736705 /* ApproveSendCard.swift in Sources */,
 				836275676F1DB6C6D2B8AF17 /* ArcaBlocks.swift in Sources */,
 				22340F9EF01047B6B9FB9CB6 /* ArcaClipboard.swift in Sources */,
 				BE6F31DB848A6150B17383D9 /* ArcaCloudSection.swift in Sources */,
@@ -3030,6 +3036,7 @@
 				730EA00A014392DC3F3A339A /* Analytics.swift in Sources */,
 				2474C1F5CA3BF7003AF54A98 /* AppServices.swift in Sources */,
 				08C65B86DD1C6A19FD5EBF13 /* AppleSignIn.swift in Sources */,
+				D5C39926CF07F051C18DC821 /* ApproveSendCard.swift in Sources */,
 				43AE372FBB478921724D1EB9 /* ArcaBlocks.swift in Sources */,
 				9370045FBD3B5AEB286588A7 /* ArcaClipboard.swift in Sources */,
 				2AD9043B5E625172D3567A2B /* ArcaCloudSection.swift in Sources */,
@@ -3282,6 +3289,7 @@
 				866B0ECA517DCCC63B206B70 /* Analytics.swift in Sources */,
 				6BA5C40615E34C8B4F6ECB99 /* AppServices.swift in Sources */,
 				B66AB5716BF05E14CFD493F6 /* AppleSignIn.swift in Sources */,
+				BD7C27388B06508B29C3A72C /* ApproveSendCard.swift in Sources */,
 				41D80C3D9602C12A01010E73 /* ArcaBlocks.swift in Sources */,
 				94A8065ADFDE3C4E2E7943CC /* ArcaClipboard.swift in Sources */,
 				85E856C0C3173F5CED295670 /* ArcaCloudSection.swift in Sources */,
