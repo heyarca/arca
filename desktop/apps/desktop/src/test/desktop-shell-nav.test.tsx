@@ -40,7 +40,7 @@ describe("desktop shell navigation", () => {
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));
     const rows = await list.findAllByRole("button", { name: /Release notes|Weekend plan|메인 관제/ });
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["메인 관제", "Release notes", "Weekend plan"]);
-    expect(rows[0]!.textContent).toContain(labels.pinnedThread);
+    expect(rows[0]!.textContent).toContain(labels.mainChat);
     expect(rows[1]!.textContent).toContain("arca-app");
     expect(rows[1]!.getAttribute("data-running")).toBe("true");
     expect(rows[2]!.textContent).toContain(labels.product);
@@ -281,7 +281,7 @@ describe("desktop shell navigation", () => {
       skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
         requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
     })} />);
-    await screen.findByText(labels.pinnedThread);
+    await screen.findByText(labels.mainChat);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.insights }));
     expect((await screen.findByText(labels.insightsStatChatsWeek)).nextElementSibling?.textContent).toBe("3");
     expect(within(await screen.findByRole("region", { name: labels.insightsWhoMet })).getByText("Yeo Joonho")).toBeTruthy();
