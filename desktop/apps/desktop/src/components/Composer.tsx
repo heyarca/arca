@@ -124,9 +124,10 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (composing.current) field.blur();
     const raw = field.value;
     if (!raw.trim() && attachments.length === 0) return;
-    // An Arca command typed out in full (`/terminal`) runs instead of going to the chat as text.
-    const command = attachments.length === 0 ? BUILTIN_ORDER.find((id) => raw.trim() === "/" + id) : undefined;
-    const run = command && menu?.builtins?.[command];
+    // An Arca command typed out in full (`/terminal`) runs instead of going to the chat as text, as
+    // picking it would; one that leaves the chat waits until no files are attached.
+    const command = BUILTIN_ORDER.find((id) => raw.trim() === "/" + id);
+    const run = command && (attachments.length === 0 || !isNavigationCommand(command)) && menu?.builtins?.[command];
     if (run) {
       write(field, "", 0);
       setTrigger(null);

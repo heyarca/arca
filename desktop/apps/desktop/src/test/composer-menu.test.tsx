@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "../components/Composer";
 import type { ComposerMenuSource } from "../components/ComposerMenu";
+import type { ComposerAttachment } from "../data/attachments";
 import { detectTrigger, fileLink, serializeMentions } from "../data/composerMenu";
 import type { ComposerScope } from "../data/contract";
 import { catalogs } from "../strings/catalog";
@@ -143,6 +144,23 @@ describe("composer @ and / menus", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(send.mock.calls.map(([text]) => text)).toEqual(["open /terminal later ", "/commit ", "/constructor "]);
     expect(terminal).toHaveBeenCalledTimes(2);
+  });
+
+  it("with files attached, runs a typed command that stays in the chat and sends one that would leave it", async () => {
+    const send = vi.fn();
+    const terminal = vi.fn();
+    const newChat = vi.fn();
+    const { menu } = source({}, { terminal, new: newChat });
+    const file = { key: "a", type: "file" as const, name: "notes.txt", mimeType: "text/plain", file: new Blob(["x"]) } as unknown as ComposerAttachment;
+    render(<Composer onSend={send} menu={menu} attachments={[file]} />);
+    type("/terminal ");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(terminal).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    type("/new ");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(newChat).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([text]) => text)).toEqual(["/new "]);
   });
 
   it("offers navigation only when the slash token is the entire draft", async () => {
