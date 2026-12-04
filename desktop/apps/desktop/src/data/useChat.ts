@@ -333,6 +333,8 @@ export function useChat(data: DesktopData) {
       dispatched(sentIn);
       if (saved) return;
       saved = true;
+      // The server took it: "Sending…" ends here, not when the whole reply is done.
+      if (currentView()) setMessages((existing) => Array.isArray(existing) ? existing.map((m) => m.id === messageId && m.delivery === "sending" ? delivered(m) : m) : existing);
       options?.onSaved?.();
       options?.onAccepted?.();
     };
@@ -558,6 +560,12 @@ function outgoingMessage(id: string, text: string, files: (ChatUpload & { previe
       id: `sending-${i}`, type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: file.file.size, previewUrl: file.previewUrl,
     })) } : {}),
   };
+}
+
+function delivered(message: ChatMessage): ChatMessage {
+  const rest = { ...message };
+  delete rest.delivery;
+  return rest;
 }
 
 function upsert<Row extends { id: string }>(rows: Row[], row: Row): Row[] {

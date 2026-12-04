@@ -1,7 +1,12 @@
 /* Seasonal touch on the composer (components/SeasonalEdge.tsx). Transforms and opacity only; every
-   animation is CSS, paused via [data-paused] while the window is hidden or the composer is off screen. */
+   animation is CSS, paused via [data-paused] while the window is hidden or the composer is off screen.
+   It lives only on the composer's own edge: z-index -1 keeps it behind the placeholder, the text and
+   the buttons, and the strip it drifts in is the 14px of margin the composer gains while it is on, so
+   nothing above the composer (a message, the "Other threads" card) is ever drawn over. */
+.composer:has(> .seasonal) { margin-top: 14px; }
 .seasonal {
-  --sx-h: 104px;
+  z-index: -1;
+  --sx-h: 20px;
   --sx-flake: #c4d4ea; --sx-flake-edge: rgb(120 150 190 / .38); --sx-frost: 150 190 235;
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none; user-select: none;
 }
@@ -34,12 +39,13 @@
 .seasonal[data-season="winter"] .seasonal-corners {
   display: block;
   background:
-    radial-gradient(84px 52px at 0 0, rgb(var(--sx-frost) / .24), transparent 78%),
-    radial-gradient(84px 52px at 100% 0, rgb(var(--sx-frost) / .24), transparent 78%),
-    radial-gradient(60px 36px at 0 100%, rgb(var(--sx-frost) / .13), transparent 78%),
-    radial-gradient(60px 36px at 100% 100%, rgb(var(--sx-frost) / .13), transparent 78%);
+    radial-gradient(40px 24px at 0 0, rgb(var(--sx-frost) / .22), transparent 78%),
+    radial-gradient(40px 24px at 100% 0, rgb(var(--sx-frost) / .22), transparent 78%),
+    radial-gradient(40px 24px at 0 100%, rgb(var(--sx-frost) / .1), transparent 78%),
+    radial-gradient(40px 24px at 100% 100%, rgb(var(--sx-frost) / .1), transparent 78%);
 }
-.seasonal-corners::before, .seasonal-corners::after { content: ""; position: absolute; top: 0; width: 60px; height: 44px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='44' viewBox='0 0 60 44'%3E%3Cg fill='none' stroke='%23b3d0f0' stroke-width='.8' stroke-linecap='round'%3E%3Cpath d='M0 0L36 28M8 6.4l8-1.5M8 6.4l-1.5 8M18 14l10-3M18 14l-3 10M28 21.6l9-1M28 21.6l-1 9'/%3E%3Cpath d='M0 0L46 3M14 1l1.5 5M30 2l1.5 5.5M0 0L3 34M1 12l5 1.4M1.6 24l5 1.5'/%3E%3C/g%3E%3Cg fill='%23cfe3f8'%3E%3Ccircle cx='36' cy='28' r='1'/%3E%3Ccircle cx='46' cy='3' r='.9'/%3E%3Ccircle cx='3' cy='34' r='.9'/%3E%3C/g%3E%3C/svg%3E") no-repeat 0 0 / 60px 44px; opacity: .6; }
+/* The branch art fades out by 22px from the corner, before the placeholder starts (16px in, 16px down). */
+.seasonal-corners::before, .seasonal-corners::after { content: ""; position: absolute; top: 0; width: 60px; height: 44px; -webkit-mask-image: radial-gradient(circle at 0 0, #000 12px, transparent 22px); mask-image: radial-gradient(circle at 0 0, #000 12px, transparent 22px); background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='44' viewBox='0 0 60 44'%3E%3Cg fill='none' stroke='%23b3d0f0' stroke-width='.8' stroke-linecap='round'%3E%3Cpath d='M0 0L36 28M8 6.4l8-1.5M8 6.4l-1.5 8M18 14l10-3M18 14l-3 10M28 21.6l9-1M28 21.6l-1 9'/%3E%3Cpath d='M0 0L46 3M14 1l1.5 5M30 2l1.5 5.5M0 0L3 34M1 12l5 1.4M1.6 24l5 1.5'/%3E%3C/g%3E%3Cg fill='%23cfe3f8'%3E%3Ccircle cx='36' cy='28' r='1'/%3E%3Ccircle cx='46' cy='3' r='.9'/%3E%3Ccircle cx='3' cy='34' r='.9'/%3E%3C/g%3E%3C/svg%3E") no-repeat 0 0 / 60px 44px; opacity: .6; }
 .seasonal-corners::before { left: 0; }
 .seasonal-corners::after { right: 0; transform: scaleX(-1); }
 
@@ -71,7 +77,7 @@
 .sx-leaf[data-tone="3"]::before { background: #e0b43c; }
 
 /* Summer: a gull crossing now and then, and a glint on the wave line. */
-.seasonal-sky > .sx-gull { top: 26px; width: 14px; height: 7px; animation: sx-fly var(--d) linear var(--l) infinite; }
+.seasonal-sky > .sx-gull { top: 3px; width: 14px; height: 7px; animation: sx-fly var(--d) linear var(--l) infinite; }
 .seasonal-sky > .sx-gull::before { background: #6f8a9c; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' viewBox='0 0 16 8'%3E%3Cpath d='M1 6Q5 0 8 5Q11 0 15 6' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' viewBox='0 0 16 8'%3E%3Cpath d='M1 6Q5 0 8 5Q11 0 15 6' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; animation: sx-bob 3.2s ease-in-out infinite alternate; }
 @keyframes sx-fly {
   0% { transform: translate3d(-6cqw, 0, 0); opacity: 0; }

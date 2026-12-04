@@ -31,18 +31,14 @@ export function progress(counts: ProgressCounts) {
   return { rows, xp, ...levelOf(xp) };
 }
 
-/** What the world repairs at each level; the scene draws a piece once its level is reached. */
+/** What the office gains at each level (the ids map to the worldRepair* strings). */
 export const REPAIRS = [
-  { level: 1, id: "shelter" },
-  { level: 2, id: "grass" },
+  { level: 1, id: "desk" },
+  { level: 2, id: "plants" },
   { level: 3, id: "lights" },
-  { level: 4, id: "windmill" },
-  { level: 5, id: "garden" },
-  { level: 6, id: "signal" },
+  { level: 4, id: "coffee" },
+  { level: 5, id: "table" },
+  { level: 6, id: "board" },
 ] as const;
 export type RepairId = (typeof REPAIRS)[number]["id"];
 
-/** Share of the far city's windows lit: none before lights return, then a tenth more per level. */
-export function litShare(level: number) {
-  return level < 3 ? 0 : Math.min(1, 0.18 + (level - 3) * 0.12);
-}

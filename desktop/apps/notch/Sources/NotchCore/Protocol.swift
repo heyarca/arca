@@ -10,6 +10,8 @@ public struct LaunchConfig: Equatable, Sendable {
     /// Folder holding arca-character-body.png.
     public var art: String
     public var korean: Bool
+    /// The saved character color as #rrggbb; nil draws the art as it is (the default color).
+    public var color: String? = nil
 }
 
 public enum Inbound: Equatable, Sendable {
@@ -17,6 +19,8 @@ public enum Inbound: Equatable, Sendable {
     /// Something changed in the daemon (a chat event): read now instead of at the next tick.
     case refresh
     case language(korean: Bool)
+    /// The person changed "My Arca" color in the app: nil is the original art.
+    case character(color: String?)
     /// Renders the panel as it is now into a PNG (the proof screenshots; screen capture needs a
     /// permission an SSH session never has). `expanded` opens the panel first.
     case snapshot(path: String, expanded: Bool)
@@ -32,18 +36,28 @@ public func readInbound(_ line: String) -> Inbound? {
               let bearer = object["bearer"] as? String, !bearer.isEmpty, bearer.count <= 512,
               bearer.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f }),
               let art = object["art"] as? String, art.hasPrefix("/") else { return nil }
-        return .config(LaunchConfig(port: port, bearer: bearer, art: art, korean: (object["language"] as? String) == "ko"))
+        return .config(LaunchConfig(port: port, bearer: bearer, art: art, korean: (object["language"] as? String) == "ko",
+                                       color: validColor(object["color"])))
     case "refresh":
         return .refresh
     case "language":
         guard let value = object["value"] as? String, value == "ko" || value == "en" else { return nil }
         return .language(korean: value == "ko")
+    case "character":
+        if object["color"] is NSNull { return .character(color: nil) }
+        guard let color = validColor(object["color"]) else { return nil }
+        return .character(color: color)
     case "snapshot":
         guard let path = object["path"] as? String, path.hasPrefix("/"), path.hasSuffix(".png") else { return nil }
         return .snapshot(path: path, expanded: object["expanded"] as? Bool ?? false)
     default:
         return nil
     }
+}
+
+private func validColor(_ value: Any?) -> String? {
+    guard let hex = value as? String, parseHex(hex) != nil else { return nil }
+    return hex.lowercased()
 }
 
 public enum Outbound: Equatable, Sendable {

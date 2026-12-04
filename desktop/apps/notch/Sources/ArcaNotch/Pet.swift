@@ -59,7 +59,7 @@ struct PetView: View {
             if let art {
                 Image(nsImage: art).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
             } else {
-                Circle().fill(Color(red: 0.91, green: 0.34, blue: 0.16)).padding(size * 0.12)
+                Circle().fill(Color(red: 0.91, green: 0.34, blue: 0.16)).padding(size * 0.12) // only if the art file is missing
             }
             eyes
             if happy {

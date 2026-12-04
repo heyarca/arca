@@ -74,7 +74,7 @@ struct NotchView: View {
     private var band: some View {
         HStack(spacing: 0) {
             Button { model.send(.toggleWindow) } label: {
-                PetView(art: model.art, size: model.bandHeight - 6, mood: model.dropping ? .celebrate : model.snap.mood,
+                PetView(art: model.art, size: model.bandHeight - 6, mood: model.dropping ? .celebrate : model.snap.mood == .celebrate ? .idle : model.snap.mood,
                         look: model.look, pulse: model.pulse)
             }
             .buttonStyle(PressStyle())

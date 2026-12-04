@@ -89,6 +89,8 @@ export type SystemData = {
 export type NotchData = {
   enabled(): Promise<boolean>;
   setEnabled(on: boolean): Promise<boolean>;
+  /** The saved character color as #rrggbb, or null for the original art: the notch draws the same Arca. */
+  setCharacter?(hex: string | null): void;
   onOpenMeeting(listener: (meetingId: string) => void): () => void;
   /** Files dropped on the notch, read by the shell, for a new chat. Plain bytes: a File cannot cross the bridge. */
   onAttach(listener: (files: { name: string; bytes: Uint8Array<ArrayBuffer> }[]) => void): () => void;

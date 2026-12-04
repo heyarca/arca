@@ -10,6 +10,7 @@ import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider, useAppearance } from "./design/appearance";
+import { characterHue, DEFAULT_CHARACTER_ID } from "./design/characterColor";
 import { CommandRegistryContext, extraCommands, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
 import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
@@ -140,6 +141,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   // Arca in the notch: a meeting row opens it in the library; files dropped there start a new chat.
   const notch = data.system?.notch;
   useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
+  // The notch draws the same Arca in the same saved color.
+  const { characterId } = useAppearance();
+  useEffect(() => { notch?.setCharacter?.(characterId === DEFAULT_CHARACTER_ID ? null : characterHue(characterId)); }, [notch, characterId]);
   useEffect(() => notch?.onAttach(files => {
     openChat(null);
     queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { notchEnabled, readDroppedFiles, readNotchMessage, resolveNotch, saveNotchEnabled, startNotch, type NotchMessage } from "../src/notch";
+import { notchEnabled, readDroppedFiles, readNotchColor, readNotchMessage, resolveNotch, saveNotchEnabled, startNotch, type NotchMessage } from "../src/notch";
 
 const fixture = join(import.meta.dirname, "fixtures/fake-notch.mjs");
 const bearer = "f".repeat(64);
@@ -53,6 +53,22 @@ describe("the notch helper", () => {
     expect(readNotchMessage('{"type":"attach","paths":[]}')).toBeNull();
     expect(readNotchMessage(JSON.stringify({ type: "attach", paths: Array.from({ length: 11 }, (_, i) => `/tmp/${i}`) }))).toBeNull();
     expect(readNotchMessage('{"type":"quit"}')).toBeNull();
+  });
+
+  it("sends the saved character color with the config and when it changes, and drops a bad one", async () => {
+    dir = mkdtempSync(join(tmpdir(), "arca-notch-"));
+    const control = startNotch({ binary: fixture, art: dir, target: { port: 51234 }, bearer, language: "en", color: "#4a8af7",
+      onMessage: () => {}, log: () => {} });
+    control.setCharacter(null);
+    const seen = () => { try { return readFileSync(join(dir, "seen.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)); } catch { return []; } };
+    await until(() => seen().length === 3);
+    expect(seen()[1]).toMatchObject({ type: "config", color: "#4a8af7" });
+    expect(seen()[2]).toEqual({ type: "character", color: null });
+    expect(readNotchColor("#4A8AF7")).toBe("#4a8af7");
+    expect(readNotchColor(null)).toBeNull();
+    expect(readNotchColor("blue")).toBeUndefined();
+    expect(readNotchColor(5)).toBeUndefined();
+    await control.stop(2000);
   });
 
   it("is on by default and remembers being turned off", () => {

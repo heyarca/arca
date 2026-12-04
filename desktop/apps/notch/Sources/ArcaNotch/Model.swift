@@ -18,7 +18,11 @@ final class NotchModel: ObservableObject {
     @Published var panelHeight: CGFloat = 0
     /// When the current recording started, so the timer runs on its own between reads.
     @Published var recordingStart: Date?
-    var art: NSImage?
+    /// The body art in the saved character color (the original when none is saved).
+    @Published var art: NSImage?
+    /// The art as drawn, kept so a new color always starts from it.
+    var rawArt: NSImage? { didSet { art = tintedBody(rawArt, hex: color) } }
+    var color: String? { didSet { if color != oldValue { art = tintedBody(rawArt, hex: color) } } }
     let geometry: NotchGeometry
     let send: (Outbound) -> Void
 
