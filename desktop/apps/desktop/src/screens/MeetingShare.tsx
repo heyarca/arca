@@ -278,7 +278,8 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
   if (!value) return failed ? <p role="alert">{t("meetingLoadError")}</p> : null;
   return (
     <div className="meeting-setting meeting-share-settings">
-      {value.adoptableConnections?.length ? <section aria-label="meeting sharing adoption">
+      {value.adoptableConnections?.length ? <section aria-labelledby="meeting-share-adopt">
+        <h4 id="meeting-share-adopt" className="sr-only">{t("meetingShareAdoptPrompt")}</h4>
         <p>{t("meetingShareAdoptPrompt")}</p>
         <small>{value.adoptableConnections.join(", ")}</small>
         <button type="button" onClick={() => void adopt()}>{t("meetingShareAdopt")}</button>
