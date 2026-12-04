@@ -396,7 +396,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       terminal: () => setTerminal((was) => !was),
       diff: thread && data.threadDiff ? () => press("diff") : undefined,
       commit: thread && data.runGit ? () => press("commit") : undefined,
-      "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(project?.id) : undefined,
+      // The panel checks the id against the project list itself, which may still be loading here.
+      "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(projectId ?? undefined) : undefined,
     },
   };
   return (<>

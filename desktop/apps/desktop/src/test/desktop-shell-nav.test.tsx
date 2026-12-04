@@ -60,6 +60,31 @@ describe("desktop shell navigation", () => {
     expect(link).not.toHaveBeenCalled();
   });
 
+  it("keeps the chat's project for /agent-skills while the project list is still loading", async () => {
+    const preview = vi.fn(async () => ({ skills: [] }));
+    const project = { id: "app", title: "Arca project", workspaceRoot: "/fixture/arca" };
+    const session = thread("p", "Review", { projectId: project.id });
+    let listed!: (projects: typeof project[]) => void;
+    render(<App data={fixtureData({
+      listProjects: () => new Promise((resolve) => { listed = resolve; }),
+      listChatThreads: async () => [session],
+      readChatThread: async () => session,
+      agentSkillLinks: { preview, link: vi.fn() },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    await screen.findByRole("heading", { name: labels.worldAgentSkills });
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => listed([project]));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: labels.worldAgentSkillsProject }).value).toBe(project.id);
+  });
+
   it("opens and focuses Agent Skills from Scratch without waiting for a project", async () => {
     const preview = vi.fn();
     const send = vi.fn();
