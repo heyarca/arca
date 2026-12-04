@@ -5,6 +5,10 @@ import type { NotchData, SystemData } from "../data/admin";
 import type { LocalMeetings } from "../data/localMeetings";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import type { NotchTalkPhase } from "../data/admin";
+import type { TalkServices } from "../components/talk/session";
+
+vi.mock("../components/talk/microphone", () => ({ microphone: vi.fn(async () => async () => {}) }));
 
 // Arca in the notch, from the window's side: the Settings switch, files dropped on the notch landing
 // in a new chat, and a meeting row opening that recording.
@@ -12,12 +16,17 @@ const en = catalogs.en;
 
 function notchBridge() {
   let enabled = true;
-  const listeners: { meeting?: (id: string) => void; attach?: (files: { name: string; bytes: Uint8Array<ArrayBuffer> }[]) => void } = {};
+  const listeners: { meeting?: (id: string) => void; attach?: (files: { name: string; bytes: Uint8Array<ArrayBuffer> }[]) => void;
+    talk?: (on: boolean) => void; actions?: () => void } = {};
   const notch: NotchData = {
     enabled: async () => enabled,
     setEnabled: vi.fn(async (on: boolean) => { enabled = on; return on; }),
     onOpenMeeting: listener => { listeners.meeting = listener; return () => { listeners.meeting = undefined; }; },
     onAttach: listener => { listeners.attach = listener; return () => { listeners.attach = undefined; }; },
+    setMain: vi.fn<(id: string | null) => void>(),
+    setTalkPhase: vi.fn<(phase: NotchTalkPhase) => void>(),
+    onTalk: listener => { listeners.talk = listener; return () => { listeners.talk = undefined; }; },
+    onOpenActions: listener => { listeners.actions = listener; return () => { listeners.actions = undefined; }; },
   };
   const system: SystemData = { openLogs: async () => {}, loginItem: async () => false, setLoginItem: async open => open, notch,
     updates: { status: async () => ({ version: "0.1.0", feed: false, auto: false, state: "latest" as const, checkedAt: null }),
@@ -62,5 +71,44 @@ describe("Arca in the notch", () => {
     await waitFor(() => expect(listeners.meeting).toBeTypeOf("function"));
     listeners.meeting!("0f8fad5b-d9cb-469f-a165-70867728950e");
     await waitFor(() => expect(detail).toHaveBeenCalledWith("0f8fad5b-d9cb-469f-a165-70867728950e"));
+  });
+
+  it("tells the notch the main chat and runs its Talk against it", async () => {
+    const { notch, system, listeners } = notchBridge();
+    const main = "a".repeat(64);
+    const talk: TalkServices = {
+      prepare: vi.fn(async () => {}), openChat: vi.fn(async () => ({ id: "voice" })), closeChat: vi.fn(async () => {}),
+      voiceTurn: vi.fn(async () => "done" as const), recognize: vi.fn(async () => ({ text: "", language: "en" })),
+      speak: vi.fn(async () => {}), stopVoice: vi.fn(async () => {}), onSpeaking: () => () => {},
+    };
+    const listChatThreads = async () => [
+      { id: "b".repeat(64), title: "Fix login", createdAt: "2026-12-04T10:00:00Z", updatedAt: "2026-12-04T10:00:00Z", messages: [] },
+      { id: main, title: "메인 관제", createdAt: "2026-12-04T09:00:00Z", updatedAt: "2026-12-04T09:00:00Z", messages: [], provider: "codex", model: "gpt-6.2-sol" },
+    ];
+    render(<App data={fixtureData({ system, talk, listChatThreads })} />);
+    await waitFor(() => expect(notch.setMain).toHaveBeenLastCalledWith(main));
+    await waitFor(() => expect(listeners.talk).toBeTypeOf("function"));
+    listeners.talk!(true);
+    await waitFor(() => expect(notch.setTalkPhase).toHaveBeenLastCalledWith("listening"));
+    expect(talk.openChat).toHaveBeenCalledWith({ provider: "codex", model: "gpt-6.2-sol" });
+    listeners.talk!(false);
+    await waitFor(() => expect(notch.setTalkPhase).toHaveBeenLastCalledWith("idle"));
+    expect(talk.closeChat).toHaveBeenCalledWith("voice");
+  });
+
+  it("says Talk is unavailable when this build has no voice", async () => {
+    const { notch, system, listeners } = notchBridge();
+    render(<App data={fixtureData({ system })} />);
+    await waitFor(() => expect(listeners.talk).toBeTypeOf("function"));
+    listeners.talk!(true);
+    expect(notch.setTalkPhase).toHaveBeenLastCalledWith("error");
+  });
+
+  it("opens Actions for a to-do clicked in the notch", async () => {
+    const { system, listeners } = notchBridge();
+    render(<App data={fixtureData({ system })} />);
+    await waitFor(() => expect(listeners.actions).toBeTypeOf("function"));
+    listeners.actions!();
+    expect(await screen.findByRole("heading", { name: en.todosTitle })).toBeTruthy();
   });
 });

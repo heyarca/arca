@@ -94,7 +94,17 @@ export type NotchData = {
   onOpenMeeting(listener: (meetingId: string) => void): () => void;
   /** Files dropped on the notch, read by the shell, for a new chat. Plain bytes: a File cannot cross the bridge. */
   onAttach(listener: (files: { name: string; bytes: Uint8Array<ArrayBuffer> }[]) => void): () => void;
+  /** Tells the notch which chat is the main chat (null: none yet). Absent on older shells. */
+  setMain?(id: string | null): void;
+  /** The notch's Talk overlay opened (true) or closed: run or end the voice session against the main chat. */
+  onTalk?(listener: (on: boolean) => void): () => void;
+  /** What that voice session is doing, for the overlay. */
+  setTalkPhase?(phase: NotchTalkPhase): void;
+  /** A to-do without a chat behind it was clicked in the notch. */
+  onOpenActions?(listener: () => void): () => void;
 };
+
+export type NotchTalkPhase = "idle" | "preparing" | "listening" | "thinking" | "speaking" | "error";
 
 export type PendingSecret = {
   id: string; label: string; reason: string; url: string | null; placeholder: string | null;

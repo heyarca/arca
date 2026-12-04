@@ -9,7 +9,8 @@ type Execute = (text: string, callbacks: {
   onCompleted(reply: string): void;
 }) => Promise<boolean>;
 
-export function useTalk(api: TalkServices | undefined, generation: number, execute: Execute, busy: boolean, selection?: ChatSelection) {
+/** `shortcuts`: ⌥Space and Escape drive this session (the composer's); the notch's has its own controls. */
+export function useTalk(api: TalkServices | undefined, generation: number, execute: Execute, busy: boolean, selection?: ChatSelection, shortcuts = true) {
   const active = useRef<TalkSession | null>(null);
   const latest = useRef(execute);
   latest.current = execute;
@@ -105,7 +106,7 @@ export function useTalk(api: TalkServices | undefined, generation: number, execu
   }, [api, busy, selection, stop]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || !shortcuts) return;
     function key(event: KeyboardEvent) {
       if (event.repeat || event.isComposing) return;
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "Space") {
@@ -114,6 +115,6 @@ export function useTalk(api: TalkServices | undefined, generation: number, execu
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [api, toggle, stop]);
-  return { phase, draft, error, meter, toggle };
+  }, [api, toggle, stop, shortcuts]);
+  return { phase, draft, error, meter, toggle, stop };
 }

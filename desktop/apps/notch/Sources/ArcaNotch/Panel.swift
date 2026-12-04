@@ -9,20 +9,22 @@ import NotchCore
 @MainActor
 final class NotchPanel {
     let model: NotchModel
-    private let panel: NSPanel
+    private let panel: KeyPanel
     private var screen: NSScreen
     private var monitors: [Any] = []
     private var openTimer: Timer?
     private var closeTimer: Timer?
     private var lastLook = Date.distantPast
 
-    static let size = NSSize(width: 520, height: 560)
+    static let size = NSSize(width: 520, height: 680)
 
     init(model: NotchModel, screen: NSScreen) {
         self.model = model
         self.screen = screen
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = KeyPanel(contentRect: NSRect(origin: .zero, size: Self.size),
+                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Key only for the message field, and never by activating Arca: the app in front keeps focus.
+        panel.becomesKeyOnlyIfNeeded = true
         panel.level = .statusBar
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -51,11 +53,23 @@ final class NotchPanel {
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: moved) { monitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: kinds, handler: { moved($0); return $0 }) { monitors.append(local) }
+        // Clicking another app ends typing; the panel folds once the pointer is away.
+        resign = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.model.typing = false
+                self.pointerMoved(NSEvent.mouseLocation)
+            }
+        }
+        model.onEscape = { [weak self] in self?.setExpanded(false) }
     }
+
+    private var resign: Any?
 
     func close() {
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors = []
+        if let resign { NotificationCenter.default.removeObserver(resign) }
         openTimer?.invalidate()
         closeTimer?.invalidate()
         panel.orderOut(nil)
@@ -80,7 +94,8 @@ final class NotchPanel {
         let inside = shapeRect(margin: model.expanded ? 6 : 2).contains(point)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         if model.expanded {
-            if inside { closeTimer?.invalidate(); closeTimer = nil } else { scheduleClose() }
+            // While a message is being typed the panel stays, wherever the pointer goes.
+            if inside || model.typing { closeTimer?.invalidate(); closeTimer = nil } else { scheduleClose() }
         } else if inside, !model.dropping {
             if openTimer == nil {
                 openTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
@@ -121,7 +136,12 @@ final class NotchPanel {
         guard model.expanded != value else { return }
         model.expanded = value
         onExpand?(value)
-        if !value { panel.ignoresMouseEvents = !shapeRect(margin: 2).contains(NSEvent.mouseLocation) }
+        if !value {
+            model.typing = false
+            // Hand the keyboard back: a key panel would keep taking keys from the app in front.
+            if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
+            panel.ignoresMouseEvents = !shapeRect(margin: 2).contains(NSEvent.mouseLocation)
+        }
     }
 
     /// Clicking a row hands off to the main window; the panel folds away.
@@ -165,6 +185,12 @@ final class NotchPanel {
         let paths = urls.filter(\.isFileURL).map(\.path).prefix(10)
         if !paths.isEmpty { model.send(.attach(Array(paths))) }
     }
+}
+
+/// A borderless panel may take keys (the message field); it never becomes main.
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 /// Buttons in a non-activating panel must answer the first click.

@@ -14,9 +14,18 @@ export type NotchMessage =
   | { type: "open-thread"; id: string }
   | { type: "open-meeting"; id: string }
   | { type: "attach"; paths: string[] }
-  | { type: "snapshot"; path: string };
+  | { type: "snapshot"; path: string }
+  | { type: "record"; action: "start" | "stop" }
+  | { type: "start-talk" }
+  | { type: "stop-talk" }
+  | { type: "open-actions" };
 
-const THREAD_ID = /^(?:[0-9a-f]{64}|import:(?:claudeAgent|codex|pi):[\w-]{1,96})$/i;
+/** What the window's voice session is doing, for the Talk overlay (TalkPhase in talk/session.ts, plus off). */
+export type NotchTalkPhase = "idle" | "preparing" | "listening" | "thinking" | "speaking" | "error";
+const TALK_PHASES: readonly string[] = ["idle", "preparing", "listening", "thinking", "speaking", "error"];
+export const isNotchTalkPhase = (value: unknown): value is NotchTalkPhase => typeof value === "string" && TALK_PHASES.includes(value);
+
+export const THREAD_ID = /^(?:[0-9a-f]{64}|import:(?:claudeAgent|codex|pi):[\w-]{1,96})$/i;
 const MEETING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const NOTCH_MAX_FILES = 10;
 
@@ -28,7 +37,12 @@ export function readNotchMessage(line: string): NotchMessage | null {
   switch (message.type) {
     case "ready":
     case "toggle-window":
+    case "start-talk":
+    case "stop-talk":
+    case "open-actions":
       return { type: message.type };
+    case "record":
+      return message.action === "start" || message.action === "stop" ? { type: "record", action: message.action } : null;
     case "open-thread":
       return typeof message.id === "string" && THREAD_ID.test(message.id) ? { type: "open-thread", id: message.id } : null;
     case "open-meeting":
@@ -91,6 +105,10 @@ export type NotchControl = {
   refresh(): void;
   setLanguage(language: "ko" | "en"): void;
   setCharacter(color: string | null): void;
+  /** The sidebar's main chat, or null before there is one. */
+  setMain(id: string | null): void;
+  setTalk(phase: NotchTalkPhase): void;
+  recordFailed(): void;
   stop(graceMs?: number): Promise<void>;
   readonly child: ChildProcess;
 };
@@ -113,6 +131,9 @@ export function startNotch(options: NotchOptions): NotchControl {
     refresh: () => write({ type: "refresh" }),
     setLanguage: (language) => write({ type: "language", value: language }),
     setCharacter: (color) => write({ type: "character", color }),
+    setMain: (id) => write({ type: "main", id }),
+    setTalk: (phase) => write({ type: "talk", phase }),
+    recordFailed: () => write({ type: "record-failed" }),
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
@@ -134,4 +155,24 @@ export function readDroppedFiles(paths: string[], maxBytes = 50 * 1024 * 1024): 
     files.push({ name: path.split("/").pop() || "file", bytes: new Uint8Array(readFileSync(path)) });
   }
   return files;
+}
+
+/** Today's date and zone, as the window sends them with a recording command (data/meetings.ts). */
+function captureChoice(now = new Date()) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { date: `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
+/** Starts or stops a meeting recording on the daemon, as the window's Record button does. */
+export async function notchRecord(target: { port: number }, bearer: string, action: "start" | "stop", fetcher: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const response = await fetcher(`http://127.0.0.1:${target.port}/v3/meetings/capture/${action}`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify(captureChoice()),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
