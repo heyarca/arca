@@ -11,7 +11,7 @@ use crate::error::BrainError;
 use crate::events::fetch_event_tx;
 use crate::model::{
     Claim, Entity, FTS_MIN_QUERY_CHARS, NewSearchDoc, SEARCH_LIMIT, SearchDoc, SearchDocHit,
-    SearchResults, WriteOutcome,
+    SearchResults, SimilarDocHit, WriteOutcome, rrf_fuse,
 };
 use crate::store::BrainStore;
 use crate::store::now_ms;
@@ -98,6 +98,75 @@ fn like_contains(query: &str) -> String {
 }
 
 impl BrainStore {
+    /// Search with the optional local vector index. Passing `None` keeps the
+    /// shipped BM25 path, so dense recall is opt-in until a configured local
+    /// embedder supplies a 384-dimensional vector. When enabled, BM25 and
+    /// vector rankings are fused with the shared RRF implementation.
+    pub fn search_documents_hybrid(
+        &self,
+        query: &str,
+        embedding: Option<&[f32]>,
+    ) -> Result<Vec<SearchDocHit>, BrainError> {
+        let bm25 = self.search_documents(query)?;
+        let Some(embedding) = embedding else {
+            return Ok(bm25);
+        };
+        let dense = self.search_similar(embedding, SEARCH_LIMIT as i64)?;
+        if dense.is_empty() {
+            return Ok(bm25);
+        }
+        let bm25_ids = bm25.iter().map(|hit| hit.id).collect::<Vec<_>>();
+        let dense_ids = dense.iter().map(|hit| hit.doc_id).collect::<Vec<_>>();
+        let fused = rrf_fuse(&[bm25_ids, dense_ids]);
+        let mut by_id = bm25
+            .into_iter()
+            .map(|hit| (hit.id, hit))
+            .collect::<std::collections::HashMap<_, _>>();
+        for hit in self.search_docs_by_ids(&dense)? {
+            by_id.entry(hit.id).or_insert(hit);
+        }
+        Ok(fused
+            .into_iter()
+            .filter_map(|(id, _)| by_id.remove(&id))
+            .take(SEARCH_LIMIT)
+            .collect())
+    }
+
+    fn search_docs_by_ids(&self, hits: &[SimilarDocHit]) -> Result<Vec<SearchDocHit>, BrainError> {
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_tx(|tx, _| {
+            let placeholders = (1..=hits.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT id, event_id, span_key, normalized_text FROM search_docs
+                 WHERE id IN ({placeholders})
+                   AND NOT EXISTS (
+                     SELECT 1 FROM event_revocations er WHERE er.event_id = search_docs.event_id
+                   )"
+            );
+            let ids = hits.iter().map(|hit| hit.doc_id).collect::<Vec<_>>();
+            let rows = tx
+                .prepare(&sql)
+                .map_err(BrainError::from)?
+                .query_map(rusqlite::params_from_iter(ids), |row| {
+                    Ok(SearchDocHit {
+                        id: row.get(0)?,
+                        event_id: row.get(1)?,
+                        span_key: row.get(2)?,
+                        normalized_text: row.get(3)?,
+                    })
+                })
+                .map_err(BrainError::from)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(BrainError::from)?;
+            Ok(rows)
+        })
+    }
+
     /// Index one normalized text span of an event. `search_docs` and
     /// `search_fts` are written in the same transaction, and the FTS rowid
     /// is the document id, per the doc's index pairing. Re-delivering the

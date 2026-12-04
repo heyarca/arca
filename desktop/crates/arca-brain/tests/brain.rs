@@ -984,6 +984,11 @@ fn search_documents_and_revocation() {
     let hits = s.search_documents("pilot contract").unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].event_id, meeting.id);
+    assert_eq!(
+        s.search_documents_hybrid("pilot contract", None).unwrap(),
+        hits,
+        "hybrid search stays on BM25 when dense recall is not configured"
+    );
 
     // Natural-language questions are split into independently searchable
     // terms. A document containing either term must be recalled.
