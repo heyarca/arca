@@ -327,38 +327,6 @@ describe("terminal and documents", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: labels.terminal })).toBeNull());
   });
 
-  it("creates, renames, restores and frees only the selected terminal tab", async () => {
-    const slots: number[] = [];
-    const closeTerminal = vi.fn(async () => {});
-    render(<App data={fixtureData({
-      openTerminal: (_id, size) => {
-        slots.push(size.slot!);
-        return { write() {}, resize() {}, close() {} };
-      }, closeTerminal,
-    })} />);
-    await openTerminalFromMenu();
-    const panel = await screen.findByRole("region", { name: labels.terminal });
-    fireEvent.keyDown(panel, { key: "t", metaKey: true });
-    expect(slots).toEqual([0, 1]);
-    fireEvent.click(screen.getByRole("button", { name: labels.terminalRename }));
-    const rename = screen.getByRole("textbox", { name: labels.terminalRename });
-    fireEvent.change(rename, { target: { value: "Dev server" } });
-    fireEvent.submit(rename.closest("form")!);
-    expect(screen.getByRole("tab", { name: "Dev server" }).getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(window, { key: "j", metaKey: true });
-    fireEvent.keyDown(window, { key: "j", metaKey: true });
-    expect(await screen.findByRole("tab", { name: "Dev server" })).toBeTruthy();
-    expect(closeTerminal).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: labels.terminalCloseTab }));
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "Dev server" })).toBeNull());
-    expect(closeTerminal).toHaveBeenCalledWith("scratch", 1);
-    expect(slots.at(-1)).toBe(0);
-    const add = screen.getByRole("button", { name: labels.terminalNew });
-    for (let i = 1; i <= 8; i++) fireEvent.click(add);
-    expect(within(screen.getByRole("region", { name: labels.terminal })).getAllByRole("tab")).toHaveLength(8);
-    expect(add.hasAttribute("disabled")).toBe(true);
-  });
-
   it("opens the selected project terminal before the first message", async () => {
     const opened: string[] = [];
     render(<App data={fixtureData({

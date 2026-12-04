@@ -439,17 +439,16 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
                     title.trim().to_ascii_lowercase().as_str(),
                     "" | "arca chat" | "new chat" | "untitled" | "새 대화"
                 )
-            }) {
-                if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
-                    row["title"] = json!(
-                        text.split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                            .chars()
-                            .take(80)
-                            .collect::<String>()
-                    );
-                }
+            }) && let Some(text) = t["latestVisibleMessage"]["text"].as_str()
+            {
+                row["title"] = json!(
+                    text.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(80)
+                        .collect::<String>()
+                );
             }
             if let Some(title) = t["projectId"].as_str().and_then(|id| titles.get(id)) {
                 row["projectTitle"] = json!(title);
