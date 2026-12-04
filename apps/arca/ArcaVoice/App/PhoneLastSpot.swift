@@ -14,6 +14,8 @@ struct PhoneLastSpot: Codable, Equatable {
     var macHost: String?
     var macThread: String?
     var macTitle: String?
+    /// The phone's own chat was open last, not a Mac thread.
+    var phoneChat: Bool?
 
     static let key = "phoneLastSpot.v1"
 
@@ -73,14 +75,8 @@ enum PhoneLaunch {
         return tab
     }
 
-    /// The Mac chat to open on Chat: the one left open (if its Mac is online), or on the very
-    /// first launch the Mac's main chat. nil keeps the phone's own chat.
-    static func macChatToReopen() async -> RelayDestination? {
-        guard let spot else { return await PhoneRelay.shared.macMainChat() }
-        self.spot = nil
-        guard spot.tab == ArcaPhoneTab.chat.rawValue, let host = spot.macHost, let thread = spot.macThread,
-              let online = try? await PhoneRelay.shared.hosts(timeout: 3), online.contains(host) else { return nil }
-        return RelayDestination(host: host, thread: thread, account: nil, title: spot.macTitle)
-    }
+    /// Whether Chat opens on a Mac thread: yes unless the phone's own chat was left open. The Mac
+    /// link restores which thread (its main chat on the first launch).
+    static var opensMac: Bool { spot?.phoneChat != true }
 }
 #endif

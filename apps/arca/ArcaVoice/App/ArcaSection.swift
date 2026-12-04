@@ -161,22 +161,25 @@ enum ArcaSection: String, CaseIterable, Identifiable, Sendable {
 /// The iPhone navigation bar: four places, custom glyphs. Insights and World
 /// live as rows inside Profile.
 enum ArcaPhoneTab: String, CaseIterable, Identifiable {
-    case chat, memory, actions, profile
+    /// The Mac sidebar's places, same names and order. World sits in the chat drawer, Settings
+    /// behind the drawer's profile row.
+    case chat, memory, actions, connect
     var id: String { rawValue }
     var title: String {
         switch self {
         case .chat: L("채팅", "Chat")
         case .memory: L("메모리", "Memory")
         case .actions: L("액션", "Actions")
-        case .profile: L("프로필", "Profile")
+        case .connect: L("연결", "Connect")
         }
     }
+    /// The Mac nav glyphs (desktop Icon/SwiftGlyph). Chat is the Arca character.
     var asset: String? {
         switch self {
         case .chat: nil
-        case .memory: "TabLibrary"
-        case .actions: "TabTasks"
-        case .profile: "TabProfile"
+        case .memory: "TabMemory"
+        case .actions: "TabActions"
+        case .connect: "TabConnect"
         }
     }
     /// UI tests predate the rename; keep their handles stable.

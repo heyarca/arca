@@ -41,9 +41,6 @@ struct ChatSidebarView: View {
         }
     }
 
-    #if os(iOS)
-    @State private var relayHosts: [String] = []
-    #endif
 
     private var visible: ChatSidebarIndex { store.index.filtered(appliedQuery) }
 
@@ -57,9 +54,6 @@ struct ChatSidebarView: View {
                     if appliedQuery.isEmpty { mainChatRow }
                     #endif
                     newChatRow
-                    #if os(iOS)
-                    PhoneRelayHosts(hosts: relayHosts)
-                    #endif
                     let index = visible
                     if index.isEmpty && !appliedQuery.isEmpty {
                         Text(L("찾는 대화가 없어요", "No chats match"))
@@ -88,15 +82,6 @@ struct ChatSidebarView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)
-            #if os(iOS)
-            .task {
-                guard !SidebarFixtureMode.isActive else { return }
-                while !Task.isCancelled {
-                    relayHosts = (try? await PhoneRelay.shared.hosts()) ?? []
-                    try? await Task.sleep(for: .seconds(30))
-                }
-            }
-            #endif
         }
         .foregroundStyle(ArcaTheme.ink)
         .task(id: query) {

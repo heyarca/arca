@@ -11,6 +11,9 @@ struct ActionsPageContent: View {
 
     var body: some View {
         ScrollView {
+            #if os(iOS)
+            PhoneMacApprovalsSection().padding(.top, 8)
+            #endif
             ActionsSections(board: board, onEvent: onEvent)
         }
         .scrollDismissesKeyboard(.interactively)

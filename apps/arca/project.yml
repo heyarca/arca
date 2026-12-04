@@ -109,6 +109,26 @@ targets:
       testTargets:
         - NotesTests
 
+  # The phone as the Mac's remote: thread cards, approvals and the offline outbox.
+  PhoneMacLinkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PhoneMacLinkTests
+      - path: ArcaVoice/Features/Chat/PhoneMacModels.swift
+      - path: ArcaVoice/Features/Chat/PhoneThreadSections.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - PhoneMacLinkTests
+
   # Gateway usage chips in the Mac dashboard, against a captured response.
   GatewayUsageTests:
     type: bundle.unit-test

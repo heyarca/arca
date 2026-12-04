@@ -277,10 +277,11 @@ import Testing
     // MARK: P2-7 deep links
 
     @Test func deepLinksOpenTheActualProfileSubScreen() {
-        #expect(PhoneRoute.resolve("insights") == .profile(.insights))
-        #expect(PhoneRoute.resolve("world") == .profile(.world))
-        #expect(PhoneRoute.resolve("connect") == .tab(.profile))
-        #expect(PhoneRoute.resolve("profile") == .tab(.profile))
+        #expect(PhoneRoute.resolve("insights") == .tab(.actions))
+        #expect(PhoneRoute.resolve("world") == .world)
+        #expect(PhoneRoute.resolve("connect") == .tab(.connect))
+        #expect(PhoneRoute.resolve("profile") == .settings)
+        #expect(PhoneRoute.resolve("settings") == .settings)
         #expect(PhoneRoute.resolve("tasks") == .tab(.actions))
         #expect(PhoneRoute.resolve("library") == .tab(.memory))
         #expect(PhoneRoute.resolve("nope") == .tab(.chat))

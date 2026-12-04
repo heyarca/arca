@@ -199,8 +199,8 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
     }
 
-    func testProfileAndActionsTabsReturnToChat() {
-        tap(app.buttons["tab-profile"])
+    func testConnectAndActionsTabsReturnToChat() {
+        tap(app.buttons["tab-connect"])
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
         tap(app.buttons["tab-actions"])
         tap(app.buttons["Add a task"])
@@ -316,7 +316,10 @@ final class ArcaLibrarySearchUITests: XCTestCase {
 
         app.textFields["Search recordings"].typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        app.buttons["tab-profile"].tap()
+        // Settings: the drawer's profile row.
+        app.buttons["tab-chat"].tap()
+        app.buttons["Conversations"].tap()
+        app.buttons["drawer-settings"].tap()
         let voice = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Your voice")).firstMatch
         for _ in 0..<6 where !voice.isHittable { app.swipeUp() }
         XCTAssertTrue(voice.isHittable)
