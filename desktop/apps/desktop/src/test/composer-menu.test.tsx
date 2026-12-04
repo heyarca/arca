@@ -252,9 +252,12 @@ describe("composer @ and / menus", () => {
     expect(description()).toBe(agentSkills[1]!.description);
     // Only the active option points at the description.
     expect(screen.getAllByRole("option").filter((o) => o.hasAttribute("aria-describedby"))).toHaveLength(1);
-    fireEvent.mouseEnter(screen.getAllByRole("option")[3]!);
+    fireEvent.mouseMove(screen.getAllByRole("option")[3]!);
     expect(description()).toBe(agentSkills[3]!.description);
-    fireEvent.mouseEnter(screen.getAllByRole("option")[1]!);
+    // A row that only arrives under a resting pointer keeps the keyboard's choice.
+    fireEvent.mouseEnter(screen.getAllByRole("option")[0]!);
+    expect(selected()).toBe("skill:agent-observe");
+    fireEvent.mouseMove(screen.getAllByRole("option")[1]!);
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(field().value).toBe("하고 input 창에서 skill $agent-sessions ");
   });

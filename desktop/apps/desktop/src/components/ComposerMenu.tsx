@@ -128,7 +128,9 @@ export function ComposerMenuList({ id, items, active, status, truncated, onHover
         return <li key={item.key} role="presentation">
           {heading && <span className="composer-menu-group" aria-hidden="true">{t(GROUP[item.kind])}</span>}
           <div role="option" id={`${id}-${i}`} aria-selected={i === active} aria-describedby={i === active && descriptions[i] ? `${id}-${i}-description` : undefined}
-            className="composer-menu-item" onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => onHover(i)} onClick={() => onPick(item)}>
+            className="composer-menu-item" onMouseDown={(event) => event.preventDefault()} onClick={() => onPick(item)}
+            // Only a moving pointer takes the highlight: a row that opens or slides under a resting one does not (T3 ComposerCommandMenu).
+            onMouseMove={() => { if (i !== active) onHover(i); }}>
             <Row item={item} />
           </div>
         </li>;
