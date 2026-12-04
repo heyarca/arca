@@ -138,38 +138,53 @@
 .image-preview-close { position: absolute; top: 10px; right: 10px; color: #fff; background: rgb(0 0 0 / 50%); border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { .attach-tile { animation: popover-in .22s cubic-bezier(.2, .9, .3, 1.15); } }
 
-/* Composer `@` and `/` menus (T3 ComposerCommandMenu): a list above the field, which keeps focus. */
-.composer-menu { position: absolute; inset-inline: 0; bottom: calc(100% + 10px); z-index: 20; display: flex; flex-direction: column; max-height: min(340px, 50vh);
-  border-radius: 18px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 12%);
-  overflow: hidden; animation: composer-menu-in .16s cubic-bezier(.2, .9, .3, 1.2); transform-origin: bottom center; }
-.composer-menu ul { flex: 1 1 auto; list-style: none; margin: 0; padding: 6px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
-.composer-menu-group { display: block; padding: 8px 10px 4px; color: var(--mute); font: 600 12px/16px var(--font); }
-.composer-menu-item { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 10px; border-radius: 11px; cursor: default; font: 500 14px/19px var(--font); color: var(--ink); }
-.composer-menu-item[aria-selected="true"] { background: var(--surface); box-shadow: inset 2px 0 0 #e8572a; }
+/* Composer `@` and `/` menus (T3 ComposerCommandMenu): a popover 8px above the field, which keeps focus. A surface panel
+   with the floating shadow pair (DESIGN.md, Elevation and glass) in BoardUI's compact recipe: radius 14 at a 4px inset,
+   so the 10px rows sit concentric. */
+.composer-menu { position: absolute; inset-inline: 0; bottom: calc(100% + var(--space-sm)); z-index: 20; display: flex; flex-direction: column;
+  max-height: min(360px, 50vh); padding: var(--space-xs); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface2);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 8%); overflow: hidden; transform-origin: bottom center; }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .composer-menu { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 32%); } }
+:root[data-appearance="dark"] .composer-menu { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 8px 24px rgb(0 0 0 / 32%); }
+@media (prefers-reduced-motion: no-preference) { .composer-menu { animation: composer-menu-in .15s ease-out; } }
+@keyframes composer-menu-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+.composer-menu ul { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; margin: 0; padding: 0; list-style: none;
+  overflow-y: auto; overscroll-behavior: contain; }
+.composer-menu-group { display: block; padding: var(--space-sm) var(--space-sm) var(--space-xs); color: var(--mute); font: 600 12px/16px var(--font); }
+.composer-menu-item { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; min-height: 36px; padding: var(--space-sm);
+  border-radius: var(--radius-sm); cursor: default; color: var(--ink); font: 500 15px/20px var(--font); letter-spacing: -.15px;
+  transition: background-color .18s ease; }
+.composer-menu-item[aria-selected="true"] { background: var(--surface); }
 .composer-menu-item .icon { width: 16px; height: 16px; flex: 0 0 16px; color: var(--dim); }
-.composer-menu-item code { flex: 0 0 auto; font: 500 13px/18px var(--mono, ui-monospace, monospace); color: #e8572a; }
-.composer-menu-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.composer-menu-detail, .composer-menu-hintarg { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-weight: 400; font-size: 13px; }
-.composer-menu-hintarg { flex: 0 1 auto; font-family: var(--mono, ui-monospace, monospace); }
-.composer-menu-status { margin: 0; padding: 12px 16px; color: var(--mute); font: 400 13px/18px var(--font); }
+.composer-menu-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-menu-prefix { color: var(--mute); }
-/* The active row's whole description. It wraps; past four and a half lines it scrolls, and the cut line shows there is
-   more. The other rows' descriptions share its cell unseen, up to four lines, so the area keeps one height. */
-.composer-menu-description { display: grid; flex: none; max-height: 90px; padding: 8px 16px; overflow-y: auto; overscroll-behavior: contain;
-  border-top: 1px solid var(--line); color: var(--mute); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+/* One short value at the row's end: an argument hint, a display label, or a file's folder. */
+.composer-menu-detail { flex: none; max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute);
+  font: 400 13px/16px var(--font); letter-spacing: 0; }
+.composer-menu-status { margin: 0; padding: var(--space-sm); color: var(--mute); font: 400 13px/18px var(--font); }
+/* The active row's whole description, under a divider that reaches the panel's edges. It wraps; past four lines it
+   scrolls, with the next line peeking. The other rows' descriptions share its cell unseen, up to four lines, so the
+   area keeps one height while the active row changes. */
+.composer-menu-description { display: grid; flex: none; max-height: calc(4lh + 2 * var(--space-sm) + 1px); margin: var(--space-xs) calc(-1 * var(--space-xs)) 0;
+  padding: var(--space-sm) var(--space-md); border-top: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain;
+  color: var(--dim); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
 .composer-menu-description > p { grid-area: 1 / 1; margin: 0; }
 .composer-menu-description > p:not([data-active]) { visibility: hidden; max-height: 4lh; overflow: hidden; }
-.composer-menu-hint { margin: 0; padding: 6px 14px; border-top: 1px solid var(--line); background: var(--surface); color: var(--faint, var(--mute)); font: 400 11px/15px var(--font); }
-@keyframes composer-menu-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+/* The keys, as keycap badges (DESIGN.md, Badges). */
+.composer-menu-keys { display: flex; flex-wrap: wrap; gap: var(--space-md); margin: var(--space-xs) calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs));
+  padding: var(--space-sm) var(--space-md); border-top: 1px solid var(--line); color: var(--mute); font: 400 12px/16px var(--font); }
+.composer-menu-description + .composer-menu-keys { margin-top: 0; }
+.composer-menu-keys > span { display: inline-flex; align-items: center; gap: 6px; }
+.composer-menu-keys kbd { padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--dim);
+  font: 600 11px/14px var(--font); }
 /* Files picked with `@`, above the field until sent. */
 .mention-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0 4px; list-style: none; }
 .mention-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; padding: 3px 4px 3px 9px; border-radius: 999px;
-  background: color-mix(in srgb, #e8572a 12%, var(--surface2)); color: var(--ink); font: 500 12px/16px var(--font); }
+  background: var(--surface); color: var(--ink); font: 500 12px/16px var(--font); }
 .mention-chip > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mention-chip .icon { width: 13px; height: 13px; color: #e8572a; }
+.mention-chip .icon { width: 13px; height: 13px; color: var(--dim); }
 .mention-chip button { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); }
 .mention-chip button:hover { background: var(--surface3); color: var(--ink); }
-@media (prefers-reduced-motion: reduce) { .composer-menu { animation: none; } }
 
 /* While a selected conversation loads, hold the transcript's space so the
    composer stays at the bottom instead of floating. */

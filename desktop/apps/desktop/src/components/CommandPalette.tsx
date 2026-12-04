@@ -71,7 +71,7 @@ export function CommandPalette({ commands, threads, onRun, onClose }: {
           </div>
         </li>)}
       </ul> : <p className="composer-menu-status" role="status">{t("cpEmpty")}</p>}
-      <p className="composer-menu-hint" aria-hidden="true">{t("cpHint")}</p>
+      <p className="cp-hint" aria-hidden="true">{t("cpHint")}</p>
     </div>
   </div>;
 }

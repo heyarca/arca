@@ -3,7 +3,7 @@ import type { ComposerCommands, ComposerFile, ComposerScope, DesktopData, SkillE
 import { BUILTIN_ORDER, isNavigationCommand, rank, SKILL_PREFIX, skillQuery, type BuiltinCommand, type ComposerTrigger } from "../data/composerMenu";
 import type { StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 export type ComposerMenuSource = {
   data: Pick<DesktopData, "composerFiles" | "composerCommands" | "skillCatalog">;
@@ -24,6 +24,11 @@ const BUILTIN_TEXT: Record<BuiltinCommand, [StringKey, StringKey]> = {
   terminal: ["cmdTerminal", "cmdTerminalDetail"], diff: ["cmdDiff", "cmdDiffDetail"], commit: ["cmdCommit", "cmdCommitDetail"],
   "agent-skills": ["cmdAgentSkills", "cmdAgentSkillsDetail"],
 };
+const BUILTIN_ICON: Record<BuiltinCommand, IconName> = {
+  new: "plus", "clear-queue": "close", terminal: "terminal", diff: "edit", commit: "check", "agent-skills": "link",
+};
+/** The footer's keycaps and what they do. */
+const KEYS: [StringKey, StringKey][] = [["composerMenuKeyMove", "composerMenuMove"], ["composerMenuKeySelect", "composerMenuSelect"], ["composerMenuKeyClose", "composerMenuClose"]];
 const MAX_COMMANDS = 60;
 /** The folder a scope searches: its thread, else its project. Results and picked files carry it. */
 export const workspaceOf = (scope: ComposerScope) => JSON.stringify([scope.threadId ?? null, scope.threadId ? null : scope.projectId ?? null]);
@@ -138,12 +143,14 @@ export function ComposerMenuList({ id, items, active, status, truncated, onHover
     </ul>}
     {/* Every row's description, so the area keeps one height and the list stays put while the active row changes; only
         the active one shows. Keyed by the active row, so its text starts at the top. */}
-    {descriptions.some(Boolean) && <div key={items[active]?.key} className="composer-menu-description">
+    {descriptions[active] && <div key={items[active]!.key} className="composer-menu-description">
       {descriptions.map((text, i) => text && <p key={items[i]!.key} id={`${id}-${i}-description`} data-active={i === active || undefined}>{text}</p>)}
     </div>}
     {status && <p className="composer-menu-status" role="status">{t(status)}</p>}
     {truncated && <p className="composer-menu-status">{t("composerMenuMore")}</p>}
-    <p className="composer-menu-hint" aria-hidden="true">{t("composerMenuHint")}</p>
+    <p className="composer-menu-keys" aria-hidden="true">
+      {KEYS.map(([key, label]) => <span key={key}><kbd>{t(key)}</kbd>{t(label)}</span>)}
+    </p>
   </div>;
 }
 
@@ -156,12 +163,14 @@ function Row({ item }: { item: ComposerMenuItem }) {
         {cut > 0 && <span className="composer-menu-detail">{item.path.slice(0, cut)}</span>}</>;
     }
     case "builtin":
-      return <><code>{"/" + item.id}</code><span className="composer-menu-name">{t(BUILTIN_TEXT[item.id][0])}</span></>;
+      return <><Icon name={BUILTIN_ICON[item.id]} /><span className="composer-menu-name">{"/" + item.id}</span>
+        <span className="composer-menu-detail">{t(BUILTIN_TEXT[item.id][0])}</span></>;
     case "command":
-      return <><code>{"/" + item.name}</code>{item.hint && <span className="composer-menu-hintarg">{item.hint}</span>}</>;
+      return <><Icon name="terminal" /><span className="composer-menu-name">{"/" + item.name}</span>
+        {item.hint && <span className="composer-menu-detail">{item.hint}</span>}</>;
     case "skill":
-      return <><code><span className="composer-menu-prefix">{SKILL_PREFIX}</span>{item.name}</code>
-        {item.label !== item.name && <span className="composer-menu-name">{item.label}</span>}</>;
+      return <><Icon name="sparkles" /><span className="composer-menu-name"><span className="composer-menu-prefix">{SKILL_PREFIX}</span>{item.name}</span>
+        {item.label !== item.name && <span className="composer-menu-detail">{item.label}</span>}</>;
     case "arca":
       return <><Icon name="bolt" /><span className="composer-menu-name">{item.label}</span></>;
   }
