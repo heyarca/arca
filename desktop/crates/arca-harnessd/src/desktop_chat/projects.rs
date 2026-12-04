@@ -93,6 +93,22 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
     {
         return Ok(Json(found));
     }
+    if let Some(found) = archived_rows(&shell, &scratch["projectId"])
+        .into_iter()
+        .find(|p| p["workspaceRoot"] == root)
+    {
+        rpc.unary(
+            "projects.mutate",
+            &json!({"type":"project.update","commandId":random_id(),"projectId":found["id"],"archived":false}),
+        )
+        .await?;
+        let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+        return rows(&shell, &scratch["projectId"])
+            .into_iter()
+            .find(|p| p["id"] == found["id"])
+            .map(|p| Ok(Json(p)))
+            .unwrap_or(Err(Failure("project restore did not complete")));
+    }
     let title = path
         .file_name()
         .map_or_else(|| root.clone(), |n| n.to_string_lossy().into_owned());
