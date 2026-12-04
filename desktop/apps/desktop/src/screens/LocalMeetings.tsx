@@ -13,6 +13,7 @@ import type { MeetingModel } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
+import { MeetingShareCard, SharePreferences } from "./MeetingShare";
 
 const phases: Record<MeetingPhase, StringKey> = {
   queued: "meetingQueued",
@@ -124,6 +125,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
         {t("meetingAuto")}
       </label>
       {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} />}
+      {api.share && <SharePreferences api={api.share} />}
       <small>{t("meetingPrivacy")}</small>
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>
@@ -320,6 +322,7 @@ function MeetingPage({ data, api, id, row, open }: { data: Pick<DesktopData, "co
       ) : (
         notes && (
           <>
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} />}
             <section className="swiftLib-card">
               <h3>{t("summary")}</h3>
               <MarkdownContent data={data} variant="wiki" source={notes.tldr} />

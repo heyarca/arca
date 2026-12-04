@@ -28,6 +28,13 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    share: {
+      state: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/share"),
+      approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),
+      settings: () => client.json("GET", base + "/sharing"),
+      setSettings: (settings) => client.json("POST", base + "/sharing", settings),
+      slack: () => client.json("GET", base + "/sharing/slack"),
+    },
   };
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
