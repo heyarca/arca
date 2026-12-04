@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod approvals;
 mod admin;
+mod asks;
 mod brain;
 mod briefing;
 mod chat_sync;
@@ -175,6 +176,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
     let update_state = app.clone();
     let reaper = idle::reap(app.clone());
+    let _due = asks::watch_due(app.clone());
     let routes = chat_router(app.clone());
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
@@ -247,6 +249,7 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/approvals/{request}",
             post(approvals::respond),
         )
+        .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
         .route("/v3/chat/threads/{id}/queue-resume", post(runs::resume_queue))
@@ -380,6 +383,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/brain/people", get(people))
         .route("/v3/brain/promises", get(promise_counts))
+        .route("/v3/chat/asks", get(open_asks))
         .route("/v3/skills", get(skills))
         .route("/v3/memory", get(brain::index))
         .route("/v3/memory/sequence", get(brain::sequence))
@@ -661,6 +665,10 @@ fn thread(t: &Value, p: &Value) -> Value {
 }
 fn message(m: &Value) -> Value {
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    // Arca's own follow-up on unfinished asks: a user-role message nobody typed.
+    if m["role"] == "user" && m["createdBy"] == "system" && m["creationSource"] == "server" {
+        row["sender"] = json!("arca");
+    }
     if let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) {
         row["attachments"] = files
             .iter()
@@ -790,6 +798,13 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["missingChanges"] = json!(false);
         view["checkpointTurns"] = json!([]);
     }
+    let memory = s.memory.clone();
+    let thread_id = id.clone();
+    view["asks"] = tokio::task::spawn_blocking(move || memory.thread_asks(&thread_id))
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .unwrap_or_else(|| json!([]));
     view["pendingSecrets"] = admin::pending_secrets(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
@@ -1101,18 +1116,29 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
     )))
 }
 
-/// How many promises the local brain holds in each state: the Insights progress line.
+/// How many promises the local brain holds in each state: the Insights progress line. Asks the
+/// user gave Arca are counted apart: kept, and missed (still open past their due date).
 async fn promise_counts(State(s): State<App>) -> Result<Json<Value>> {
-    let promises = s
-        .memory
-        .store
-        .list_promises(None)
-        .map_err(|_| Failure("could not read the local brain"))?;
+    let read = |_| Failure("could not read the local brain");
+    let mut promises = s.memory.store.list_promises(None).map_err(read)?;
+    promises.retain(|p| p.promisor_id != s.memory.arca);
     let count = |status| promises.iter().filter(|p| p.status == status).count();
     use arca_brain::PromiseStatus::*;
+    let (kept, missed) = s.memory.ask_score(brain::now_ms()).map_err(read)?;
     Ok(Json(
-        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed)}),
+        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed),
+               "asks":{"kept":kept,"missed":missed}}),
     ))
+}
+
+/// Arca's open asks across every chat, for Quests.
+async fn open_asks(State(s): State<App>) -> Result<Json<Value>> {
+    let memory = s.memory.clone();
+    tokio::task::spawn_blocking(move || memory.open_asks())
+        .await
+        .map_err(|_| Failure("could not read the local brain"))?
+        .map(Json)
+        .map_err(|_| Failure("could not read the local brain"))
 }
 
 /// The built-in skill catalog (ported from the Swift app), bilingual.

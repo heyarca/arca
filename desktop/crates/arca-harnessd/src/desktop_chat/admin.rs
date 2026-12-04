@@ -153,17 +153,32 @@ fn settings_patch(input: &Value) -> std::result::Result<Value, Fail> {
 
 pub(super) async fn settings(State(s): State<App>) -> R {
     let cfg = s.rpc().await?.unary("server.getConfig", &json!({})).await?;
-    Ok(Json(settings_view(&cfg["settings"])))
+    Ok(Json(with_arca_settings(&s, settings_view(&cfg["settings"]))))
 }
 
-pub(super) async fn update_settings(State(s): State<App>, Json(input): Json<Value>) -> R {
-    let patch = settings_patch(&input)?;
-    let next = s
-        .rpc()
-        .await?
-        .unary("server.updateSettings", &json!({"patch":patch}))
-        .await?;
-    Ok(Json(settings_view(&next)))
+/// Arca's own chat settings sit beside the engine's: the automatic follow-up on unfinished asks.
+fn with_arca_settings(s: &Service, mut view: Value) -> Value {
+    view["askFollowUp"] = json!(s.memory.asks.follow_up_enabled());
+    view
+}
+
+pub(super) async fn update_settings(State(s): State<App>, Json(mut input): Json<Value>) -> R {
+    let follow_up = match input.as_object_mut().and_then(|o| o.remove("askFollowUp")) {
+        None => None,
+        Some(Value::Bool(on)) => Some(on),
+        Some(_) => return Err(Fail::Bad("unsupported setting")),
+    };
+    let engine_fields = input.as_object().is_some_and(|o| !o.is_empty());
+    let patch = if engine_fields || follow_up.is_none() { Some(settings_patch(&input)?) } else { None };
+    if let Some(on) = follow_up {
+        s.memory.asks.set_follow_up(on);
+    }
+    let rpc = s.rpc().await?;
+    let next = match patch {
+        Some(patch) => rpc.unary("server.updateSettings", &json!({"patch":patch})).await?,
+        None => rpc.unary("server.getConfig", &json!({})).await?["settings"].clone(),
+    };
+    Ok(Json(with_arca_settings(&s, settings_view(&next))))
 }
 
 // --- Diagnostics -----------------------------------------------------------------------------

@@ -20,6 +20,7 @@
 pub mod evidence;
 
 mod records;
+pub(super) use records::due_instant;
 pub(super) mod routes;
 mod runner;
 mod schedule;

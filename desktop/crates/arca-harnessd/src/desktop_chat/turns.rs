@@ -16,6 +16,9 @@ pub(super) struct Send {
     /// Files this desktop uploaded for the message (`POST /v3/chat/attachments`).
     #[serde(default)]
     attachments: Vec<ChatAttachment>,
+    /// Arca itself sends this message (an unfinished-ask follow-up), never a client.
+    #[serde(skip)]
+    from_arca: bool,
 }
 
 // T3 packages/contracts/src/chatAttachment.ts limits.
@@ -214,6 +217,9 @@ pub(super) async fn send(
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    // Every ask in the message is tracked outside the model (asks.rs). Runs started from the phone
+    // have nobody at the Mac to see a follow-up, so their messages are never checked.
+    let captured = (!decline_approvals).then(|| super::asks::capture(&s, &id, &mid, &text));
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
     // Put a frame on the wire now. The renderer can dispatch follow-ups as
@@ -239,7 +245,7 @@ pub(super) async fn send(
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 if let Some(tx) = &frames {
-                    emit(tx, "done", reply).await;
+                    emit(tx, "done", reply.clone()).await;
                 }
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
@@ -251,8 +257,12 @@ pub(super) async fn send(
                 } else {
                     Some(text)
                 };
-                let Some(text) = text else { return };
-                super::brain::after_turn(s, id, mid, text, answer);
+                if let Some(text) = text {
+                    super::brain::after_turn(s.clone(), id.clone(), mid, text, answer);
+                }
+                if let Some(captured) = captured {
+                    tokio::spawn(super::asks::after_run(s, id, captured, reply));
+                }
             }
             Err(e) => {
                 if let Some(tx) = &frames {
@@ -351,6 +361,10 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         mode => (mode, false),
     };
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
+    if input.from_arca {
+        command["createdBy"] = json!("system");
+        command["creationSource"] = json!("server");
+    }
     if auto {
         command["deliveryIntent"] = json!("auto");
     }
@@ -400,20 +414,44 @@ fn require_toolless(binary: &std::path::Path) -> Result<()> {
     }
 }
 
+/// A ready subscription provider that can run toolless and is not `avoid`.
+fn other_toolless(providers: &Value, avoid: &str) -> Option<String> {
+    providers
+        .as_array()?
+        .iter()
+        .find(|p| {
+            picker::can_run(p)
+                && picker::subscription(p)
+                && matches!(p["driver"].as_str(), Some("codex" | "claudeAgent"))
+                && p["instanceId"] != avoid
+        })
+        .and_then(|p| p["instanceId"].as_str().map(str::to_owned))
+}
+
 fn toolless_request(model: &Value, text: &str) -> Value {
     json!({"instanceId":model["instanceId"], "model":model["model"], "text":text,
            "toolless":true, "subscriptionOnly":true})
 }
 
 pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
+    toolless_avoiding(s, text, None).await
+}
+
+/// A toolless turn on another subscription than `avoid` when one is ready (the ask judge checks
+/// the agent's work with a different model), else on the default one.
+pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) -> Result<String> {
     let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     let rpc = s.rpc().await?;
-    let selection = Selection {
+    let mut selection = Selection {
         subscription_only: true,
         toolless: true,
         ..Default::default()
     };
+    if let Some(avoid) = avoid {
+        let catalog = catalog(&rpc).await?;
+        selection.provider = other_toolless(&catalog["providers"], avoid);
+    }
     let (model, _) = choose(&rpc, &selection).await?;
     let reply = rpc
         .unary(TOOLLESS_RPC, &toolless_request(&model, text))
@@ -456,6 +494,19 @@ mod toolless_tests {
         );
         assert_eq!(TOOLLESS_RPC, "orchestration.toollessTurn");
     }
+
+    #[test]
+    fn the_judge_prefers_another_ready_subscription() {
+        let ready = |id: &str, driver: &str| json!({"instanceId":id,"driver":driver,"enabled":true,"installed":true,
+            "status":"ready","auth":{"status":"authenticated","type":"chatgpt","subscriptionSharing":true}});
+        let mut claude = ready("claude", "claudeAgent");
+        claude["auth"]["type"] = json!("max");
+        let both = json!([ready("codex", "codex"), claude.clone()]);
+        assert_eq!(other_toolless(&both, "codex").as_deref(), Some("claude"));
+        assert_eq!(other_toolless(&both, "claude").as_deref(), Some("codex"));
+        assert_eq!(other_toolless(&json!([ready("codex", "codex")]), "codex"), None);
+        assert_eq!(other_toolless(&json!([ready("x", "opencode")]), "codex"), None);
+    }
 }
 
 /// Dispatch one turn without a client stream; `follow` then waits for it.
@@ -474,6 +525,30 @@ pub(super) async fn start(
             dispatch_mode: DispatchMode::StartImmediately,
             message_id: uuid::Uuid::new_v4().to_string(),
             attachments: Vec::new(),
+            from_arca: false,
+        },
+    )
+    .await
+}
+
+/// Sends a message Arca writes itself into a visible chat, under the thread's own model and
+/// access. The engine records it as a system message, so it never reads as the user's words.
+pub(super) async fn start_from_arca(
+    s: &App,
+    id: &str,
+    text: String,
+    message_id: String,
+) -> Result<(T3Client, ThreadStream, String)> {
+    dispatch(
+        s,
+        id,
+        Send {
+            text,
+            selection: None,
+            dispatch_mode: DispatchMode::StartImmediately,
+            message_id,
+            attachments: Vec::new(),
+            from_arca: true,
         },
     )
     .await
@@ -672,7 +747,7 @@ pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
 }
 
 // Private stdout pipe to the Electron parent. Only opaque IDs and a fixed event kind cross it.
-fn desktop_event(kind: &str, thread: &str, event: &Value) {
+pub(super) fn desktop_event(kind: &str, thread: &str, event: &Value) {
     if let Some(id) = event.as_str() {
         println!(
             "chat-event {}",

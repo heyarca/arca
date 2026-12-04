@@ -103,7 +103,7 @@ async fn authenticated_history_does_not_launch_an_engine() {
     assert_eq!(people[0]["openPromises"], 0);
     assert_eq!(
         read("/v3/brain/promises").await,
-        serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0})
+        serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0,"asks":{"kept":0,"missed":0}})
     );
     let commit = |tag: &str| arca_brain::Commit::new("test", tag, tag);
     let other = brain
