@@ -130,7 +130,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
         </button>}
       </header>
       <div className="swiftLib-segments swiftLib-glass">
-        <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t(data.localMeetings ? "meetingRecordings" : "recordings")}</button>
+        <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t("recordings")}</button>
         <button type="button" className="swiftLib-segment" aria-current={wiki || undefined} onClick={() => { closeSearch(); setWiki(true); }}>{t("libraryUiWiki")}</button>
       </div>
     </>

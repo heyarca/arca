@@ -186,7 +186,7 @@ describe("desktop shell navigation", () => {
     expect(wiki.getAttribute("aria-current")).toBe("true");
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
     expect(screen.queryByText("Design sync")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: labels.meetingRecordings }));
+    fireEvent.click(screen.getByRole("button", { name: labels.recordings }));
     expect(await screen.findByText("Design sync")).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
