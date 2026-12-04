@@ -590,8 +590,9 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         {status && <span className="thread-live" data-status={status} />}
       </span>
       <span className="thread-stack">
-        <span className="thread-project">{main ? t("mainChat") : thread.pinned ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}
-          {badge && <span className="thread-badge">{badge}</span>}</span>
+        {/* Rows under a project heading don't repeat it; only the main chat, pins, loose rows and PR badges carry a label. */}
+        {(main || thread.pinned || !grouped || badge) && <span className="thread-project">{main ? t("mainChat") : thread.pinned ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? (grouped ? null : t("product"))}
+          {badge && <span className="thread-badge">{badge}</span>}</span>}
         <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
         <span className="thread-meta" data-snippet={snippet ? true : undefined}>
           {status && <span className="thread-status" id={`status-${thread.id}`} data-status={status}>{t(STATUS_KEY[status])}</span>}
