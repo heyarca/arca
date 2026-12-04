@@ -1,0 +1,7 @@
+{
+  "name": "arca-dm-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test *.test.mjs" },
+  "devDependencies": { "miniflare": "4.20260625.0", "ws": "8.21.0" }
+}
