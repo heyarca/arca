@@ -4,11 +4,9 @@ import { describe, expect, it } from "vitest";
 import { MemoryWiki } from "../screens/MemoryWiki";
 import { ActionsPlace } from "../screens/ActionsPlace";
 import { Connect } from "../screens/Connect";
-import { World } from "../screens/World";
 import { progress, xpForLevel } from "../data/progress";
 import { useChat } from "../data/useChat";
 import type { ChatThread, DesktopData } from "../data/contract";
-import type { HarnessData, RunSummary } from "../data/harness";
 import type { MemoryIndex, MemoryPage } from "../data/memory";
 import { catalogs } from "../strings/catalog";
 import { connectCopy } from "../strings/connectCopy";
@@ -117,44 +115,6 @@ describe("World XP from real counts", () => {
     expect(grown.xp).toBe(4 * 10 + 2 * 15 + 3 * 30 + 20);
     expect(grown).toMatchObject({ level: 2, intoLevel: 80, levelSpan: 200, toNext: 120 });
     expect(progress({ chats: 30 })).toMatchObject({ xp: 300, level: 3, intoLevel: 0 });
-  });
-
-  it("shows level, XP rows and repairs from this Mac, and Explore only as a tagged sample", async () => {
-    const states: RunSummary["state"][] = ["succeeded", "succeeded", "failed"];
-    const harness = { listRuns: async () => states.map((state) => ({ run: { state } })) } as unknown as HarnessData;
-    const data = fixtureData({ listChatThreads: async () => [thread("a", "A"), thread("b", "B")],
-      promiseCounts: async () => ({ open: 2, done: 3, broken: 1, snoozed: 0 }) });
-    function View() { return <World data={data} chat={useChat(data)} harness={harness} onTry={() => {}} />; }
-    await act(async () => { render(<View />); });
-    // 2 chats (20) + 1 active day (15) + 2 finished runs (50) + 3 kept promises (60) = 145 XP → level 2.
-    const earned = await screen.findByRole("region", { name: labels.worldEarned });
-    expect([...earned.querySelectorAll(".world-earned-name")].map((n) => n.textContent)).toEqual(
-      [labels.worldSourceChats, labels.worldSourceDays, labels.worldSourceRuns, labels.worldSourcePromises]);
-    expect(screen.getByLabelText(labels.worldLevel.replace("{level}", "2"))).toBeTruthy();
-    const meter = screen.getByRole("progressbar", { name: labels.worldXpToNext.replace("{xp}", "155").replace("{level}", "3") });
-    expect([meter.getAttribute("aria-valuenow"), meter.getAttribute("aria-valuemax")]).toEqual(["45", "200"]);
-    const repairs = screen.getByRole("region", { name: labels.worldRepairs });
-    expect(within(repairs).getAllByText(labels.worldRepairDone)).toHaveLength(2);
-    expect(screen.getByRole("group", { name: labels.worldSceneLabel.replace("{level}", "2") })).toBeTruthy();
-    // No recordings source on this host: no Recordings row, never a zero or a dash.
-    expect(within(earned).queryByText(labels.worldSourceRecordings)).toBeNull();
-    // Explore is one section at the bottom: a Sample tag on its header (not per card), cards at full strength.
-    const explore = screen.getByRole("region", { name: labels.worldExplore });
-    expect(within(explore).getAllByText(labels.sampleTag)).toHaveLength(1);
-    expect(explore.querySelector("[inert]")).toBeNull();
-    expect(explore.querySelectorAll(".world-arca").length).toBeGreaterThanOrEqual(6);
-    for (const card of explore.querySelectorAll<HTMLElement>(".world-arca")) expect(within(card).getAllByRole("button", { name: labels.worldTry }).length).toBeGreaterThanOrEqual(3);
-  });
-
-  it("starts a new Arca at level 1 with nothing earned and every repair but the shelter locked", async () => {
-    const data = fixtureData();
-    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} />; }
-    await act(async () => { render(<View />); });
-    expect(await screen.findByLabelText(labels.worldLevel.replace("{level}", "1"))).toBeTruthy();
-    const earned = screen.getByRole("region", { name: labels.worldEarned });
-    expect(within(earned).getByText(labels.worldSourceChats).nextElementSibling?.textContent).toBe("0");
-    const repairs = screen.getByRole("region", { name: labels.worldRepairs });
-    expect(within(repairs).getAllByText(labels.worldRepairDone)).toHaveLength(1);
   });
 });
 

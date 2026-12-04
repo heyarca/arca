@@ -30,15 +30,3 @@ export function progress(counts: ProgressCounts) {
   const xp = rows.reduce((sum, row) => sum + row.xp, 0);
   return { rows, xp, ...levelOf(xp) };
 }
-
-/** What the office gains at each level (the ids map to the worldRepair* strings). */
-export const REPAIRS = [
-  { level: 1, id: "desk" },
-  { level: 2, id: "plants" },
-  { level: 3, id: "lights" },
-  { level: 4, id: "coffee" },
-  { level: 5, id: "table" },
-  { level: 6, id: "board" },
-] as const;
-export type RepairId = (typeof REPAIRS)[number]["id"];
-

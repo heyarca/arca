@@ -1,5 +1,6 @@
 import type { ProviderMark } from "../assets/providerMarks";
 import { markFor } from "../components/ModelPicker";
+import type { StringKey } from "../strings/catalog";
 import type { WorldAgent, WorldDepartment } from "./contract";
 
 // World's floor: what each little Arca wears (by role) and how a department's agents are laid out.
@@ -7,6 +8,9 @@ import type { WorldAgent, WorldDepartment } from "./contract";
 
 export type AgentRole = WorldAgent["role"];
 export const ROLES: readonly AgentRole[] = ["builder", "reviewer", "content", "researcher", "ops"];
+export const STATE_KEYS: Record<WorldAgent["status"], StringKey> = {
+  working: "worldStateWorking", approval: "worldStateApproval", failed: "worldStateFailed", done: "worldStateDone", idle: "worldStateIdle",
+};
 /** Agents drawn per department; the rest are counted, not drawn. */
 export const LOT_LIMIT = 12;
 /** Departments drawn on the floor; quieter ones wait behind a count. */

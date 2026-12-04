@@ -1,11 +1,9 @@
 import { useSyncExternalStore } from "react";
 
-// What the person set on "My Arca": a name for the character and whether it strolls along the
-// bottom of the chat. Kept on this Mac in localStorage like the colors; one external store so the
-// sheet, the header label and the walking pet change together.
+// What the person set on "My Arca": a name for the character. Kept on this Mac in localStorage like the
+// colors; one external store so the sheet and the header label change together.
 
 export const CHARACTER_NAME_KEY = "arcaCharacterName";
-export const CHARACTER_WALK_KEY = "arcaCharacterWalk";
 export const DEFAULT_CHARACTER_NAME = "Arca";
 export const MAX_NAME_LENGTH = 24;
 
@@ -28,10 +26,4 @@ function subscribe(notify: () => void) {
 export function useCharacterName(): { name: string; setName: (value: string) => void } {
   const name = useSyncExternalStore(subscribe, () => cleanName(read(CHARACTER_NAME_KEY) ?? ""), () => "");
   return { name, setName: value => write(CHARACTER_NAME_KEY, cleanName(value)) };
-}
-
-/** Walking Arca: on unless switched off. */
-export function useCharacterWalk(): { walk: boolean; setWalk: (on: boolean) => void } {
-  const walk = useSyncExternalStore(subscribe, () => read(CHARACTER_WALK_KEY) !== "off", () => true);
-  return { walk, setWalk: on => write(CHARACTER_WALK_KEY, on ? "on" : "off") };
 }

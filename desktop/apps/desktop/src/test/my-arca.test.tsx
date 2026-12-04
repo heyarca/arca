@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { App } from "../App";
 import { SEASONAL_KEY } from "../data/season";
-import { CHARACTER_NAME_KEY, CHARACTER_WALK_KEY, cleanName } from "../design/characterPrefs";
+import { CHARACTER_NAME_KEY, cleanName } from "../design/characterPrefs";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -42,40 +42,5 @@ describe("My Arca sheet", () => {
     expect(sheet.getByRole("combobox", { name: "Season" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(toggle);
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(true);
-  });
-
-  it("saves the walking switch", async () => {
-    const sheet = await openSheet();
-    fireEvent.click(sheet.getByRole("switch", { name: labels.characterWalk }));
-    expect(localStorage.getItem(CHARACTER_WALK_KEY)).toBe("off");
-  });
-});
-
-describe("the walking Arca", () => {
-  const reduced = (on: boolean) => vi.spyOn(window, "matchMedia").mockImplementation(query => ({
-    matches: on && query.includes("reduce"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
-  }) as MediaQueryList);
-
-  it("walks above the composer when motion is allowed, and opens the same sheet when pressed", async () => {
-    reduced(false);
-    render(<App data={fixtureData()} />);
-    const walker = await screen.findByRole("button", { name: labels.characterWalk });
-    fireEvent.click(walker);
-    expect(await screen.findByRole("dialog", { name: labels.characterEditor })).toBeTruthy();
-  });
-
-  it("never appears under Reduce motion", async () => {
-    reduced(true);
-    render(<App data={fixtureData()} />);
-    await screen.findByRole("button", { name: labels.characterEditorOpen });
-    expect(document.querySelector(".walking-arca")).toBeNull();
-  });
-
-  it("is off when switched off", async () => {
-    reduced(false);
-    localStorage.setItem(CHARACTER_WALK_KEY, "off");
-    render(<App data={fixtureData()} />);
-    await screen.findByRole("button", { name: labels.characterEditorOpen });
-    expect(document.querySelector(".walking-arca")).toBeNull();
   });
 });
