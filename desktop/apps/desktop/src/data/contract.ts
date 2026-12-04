@@ -69,11 +69,27 @@ export type WorldAgent = {
 };
 /** A project as a department; `title` is null for chats that belong to no project. */
 export type WorldDepartment = { id: string; title: string | null; agents: WorldAgent[] };
+/** An active thread on the thread map: where it works and which files it touched lately. */
+export type MapThread = { id: string; title: string; projectId: string; projectTitle: string | null; folder: string; ownWorktree: boolean;
+  branch: string | null; status: "working" | "blocked" | "idle"; files: string[] };
+/** Two threads that collide: one folder without separate worktrees, or the same file. */
+export type ThreadOverlap = { threads: [string, string]; kind: "folder" | "file"; files: string[] };
+/** One part of an approved captain split and how it went. */
+export type CaptainTask = { title: string; projectId: string; provider: string | null; model: string | null; threadId: string | null;
+  status: "waiting" | "running" | "done" | "failed"; summary: string | null; commit: string | null; after: number[]; followed?: boolean };
+export type CaptainRun = { id: string; mainThreadId: string; title: string; createdAt: string; tasks: CaptainTask[] };
+export type ThreadMap = { threads: MapThread[]; overlaps: ThreadOverlap[]; captain?: CaptainRun[] };
+/** A note another thread (or Arca) sent this one; `delivery` says whether it reached the agent yet. */
+export type ThreadNote = { id: string; from: string | null; fromTitle: string; kind: "note" | "result"; text: string; createdAt: string;
+  delivery: "held" | "steered" | "with-message" };
+export type SplitTaskInput = { title: string; task: string; projectId: string; provider?: string; model?: string; after: number[] };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
   /** "arca": Arca sent this itself (the follow-up on unfinished asks), not the person. */
-  sender?: "arca" };
+  sender?: "arca";
+  /** A note another thread sent, shown as a labelled note instead of the person's bubble. */
+  note?: { fromTitle: string; kind: "note" | "result" } };
 /** One thing the person asked in a chat message, tracked outside the model until it is kept, put off or dropped. */
 export type ChatAsk = {
   id: string; threadId: string; messageId: string; action: string; doneWhen: string; quote: string;
@@ -148,6 +164,10 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   pendingSecrets?: import("./admin").PendingSecret[];
   /** What the person asked in this chat, in the order they asked it (thread detail only). */
   asks?: ChatAsk[];
+  /** Notes other threads sent this one (thread detail only). */
+  notes?: ThreadNote[];
+  /** A new chat the daemon put in its own worktree because another thread works in the folder. */
+  autoWorktree?: boolean;
 };
 
 /// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
@@ -291,6 +311,8 @@ export type ChatSelection = {
   sourcePlanId?: string;
   /** Starts a fresh provider session without the earlier conversation (`/clear`). */
   freshContext?: boolean;
+  /** Sent from Arca's main chat: the agent sees the other threads and may propose a split. */
+  captain?: boolean;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
@@ -433,6 +455,16 @@ export interface DesktopData {
   actions?: import("./actionsApi").ActionsApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
   worldAgents?(): Promise<WorldDepartment[]>;
+  /** Running, blocked and recently active threads and which of them collide (`GET /v3/chat/map`). */
+  threadMap?(): Promise<ThreadMap>;
+  /** Posts a short labelled note into another thread; it never starts work on its own. */
+  sendThreadNote?(threadId: string, text: string, from?: string): Promise<{ id: string; delivery: ThreadNote["delivery"] }>;
+  /** Gives a thread that shares its project folder its own new worktree (between runs only). */
+  moveThreadToWorktree?(threadId: string): Promise<{ worktreePath: string; branch: string }>;
+  /** Starts an approved captain split: one thread per part, each in a new worktree. */
+  startCaptainSplit?(split: { id: string; mainThreadId: string; title: string; tasks: SplitTaskInput[] }): Promise<{ run: CaptainRun }>;
+  /** Whether a new chat in a folder another thread works in gets its own worktree (default on). */
+  captainSettings?: { read(): Promise<{ worktreeWhenBusy: boolean }>; save(on: boolean): Promise<{ worktreeWhenBusy: boolean }> };
   listChatThreads(): Promise<ChatThread[]>;
   importT3Providers?(): Promise<{ imported: string[]; attention?: { name: string; reason: string }[] }>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;

@@ -47,6 +47,9 @@ import { queueSeparateTask } from "../data/followUp";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { BriefingAside } from "../components/BriefingMessage";
+import { OverlapBanner, SplitCard, ThreadMapPanel } from "../components/Captain";
+import { readSplit, useThreadMap } from "../data/captain";
+import { isMainThread } from "../data/threadSections";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
 import "../styles/briefing.css";
@@ -134,7 +137,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [planMode, setPlanMode] = useState(false);
   // `/clear`: the next message starts a fresh agent session without the earlier conversation.
   const [freshNext, setFreshNext] = useState(false);
-  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}) });
+  const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}), ...(isMain ? { captain: true } : {}) });
   const [terminal, setTerminal] = useState(false);
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
   // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
@@ -315,6 +318,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     live = [...live, { id: pendingId, role: "assistant", markdown: smooth, createdAt: workingSince }];
   }
   const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
+  // The pinned main chat is the captain: it sees the other threads and proposes splits.
+  const isMain = Boolean(selected && isMainThread(selected)) || Boolean(chat.detail && chat.detail.id === chat.selectedId && isMainThread(chat.detail));
+  const threadMap = useThreadMap(data, !briefing);
+  const [autoWorktree, setAutoWorktree] = useState<string | null>(null);
+  useEffect(() => { if (chat.detail?.autoWorktree && chat.detail.id) setAutoWorktree(chat.detail.id); }, [chat.detail]);
   const thread: ThreadView | undefined = chat.selectedId && live.length > 0
     ? { id: chat.selectedId, title: selected?.title || t("newChat"), messages: live }
     : undefined;
@@ -511,6 +519,13 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [briefing]);
+  // Stable while a reply streams, so the memoized rows stay put.
+  const { selectedId: mainId, projects: allProjects, loadThreads } = chat;
+  const mainProject = chat.detail?.projectId ?? null;
+  const captainRuns = threadMap?.captain;
+  const captainProps = useMemo(() => mainId ? {
+    mainId, mainProject, projects: allProjects, providers: ai.providers, runs: captainRuns ?? [], onStarted: () => { void loadThreads(); },
+  } : undefined, [mainId, mainProject, allProjects, ai.providers, captainRuns, loadThreads]);
   const composerMenu = {
     data,
     scope: { threadId: chat.selectedId, projectId: chat.selectedId ? undefined : chat.target.projectId, provider: chat.selectedId ? chat.detail?.provider : selection?.provider },
@@ -576,7 +591,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               </div> : undefined}
               work={work} workingSince={pendingReply ? workingSince : undefined} data={data}
               onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
-              briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice} />;
+              briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice}
+              captain={isMain && message.role === "assistant" && !pendingReply ? captainProps : undefined} />;
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
@@ -629,6 +645,15 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
         {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
+        {autoWorktree && autoWorktree === chat.selectedId && <p className="overlap-note" role="status">{t("autoWorktreeNotice")}</p>}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && <OverlapBanner data={data} thread={chat.detail} map={threadMap}
+          onMoved={() => { void chat.refresh(chat.selectedId!).catch(() => {}); void chat.loadThreads(); }} onOpen={(id) => void chat.openThread(id)} />}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.notes?.filter((n) => n.delivery === "held").slice(-3).map((n) =>
+          <div key={n.id} className="chat-note" data-kind={n.kind} role="status">
+            <span>{t(n.kind === "result" ? "resultFrom" : "noteFrom").replace("{title}", n.fromTitle) + t("actionsUi.separator") + t("noteHeld")}</span>
+            <MarkdownContent source={n.text} variant="chat" data={data} />
+          </div>)}
+        {isMain && chat.selectedId && <ThreadMapPanel map={threadMap} mainId={chat.selectedId} onOpen={(id) => void chat.openThread(id)} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         {stashed.length > 0 && <ul className="composer-stash" aria-label={t("stashList")}>{stashed.map(item => <li key={item.id}>
           <span title={item.text}>{item.text}</span>
@@ -675,7 +700,12 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   </>);
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, queue, canSteerNow, onFork, forkRun }: {
+type CaptainProps = { mainId: string; mainProject: string | null; projects: ChatState["projects"]; providers: import("../data/contract").ChatProvider[];
+  runs: import("../data/contract").CaptainRun[]; onStarted: () => void };
+
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, queue, canSteerNow, onFork, forkRun, captain }: {
+  /** Set on the main chat's replies: an `arca-split` block there shows as a split card. */
+  captain?: CaptainProps;
   checkpoint?: ReactNode;
   queue?: string[]; canSteerNow?: boolean;
   /** Forks the conversation from a finished reply (a new thread opens). */
@@ -690,9 +720,19 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const pendingReply = Boolean(workingSince);
   const fresh = pendingReply || message.delivery === "sending";
   const sourceRevision = message.revision ?? message.createdAt;
-  const choice = useMemo(() => message.role === "assistant" && !briefingThread
-    ? readChatChoice(message.markdown, !pendingReply) : null, [message.role, message.markdown, briefingThread, pendingReply]);
-  const markdown = choice?.markdown ?? message.markdown;
+  // A thread may end a reply with an `arca-note` (the daemon delivers it) or, in the main chat, an
+  // `arca-split` proposal; neither block shows as code.
+  const source = useMemo(() => message.role === "assistant" ? message.markdown.replace(/\n*```arca-note\n[\s\S]*?```\s*/g, "\n").trimEnd() : message.markdown, [message.role, message.markdown]);
+  const split = useMemo(() => message.role === "assistant" && !briefingThread ? readSplit(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply]);
+  const choice = useMemo(() => message.role === "assistant" && !briefingThread && !split
+    ? readChatChoice(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply, split]);
+  const markdown = split?.markdown ?? choice?.markdown ?? source;
+  if (message.note) return <li data-role="note" data-fresh={fresh || undefined}>
+    <div className="chat-note" data-kind={message.note.kind}>
+      <span>{t(message.note.kind === "result" ? "resultFrom" : "noteFrom").replace("{title}", message.note.fromTitle)}</span>
+      <MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} />
+    </div>
+  </li>;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} threadId={threadId} data={data} />}
@@ -705,6 +745,8 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} />}
+        {split?.split && captain && <SplitCard data={data} split={split.split} cardId={`split-${message.id}`} mainId={captain.mainId} mainProject={captain.mainProject}
+          projects={captain.projects} providers={captain.providers} run={captain.runs.find((r) => r.id === `split-${message.id}`)} onStarted={captain.onStarted} />}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
         {!briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown && <MessageActions text={message.markdown} data={data}
           onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />}

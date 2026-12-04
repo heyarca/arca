@@ -11,6 +11,7 @@ import { progress, REPAIRS, type ProgressSource, type RepairId } from "../data/p
 import { samples } from "../data/samples";
 import { useSource } from "../data/useSource";
 import { useWorldAgents } from "../data/useWorldAgents";
+import { useThreadMap } from "../data/captain";
 import type { useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -76,6 +77,7 @@ export function World({ data, chat, harness, seed = "local", onTry, onOpen }: {
   const { lang, t } = useLanguage();
   const [scenePaused, setScenePaused] = useState(false);
   const departments = useWorldAgents(data, scenePaused);
+  const threadMap = useThreadMap(data, !scenePaused);
   const today = useLocalToday();
   // null while loading; "error" when the source failed (left out, never shown as zero).
   const [meetings, setMeetings] = useState<MeetingRow[] | "error" | null>(null);
@@ -133,7 +135,7 @@ export function World({ data, chat, harness, seed = "local", onTry, onOpen }: {
       <header className="insights-header"><h1>{t("world")}</h1></header>
       <section className="world-home" aria-label={t("worldMyArca")}>
         <WorldScene level={grown.level} seed={seed} label={fill("worldSceneLabel", { level: grown.level })} onPaused={setScenePaused}>
-          {hasFloor ? <WorldFloor departments={floorRows} onOpen={onOpen} /> : undefined}
+          {hasFloor ? <WorldFloor departments={floorRows} onOpen={onOpen} overlaps={threadMap?.overlaps} /> : undefined}
         </WorldScene>
         {!hasFloor && departments !== undefined && <p className="world-empty-hint">{t("worldEmptyHint")}</p>}
         {ready && <div className="world-level">

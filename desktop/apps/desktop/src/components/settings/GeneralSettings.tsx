@@ -35,6 +35,8 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
   const login = useLoad<boolean>(system ? () => system.loginItem() : undefined);
   const notch = useLoad<boolean>(system?.notch ? () => system.notch!.enabled() : undefined);
   const updates = useLoad<UpdateStatus>(system ? () => system.updates.status() : undefined);
+  const captain = data.captainSettings;
+  const worktrees = useLoad<{ worktreeWhenBusy: boolean }>(captain ? () => captain.read() : undefined);
   const [checking, setChecking] = useState(false);
   const [logFailed, setLogFailed] = useState(false);
   const save = async (patch: Partial<EngineSettings>) => { settings.setValue(await admin!.updateSettings(patch)); };
@@ -50,6 +52,11 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
       {settings.value && "askFollowUp" in settings.value && <Switch label={t("saAskFollowUp")} note={t("saAskFollowUpNote")} value={settings.value.askFollowUp}
         onSave={next => save({ askFollowUp: next })} />}
       {settings.failed && !settings.value && <p className="sa-error" role="alert">{t("loadError")}</p>}
+    </section>}
+    {captain && <section className="sa-section" aria-label={t("mapTitle")}>
+      <h3>{t("mapTitle")}</h3>
+      <Switch label={t("saWorktreeWhenBusy")} note={t("saWorktreeWhenBusyNote")} value={worktrees.value?.worktreeWhenBusy}
+        onSave={async next => { worktrees.setValue(await captain.save(next)); }} />
     </section>}
     {system && <section className="sa-section" aria-label={t("saApp")}>
       <h3>{t("saApp")}</h3>

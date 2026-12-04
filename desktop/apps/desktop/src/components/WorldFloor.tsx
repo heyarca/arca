@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import type { WorldAgent, WorldDepartment } from "../data/contract";
+import type { ThreadOverlap, WorldAgent, WorldDepartment } from "../data/contract";
 import { cellOf, columnsFor, lots, modelShort, placeAgents, yardRows } from "../data/worldAgents";
 import type { Lot, Place } from "../data/worldAgents";
 import { useLanguage } from "../strings/language";
@@ -70,9 +70,11 @@ function useYard(agents: readonly WorldAgent[], columns: number) {
   return { placed, walking, fresh: new Set(fresh), rows: yardRows(placed, columns) };
 }
 
-function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, onTip }: {
+function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, onTip, clash }: {
   agent: WorldAgent; place: Place; deskRows: number; columns: number; walking: boolean; entering: boolean;
   open?: (id: string) => void; tip: boolean; onTip: (id: string | null) => void;
+  /** The other agent it collides with (same folder or file), by title. */
+  clash?: string;
 }) {
   const { t } = useLanguage();
   const [arrived, setArrived] = useState(!entering);
@@ -82,7 +84,7 @@ function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, 
     return () => cancelAnimationFrame(id);
   }, [arrived]);
   const cell = arrived ? cellOf(place, deskRows, columns) : { col: -1.4, row: 0 };
-  const label = `${agent.title}, ${t(ROLE_KEYS[agent.role])}, ${t(STATE_KEYS[agent.status])}${agent.model ? `, ${modelShort(agent.model)}` : ""}`;
+  const label = `${agent.title}, ${t(ROLE_KEYS[agent.role])}, ${t(STATE_KEYS[agent.status])}${agent.model ? `, ${modelShort(agent.model)}` : ""}${clash ? `, ${t("worldOverlapWith").replace("{title}", clash)}` : ""}`;
   const now = tip ? Date.now() : 0;
   const time = tip ? elapsed(agent, now, t) : null;
   return <button type="button" className="agent" data-sub={agent.parentId ? "" : undefined} data-walking={walking || !arrived || undefined}
@@ -94,11 +96,12 @@ function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, 
       <strong>{agent.title || t("worldUntitled")}</strong>
       <span>{[t(ROLE_KEYS[agent.role]), modelShort(agent.model) || t("worldUnknownModel"), time].filter(Boolean).join(t("actionsUi.separator"))}</span>
       {agent.lastLine && <em>{agent.lastLine}</em>}
+      {clash && <span className="agent-clash">{t("worldOverlapWith").replace("{title}", clash)}</span>}
     </span>}
   </button>;
 }
 
-function LotView({ lot, open }: { lot: Lot; open?: (id: string) => void }) {
+function LotView({ lot, open, overlaps = [] }: { lot: Lot; open?: (id: string) => void; overlaps?: readonly ThreadOverlap[] }) {
   const { t } = useLanguage();
   const columns = columnsFor(lot.agents.length);
   const { placed, walking, fresh, rows } = useYard(lot.agents, columns);
@@ -106,6 +109,10 @@ function LotView({ lot, open }: { lot: Lot; open?: (id: string) => void }) {
   const { deskRows, loungeRows, deskSlots } = rows;
   const busy = new Set(lot.agents.filter((a) => a.status === "working").map((a) => placed[a.id]!.index));
   const style = { "--cols": columns, "--rows": deskRows + loungeRows } as CSSProperties;
+  // Two agents that collide (one folder, or the same file) get a dashed line between them.
+  const here = new Map(lot.agents.map((a) => [a.id, a]));
+  const pairs = overlaps.filter(({ threads: [a, b] }) => here.has(a) && here.has(b) && placed[a] && placed[b]);
+  const clashOf = new Map(pairs.flatMap(({ threads: [a, b] }) => [[a, here.get(b)!.title], [b, here.get(a)!.title]] as const));
   return <section className="lot" aria-label={lot.title ?? t("projectScratch")} style={style} data-waiting={lot.waiting > 0 || undefined}>
     <header className="lot-sign">
       <span className="lot-name">{lot.title ?? t("projectScratch")}</span>
@@ -118,7 +125,13 @@ function LotView({ lot, open }: { lot: Lot; open?: (id: string) => void }) {
         style={{ "--c": i % columns, "--r": Math.floor(i / columns) } as CSSProperties} />)}
       {Array.from({ length: loungeRows }, (_, i) => <span key={`b${i}`} className="bench" style={{ "--r": deskRows + i } as CSSProperties} />)}
       {lot.agents.map((agent) => <Agent key={agent.id} agent={agent} place={placed[agent.id]!} deskRows={deskRows} columns={columns}
-        walking={walking.has(agent.id)} entering={fresh.has(agent.id)} open={open} tip={tip === agent.id} onTip={setTip} />)}
+        walking={walking.has(agent.id)} entering={fresh.has(agent.id)} open={open} tip={tip === agent.id} onTip={setTip} clash={clashOf.get(agent.id)} />)}
+      {pairs.length > 0 && <svg className="overlap-lines" viewBox={`0 0 ${columns} ${deskRows + loungeRows}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        {pairs.map(({ threads: [a, b] }) => {
+          const from = cellOf(placed[a]!, deskRows, columns), to = cellOf(placed[b]!, deskRows, columns);
+          return <line key={a + b} data-overlap={`${a}:${b}`} x1={from.col + 0.5} y1={from.row + 0.3} x2={to.col + 0.5} y2={to.row + 0.3} />;
+        })}
+      </svg>}
     </div>
     {lot.hidden > 0 && <p className="lot-more">{t("worldMoreAgents").replace("{count}", String(lot.hidden))}</p>}
   </section>;
@@ -130,7 +143,9 @@ const TALLY: { status: WorldAgent["status"]; key: StringKey }[] = [
 ];
 
 /** The floor over the city: a header with the boss and the tally, the approvals waiting, then the lots. */
-export function WorldFloor({ departments, onOpen, sample }: { departments: readonly WorldDepartment[]; onOpen?: (id: string) => void; sample?: boolean }) {
+export function WorldFloor({ departments, onOpen, sample, overlaps }: { departments: readonly WorldDepartment[]; onOpen?: (id: string) => void; sample?: boolean;
+  /** Pairs of threads that collide (`GET /v3/chat/map`); drawn as a dashed line between the two agents. */
+  overlaps?: readonly ThreadOverlap[] }) {
   const { t } = useLanguage();
   const floor = useMemo(() => lots(departments), [departments]);
   const everyone = floor.lots.flatMap((lot) => lot.agents);
@@ -148,7 +163,7 @@ export function WorldFloor({ departments, onOpen, sample }: { departments: reado
     {waiting.length > 0 && !sample && <div className="floor-banner" role="status">
       {waiting.slice(0, 3).map((agent) => <button key={agent.id} type="button" onClick={() => onOpen?.(agent.id)}><i />{t("worldNeedsYou")}<strong>{agent.title}</strong></button>)}
     </div>}
-    <div className="lots">{floor.lots.map((lot) => <LotView key={lot.id} lot={lot} open={sample ? undefined : onOpen} />)}</div>
+    <div className="lots">{floor.lots.map((lot) => <LotView key={lot.id} lot={lot} open={sample ? undefined : onOpen} overlaps={overlaps} />)}</div>
     {floor.hiddenLots > 0 && <p className="lot-more">{t("worldMoreLots").replace("{count}", String(floor.hiddenLots))}</p>}
   </div>;
 }
