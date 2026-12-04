@@ -12,6 +12,7 @@ const { loadFile, waitForEndpoint, contents, handlers, popup, windows } = vi.hoi
 vi.mock("electron", () => ({
   app: {
     on: vi.fn(),
+    isActive: () => false,
     whenReady: () => Promise.resolve(),
     getVersion: () => "test",
     getPath: () => "/unused",

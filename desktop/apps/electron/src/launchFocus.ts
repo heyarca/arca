@@ -1,6 +1,9 @@
 import type { BrowserWindow } from "electron";
 
-type ActivityEvents = { on(event: "did-become-active", listener: () => void): unknown };
+type ActivityEvents = {
+  on(event: "did-become-active", listener: () => void): unknown;
+  isActive(): boolean;
+};
 type Window = Pick<BrowserWindow, "show" | "isDestroyed">;
 
 /**
@@ -10,15 +13,13 @@ type Window = Pick<BrowserWindow, "show" | "isDestroyed">;
  * window shows at once as before.
  */
 export function windowShower(app: ActivityEvents, platform: NodeJS.Platform) {
-  let active = platform !== "darwin";
   let waiting: Window | null = null;
   app.on("did-become-active", () => {
-    active = true;
     if (waiting && !waiting.isDestroyed()) waiting.show();
     waiting = null;
   });
   return (window: Window) => {
-    if (active) window.show();
+    if (platform !== "darwin" || app.isActive()) window.show();
     else waiting = window;
   };
 }

@@ -3,7 +3,15 @@ import { windowShower } from "./launchFocus";
 
 function fakeApp() {
   const listeners = new Map<string, () => void>();
-  return { on: (event: string, listener: () => void) => listeners.set(event, listener), emit: (event: string) => listeners.get(event)?.() };
+  return {
+    active: false,
+    isActive() { return this.active; },
+    on: (event: string, listener: () => void) => listeners.set(event, listener),
+    emit(event: string) {
+      if (event === "did-become-active") this.active = true;
+      listeners.get(event)?.();
+    },
+  };
 }
 const fakeWindow = () => ({ show: vi.fn(), isDestroyed: () => false });
 
@@ -26,6 +34,18 @@ describe("windowShower", () => {
     app.emit("did-become-active");
     const window = fakeWindow();
     show(window);
+    expect(window.show).toHaveBeenCalledOnce();
+  });
+
+  it("does not steal focus if Arca loses activation before the window is ready", () => {
+    const app = fakeApp();
+    const show = windowShower(app, "darwin");
+    app.emit("did-become-active");
+    app.active = false;
+    const window = fakeWindow();
+    show(window);
+    expect(window.show).not.toHaveBeenCalled();
+    app.emit("did-become-active");
     expect(window.show).toHaveBeenCalledOnce();
   });
 
