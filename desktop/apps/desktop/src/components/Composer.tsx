@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import type { ComposerAttachment } from "../data/attachments";
-import { BUILTIN_ORDER, detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
+import { BUILTIN_ORDER, detectTrigger, hasMention, isNavigationCommand, isStandaloneSlash, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
@@ -33,7 +33,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const commitFrame = useRef<number | null>(null);
   const [hasDraft, setHasDraft] = useState(() => initialDraft.trim().length > 0);
   const listId = useId();
-  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
+  const [trigger, setTrigger] = useState<(ComposerTrigger & { standalone: boolean }) | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   // Files picked with `@`, while their `@path` is still in the field; they go out as file links,
@@ -41,7 +41,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const [picked, setMentions] = useState<{ path: string; workspace: string }[]>([]);
   const workspace = menu ? workspaceOf(menu.scope) : "";
   const mentions = picked.filter((m) => m.workspace === workspace).map((m) => m.path);
-  const suggestions = useComposerMenu(menu, trigger);
+  const suggestions = useComposerMenu(menu, trigger, trigger?.standalone === true && attachments.length === 0);
   const triggerKey = trigger ? `${trigger.kind}:${trigger.start}:${trigger.query}` : null;
   const open = Boolean(menu && trigger && triggerKey !== dismissed && (suggestions.items.length || suggestions.status));
   const current = Math.min(active, Math.max(0, suggestions.items.length - 1));
@@ -58,10 +58,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   /** Reads the caret's `@` or `/` word. Nothing opens while an IME is composing. */
   function track(field: HTMLTextAreaElement) {
     if (!menu) return;
-    const next = composing.current || field.selectionStart !== field.selectionEnd ? null : detectTrigger(field.value, field.selectionStart);
+    const token = composing.current || field.selectionStart !== field.selectionEnd ? null : detectTrigger(field.value, field.selectionStart);
+    const next = token && { ...token, standalone: isStandaloneSlash(field.value, token) };
     setTrigger((was) => {
-      if (was?.kind !== next?.kind || was?.query !== next?.query) setActive(0);
-      return was && next && was.kind === next.kind && was.query === next.query && was.start === next.start && was.end === next.end ? was : next;
+      if (was?.kind !== next?.kind || was?.query !== next?.query || was?.standalone !== next?.standalone) setActive(0);
+      return was && next && was.kind === next.kind && was.query === next.query && was.start === next.start && was.end === next.end && was.standalone === next.standalone ? was : next;
     });
     if (!next) setDismissed(null);
   }
@@ -99,10 +100,16 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         put(mentionToken(item.path) + " ");
         setMentions((list) => list.some((m) => m.path === item.path && m.workspace === workspace) ? list : [...list, { path: item.path, workspace }]);
         return;
-      case "builtin":
-        put("");
-        menu?.builtins?.[item.id]?.();
+      case "builtin": {
+        const run = menu?.builtins?.[item.id];
+        if (!run) return;
+        if (isNavigationCommand(item.id)) {
+          if (attachments.length || !isStandaloneSlash(field.value, trigger)) return;
+          write(field, "", 0);
+        } else put("");
+        run();
         return;
+      }
       case "command": put(`/${item.name} `); return;
       case "skill": put(`$${item.name} `); return;
       case "arca": put(item.prompt); return;

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComposerCommands, ComposerFile, ComposerScope, DesktopData, SkillEntry } from "../data/contract";
-import { BUILTIN_ORDER, rank, type BuiltinCommand, type ComposerTrigger } from "../data/composerMenu";
+import { BUILTIN_ORDER, isNavigationCommand, rank, type BuiltinCommand, type ComposerTrigger } from "../data/composerMenu";
 import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
@@ -30,7 +30,7 @@ export const workspaceOf = (scope: ComposerScope) => JSON.stringify([scope.threa
 type Catalog = { commands: ComposerCommands; arca: SkillEntry[] };
 
 /** What the open menu lists. Files come from the engine's workspace search; commands load once per folder and provider. */
-export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: ComposerTrigger | null) {
+export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: ComposerTrigger | null, canNavigate: boolean) {
   const { lang, t } = useLanguage();
   const [found, setFiles] = useState<{ workspace: string; query: string; entries: ComposerFile[]; truncated: boolean } | { workspace: string; error: true } | null>(null);
   const workspace = source ? workspaceOf(source.scope) : "";
@@ -82,7 +82,8 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   const arca = loaded && loaded !== "error" ? loaded.arca : [];
   const q = trigger.query;
   const items: ComposerMenuItem[] = [
-    ...rank(builtins, q, (id) => [id, t(BUILTIN_TEXT[id][0])]).map((id): ComposerMenuItem => ({ kind: "builtin", key: "builtin:" + id, id })),
+    ...rank(builtins.filter((id) => canNavigate || !isNavigationCommand(id)), q, (id) => [id, t(BUILTIN_TEXT[id][0])])
+      .map((id): ComposerMenuItem => ({ kind: "builtin", key: "builtin:" + id, id })),
     ...rank(commands.commands.filter((c) => !builtins.includes(c.name as BuiltinCommand)), q, (c) => [c.name])
       .map((c): ComposerMenuItem => ({ kind: "command", key: "command:" + c.name, ...c })),
     ...rank(commands.skills, q, (s) => [s.name, s.label]).map((s): ComposerMenuItem => ({ kind: "skill", key: "skill:" + s.name, ...s })),

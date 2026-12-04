@@ -4,6 +4,9 @@ export type ComposerTrigger = { kind: "path" | "slash"; query: string; start: nu
 /** Arca's own `/` commands. A command shows only where the chat gives it a handler. */
 export type BuiltinCommand = "new" | "clear-queue" | "terminal" | "diff" | "commit" | "agent-skills";
 export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear-queue", "terminal", "diff", "commit", "agent-skills"];
+export const isNavigationCommand = (id: BuiltinCommand) => id === "new" || id === "agent-skills";
+export const isStandaloneSlash = (text: string, trigger: ComposerTrigger) =>
+  trigger.kind === "slash" && text.slice(trigger.start, trigger.end) === text.trim();
 
 const space = (char: string | undefined) => char !== undefined && /\s/.test(char);
 

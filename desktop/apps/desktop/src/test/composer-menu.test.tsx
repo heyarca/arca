@@ -145,6 +145,56 @@ describe("composer @ and / menus", () => {
     expect(terminal).toHaveBeenCalledTimes(2);
   });
 
+  it("offers navigation only when the slash token is the entire draft", async () => {
+    const openSkills = vi.fn();
+    const newChat = vi.fn();
+    const send = vi.fn(() => false);
+    const { menu } = source({}, { new: newChat, "agent-skills": openSkills });
+    render(<Composer onSend={send} menu={menu} />);
+
+    type("/");
+    await waitFor(() => expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/new/), expect.stringMatching(/^\/agent-skills/)])));
+    type("keep this /");
+    expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/review/)]));
+    expect(options()).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/new|^\/agent-skills/)]));
+
+    for (const command of ["/new", "/agent-skills"]) {
+      const draft = "keep this " + command;
+      type(draft);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(send).toHaveBeenLastCalledWith(draft);
+      expect(field().value).toBe(draft);
+    }
+    // A caret at the end of the command does not make later draft text disposable.
+    type("/agent-skills");
+    expect(screen.getByRole("option", { name: /\/agent-skills/ })).toBeTruthy();
+    const suffix = "/agent-skills and keep this";
+    field().value = suffix;
+    field().setSelectionRange(13, 13);
+    fireEvent.input(field());
+    expect(screen.queryByRole("option", { name: /\/agent-skills/ })).toBeNull();
+    expect(openSkills).not.toHaveBeenCalled();
+    expect(newChat).not.toHaveBeenCalled();
+  });
+
+  it("hides navigation with an attachment and sends the draft normally", async () => {
+    const newChat = vi.fn();
+    const openSkills = vi.fn();
+    const send = vi.fn(() => false);
+    const { menu } = source({}, { new: newChat, "agent-skills": openSkills });
+    const attachment = { key: "photo", type: "image" as const, name: "photo.png", mimeType: "image/png", file: new File(["x"], "photo.png") };
+    render(<Composer onSend={send} menu={menu} attachments={[attachment]} />);
+    type("/");
+    await screen.findByRole("option", { name: /\/review/ });
+    expect(screen.queryByRole("option", { name: /\/new|\/agent-skills/ })).toBeNull();
+    type("/new");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("/new");
+    expect(field().value).toBe("/new");
+    expect(newChat).not.toHaveBeenCalled();
+    expect(openSkills).not.toHaveBeenCalled();
+  });
+
   it("in Korean, shows Korean commands and Arca skills", async () => {
     localStorage.setItem("appLanguage", "ko");
     const { menu } = source({}, { new: vi.fn() });
