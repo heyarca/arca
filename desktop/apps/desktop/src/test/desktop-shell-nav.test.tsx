@@ -190,7 +190,7 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
-    expect(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
+    expect(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 
   it("lists brain people in Connect and forwards a chat as text", async () => {
