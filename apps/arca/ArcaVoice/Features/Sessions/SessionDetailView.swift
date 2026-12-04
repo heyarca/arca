@@ -657,9 +657,12 @@ struct SessionDetailView: View {
                     if !isSilent {
                     if meetingNotes != nil || !session.segments.isEmpty { actionRow }
                     if let notes = meetingNotes {
+                        // Name-matched speakers, planned names and calendar invitees are
+                        // only suggestions: iPhone keeps no per-meeting proof that an
+                        // address belongs to someone who was in this meeting.
                         ApproveSendCard(
                             session: session, notes: notes,
-                            attendeeEmails: participants(names: model.speakerNames, emails: model.emailsByName)
+                            suggestedEmails: participants(names: model.speakerNames, emails: model.emailsByName)
                                 .compactMap(\.email) + (calendarEvent?.attendees.map(\.email) ?? []))
                             .id("preview-share")
                     }
@@ -942,30 +945,32 @@ struct SessionDetailView: View {
         }
     }
 
-    /// One tap: the finished note to the owner's own inbox through the ARCA
-    /// Gmail connection — the same path the automatic post-meeting send uses.
+    /// One tap: the finished note to the owner's own inbox. Same approve
+    /// path as everything else (`MeetingShareSend`), so a meeting already
+    /// shared from the iPhone isn't mailed again from here.
     private func sendNow() {
         guard let notes = meetingNotes else { return }
-        let recipient = AccountDefaults.string("summaryEmailRecipient") ?? ""
-        guard !recipient.isEmpty else {
-            quickSend = .failed(L("설정에서 받을 메일 주소를 넣어주세요", "Add a recipient address in Settings"))
-            return
-        }
-        guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            quickSend = .failed(L("Gmail을 먼저 연결해주세요", "Connect Gmail first"))
+        guard let recipient = MeetingShareSend.ownerEmail else {
+            quickSend = .failed(L("설정에서 내 메일 주소를 넣어 주세요", "Add your email in Settings"))
             return
         }
         quickSend = .sending
         Task { @MainActor in
-            do {
-                try await sender.sendSummary(to: recipient, sessionTitle: session.title,
-                                             notes: notes, date: session.createdAt)
+            let outcome = await MeetingShareSend.approve(
+                session: session, notes: notes, recipients: [recipient], slackChannel: nil, context: modelContext)
+            if outcome.alreadySent {
+                quickSend = .failed(L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once."))
+            } else if let reason = outcome.blocked ?? outcome.saveError {
+                quickSend = .failed(reason)
+            } else if let receipt = outcome.receipts.first, !receipt.ok {
+                quickSend = .failed(receipt.state == .unknown
+                    ? L("갔는지 확인이 필요해요. 받은편지함을 먼저 확인해 주세요.", "Couldn't confirm it arrived. Check the inbox first.")
+                    : (receipt.error ?? L("보내지 못했어요", "Couldn't send")))
+            } else {
                 quickSend = .sent
-            } catch {
-                quickSend = .failed(error.localizedDescription)
             }
             try? await Task.sleep(for: .seconds(2.5))
-            quickSend = .idle
+            if quickSend == .sent { quickSend = .idle }
         }
     }
 
@@ -1667,6 +1672,7 @@ private struct EmailMinutesSheet: View {
     let session: RecordingSession
     let notes: MeetingNotes
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var selected: Set<String>
     @State private var extraEmails = ""
     @State private var isSending = false
@@ -2005,20 +2011,27 @@ private struct EmailMinutesSheet: View {
         return ComposioEmailSender.normalizedRecipients(Array(selected) + extra)
     }
 
+    /// Same claim, ledger and relay check as the approve card: a meeting
+    /// goes out once, whichever screen or device sends it.
     private func send() {
         errorMessage = nil
         results = []
-        guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            errorMessage = L("Gmail이 연결돼 있지 않아요. 커넥터에서 연결해주세요.", "Gmail isn't connected. Connect it in Connectors.")
-            return
-        }
         isSending = true
-        let title = session.title
-        let date = session.createdAt
         let targetRecipients = recipients
         Task { @MainActor in
-            results = await sender.sendSummary(to: targetRecipients, sessionTitle: title, notes: notes, date: date)
+            let outcome = await MeetingShareSend.approve(
+                session: session, notes: notes, recipients: targetRecipients, slackChannel: nil, context: modelContext)
             isSending = false
+            errorMessage = outcome.alreadySent
+                ? L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once.")
+                : outcome.blocked ?? outcome.saveError
+            results = outcome.receipts.map { receipt in
+                EmailSendResult(
+                    recipient: receipt.target, success: receipt.ok,
+                    errorDescription: receipt.state == .unknown
+                        ? L("갔는지 확인이 필요해요. 받은편지함을 먼저 확인해 주세요.", "Couldn't confirm it arrived. Check the inbox first.")
+                        : receipt.error)
+            }
         }
     }
 }

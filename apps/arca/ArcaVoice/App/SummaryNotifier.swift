@@ -27,7 +27,7 @@ enum SummaryNotifier {
         let title = record.title
         let actionCount = notes.actionItems.count
         let uid = record.directoryName
-        let awaitingApproval = record.note?.sharedAt == nil
+        let awaitingApproval = record.note.map { MeetingShare.sentDate(of: $0) == nil } ?? true
 
         Task { @MainActor in
             #if os(macOS)
