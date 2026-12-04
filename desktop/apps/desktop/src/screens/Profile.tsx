@@ -14,6 +14,7 @@ import type { Appearance } from "../design/appearance";
 import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
+import { MemoryImportPanel } from "../components/MemoryImport";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
 import { Account } from "./Account";
@@ -64,7 +65,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "notifications" ? Boolean(data?.chatAlerts)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
-            : section === "memory" ? Boolean(data?.notes?.openFolder)
+            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : true);
 }
@@ -125,7 +126,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
-                : section === "memory" && data?.notes?.openFolder ? <MemoryFolder openFolder={data.notes.openFolder} />
+                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
@@ -133,6 +134,19 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
       </div>
     </div>
   );
+}
+
+/** Settings → Memory: bring in what the Mac already holds, and the folder Arca's own memories live in. */
+function MemorySettings({ data }: { data: DesktopData }) {
+  const { t } = useLanguage();
+  const folder = data.notes?.openFolder;
+  return <>
+    {data.memoryImport && <section className="swift-profile-section">
+      <p className="settings-note">{t("miHint")}</p>
+      <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
+    </section>}
+    {folder && <MemoryFolder openFolder={folder} />}
+  </>;
 }
 
 function MemoryFolder({ openFolder }: { openFolder: () => Promise<void> }) {
