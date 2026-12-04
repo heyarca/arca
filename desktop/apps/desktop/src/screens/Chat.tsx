@@ -34,7 +34,6 @@ import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
 import { MemoryImportOffer } from "../components/MemoryImport";
-import { MemoryImportOffer } from "../components/MemoryImport";
 import { FirstRunConnect, QueuedCard, subscriptionSelection, useAiStatus, useQueuedMessage } from "../components/FirstRunConnect";
 import type { QueuedMessage } from "../components/FirstRunConnect";
 import { Icon } from "../components/Icon";
@@ -610,7 +609,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               <button type="button" className="text-button" onClick={() => void fixInFolder()}>{t("tryAgain")}</button></p>}
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
-          <MemoryImportOffer data={data} />
           <MemoryImportOffer data={data} />
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">

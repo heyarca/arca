@@ -358,8 +358,6 @@ export interface DesktopData {
   dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
   /** "Bring in my memory": find the notes and files already on this Mac and import them into the local Brain. */
   memoryImport?: import("./memoryImport").MemoryImportData;
-  /** "Bring in my memory": find the notes and files already on this Mac and import them into the local Brain. */
-  memoryImport?: import("./memoryImport").MemoryImportData;
   memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
@@ -417,6 +415,8 @@ export interface DesktopData {
     clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
   chatActivityDays?(): Promise<string[]>;
+  /** The Actions place's daemon routes: asks, to-dos, promise state, kept promises and recaps. */
+  actions?: import("./actionsApi").ActionsApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
   worldAgents?(): Promise<WorldDepartment[]>;
   listChatThreads(): Promise<ChatThread[]>;
