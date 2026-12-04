@@ -375,6 +375,7 @@ dependencies = [
  "keyring",
  "libc",
  "quick-xml 0.42.0",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

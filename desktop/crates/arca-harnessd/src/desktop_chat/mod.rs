@@ -11,6 +11,7 @@ mod git;
 mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
+mod memory_import;
 mod ops;
 mod picker;
 mod projects;
@@ -389,6 +390,17 @@ fn chat_router(app: App) -> Router {
         .route("/v3/memory/writings", get(brain::writings))
         .route("/v3/memory/days", get(brain::days))
         .route("/v3/memory/entities/{id}", get(brain::entity))
+        .route("/v3/memory/documents", get(memory_import::documents))
+        .route(
+            "/v3/memory/import",
+            get(memory_import::status).post(memory_import::start),
+        )
+        .route("/v3/memory/import/scan", get(memory_import::scan))
+        .route("/v3/memory/import/cancel", post(memory_import::cancel))
+        .route(
+            "/v3/memory/import/slack/connect",
+            post(memory_import::connect_slack),
+        )
         .with_state(app.clone())
         .merge(crate::connectors::router(
             app.state.join("brain.sqlite3"),
