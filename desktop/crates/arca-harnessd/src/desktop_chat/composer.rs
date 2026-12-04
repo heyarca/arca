@@ -129,7 +129,8 @@ fn catalog_rows(p: &Value, commands: &Value, skills: &Value) -> Value {
             let name = k["name"].as_str()?;
             let label = k["displayName"].as_str().unwrap_or(name);
             // The menu shows the whole description under its list; the short one is a fallback.
-            let about = if k["description"].is_string() {
+            let nonblank = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+            let about = if nonblank(&k["description"]) {
                 &k["description"]
             } else {
                 &k["shortDescription"]
@@ -252,7 +253,8 @@ mod tests {
                 {"name":"off","enabled":false,"path":"/s/off"},
                 {"name":"agent-only","enabled":true,"userInvocable":false,"path":"/s/a"},
                 {"name":"plain","description":"Plain skill","enabled":true,"path":"/s/p"},
-                {"name":"brief","shortDescription":"Only a short one","enabled":true,"path":"/s/b"}
+                {"name":"brief","shortDescription":"Only a short one","enabled":true,"path":"/s/b"},
+                {"name":"blank","description":"  ","shortDescription":"Short instead","enabled":true,"path":"/s/blank"}
             ]),
         );
         // The full description, since the menu shows all of it; the short one only without it.
@@ -262,7 +264,8 @@ mod tests {
                 "commands":[{"name":"review","description":"Review the diff","hint":"[target]"}],
                 "skills":[{"name":"deploy","label":"Deploy","description":"Ship the build once every check passes"},
                     {"name":"plain","label":"plain","description":"Plain skill"},
-                    {"name":"brief","label":"brief","description":"Only a short one"}]})
+                    {"name":"brief","label":"brief","description":"Only a short one"},
+                    {"name":"blank","label":"blank","description":"Short instead"}]})
         );
     }
 }
