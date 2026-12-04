@@ -449,6 +449,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/memory/documents", get(memory_import::documents))
         .route("/v3/notes", get(notes::list))
         .route("/v3/notes/search", get(notes::search))
+        .route("/v3/notes/sync", post(notes::sync))
         .route(
             "/v3/notes/{id}",
             get(notes::read)

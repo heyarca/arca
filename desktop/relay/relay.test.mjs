@@ -71,7 +71,7 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
     send(mac,{ ...frame, type: reply, text: "synthetic reply" });
     assert.equal((await returned).type, reply);
   }
-  for (const collection of ["meetings", "chats"]) {
+  for (const collection of ["meetings", "chats", "notes"]) {
     const next = read(mac);
     send(phone, {type:"librarySync", collection, request:"page", body:{op:"list"}, channel:"forged", owner:"B"});
     const frame = await next;

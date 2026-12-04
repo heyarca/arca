@@ -551,6 +551,152 @@ pub(super) async fn undo(State(s): State<App>, Path(id): Path<String>) -> Respon
     blocking(move || Ok(json!({"sorting": m.undo_sorting(&id)?}))).await
 }
 
+// ---- phone sync ----
+//
+// The iPhone keeps its own copy of the notes and trades them over the phone link
+// (`librarySync`, collection `notes`). Every write names the text it was based on (`base`, the
+// SHA-256 of the markdown it last saw); a write against text that changed since answers
+// `conflict` with the Mac's current note, and the phone keeps both texts (README, "Notes").
+
+/// The largest note that rides the phone link, in bytes. One relay frame is 256 KiB.
+// ponytail: notes with pasted images over this stay on the Mac; chunk them like meetings if needed.
+pub(super) const PHONE_NOTE_BYTES: usize = 96 * 1024;
+const SYNC_PAGE: usize = 200;
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub(super) enum SyncOp {
+    List {
+        after: Option<String>,
+    },
+    Get {
+        id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Put {
+        id: String,
+        markdown: String,
+        base: Option<String>,
+        updated_at: Option<i64>,
+    },
+    Delete {
+        id: String,
+        base: String,
+    },
+}
+
+impl Memory {
+    fn sync_row(&self, n: &Note) -> Value {
+        let sorting = n.sorting.as_ref();
+        json!({"id": n.id, "hash": hash(&n.markdown), "updatedAt": n.updated_at,
+               "size": n.markdown.len(), "title": n.title,
+               "kind": sorting.and_then(|s| s.get("kind")).cloned().unwrap_or(Value::Null),
+               "tags": sorting.and_then(|s| s.get("tags")).cloned().unwrap_or(json!([]))})
+    }
+
+    fn sync_note(&self, n: &Note) -> Value {
+        let mut v = self.sync_row(n);
+        if n.markdown.len() > PHONE_NOTE_BYTES {
+            v["tooLarge"] = json!(true);
+        } else {
+            v["markdown"] = json!(n.markdown);
+        }
+        v
+    }
+
+    fn find_note(&self, id: &str) -> std::result::Result<Option<Note>, BrainError> {
+        match self.store.get_note(id) {
+            Ok(n) => Ok(Some(n)),
+            Err(BrainError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(super) fn sync_notes(
+        &self,
+        op: SyncOp,
+        now: i64,
+    ) -> std::result::Result<Value, BrainError> {
+        match op {
+            SyncOp::List { after } => {
+                let mut notes = self.store.list_notes()?;
+                notes.sort_by(|a, b| a.id.cmp(&b.id));
+                let rest: Vec<_> = notes
+                    .iter()
+                    .filter(|n| after.as_deref().is_none_or(|a| n.id.as_str() > a))
+                    .collect();
+                let page: Vec<Value> = rest
+                    .iter()
+                    .take(SYNC_PAGE)
+                    .map(|n| self.sync_row(n))
+                    .collect();
+                let next = (rest.len() > SYNC_PAGE).then(|| rest[SYNC_PAGE - 1].id.clone());
+                Ok(json!({"rows": page, "next": next}))
+            }
+            SyncOp::Get { id } => Ok(match self.find_note(&id)? {
+                Some(n) => self.sync_note(&n),
+                None => json!({"id": id, "missing": true}),
+            }),
+            SyncOp::Put {
+                id,
+                markdown,
+                base,
+                updated_at,
+            } => {
+                if markdown.len() > PHONE_NOTE_BYTES {
+                    return Err(BrainError::Invalid(
+                        "note is too large for the phone link".into(),
+                    ));
+                }
+                let current = self.find_note(&id)?;
+                let new = hash(&markdown);
+                if let Some(c) = &current {
+                    let have = hash(&c.markdown);
+                    if have == new {
+                        return Ok(json!({"saved": self.sync_row(c)}));
+                    }
+                    // A note the Mac deleted is not here: the phone's edit brings it back.
+                    if base.as_deref() != Some(have.as_str()) {
+                        return Ok(json!({"conflict": true, "note": self.sync_note(c)}));
+                    }
+                }
+                if markdown.trim().is_empty() {
+                    if current.is_some() {
+                        self.store.delete_note(
+                            &Commit::new(DEVICE, format!("phone-delete:{id}:{now}"), "blank"),
+                            &id,
+                        )?;
+                    }
+                    return Ok(json!({"deleted": true}));
+                }
+                // The phone's edit time orders the list, never later than now.
+                let at = updated_at.filter(|t| *t > 0).map_or(now, |t| t.min(now));
+                let note = self.store.save_note(&id, &markdown, at)?;
+                self.settle_note(&id)?;
+                Ok(json!({"saved": self.sync_row(&self.store.get_note(&note.id)?)}))
+            }
+            SyncOp::Delete { id, base } => {
+                let Some(c) = self.find_note(&id)? else {
+                    return Ok(json!({"deleted": true}));
+                };
+                if hash(&c.markdown) != base {
+                    return Ok(json!({"conflict": true, "note": self.sync_note(&c)}));
+                }
+                self.store.delete_note(
+                    &Commit::new(DEVICE, format!("phone-delete:{id}:{now}"), "delete"),
+                    &id,
+                )?;
+                Ok(json!({"deleted": true}))
+            }
+        }
+    }
+}
+
+pub(super) async fn sync(State(s): State<App>, Json(op): Json<SyncOp>) -> Response {
+    let m = s.memory.clone();
+    blocking(move || m.sync_notes(op, now_ms())).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +827,126 @@ mod tests {
             m.store
                 .event_is_revoked(first["eventId"].as_str().unwrap())
                 .unwrap()
+        );
+    }
+
+    fn op(v: Value) -> SyncOp {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn phone_sync_creates_reads_and_refuses_stale_writes() {
+        let m = memory();
+        let put = |md: &str, base: Value| {
+            m.sync_notes(
+                op(json!({"op":"put","id":"p1","markdown":md,"base":base,"updatedAt":5_000})),
+                9_000,
+            )
+            .unwrap()
+        };
+        let saved = put("# Groceries\n- [ ] milk", Value::Null);
+        let h1 = saved["saved"]["hash"].as_str().unwrap().to_owned();
+        assert_eq!(h1, hash("# Groceries\n- [ ] milk"));
+        assert_eq!(saved["saved"]["updatedAt"], 5_000, "the phone's edit time");
+        assert_eq!(m.store.get_note("p1").unwrap().title, "Groceries");
+        assert_eq!(
+            m.store.get_note("p1").unwrap().sorting.unwrap()["state"],
+            "queued",
+            "a phone note is queued for sorting like one typed on the Mac"
+        );
+        assert_eq!(
+            put("# Groceries\n- [ ] milk", Value::Null)["saved"]["hash"],
+            h1,
+            "replaying the same text is fine"
+        );
+
+        // The Mac edits it; the phone's next write is still based on h1.
+        m.store
+            .save_note("p1", "# Groceries\n- [x] milk", 6_000)
+            .unwrap();
+        let stale = put("# Groceries\n- [ ] milk\n- [ ] eggs", json!(h1));
+        assert_eq!(stale["conflict"], true);
+        assert_eq!(
+            stale["note"]["markdown"], "# Groceries\n- [x] milk",
+            "the Mac's text comes back"
+        );
+        assert_eq!(
+            m.store.get_note("p1").unwrap().markdown,
+            "# Groceries\n- [x] milk",
+            "nothing overwritten"
+        );
+
+        let current = stale["note"]["hash"].clone();
+        assert!(put("# Groceries\n- [x] milk\n- [ ] eggs", current)["saved"].is_object());
+
+        let list = m.sync_notes(op(json!({"op":"list"})), 9_000).unwrap();
+        assert_eq!(list["rows"][0]["id"], "p1");
+        assert_eq!(
+            list["rows"][0]["hash"],
+            hash("# Groceries\n- [x] milk\n- [ ] eggs")
+        );
+        assert!(list["next"].is_null());
+        assert_eq!(
+            m.sync_notes(op(json!({"op":"get","id":"nope"})), 9_000)
+                .unwrap()["missing"],
+            true
+        );
+    }
+
+    #[test]
+    fn phone_deletes_only_the_text_it_saw() {
+        let m = memory();
+        m.store.save_note("p1", "first", 1_000).unwrap();
+        let stale = m
+            .sync_notes(
+                op(json!({"op":"delete","id":"p1","base":hash("older")})),
+                2_000,
+            )
+            .unwrap();
+        assert_eq!(stale["conflict"], true);
+        assert!(
+            m.store.get_note("p1").is_ok(),
+            "a changed note survives a stale delete"
+        );
+        let gone = m
+            .sync_notes(
+                op(json!({"op":"delete","id":"p1","base":hash("first")})),
+                2_000,
+            )
+            .unwrap();
+        assert_eq!(gone["deleted"], true);
+        assert!(m.store.get_note("p1").is_err());
+        // An edit to a note the Mac deleted brings it back rather than losing the text.
+        let back = m
+            .sync_notes(op(json!({"op":"put","id":"p1","markdown":"edited on the phone","base":hash("first")})), 3_000)
+            .unwrap();
+        assert!(back["saved"].is_object());
+    }
+
+    #[test]
+    fn phone_sync_pages_and_keeps_big_notes_on_the_mac() {
+        let m = memory();
+        for i in 0..(SYNC_PAGE + 5) {
+            m.store.save_note(&format!("n{i:04}"), "x", 1_000).unwrap();
+        }
+        let first = m.sync_notes(op(json!({"op":"list"})), 2_000).unwrap();
+        assert_eq!(first["rows"].as_array().unwrap().len(), SYNC_PAGE);
+        let rest = m
+            .sync_notes(op(json!({"op":"list","after":first["next"]})), 2_000)
+            .unwrap();
+        assert_eq!(rest["rows"].as_array().unwrap().len(), 5);
+        assert!(rest["next"].is_null());
+
+        let big = "a".repeat(PHONE_NOTE_BYTES + 1);
+        m.store.save_note("big", &big, 1_000).unwrap();
+        let got = m
+            .sync_notes(op(json!({"op":"get","id":"big"})), 2_000)
+            .unwrap();
+        assert_eq!(got["tooLarge"], true);
+        assert!(got.get("markdown").is_none());
+        assert!(
+            m.sync_notes(op(json!({"op":"put","id":"big2","markdown":big})), 2_000)
+                .is_err()
         );
     }
 

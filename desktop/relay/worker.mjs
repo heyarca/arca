@@ -134,7 +134,7 @@ export class Account {
       if (phone?.deserializeAttachment().host === peer.host) phone.send(raw);
     } else {
       if (msg.type === "librarySync") {
-        if (!id(msg.request) || !["chats", "meetings"].includes(msg.collection) ||
+        if (!id(msg.request) || !["chats", "meetings", "notes"].includes(msg.collection) ||
             !msg.body || typeof msg.body !== "object" || Array.isArray(msg.body) ||
             new TextEncoder().encode(raw).length > limit) return ws.close(1003, "Invalid library request");
         const host = this.peers("host:" + peer.host)[0];

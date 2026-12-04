@@ -457,6 +457,7 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
         let path = match msg["collection"].as_str() {
             Some("chats") => "/v3/chats/sync",
             Some("meetings") => "/v3/meetings/sync",
+            Some("notes") => "/v3/notes/sync",
             _ => return Err(()),
         };
         let body = msg["body"].as_object().ok_or(())?;
@@ -976,6 +977,27 @@ mod tests {
             assert_eq!(rx.recv().await.unwrap()["text"], text);
         }
         assert_eq!(rx.recv().await.unwrap()["type"], "done");
+    }
+
+    #[tokio::test]
+    async fn library_sync_forwards_notes_and_refuses_unknown_collections() {
+        let chat = Router::new().route(
+            "/v3/notes/sync",
+            post(|Json(body): Json<Value>| async move {
+                assert_eq!(body, json!({"op":"get","id":"n1"}));
+                Json(json!({"id":"n1","markdown":"# Hi"}))
+            }),
+        );
+        let (tx, mut rx) = mpsc::channel(2);
+        let msg = |collection: &str| {
+            json!({"type":"librarySync","request":"r","channel":"c","collection":collection,
+                   "body":{"op":"get","id":"n1"}})
+        };
+        respond(&chat, &msg("notes"), &tx).await.unwrap();
+        let reply = rx.recv().await.unwrap();
+        assert_eq!(reply["type"], "libraryResult");
+        assert_eq!(reply["body"]["markdown"], "# Hi");
+        assert!(respond(&chat, &msg("secrets"), &tx).await.is_err());
     }
 
     #[test]
