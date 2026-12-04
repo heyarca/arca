@@ -281,7 +281,7 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
       {value.adoptableConnections?.length ? <section aria-labelledby="meeting-share-adopt">
         <h4 id="meeting-share-adopt" className="sr-only">{t("meetingShareAdoptPrompt")}</h4>
         <p>{t("meetingShareAdoptPrompt")}</p>
-        <small>{value.adoptableConnections.join(", ")}</small>
+        <small>{new Intl.ListFormat(undefined, { type: "conjunction" }).format(value.adoptableConnections)}</small>
         <button type="button" onClick={() => void adopt()}>{t("meetingShareAdopt")}</button>
       </section> : null}
       <label>

@@ -706,7 +706,7 @@ function BiographyRecap({ memory, index, notes, snap, dayKey, onOpenChat, onOpen
     {current.decisions.length > 0 && <section className="memory-section"><h3>{t("memoryDecisions")}</h3><ul className="memory-plain">{current.decisions.map((decision) => <li key={decision.id}><Declaration decision={decision} /><SourceLink source={decision.evidence[0] ?? null} onOpenChat={onOpenChat} /></li>)}</ul></section>}
     {current.episodes.length > 0 && <section className="memory-section"><h3>{t("memoryHappened")}</h3><ul className="memory-plain">{current.episodes.map((episode) => <li key={episode.eventId}><EpisodeButton episode={episode} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />{episode.tldr && <p className="memory-meta">{episode.tldr}</p>}</li>)}</ul></section>}
     {notes.filter((note) => note.date === current.day).map((note) => <p key={note.id} className="memory-note">{note.detail || note.title}<span className="memory-row-detail">{note.source === "arca" ? t("memoryArcaMemories") : snap?.vault?.name ?? "Obsidian"}</span></p>)}
-    {index && current.promises.length > 0 && <section className="memory-section"><h3>{t("memoryPromises")}</h3>{current.promises.map((promise) => <p key={promise.id} className="memory-meta">{promise.action} · {counterparty(index, promise, t)}</p>)}</section>}
+    {index && current.promises.length > 0 && <section className="memory-section"><h3>{t("memoryPromises")}</h3>{current.promises.map((promise) => <p key={promise.id} className="memory-meta">{`${promise.action} · ${counterparty(index, promise, t)}`}</p>)}</section>}
   </div>;
 }
 
