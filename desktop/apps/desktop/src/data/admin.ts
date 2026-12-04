@@ -17,6 +17,8 @@ export type EngineSettings = {
   continueThreadsAfterServerUpdate: boolean;
   keepAwakeWhileAgentsWork: boolean;
   storageCleanup: StorageRules;
+  /** Arca's own: send unfinished chat asks back to the agent once (default on). */
+  askFollowUp?: boolean;
 };
 export type EngineSettingsPatch = Partial<Omit<EngineSettings, "storageCleanup">> & { storageCleanup?: Partial<StorageRules> };
 

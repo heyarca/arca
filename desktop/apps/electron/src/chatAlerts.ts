@@ -6,7 +6,7 @@
 // raises no OS alert and adds no badge.
 export const BRIEFING_THREAD_ID = "arca-briefings";
 
-export type ChatSignalKind = "finished" | "failed" | "approval" | "question" | "refresh" | "briefing";
+export type ChatSignalKind = "finished" | "failed" | "approval" | "question" | "refresh" | "briefing" | "overdue";
 export type ChatSignal = { kind: ChatSignalKind; thread: string; id: string; notify?: boolean };
 
 export function readChatSignal(line: string): ChatSignal | null {
@@ -14,7 +14,7 @@ export function readChatSignal(line: string): ChatSignal | null {
   try {
     const s = JSON.parse(line.slice(11));
     const notifyOk = s && (s.notify === undefined || typeof s.notify === "boolean");
-    if (!s || !["finished", "failed", "approval", "question", "refresh", "briefing"].includes(s.kind) || !notifyOk ||
+    if (!s || !["finished", "failed", "approval", "question", "refresh", "briefing", "overdue"].includes(s.kind) || !notifyOk ||
       typeof s.thread !== "string" || typeof s.id !== "string" || !s.id || s.id.length > 256) return null;
     if (s.kind === "briefing") {
       if (s.thread !== BRIEFING_THREAD_ID) return null;
@@ -30,7 +30,7 @@ export function chatAlertCoordinator(host: {
   enabled(): boolean;
   focused(): boolean;
   badge(n: number): void;
-  show(kind: "finished" | "failed" | "approval" | "question" | "briefing", open: () => void): void;
+  show(kind: "finished" | "failed" | "approval" | "question" | "briefing" | "overdue", open: () => void): void;
   open(thread: string): void;
   refresh(thread: string): void;
 }) {

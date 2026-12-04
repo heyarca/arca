@@ -62,13 +62,15 @@ export function Insights({ data, memory, chat, harness }: {
   const met = (people ?? []).slice(0, 6);
   const done = promises ? promises.done : 0;
   const promiseTotal = promises ? done + promises.open + promises.snoozed + promises.broken : 0;
+  const asksKept = promises?.asks?.kept ?? 0;
+  const asksTotal = asksKept + (promises?.asks?.missed ?? 0);
   const finished = runs ? runs.filter(({ run }) => run.state === "succeeded").length : 0;
   const taskTotal = runs?.length ?? 0;
   // A sample only once its sources have answered, so real rows never flash a preview first.
   const example = samples(lang);
   const sampleWho = people !== undefined && met.length === 0;
   const samplePlaces = threads !== null && places.length === 0;
-  const sampleProgress = promises !== undefined && runs !== undefined && promiseTotal === 0 && taskTotal === 0;
+  const sampleProgress = promises !== undefined && runs !== undefined && promiseTotal === 0 && taskTotal === 0 && asksTotal === 0;
   const sampleConnections = insights.length === 0;
   return (
     <div className="insights">
@@ -95,9 +97,10 @@ export function Insights({ data, memory, chat, harness }: {
             <span className="insights-row-meta">{t("insightsChatsCount").replace("{count}", format(place.count))}</span>
           </li>)}</ul>
         </section>}
-        {(promiseTotal > 0 || taskTotal > 0) && <section className="insights-panel" aria-label={t("insightsProgress")}>
+        {(promiseTotal > 0 || taskTotal > 0 || asksTotal > 0) && <section className="insights-panel" aria-label={t("insightsProgress")}>
           <h2>{t("insightsProgress")}</h2>
           {promiseTotal > 0 && <Progress label={t("insightsPromisesKept")} value={done} total={promiseTotal} format={format} />}
+          {asksTotal > 0 && <Progress label={t("insightsAsksKept")} value={asksKept} total={asksTotal} format={format} />}
           {taskTotal > 0 && <Progress label={t("insightsTasksDone")} value={finished} total={taskTotal} format={format} />}
         </section>}
         {sampleWho && <section className="insights-panel">
