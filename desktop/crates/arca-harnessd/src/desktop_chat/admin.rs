@@ -153,17 +153,42 @@ fn settings_patch(input: &Value) -> std::result::Result<Value, Fail> {
 
 pub(super) async fn settings(State(s): State<App>) -> R {
     let cfg = s.rpc().await?.unary("server.getConfig", &json!({})).await?;
-    Ok(Json(settings_view(&cfg["settings"])))
+    Ok(Json(with_arca_settings(
+        &s,
+        settings_view(&cfg["settings"]),
+    )))
 }
 
-pub(super) async fn update_settings(State(s): State<App>, Json(input): Json<Value>) -> R {
-    let patch = settings_patch(&input)?;
-    let next = s
-        .rpc()
-        .await?
-        .unary("server.updateSettings", &json!({"patch":patch}))
-        .await?;
-    Ok(Json(settings_view(&next)))
+/// Arca's own chat settings sit beside the engine's: the automatic follow-up on unfinished asks.
+fn with_arca_settings(s: &Service, mut view: Value) -> Value {
+    view["askFollowUp"] = json!(s.memory.asks.follow_up_enabled());
+    view
+}
+
+pub(super) async fn update_settings(State(s): State<App>, Json(mut input): Json<Value>) -> R {
+    let follow_up = match input.as_object_mut().and_then(|o| o.remove("askFollowUp")) {
+        None => None,
+        Some(Value::Bool(on)) => Some(on),
+        Some(_) => return Err(Fail::Bad("unsupported setting")),
+    };
+    let engine_fields = input.as_object().is_some_and(|o| !o.is_empty());
+    let patch = if engine_fields || follow_up.is_none() {
+        Some(settings_patch(&input)?)
+    } else {
+        None
+    };
+    if let Some(on) = follow_up {
+        s.memory.asks.set_follow_up(on);
+    }
+    let rpc = s.rpc().await?;
+    let next = match patch {
+        Some(patch) => {
+            rpc.unary("server.updateSettings", &json!({"patch":patch}))
+                .await?
+        }
+        None => rpc.unary("server.getConfig", &json!({})).await?["settings"].clone(),
+    };
+    Ok(Json(with_arca_settings(&s, settings_view(&next))))
 }
 
 // --- Diagnostics -----------------------------------------------------------------------------
@@ -403,7 +428,17 @@ fn environment(input: &Value, stored: &Value) -> std::result::Result<Value, Fail
         if !ident
             || name.starts_with("DYLD_")
             || name.starts_with("LD_")
-            || matches!(name, "NODE_OPTIONS" | "BASH_ENV" | "ENV" | "PATH" | "PYTHONSTARTUP" | "PYTHONPATH" | "PERL5OPT" | "RUBYOPT")
+            || matches!(
+                name,
+                "NODE_OPTIONS"
+                    | "BASH_ENV"
+                    | "ENV"
+                    | "PATH"
+                    | "PYTHONSTARTUP"
+                    | "PYTHONPATH"
+                    | "PERL5OPT"
+                    | "RUBYOPT"
+            )
             || !seen.insert(name.to_owned())
         {
             return Err(Fail::Bad("invalid variable name"));
@@ -1200,14 +1235,24 @@ mod tests {
 /// Removes a project's `defaultProjectScripts` override (left by an older import), so
 /// `project.scripts` is the one list Run and Project Settings both use. Other overrides stay.
 pub(super) async fn drop_script_override(rpc: &T3Client, settings: &Value, id: &str) -> Result<()> {
-    let Some(mut set) = settings["projectSettingsOverrides"][id].as_object().cloned() else {
+    let Some(mut set) = settings["projectSettingsOverrides"][id]
+        .as_object()
+        .cloned()
+    else {
         return Ok(());
     };
     if set.remove("defaultProjectScripts").is_none() {
         return Ok(());
     }
-    let value = if set.is_empty() { Value::Null } else { Value::Object(set) };
-    rpc.unary("server.updateSettings", &json!({"patch":{"projectSettingsOverrides":{id:value}}}))
-        .await?;
+    let value = if set.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(set)
+    };
+    rpc.unary(
+        "server.updateSettings",
+        &json!({"patch":{"projectSettingsOverrides":{id:value}}}),
+    )
+    .await?;
     Ok(())
 }

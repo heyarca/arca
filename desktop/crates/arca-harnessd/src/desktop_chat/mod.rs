@@ -1,6 +1,7 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
-mod approvals;
 mod admin;
+mod approvals;
+mod asks;
 mod brain;
 mod briefing;
 mod chat_sync;
@@ -16,11 +17,13 @@ mod ops;
 mod picker;
 mod projects;
 mod questions;
+mod recaps;
 mod runs;
 mod setup;
 mod talk;
 mod terminal;
 mod threads;
+mod todos;
 mod turns;
 mod world;
 use crate::{CallerAuthenticator, CallerSecret, Error};
@@ -177,6 +180,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
     let update_state = app.clone();
     let reaper = idle::reap(app.clone());
+    let _due = asks::watch_due(app.clone());
     let routes = chat_router(app.clone());
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
@@ -249,11 +253,18 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/approvals/{request}",
             post(approvals::respond),
         )
+        .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
-        .route("/v3/chat/threads/{id}/queue-resume", post(runs::resume_queue))
+        .route(
+            "/v3/chat/threads/{id}/queue-resume",
+            post(runs::resume_queue),
+        )
         .route("/v3/chat/threads/{id}/fork", post(runs::fork))
-        .route("/v3/chat/threads/{id}/subagents/{child}/stop", post(runs::stop_subagent))
+        .route(
+            "/v3/chat/threads/{id}/subagents/{child}/stop",
+            post(runs::stop_subagent),
+        )
         .route(
             "/v3/chat/attachments",
             post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(
@@ -265,7 +276,10 @@ fn chat_router(app: App) -> Router {
             get(turns::attachment),
         )
         .route("/v3/chat/threads/{id}/delete", post(delete))
-        .route("/v3/chat/threads/{id}/to-project", post(projects::from_thread))
+        .route(
+            "/v3/chat/threads/{id}/to-project",
+            post(projects::from_thread),
+        )
         .route("/v3/chat/threads/{id}/manage", post(threads::manage))
         .route("/v3/chat/archived", get(threads::archived))
         .route("/v3/chat/search", get(threads::search))
@@ -382,7 +396,17 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/chat/world", get(world::list))
         .route("/v3/brain/people", get(people))
-        .route("/v3/brain/promises", get(promise_counts))
+        .route("/v3/brain/promises", get(promise_counts).post(todos::add))
+        .route("/v3/brain/promises/{id}/state", post(todos::set_state))
+        .route("/v3/recaps", get(recaps::list))
+        .route(
+            "/v3/recaps/{id}",
+            axum::routing::put(recaps::put)
+                .layer(axum::extract::DefaultBodyLimit::max(recaps::BODY_LIMIT)),
+        )
+        .route("/v3/recaps/line", post(recaps::line))
+        .route("/v3/recaps/kept", get(recaps::kept))
+        .route("/v3/chat/asks", get(open_asks))
         .route("/v3/skills", get(skills))
         .route("/v3/memory", get(brain::index))
         .route("/v3/memory/sequence", get(brain::sequence))
@@ -559,7 +583,9 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
-            if let (Some(row), Some(state)) = (row.as_object_mut(), threads::shell_state(t).as_object()) {
+            if let (Some(row), Some(state)) =
+                (row.as_object_mut(), threads::shell_state(t).as_object())
+            {
                 row.extend(state.clone());
             }
             if let Some(count) = t["visibleItemCount"].as_u64() {
@@ -675,6 +701,10 @@ fn thread(t: &Value, p: &Value) -> Value {
 }
 fn message(m: &Value) -> Value {
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    // Arca's own follow-up on unfinished asks: a user-role message nobody typed.
+    if m["role"] == "user" && m["createdBy"] == "system" && m["creationSource"] == "server" {
+        row["sender"] = json!("arca");
+    }
     if let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) {
         row["attachments"] = files
             .iter()
@@ -703,8 +733,15 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
     };
     // A to-do list keeps its steps so the work log can show them, not just how many there are.
     let steps = (kind == "todo_list").then(|| {
-        json!(i["steps"].as_array().into_iter().flatten().take(40)
-            .map(|s| json!({"text":clip(&s["text"]),"status":s["status"]})).collect::<Vec<_>>())
+        json!(
+            i["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(40)
+                .map(|s| json!({"text":clip(&s["text"]),"status":s["status"]}))
+                .collect::<Vec<_>>()
+        )
     });
     let command = kind == "command_execution";
     // The engine withholds command output from thread snapshots and live events and sets
@@ -804,6 +841,13 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["missingChanges"] = json!(false);
         view["checkpointTurns"] = json!([]);
     }
+    let memory = s.memory.clone();
+    let thread_id = id.clone();
+    view["asks"] = tokio::task::spawn_blocking(move || memory.thread_asks(&thread_id))
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .unwrap_or_else(|| json!([]));
     view["pendingSecrets"] = admin::pending_secrets(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
@@ -1115,18 +1159,29 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
     )))
 }
 
-/// How many promises the local brain holds in each state: the Insights progress line.
+/// How many promises the local brain holds in each state: the Insights progress line. Asks the
+/// user gave Arca are counted apart: kept, and missed (still open past their due date).
 async fn promise_counts(State(s): State<App>) -> Result<Json<Value>> {
-    let promises = s
-        .memory
-        .store
-        .list_promises(None)
-        .map_err(|_| Failure("could not read the local brain"))?;
+    let read = |_| Failure("could not read the local brain");
+    let mut promises = s.memory.store.list_promises(None).map_err(read)?;
+    promises.retain(|p| p.promisor_id != s.memory.arca);
     let count = |status| promises.iter().filter(|p| p.status == status).count();
     use arca_brain::PromiseStatus::*;
+    let (kept, missed) = s.memory.ask_score(brain::now_ms()).map_err(read)?;
     Ok(Json(
-        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed)}),
+        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed),
+               "asks":{"kept":kept,"missed":missed}}),
     ))
+}
+
+/// Arca's open asks across every chat, for Quests.
+async fn open_asks(State(s): State<App>) -> Result<Json<Value>> {
+    let memory = s.memory.clone();
+    tokio::task::spawn_blocking(move || memory.open_asks())
+        .await
+        .map_err(|_| Failure("could not read the local brain"))?
+        .map(Json)
+        .map_err(|_| Failure("could not read the local brain"))
 }
 
 /// The built-in skill catalog (ported from the Swift app), bilingual.
@@ -1239,8 +1294,14 @@ mod work_tests {
         let row = work_item(&json!({"id":"t","type":"todo_list","status":"running","steps":[
             {"id":"1","text":"Read the code","status":"completed"},{"id":"2","text":"Write the fix","status":"running"}]})).unwrap();
         assert_eq!(row["detail"], 2);
-        assert_eq!(row["steps"], json!([{"text":"Read the code","status":"completed"},{"text":"Write the fix","status":"running"}]));
-        assert!(work_item(&json!({"id":"c","type":"command_execution","input":"ls"})).unwrap()["steps"].is_null());
+        assert_eq!(
+            row["steps"],
+            json!([{"text":"Read the code","status":"completed"},{"text":"Write the fix","status":"running"}])
+        );
+        assert!(
+            work_item(&json!({"id":"c","type":"command_execution","input":"ls"})).unwrap()["steps"]
+                .is_null()
+        );
     }
 
     #[test]

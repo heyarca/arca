@@ -83,6 +83,22 @@ export type MemoryEpisode = {
   tldr?: string | null;
 };
 
+export type SpecialEpisodeKind = "founding" | "launch" | "talk" | "travel" | "birthday" | "deal" | "graduation" | "moment";
+
+/** Small, deterministic rule set for moments that deserve a visual marker. */
+export function specialEpisodeKind(episode: MemoryEpisode, day: Pick<MemoryDay, "decisions" | "promises" | "people">): SpecialEpisodeKind | null {
+  const text = `${episode.title ?? ""} ${episode.tldr ?? ""}`.toLocaleLowerCase();
+  if (/(found|founded|founding|설립|창업|창립)/.test(text)) return "founding";
+  if (/(launch|launched|출시|런칭|공개|demo day|데모데이)/.test(text)) return "launch";
+  if (/(talk|speaker|keynote|발표|강연|인터뷰)/.test(text)) return "talk";
+  if (/(travel|trip|moved|move|이사|여행|출장)/.test(text)) return "travel";
+  if (/(birthday|생일)/.test(text)) return "birthday";
+  if (/(deal|signed|signing|contract|계약|서명|투자)/.test(text)) return "deal";
+  if (/(graduat|졸업)/.test(text)) return "graduation";
+  if (day.decisions.length > 0 || day.promises.length >= 2 || day.people.length >= 3) return "moment";
+  return null;
+}
+
 export type MemoryPage = {
   entity: { id: string; kind: MemoryKind; name: string };
   facts: MemoryClaim[];

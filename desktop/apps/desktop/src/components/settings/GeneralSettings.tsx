@@ -5,6 +5,7 @@ import { useLoad } from "../../data/useLoad";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
+import { SeasonalSection } from "./SeasonalSection";
 import "../../styles/settings-admin.css";
 
 /** A switch row that saves on change and puts the old value back when saving fails. */
@@ -32,6 +33,7 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
   const system = data.system;
   const settings = useLoad<EngineSettings>(admin ? () => admin.settings() : undefined);
   const login = useLoad<boolean>(system ? () => system.loginItem() : undefined);
+  const notch = useLoad<boolean>(system?.notch ? () => system.notch!.enabled() : undefined);
   const updates = useLoad<UpdateStatus>(system ? () => system.updates.status() : undefined);
   const [checking, setChecking] = useState(false);
   const [logFailed, setLogFailed] = useState(false);
@@ -51,6 +53,8 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
       <h3>{t("saApp")}</h3>
       <Switch label={t("saLoginItem")} note={t("saLoginItemNote")} value={login.value}
         onSave={async next => { login.setValue(await system.setLoginItem(next)); }} />
+      {system.notch && <Switch label={t("saNotch")} note={t("saNotchNote")} value={notch.value}
+        onSave={async next => { notch.setValue(await system.notch!.setEnabled(next)); }} />}
       {up && <>
         <div className="sa-row"><span>{t("saVersion")}<small>{up.version}{up.checkedAt ? ` · ${t("saCheckedAt").replace("{time}", dateAndTime(new Date(up.checkedAt).toISOString(), lang))}` : ""}</small></span>
           <button type="button" className="button" disabled={checking || !up.feed} onClick={async () => {
@@ -64,6 +68,7 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
         <Switch label={t("saAutoUpdate")} value={up.auto} disabled={!up.feed} onSave={async next => { updates.setValue(await system.updates.setAuto(next)); }} />
       </>}
     </section>}
+    <SeasonalSection />
     {system && <section className="sa-section" aria-label={t("saSupport")}>
       <h3>{t("saSupport")}</h3>
       <p className="sa-note">{t("saLogsNote")}</p>

@@ -140,7 +140,10 @@ pub(super) async fn dismiss(
     }
     s.rpc()
         .await?
-        .unary("orchestration.dispatchCommand", &dismiss_command(&thread, &request))
+        .unary(
+            "orchestration.dispatchCommand",
+            &dismiss_command(&thread, &request),
+        )
         .await?;
     Ok(Json(Value::Null).into_response())
 }

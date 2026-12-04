@@ -8,8 +8,9 @@ const DEFAULT_DECISIONS: [&str; 3] = ["accept", "acceptForSession", "decline"];
 const MAX_CHILDREN: usize = 8;
 
 fn clip(v: &Value, max: usize) -> Value {
-    v.as_str()
-        .map_or(Value::Null, |s| json!(s.chars().take(max).collect::<String>()))
+    v.as_str().map_or(Value::Null, |s| {
+        json!(s.chars().take(max).collect::<String>())
+    })
 }
 
 /// A pending request the user answers with an approval: live, and not one of the kinds T3 handles
@@ -17,7 +18,10 @@ fn clip(v: &Value, max: usize) -> Value {
 pub(super) fn needs_approval(r: &Value) -> bool {
     r["status"] == "pending"
         && r["responseCapability"]["type"] == "live"
-        && !matches!(r["kind"].as_str(), Some("user_input" | "dynamic_tool_call" | "auth_refresh"))
+        && !matches!(
+            r["kind"].as_str(),
+            Some("user_input" | "dynamic_tool_call" | "auth_refresh")
+        )
 }
 
 /// Requests of one thread projection that wait for the user: pending, answerable now, and not a
@@ -53,7 +57,10 @@ pub(super) fn children(p: &Value) -> Vec<(String, String)> {
             && i["type"] == "subagent"
             && !seen.iter().any(|(c, _)| c == child)
         {
-            seen.push((child.to_owned(), i["title"].as_str().unwrap_or_default().to_owned()));
+            seen.push((
+                child.to_owned(),
+                i["title"].as_str().unwrap_or_default().to_owned(),
+            ));
         }
     }
     seen
@@ -64,12 +71,25 @@ pub(super) async fn for_thread(s: &App, p: &Value) -> Vec<Value> {
     let mut rows = pending(p);
     let working = |c: &str| {
         p["turnItems"].as_array().into_iter().flatten().any(|i| {
-            i["childThreadId"] == c && !matches!(i["status"].as_str(), Some("completed" | "failed" | "cancelled"))
+            i["childThreadId"] == c
+                && !matches!(
+                    i["status"].as_str(),
+                    Some("completed" | "failed" | "cancelled")
+                )
         })
     };
-    for (child, title) in children(p).into_iter().filter(|(c, _)| working(c)).take(MAX_CHILDREN) {
-        let Ok(detail) = s.detail(&child).await else { continue };
-        let name = detail["thread"]["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&title);
+    for (child, title) in children(p)
+        .into_iter()
+        .filter(|(c, _)| working(c))
+        .take(MAX_CHILDREN)
+    {
+        let Ok(detail) = s.detail(&child).await else {
+            continue;
+        };
+        let name = detail["thread"]["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&title);
         for mut row in pending(&detail) {
             row["threadId"] = json!(child);
             row["threadTitle"] = json!(name);
@@ -138,7 +158,11 @@ pub(super) async fn respond(
 
 /// MCP servers the newest run said need a sign-in (T3 `system_notice.mcpSignIn`), once each.
 pub(super) fn mcp_notices(p: &Value) -> Vec<Value> {
-    let Some(last) = p["runs"].as_array().and_then(|r| r.iter().filter(|r| r["status"] != "rolled_back").max_by_key(|r| r["ordinal"].as_u64())) else {
+    let Some(last) = p["runs"].as_array().and_then(|r| {
+        r.iter()
+            .filter(|r| r["status"] != "rolled_back")
+            .max_by_key(|r| r["ordinal"].as_u64())
+    }) else {
         return Vec::new();
     };
     let mut seen: Vec<&str> = Vec::new();
@@ -149,7 +173,9 @@ pub(super) fn mcp_notices(p: &Value) -> Vec<Value> {
         .rev()
         .filter(|i| i["type"] == "system_notice" && i["runId"] == last["id"])
         .filter_map(|i| {
-            let server = i["mcpSignIn"]["server"].as_str().filter(|s| !s.is_empty() && s.len() <= 256)?;
+            let server = i["mcpSignIn"]["server"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 256)?;
             if seen.contains(&server) {
                 return None;
             }
@@ -193,14 +219,21 @@ pub(super) async fn mcp_sign_in(
     let method = match step.as_str() {
         "start" => "provider.mcpSignIn.start",
         "complete" => {
-            let url = body.callback_url.as_deref().map(str::trim).filter(|u| !u.is_empty() && u.len() <= 16_384);
+            let url = body
+                .callback_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty() && u.len() <= 16_384);
             input["callbackUrl"] = json!(url.ok_or(Failure("invalid sign-in address"))?);
             "provider.mcpSignIn.complete"
         }
         _ => return Err(Failure("unknown sign-in step")),
     };
     let result = s.rpc().await?.unary(method, &input).await?;
-    Ok(Json(json!({"authorizationUrl":result["authorizationUrl"],"signedInAt":result["signedInAt"]})).into_response())
+    Ok(Json(
+        json!({"authorizationUrl":result["authorizationUrl"],"signedInAt":result["signedInAt"]}),
+    )
+    .into_response())
 }
 
 #[cfg(test)]
@@ -227,10 +260,16 @@ mod tests {
     #[test]
     fn only_live_pending_non_question_requests_become_cards() {
         let cards = pending(&projection());
-        let ids: Vec<_> = cards.iter().map(|c| c["requestId"].as_str().unwrap()).collect();
+        let ids: Vec<_> = cards
+            .iter()
+            .map(|c| c["requestId"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, ["a", "bare"]);
         assert_eq!(cards[0]["prompt"], "Run `rm -rf build`?");
-        assert_eq!(cards[0]["options"][1], json!({"decision":"decline","label":"Decline","warning":null}));
+        assert_eq!(
+            cards[0]["options"][1],
+            json!({"decision":"decline","label":"Decline","warning":null})
+        );
         // A request with no wording still shows, with the default decisions.
         assert_eq!(cards[1]["prompt"], Value::Null);
         assert_eq!(cards[1]["options"], json!([]));
@@ -247,7 +286,10 @@ mod tests {
 
     #[test]
     fn sub_agent_threads_are_listed_once_and_only_real_ids() {
-        assert_eq!(children(&projection()), [("c".repeat(64), "Reviewer".to_owned())]);
+        assert_eq!(
+            children(&projection()),
+            [("c".repeat(64), "Reviewer".to_owned())]
+        );
     }
 
     #[test]
@@ -268,8 +310,14 @@ mod tests {
                 {"type":"system_notice","runId":"new","mcpSignIn":{"server":"github"},"updatedAt":"b"},
                 {"type":"system_notice","runId":"new","mcpSignIn":{"server":"github"},"updatedAt":"c"},
                 {"type":"system_notice","runId":"new","message":"plain"}]});
-        assert_eq!(mcp_notices(&p), vec![json!({"server":"github","noticeAt":"c"})]);
-        assert_eq!(mcp_input(&p, "t", "github").unwrap(), json!({"threadId":"t","providerThreadId":"pt","server":"github"}));
+        assert_eq!(
+            mcp_notices(&p),
+            vec![json!({"server":"github","noticeAt":"c"})]
+        );
+        assert_eq!(
+            mcp_input(&p, "t", "github").unwrap(),
+            json!({"threadId":"t","providerThreadId":"pt","server":"github"})
+        );
         assert!(mcp_input(&p, "t", "stale").is_err());
         assert!(mcp_input(&p, "t", "github; rm").is_err());
     }
@@ -288,6 +336,8 @@ mod kind_tests {
         for kind in ["user_input", "dynamic_tool_call", "auth_refresh"] {
             assert!(!needs_approval(&r(kind)), "{kind}");
         }
-        assert!(!needs_approval(&json!({"kind":"command","status":"resolved","responseCapability":{"type":"live"}})));
+        assert!(!needs_approval(
+            &json!({"kind":"command","status":"resolved","responseCapability":{"type":"live"}})
+        ));
     }
 }

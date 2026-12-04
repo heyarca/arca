@@ -19,6 +19,7 @@ import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingData, RecordingStatus } from "./data/recording";
 import { useSidebarPrefs } from "./data/sidebarPrefs";
+import { queueNewChatFiles } from "./data/sidebarDrafts";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
 import { requestSettingsSection } from "./data/settingsNav";
@@ -93,7 +94,6 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
       const note = new Notification(t("recapReadyToast").replace("{kind}", kind));
       note.onclick = () => { window.focus(); setPlace("insights"); setRecapToOpen(doc.id); };
     }).catch(() => undefined);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per new recap; t changes only with the language
   }, [data]));
   const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   // Explicit view data wins (previews); otherwise the store-backed views load.
@@ -137,6 +137,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setDraft("");
     void openThreadFromAlert(id);
   }), [data, openThreadFromAlert]);
+  // Arca in the notch: a meeting row opens it in the library; files dropped there start a new chat.
+  const notch = data.system?.notch;
+  useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
+  useEffect(() => notch?.onAttach(files => {
+    openChat(null);
+    queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));
+  }), [notch, openChat]);
   function trySkill(text: string) {
     openChat(null);
     setDraft(text);

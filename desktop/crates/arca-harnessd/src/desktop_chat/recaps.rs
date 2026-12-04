@@ -97,7 +97,11 @@ pub(super) fn kept_window(
 ) -> std::result::Result<(i64, i64), &'static str> {
     let num = |k: &str| query.get(k).and_then(|v| v.parse::<i64>().ok());
     match (num("from"), num("to")) {
-        (Some(from), Some(to)) if to >= from && to.checked_sub(from).is_some_and(|d| d <= MAX_WINDOW_MS) => Ok((from, to)),
+        (Some(from), Some(to))
+            if to >= from && to.checked_sub(from).is_some_and(|d| d <= MAX_WINDOW_MS) =>
+        {
+            Ok((from, to))
+        }
         (Some(_), Some(_)) => Err("to must not be before from, and the window is at most 400 days"),
         _ => Err("from and to must be epoch milliseconds"),
     }

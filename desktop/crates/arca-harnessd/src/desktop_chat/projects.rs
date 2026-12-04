@@ -228,7 +228,9 @@ pub(super) async fn create_new(
         .await?
         .unary("projects.createNew", &json!({"name":name}))
         .await?;
-    Ok(Json(json!({"id":made["projectId"],"workspaceRoot":made["workspaceRoot"],"commitError":made["commitError"]})))
+    Ok(Json(
+        json!({"id":made["projectId"],"workspaceRoot":made["workspaceRoot"],"commitError":made["commitError"]}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -291,7 +293,9 @@ pub(super) async fn clone_repo(
                 "remoteUrl":url,"destinationPath":destination.to_string_lossy()}),
         )
         .await?;
-    Ok(Json(json!({"id":started["projectId"],"title":name,"workspaceRoot":started["cwd"]})))
+    Ok(Json(
+        json!({"id":started["projectId"],"title":name,"workspaceRoot":started["cwd"]}),
+    ))
 }
 
 /// Turns a plain (scratch) chat's folder into a project and moves the chat into it.
@@ -416,7 +420,8 @@ fn used_worktrees(snapshots: &[&Value]) -> Vec<String> {
 }
 
 fn canonical(path: &str) -> String {
-    std::fs::canonicalize(path).map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
+    std::fs::canonicalize(path)
+        .map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 /// The local branches a new worktree can start from, and the checked-out one.
@@ -464,9 +469,9 @@ pub(super) async fn cleanup_worktrees(
         .to_owned();
     let rpc = s.rpc().await?;
     let refs = super::git::local_refs(&rpc, &root).await?;
-    let used = worktrees_in_use(&rpc, &shell)
-        .await
-        .ok_or(Failure("could not read archived chats; nothing was removed"))?;
+    let used = worktrees_in_use(&rpc, &shell).await.ok_or(Failure(
+        "could not read archived chats; nothing was removed",
+    ))?;
     let (mut removed, mut kept) = (vec![], vec![]);
     for w in worktrees(&refs, &root) {
         let path = w["path"].as_str().unwrap_or_default().to_owned();
@@ -674,14 +679,33 @@ mod tests {
         ] {
             assert!(icon_value(&bad).is_err(), "{bad}");
         }
-        for good in ["https://github.com/a/b.git", "git@github.com:a/b.git", "ssh://git@host/a/b"] {
+        for good in [
+            "https://github.com/a/b.git",
+            "git@github.com:a/b.git",
+            "ssh://git@host/a/b",
+        ] {
             assert!(clone_url(good), "{good}");
         }
-        for bad in ["/tmp/repo", "--upload-pack=x", "ext::sh -c x", "file:///a/b", "https://", "https://a/b c", "https://a/b;ls", "-oProxyCommand=x"] {
+        for bad in [
+            "/tmp/repo",
+            "--upload-pack=x",
+            "ext::sh -c x",
+            "file:///a/b",
+            "https://",
+            "https://a/b c",
+            "https://a/b;ls",
+            "-oProxyCommand=x",
+        ] {
             assert!(!clone_url(bad), "{bad}");
         }
-        assert_eq!(clone_name("https://github.com/a/b.git").as_deref(), Some("b"));
-        assert_eq!(clone_name("git@github.com:a/my-repo").as_deref(), Some("my-repo"));
+        assert_eq!(
+            clone_name("https://github.com/a/b.git").as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            clone_name("git@github.com:a/my-repo").as_deref(),
+            Some("my-repo")
+        );
         assert_eq!(clone_name("https://github.com/a/..").as_deref(), None);
     }
 

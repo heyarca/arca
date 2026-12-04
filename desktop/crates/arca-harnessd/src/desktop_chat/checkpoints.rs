@@ -506,8 +506,14 @@ mod tests {
             rollback("req", "t", before, None),
             json!({"type":"checkpoint.rollback","commandId":"req","threadId":"t","scopeId":"root","checkpointId":"c1","restoreFiles":false})
         );
-        assert_eq!(rollback("req", "t", before, Some("b"))["restoreBeforeRunId"], "b");
-        assert_eq!(rollback("req", "t", before, Some("b"))["restoreFiles"], true);
+        assert_eq!(
+            rollback("req", "t", before, Some("b"))["restoreBeforeRunId"],
+            "b"
+        );
+        assert_eq!(
+            rollback("req", "t", before, Some("b"))["restoreFiles"],
+            true
+        );
         let mut busy = p.clone();
         busy["runs"][1]["status"] = json!("running");
         assert!(rewind_target(&busy, "b").is_err());

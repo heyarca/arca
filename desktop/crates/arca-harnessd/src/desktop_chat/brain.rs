@@ -18,22 +18,22 @@ const DEVICE: &str = "desktop-memory";
 const ORIGIN: &str = "desktop";
 const EXTRACTOR: &str = "desktop-chat-extract-v1";
 
-fn hash(text: &str) -> String {
+pub(super) fn hash(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn commit(op: &str, key: &str) -> Commit {
+pub(super) fn commit(op: &str, key: &str) -> Commit {
     let id = hash(key);
     Commit::new(DEVICE, format!("{op}:{id}"), id)
 }
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
-fn local_timezone() -> String {
+pub(super) fn local_timezone() -> String {
     std::fs::read_link("/etc/localtime")
         .ok()
         .and_then(|p| {
@@ -42,7 +42,7 @@ fn local_timezone() -> String {
         })
         .unwrap_or_else(|| "UTC".into())
 }
-fn brain_err(e: BrainError) -> Failure {
+pub(super) fn brain_err(e: BrainError) -> Failure {
     eprintln!("Arca memory: {e}");
     Failure("memory store failed")
 }
@@ -50,11 +50,14 @@ fn brain_err(e: BrainError) -> Failure {
 pub(super) struct Memory {
     pub store: BrainStore,
     pub owner: String,
+    /// The entity that owes the user every ask they give in chat (`asks.rs`).
+    pub arca: String,
+    pub asks: super::asks::Notebook,
     /// Local meetings (`<profile>/meetings/<id>/meeting.json`), for episode titles.
     meetings: PathBuf,
     biography: PathBuf,
     /// Serialize extraction and day-summary requests on the selected subscription.
-    extracting: Mutex<()>,
+    pub(super) extracting: Mutex<()>,
     executing: Mutex<()>,
     thread_file: PathBuf,
 }
@@ -137,7 +140,7 @@ pub(super) enum GestureOutcome {
     NeedsRun,
 }
 
-fn span_of(body: &str, quote: &str) -> SourceSpan {
+pub(super) fn span_of(body: &str, quote: &str) -> SourceSpan {
     match (!quote.trim().is_empty())
         .then(|| body.find(quote))
         .flatten()
@@ -173,10 +176,26 @@ impl Memory {
             .create_entity(&commit("owner", "me"), EntityKind::Person, "Me")?
             .value
             .id;
+        // A topic, not a person: Arca never shows up among the people you met.
+        let arca = store
+            .create_entity(
+                &commit("entity", "agent\u{1f}arca"),
+                EntityKind::Topic,
+                "Arca",
+            )?
+            .value
+            .id;
         let profile = thread_file.parent().map(PathBuf::from).unwrap_or_default();
+        // A profile at the file system root (tests) keeps its notebook in memory only.
+        let notebook = match profile.file_name() {
+            Some(_) => profile.join("asks.json"),
+            None => PathBuf::new(),
+        };
         Ok(Self {
             store,
             owner,
+            arca,
+            asks: super::asks::Notebook::open(notebook),
             meetings: profile.join("meetings"),
             biography: profile.join("biography"),
             extracting: Mutex::new(()),
@@ -734,7 +753,7 @@ TURN>>>"#,
                "quote": quote, "before": before, "after": after})
     }
 
-    fn promise_json(&self, p: &Promise) -> Value {
+    pub(super) fn promise_json(&self, p: &Promise) -> Value {
         let projects: Vec<String> = self
             .store
             .event_entities(&p.source_event_id)
@@ -744,7 +763,7 @@ TURN>>>"#,
             .map(|e| e.id)
             .collect();
         json!({"id": p.id, "projectIds": projects, "promisorId": p.promisor_id, "beneficiaryId": p.beneficiary_id, "action": p.action,
-               "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone,
+               "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone, "snoozeUntil": p.snooze_until,
                "source": self.source(&p.source_event_id, &p.source_span)})
     }
 
@@ -786,7 +805,7 @@ TURN>>>"#,
         let entries: Vec<Value> = index
             .entries
             .iter()
-            .filter(|e| e.entity.id != self.owner)
+            .filter(|e| e.entity.id != self.owner && e.entity.id != self.arca)
             .map(|e| json!({"id": e.entity.id, "kind": e.entity.kind.as_str(), "name": e.entity.display_name,
                             "lastAt": e.last_interaction_at, "role": e.role,
                             "org": e.org.as_ref().map(|o| json!({"id": o.id, "name": o.display_name}))}))
@@ -800,9 +819,16 @@ TURN>>>"#,
                 v
             })
             .collect();
+        // Chat asks Arca owes live in the chat checklist and Quests, not among people's promises.
+        let promises: Vec<Value> = index
+            .promises
+            .iter()
+            .filter(|p| p.promisor_id != self.arca)
+            .map(|p| self.promise_json(p))
+            .collect();
         Ok(json!({"ownerId": self.owner, "entries": entries,
-                  "memoryCount": index.claim_count + index.promises.len() as i64,
-                  "promises": index.promises.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
+                  "memoryCount": index.claim_count + promises.len() as i64,
+                  "promises": promises,
                   "decisions": decisions}))
     }
 
@@ -899,7 +925,8 @@ TURN>>>"#,
         limit: i64,
     ) -> std::result::Result<Value, BrainError> {
         let index = self.store.memory_index()?;
-        let ledger = self.store.list_promises(None)?;
+        let mut ledger = self.store.list_promises(None)?;
+        ledger.retain(|p| p.promisor_id != self.arca);
         let mut days = Vec::new();
         let page = self.store.activity_days(offset, timezone, before, limit)?;
         let event_ids = page
@@ -907,7 +934,11 @@ TURN>>>"#,
             .flat_map(|(_, events)| events.iter().map(|e| e.id.as_str()))
             .collect::<Vec<_>>();
         let links = self.store.activity_links(&event_ids)?;
-        for (day, events) in page {
+        for (day, mut events) in page {
+            events.retain(|e| !super::asks::bookkeeping(e));
+            if events.is_empty() {
+                continue;
+            }
             let ids: std::collections::BTreeSet<&str> =
                 events.iter().map(|e| e.id.as_str()).collect();
             let mut people = std::collections::BTreeMap::new();
@@ -977,7 +1008,7 @@ TURN>>>"#,
         lang: &str,
     ) -> std::result::Result<Option<(String, String)>, BrainError> {
         let next = next_day(day);
-        let Some((_, events)) = self
+        let Some((_, mut events)) = self
             .store
             .activity_days(offset, timezone, next.as_deref(), 1)?
             .into_iter()
@@ -985,6 +1016,10 @@ TURN>>>"#,
         else {
             return Ok(None);
         };
+        events.retain(|e| !super::asks::bookkeeping(e));
+        if events.is_empty() {
+            return Ok(None);
+        }
         let episodes: Vec<_> = events.iter().map(|e| self.episode_json(e)).collect();
         let key = day_key(&events, &episodes);
         let current = std::fs::read(self.day_file(day, lang))
@@ -1339,7 +1374,8 @@ async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> 
         if let Ok(mut stream) = rpc
             .subscribe_thread(arca_t3::ThreadId::new(&id), Some(0), true)
             .await
-            && let Ok(last) = turns::follow(&rpc, &mut stream, &id, &mid, None, true, true, false).await
+            && let Ok(last) =
+                turns::follow(&rpc, &mut stream, &id, &mid, None, true, true, false).await
         {
             after_turn(
                 app,

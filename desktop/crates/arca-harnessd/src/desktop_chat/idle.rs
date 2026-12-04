@@ -94,7 +94,11 @@ pub(super) async fn request(State(s): State<App>, request: Request, next: Next) 
 #[derive(Clone, Copy)]
 pub(super) struct FromPhone;
 
-pub(super) async fn relay_request(State(s): State<App>, mut request: Request, next: Next) -> Response {
+pub(super) async fn relay_request(
+    State(s): State<App>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let _activity = s.idle.track();
     request.extensions_mut().insert(FromPhone);
     next.run(request).await

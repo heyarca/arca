@@ -396,10 +396,16 @@ mod tests {
             manage_command("t", &act(json!({"action":"mark_unread"}))).unwrap()["type"],
             "thread.mark-unread"
         );
-        let settle = manage_command("t", &act(json!({"action":"settle","expectedRunId":"run-1"}))).unwrap();
+        let settle = manage_command(
+            "t",
+            &act(json!({"action":"settle","expectedRunId":"run-1"})),
+        )
+        .unwrap();
         assert_eq!(settle["type"], "thread.settle");
         assert_eq!(settle["expectedLatestRunId"], "run-1");
-        assert!(manage_command("t", &act(json!({"action":"settle","expectedRunId":"a b"}))).is_err());
+        assert!(
+            manage_command("t", &act(json!({"action":"settle","expectedRunId":"a b"}))).is_err()
+        );
         let unsettle = manage_command(
             "t",
             &act(json!({"action":"unsettle","restoreUnsettledAt":"2026-12-03T05:30:00+09:00"})),
@@ -413,20 +419,50 @@ mod tests {
         let snooze = manage_command("t", &act(json!({"action":"snooze","until":later}))).unwrap();
         assert_eq!(snooze["type"], "thread.snooze");
         assert!(snooze["snoozedUntil"].as_str().is_some());
-        assert!(manage_command("t", &act(json!({"action":"snooze","until":"2020-01-01T00:00:00Z"}))).is_err());
+        assert!(
+            manage_command(
+                "t",
+                &act(json!({"action":"snooze","until":"2020-01-01T00:00:00Z"}))
+            )
+            .is_err()
+        );
         assert!(manage_command("t", &act(json!({"action":"snooze","until":"tomorrow"}))).is_err());
-        assert_eq!(manage_command("t", &act(json!({"action":"unsnooze"}))).unwrap()["reason"], "user");
-        let auto = manage_command("t", &act(json!({"action":"auto_settle","enabled":false}))).unwrap();
-        assert_eq!((auto["type"].as_str(), auto["enabled"].as_bool()), (Some("thread.auto-settle.set"), Some(false)));
-        let title = manage_command("t", &act(json!({"action":"regenerate_title"}))).unwrap();
-        assert_eq!((title["type"].as_str(), title["regenerateTitle"].as_bool()), (Some("thread.metadata.update"), Some(true)));
-        let reorder = manage_command("t", &act(json!({"action":"pin_reorder","orderKey":"a0V"}))).unwrap();
-        assert_eq!((reorder["type"].as_str(), reorder["orderKey"].as_str()), (Some("thread.pin.reorder"), Some("a0V")));
         assert_eq!(
-            manage_command("t", &act(json!({"action":"active_reorder","orderKey":"a1"}))).unwrap()["type"],
+            manage_command("t", &act(json!({"action":"unsnooze"}))).unwrap()["reason"],
+            "user"
+        );
+        let auto =
+            manage_command("t", &act(json!({"action":"auto_settle","enabled":false}))).unwrap();
+        assert_eq!(
+            (auto["type"].as_str(), auto["enabled"].as_bool()),
+            (Some("thread.auto-settle.set"), Some(false))
+        );
+        let title = manage_command("t", &act(json!({"action":"regenerate_title"}))).unwrap();
+        assert_eq!(
+            (title["type"].as_str(), title["regenerateTitle"].as_bool()),
+            (Some("thread.metadata.update"), Some(true))
+        );
+        let reorder =
+            manage_command("t", &act(json!({"action":"pin_reorder","orderKey":"a0V"}))).unwrap();
+        assert_eq!(
+            (reorder["type"].as_str(), reorder["orderKey"].as_str()),
+            (Some("thread.pin.reorder"), Some("a0V"))
+        );
+        assert_eq!(
+            manage_command(
+                "t",
+                &act(json!({"action":"active_reorder","orderKey":"a1"}))
+            )
+            .unwrap()["type"],
             "thread.active.reorder"
         );
-        assert!(manage_command("t", &act(json!({"action":"active_reorder","orderKey":"a b; rm"}))).is_err());
+        assert!(
+            manage_command(
+                "t",
+                &act(json!({"action":"active_reorder","orderKey":"a b; rm"}))
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -451,11 +487,19 @@ mod tests {
         assert_eq!(row["autoSettle"], false);
         assert_eq!(row["hasActionableProposedPlan"], true);
         assert_eq!(row["lineage"]["relationshipToParent"], "subagent");
-        assert_eq!((row["branch"].as_str(), row["worktreePath"].as_str()), (Some("feature"), Some("/tmp/w")));
-        assert_eq!(row["pullRequest"], json!({"number":7,"url":"https://example.invalid/7"}));
+        assert_eq!(
+            (row["branch"].as_str(), row["worktreePath"].as_str()),
+            (Some("feature"), Some("/tmp/w"))
+        );
+        assert_eq!(
+            row["pullRequest"],
+            json!({"number":7,"url":"https://example.invalid/7"})
+        );
         assert_eq!(row["pinOrderKey"], "a0");
         // An idle shell with a run reads as completed at its last update; none means no run.
-        let idle = shell_state(&json!({"status":"idle","latestRunId":"r","updatedAt":"2026-12-03T03:00:00Z"}));
+        let idle = shell_state(
+            &json!({"status":"idle","latestRunId":"r","updatedAt":"2026-12-03T03:00:00Z"}),
+        );
         assert_eq!(idle["latestRun"]["status"], "completed");
         assert_eq!(idle["latestRun"]["completedAt"], "2026-12-03T03:00:00Z");
         assert_eq!(idle["autoSettle"], true);

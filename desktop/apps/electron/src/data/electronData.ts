@@ -18,8 +18,8 @@
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
 import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
 import { electronAdmin } from "./electronAdmin";
-import { electronMemoryImport } from "./electronMemoryImport";
 import { electronActions } from "./actionsApi";
+import { electronMemoryImport } from "./electronMemoryImport";
 import { isExternalLink } from "../externalLinks";
 import type {
   DesktopData,
