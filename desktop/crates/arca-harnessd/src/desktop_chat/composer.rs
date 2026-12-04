@@ -128,10 +128,11 @@ fn catalog_rows(p: &Value, commands: &Value, skills: &Value) -> Value {
         .filter_map(|k| {
             let name = k["name"].as_str()?;
             let label = k["displayName"].as_str().unwrap_or(name);
-            let about = if k["shortDescription"].is_string() {
-                &k["shortDescription"]
-            } else {
+            // The menu shows the whole description under its list; the short one is a fallback.
+            let about = if k["description"].is_string() {
                 &k["description"]
+            } else {
+                &k["shortDescription"]
             };
             Some(json!({"name":name,"label":label,"description":about}))
         })
@@ -247,17 +248,21 @@ mod tests {
             &p,
             &json!([{"name":"review","description":"Review the diff","input":{"hint":"[target]"}},{"description":"no name"}]),
             &json!([
-                {"name":"deploy","displayName":"Deploy","shortDescription":"Ship it","description":"long","enabled":true,"path":"/s/deploy"},
+                {"name":"deploy","displayName":"Deploy","shortDescription":"Ship it","description":"Ship the build once every check passes","enabled":true,"path":"/s/deploy"},
                 {"name":"off","enabled":false,"path":"/s/off"},
                 {"name":"agent-only","enabled":true,"userInvocable":false,"path":"/s/a"},
-                {"name":"plain","description":"Plain skill","enabled":true,"path":"/s/p"}
+                {"name":"plain","description":"Plain skill","enabled":true,"path":"/s/p"},
+                {"name":"brief","shortDescription":"Only a short one","enabled":true,"path":"/s/b"}
             ]),
         );
+        // The full description, since the menu shows all of it; the short one only without it.
         assert_eq!(
             rows,
             json!({"provider":"claude","driver":"claudeAgent",
                 "commands":[{"name":"review","description":"Review the diff","hint":"[target]"}],
-                "skills":[{"name":"deploy","label":"Deploy","description":"Ship it"},{"name":"plain","label":"plain","description":"Plain skill"}]})
+                "skills":[{"name":"deploy","label":"Deploy","description":"Ship the build once every check passes"},
+                    {"name":"plain","label":"plain","description":"Plain skill"},
+                    {"name":"brief","label":"brief","description":"Only a short one"}]})
         );
     }
 }
