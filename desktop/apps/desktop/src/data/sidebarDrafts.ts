@@ -19,3 +19,16 @@ export const useDraftThreads = () => useSyncExternalStore((listener) => { listen
 /** Files dropped on a sidebar row travel to the composer of that thread through this event. */
 export const DROP_FILES_EVENT = "arca:drop-files";
 export const dropFiles = (threadId: string, files: File[]) => window.dispatchEvent(new CustomEvent(DROP_FILES_EVENT, { detail: { threadId, files } }));
+
+/** Files for the new-chat composer (dropped on the notch); the composer takes them once it is open. */
+let newChatFiles: File[] = [];
+export const NEW_CHAT_FILES_EVENT = "arca:new-chat-files";
+export function queueNewChatFiles(files: File[]) {
+  newChatFiles = [...newChatFiles, ...files];
+  window.dispatchEvent(new Event(NEW_CHAT_FILES_EVENT));
+}
+export function takeNewChatFiles() {
+  const files = newChatFiles;
+  newChatFiles = [];
+  return files;
+}

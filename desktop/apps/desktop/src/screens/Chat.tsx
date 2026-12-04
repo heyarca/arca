@@ -4,7 +4,7 @@ import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
-import { DROP_FILES_EVENT, noteDraft } from "../data/sidebarDrafts";
+import { DROP_FILES_EVENT, NEW_CHAT_FILES_EVENT, noteDraft, takeNewChatFiles } from "../data/sidebarDrafts";
 import { prepareImages } from "../data/imageIntake";
 import { createDrafts, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
@@ -184,6 +184,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     };
     window.addEventListener(DROP_FILES_EVENT, onDrop);
     return () => window.removeEventListener(DROP_FILES_EVENT, onDrop);
+  }, [canAttach, chat.selectedId, attach]);
+  // Files dropped on the notch wait for the new-chat composer.
+  useEffect(() => {
+    if (!canAttach || chat.selectedId) return;
+    const take = () => { const files = takeNewChatFiles(); if (files.length) attach(files); };
+    take();
+    window.addEventListener(NEW_CHAT_FILES_EVENT, take);
+    return () => window.removeEventListener(NEW_CHAT_FILES_EVENT, take);
   }, [canAttach, chat.selectedId, attach]);
   const removeAttachment = useCallback((key: string) => setDrafts((current) => {
     const list = current[draftScope] ?? [];
