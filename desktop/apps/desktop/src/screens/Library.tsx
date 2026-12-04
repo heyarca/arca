@@ -2,6 +2,7 @@ import { LocalLibrary } from "./LocalMeetings";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
+import { LibrarySplit } from "../components/LibrarySplit";
 import { Icon } from "../components/Icon";
 import { StatusPanel } from "../components/StatusPanel";
 import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../data/contract";
@@ -69,7 +70,14 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat }: {
+type LibraryProps = Parameters<typeof LibraryPanes>[0];
+
+/** Recordings and Wiki share one resizable list column (LibrarySplit). */
+export function Library(props: LibraryProps) {
+  return <LibrarySplit><LibraryPanes {...props} /></LibrarySplit>;
+}
+
+function LibraryPanes({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
   /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */

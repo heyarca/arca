@@ -36,7 +36,15 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
 }
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number };
+/** One per meeting, drawn once from the summary by the daemon; laid out and drawn in the app. */
+export interface DiagramSpec {
+  kind: "flow" | "owes" | "timeline" | "system";
+  title: string;
+  /** `ref` points at a part of the note: summary, decision:N, promise:N or topic:N. */
+  nodes: { id: string; label: string; group?: string; ref?: string }[];
+  edges: { from: string; to: string; label?: string }[];
+}
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean };
 export type MeetingModel = { provider: string; model: string };
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
@@ -47,16 +55,20 @@ export interface LocalMeetings {
   detail(id: string): Promise<LocalDetail>;
   import(file: File): Promise<string>;
   retry(id: string): Promise<string>;
+  /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
+  redrawDiagram?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
   share?: MeetingSharing;
 }
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
-export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null }
+export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: { name: string; bytes: number } }
 export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null; adoptableConnections?: string[] }
 export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
-export interface ShareApproval { subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean }
+/** The meeting as a PDF, attached to each email (Slack gets the text only). */
+export interface ShareAttachment { name: string; /** base64 */ data: string }
+export interface ShareApproval { subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
 /** Approve-and-send for finished notes. Nothing goes out without `approve`. */
 export interface MeetingSharing {
   state(id: string): Promise<ShareState>;

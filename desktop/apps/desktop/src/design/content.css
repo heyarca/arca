@@ -51,7 +51,10 @@
   --arca-markdown-highlight-ink: var(--userInk);
   --arca-markdown-mono: ui-monospace, monospace;
 }
-.arca-markdown-wiki, [data-role="user"] .arca-markdown {
+/* The paper palette is light-only, so only the user's bubble (light in both themes) uses it.
+   The wiki variant (meeting notes, the Markdown panel) sits on theme surfaces and keeps theme ink. */
+.arca-markdown-wiki { --arca-markdown-line: color-mix(in srgb, var(--mute) 45%, transparent); }
+[data-role="user"] .arca-markdown {
   --arca-markdown-ink: var(--pInk);
   --arca-markdown-dim: var(--pDim);
   --arca-markdown-link: var(--pLink);

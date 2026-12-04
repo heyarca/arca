@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld(
     revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
     revealProject: (projectId: string) => ipcRenderer.invoke("arca:reveal-project", projectId),
     shareText: (text: string) => ipcRenderer.invoke("arca:share-text", text),
+    printPdf: (html: string) => ipcRenderer.invoke("arca:print-pdf", html),
     system: {
       openLogs: () => ipcRenderer.invoke("arca:system", "open-logs"),
       loginItem: () => ipcRenderer.invoke("arca:system", "login-item"),

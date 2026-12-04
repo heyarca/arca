@@ -23,6 +23,7 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
     recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
+    redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     import: (file) => client.upload(base + "/import?" + new URLSearchParams(Object.entries(choice())), file),
     automatic: async () => !(await client.json<{ disabled: boolean }>("GET", base + "/settings")).disabled,
     setAutomatic: async (enabled) =>

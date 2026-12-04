@@ -269,7 +269,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { system?: DesktopData["system"]; loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { system?: DesktopData["system"]; loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void>; printPdf?: DesktopData["printPdf"] };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -532,6 +532,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
+    ...(shell.printPdf ? { printPdf: (html: string) => shell.printPdf!(html) } : {}),
     sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments, onReply) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });
       onDispatched?.();

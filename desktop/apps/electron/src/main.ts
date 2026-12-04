@@ -7,6 +7,7 @@ import { registerScreenSnapshots } from "./screenSnapshots";
 import { registerUpdates, type UpdateControl } from "./updates";
 import { createLogs } from "./logs";
 import { registerTalkVoice } from "./talkVoice";
+import { registerPrintPdf } from "./printPdf";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
@@ -237,6 +238,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  registerPrintPdf(trusted);
   ipcMain.handle("arca:chat-alerts", (event, value?: unknown) => {
     trusted(event);
     if (value === undefined) return alertsEnabled();
