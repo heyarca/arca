@@ -36,6 +36,8 @@ export type MemoryPromise = {
   projectIds: string[];
   action: string;
   status: "open" | "snoozed" | "done" | "broken";
+  /** Epoch ms a snoozed promise wakes at (absent on older daemons). */
+  snoozeUntil?: number | null;
   dueAt: number | null;
   dueLocalDate: string | null;
   dueTimezone: string | null;

@@ -413,6 +413,8 @@ export interface DesktopData {
     clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
   chatActivityDays?(): Promise<string[]>;
+  /** The Actions place's daemon routes: asks, to-dos, promise state, kept promises and recaps. */
+  actions?: import("./actionsApi").ActionsApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
   worldAgents?(): Promise<WorldDepartment[]>;
   listChatThreads(): Promise<ChatThread[]>;

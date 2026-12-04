@@ -178,14 +178,6 @@ describe("Memory screen", () => {
   });
 });
 
-describe("Insights counters", () => {
-  it("read Memories from the local Brain", async () => {
-    render(<App data={memoryData({ index: { ...index(), memoryCount: 7 } })} />);
-    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
-    await waitFor(() => expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("7"));
-  });
-});
-
 describe("Memory spec 2026-12-01", () => {
   const meetings = {
     list: async () => ({ meetings: [

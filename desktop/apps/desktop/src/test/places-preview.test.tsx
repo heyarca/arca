@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MemoryWiki } from "../screens/MemoryWiki";
-import { Insights } from "../screens/Insights";
+import { ActionsPlace } from "../screens/ActionsPlace";
 import { Connect } from "../screens/Connect";
 import { World } from "../screens/World";
 import { progress, xpForLevel } from "../data/progress";
@@ -11,6 +11,7 @@ import type { ChatThread, DesktopData } from "../data/contract";
 import type { HarnessData, RunSummary } from "../data/harness";
 import type { MemoryIndex, MemoryPage } from "../data/memory";
 import { catalogs } from "../strings/catalog";
+import { connectCopy } from "../strings/connectCopy";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
@@ -65,40 +66,45 @@ describe("place previews: sample when empty, real when there is data", () => {
     expect(screen.queryByText("Hana Kim")).toBeNull();
   });
 
-  it("Insights samples each empty panel and replaces a panel with its real rows", async () => {
-    const data = fixtureData({ brainPeople: async () => [], promiseCounts: async () => ({ open: 0, done: 0, broken: 0, snoozed: 0 }) });
-    function Empty() { return <Insights data={data} chat={useChat(data)} />; }
+  it("Actions samples the empty ledger and focus panels and replaces them with real rows", async () => {
+    const recaps = { docs: [], unseen: [], seen: new Set<string>(), markSeen: () => {}, fresh: null, dismissFresh: () => {}, enabled: false };
+    const props = { recaps, onOpenPromise: () => {}, onOpenChat: () => {}, onOpenRuns: () => {} };
+    const data = fixtureData({ memoryIndex: async () => emptyIndex, listChatThreads: async () => [] });
+    function Empty() { return <ActionsPlace data={data} chat={useChat(data)} {...props} />; }
     const view = render(<Empty />);
-    for (const name of [labels.insightsWhoMet, labels.insightsWhereWorked, labels.insightsProgress, labels.insightsConnections]) {
+    for (const name of [labels.ledgerTitle, labels.focusTitle]) {
       expectHonest(await screen.findByRole("region", { name: `${name} · ${labels.sampleTag}` }));
     }
-    expect(screen.queryByRole("region", { name: labels.insightsWhoMet })).toBeNull();
+    expect(screen.queryByRole("region", { name: labels.ledgerTitle })).toBeNull();
     view.unmount();
-    const filled = fixtureData({ brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }], listChatThreads: async () => [thread("t1", "Ship it")] });
-    function Filled() { return <Insights data={filled} chat={useChat(filled)} />; }
+    const owed: MemoryIndex = { ...emptyIndex, entries: [{ id: "p1", kind: "person", name: "Yeo Joonho", lastAt: Date.now(), role: null, org: null }],
+      promises: [{ id: "x", promisorId: "me", beneficiaryId: "p1", projectIds: [], action: "Send the deck", status: "open", dueAt: null, dueLocalDate: null, dueTimezone: null, source: null }] };
+    const filled = fixtureData({ memoryIndex: async () => owed, listChatThreads: async () => [thread("t1", "Ship it")] });
+    function Filled() { return <ActionsPlace data={filled} chat={useChat(filled)} {...props} />; }
     render(<Filled />);
-    const who = await screen.findByRole("region", { name: labels.insightsWhoMet });
-    expect(within(who).getByText("Yeo Joonho")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: `${labels.insightsWhoMet} · ${labels.sampleTag}` })).toBeNull();
-    expect(screen.queryByText("Hana Kim")).toBeNull();
-    expect(await screen.findByRole("region", { name: labels.insightsWhereWorked })).toBeTruthy();
+    const ledgerPanel = await screen.findByRole("region", { name: labels.ledgerTitle });
+    expect(within(ledgerPanel).getByText("Yeo Joonho")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: `${labels.ledgerTitle} · ${labels.sampleTag}` })).toBeNull();
+    expect(screen.queryByText("Taemin Kang")).toBeNull();
   });
 
-  it("Connect samples empty People and Forward, keeps News a sample, and shows real people alone", async () => {
+  it("Connect shows bundled sample chats under one Sample tag, and real people alone below it", async () => {
     const data = fixtureData({ brainPeople: async () => [] });
     function Empty() { return <Connect data={data} chat={useChat(data)} />; }
     const view = render(<Empty />);
-    for (const name of [labels.connectPeople, labels.connectNews, labels.connectForward]) {
-      expectHonest(await screen.findByRole("region", { name: `${name} · ${labels.sampleTag}` }));
-    }
-    expect(screen.getByText(labels.sampleArcasConnect)).toBeTruthy();
+    const sample = await screen.findByRole("region", { name: `${connectCopy.en.messages} · ${labels.sampleTag}` });
+    expect(within(sample).getByText(labels.sampleTag)).toBeTruthy();
+    expect(within(sample).getByText(connectCopy.en.sampleHint)).toBeTruthy();
+    expect(samplesIn()).toHaveLength(1);
     view.unmount();
     const filled = fixtureData({ brainPeople: async () => [{ id: "p1", name: "Real Friend", openPromises: 1 }], listChatThreads: async () => [thread("t1", "Real chat")] });
     function Filled() { return <Connect data={filled} chat={useChat(filled)} />; }
     render(<Filled />);
-    expect(await screen.findByText("Real Friend")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: `${labels.connectForwardAction}: Real chat` })).toBeTruthy();
-    expect(samplesIn().map((s) => s.getAttribute("aria-label"))).toEqual([`${labels.connectNews} · ${labels.sampleTag}`]);
+    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
+    expect(await people.findByText("Real Friend")).toBeTruthy();
+    // The real person is outside the sample, and the sample holds none of the real names.
+    expect(samplesIn()[0]!.textContent).not.toContain("Real Friend");
+    expect(samplesIn().map((s) => s.getAttribute("aria-label"))).toEqual([`${connectCopy.en.messages} · ${labels.sampleTag}`]);
   });
 });
 
@@ -132,9 +138,12 @@ describe("World XP from real counts", () => {
     expect(screen.getByRole("img", { name: labels.worldSceneLabel.replace("{level}", "2") })).toBeTruthy();
     // No recordings source on this host: no Recordings row, never a zero or a dash.
     expect(within(earned).queryByText(labels.worldSourceRecordings)).toBeNull();
-    const explore = screen.getByRole("region", { name: `${labels.worldExplore} · ${labels.sampleTag}` });
-    expectHonest(explore);
-    expect(within(explore).getByText(labels.sampleArcasConnect)).toBeTruthy();
+    // Explore is one section at the bottom: a Sample tag on its header (not per card), cards at full strength.
+    const explore = screen.getByRole("region", { name: labels.worldExplore });
+    expect(within(explore).getAllByText(labels.sampleTag)).toHaveLength(1);
+    expect(explore.querySelector("[inert]")).toBeNull();
+    expect(explore.querySelectorAll(".world-arca").length).toBeGreaterThanOrEqual(6);
+    for (const card of explore.querySelectorAll<HTMLElement>(".world-arca")) expect(within(card).getAllByRole("button", { name: labels.worldTry }).length).toBeGreaterThanOrEqual(3);
   });
 
   it("starts a new Arca at level 1 with nothing earned and every repair but the shelter locked", async () => {
@@ -149,13 +158,13 @@ describe("World XP from real counts", () => {
   });
 });
 
-describe("Insights readability", () => {
-  const css = readFileSync("src/styles/insights.css", "utf8");
+describe("Actions readability", () => {
+  const css = readFileSync("src/styles/actions-place.css", "utf8");
   it("never cuts a name with an ellipsis or sets text under 13px", () => {
     expect(css).not.toMatch(/text-overflow:\s*ellipsis/);
     expect([...css.matchAll(/font:\s*\d+\s+(\d+)px/g)].filter(([, size]) => Number(size) < 13)).toEqual([]);
   });
-  it("reads Korean in Pretendard first", () => {
-    expect(css).toMatch(/\.insights:lang\(ko\)\s*\{[^}]*--font:\s*"Pretendard"/);
+  it("keeps Korean words whole", () => {
+    expect(css).toMatch(/\.actions-half:lang\(ko\)\s*\{[^}]*word-break:\s*keep-all/);
   });
 });

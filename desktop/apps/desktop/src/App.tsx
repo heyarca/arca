@@ -25,6 +25,8 @@ import { requestSettingsSection } from "./data/settingsNav";
 import { resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
+import { useRecaps } from "./data/recaps";
+import { RecapToast } from "./components/actions/RecapToast";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { ChatCanvas } from "./screens/Chat";
@@ -37,7 +39,7 @@ import "./styles/swift-shell.css";
 // Chat is the first view and loads with the shell; every other screen loads on first visit.
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
 const MemoryWiki = lazy(() => import("./screens/MemoryWiki").then((m) => ({ default: m.MemoryWiki })));
-const Insights = lazy(() => import("./screens/Insights").then((m) => ({ default: m.Insights })));
+const Insights = lazy(() => import("./screens/ActionsPlace").then((m) => ({ default: m.ActionsPlace })));
 const Connect = lazy(() => import("./screens/Connect").then((m) => ({ default: m.Connect })));
 const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
 const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) => ({ default: m.Actions })));
@@ -80,6 +82,19 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const memory = useMemory(data);
   const cloudProfile = useCloudProfile(data, identity);
   const chat = useChat(data);
+  // Recaps are written locally for each finished day, week and month; a new one raises a toast, a system notice and the Actions badge.
+  const [recapToOpen, setRecapToOpen] = useState<string | null>(null);
+  const { lang } = useLanguage();
+  const recaps = useRecaps(data, lang, useCallback((doc: import("./data/actionsApi").RecapDoc) => {
+    if (document.hasFocus() || typeof Notification === "undefined") return;
+    void (data.chatAlerts?.enabled() ?? Promise.resolve(true)).then((on) => {
+      if (!on) return;
+      const kind = t(doc.kind === "day" ? "recapKindDay" : doc.kind === "week" ? "recapKindWeek" : "recapKindMonth");
+      const note = new Notification(t("recapReadyToast").replace("{kind}", kind));
+      note.onclick = () => { window.focus(); setPlace("insights"); setRecapToOpen(doc.id); };
+    }).catch(() => undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per new recap; t changes only with the language
+  }, [data]));
   const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   // Explicit view data wins (previews); otherwise the store-backed views load.
   const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
@@ -251,6 +266,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
                   : <Icon name={location === "insights" ? "insights" : location === "connect" ? "people" : "globe"} />}</span>
                 <span>{t(location)}</span>
+                {location === "insights" && recaps.unseen.length > 0 && <span className="nav-badge" aria-label={t("recapBadge").replace("{count}", String(recaps.unseen.length))}>{recaps.unseen.length}</span>}
               </button>
             ))}
           </nav>
@@ -274,13 +290,15 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)} />}
         </main>
+        {recaps.fresh && place !== "insights" && <RecapToast doc={recaps.fresh} onDismiss={recaps.dismissFresh}
+          onWatch={() => { const id = recaps.fresh!.id; recaps.dismissFresh(); selectPlace("insights"); setRecapToOpen(id); }} />}
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
           ...[...registry.values()].flat(),
@@ -311,6 +329,7 @@ type WorkspaceProps = {
   onAskAbout: (text: string) => void;
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
+  recaps: import("./data/recaps").Recaps; openRecap: string | null; onOpenedRecap: () => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -332,7 +351,8 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
           : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
             recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
-            : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
+            : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
+              onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />
                 : place === "world" ? <World data={data} chat={chat} harness={harness} seed={props.owner} onTry={props.onTry} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}

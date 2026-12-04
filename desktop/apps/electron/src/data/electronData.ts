@@ -18,6 +18,7 @@
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
 import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
 import { electronAdmin } from "./electronAdmin";
+import { electronActions } from "./actionsApi";
 import { isExternalLink } from "../externalLinks";
 import type {
   DesktopData,
@@ -353,6 +354,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(options.client ? { admin: electronAdmin(options.client) } : {}),
     ...(shell.system ? { system: shell.system } : {}),
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
+    ...(options.client ? { actions: electronActions(daemon) } : {}),
     worldAgents: async () => (await daemon().json<{ departments: import("../../../desktop/src/data/contract").WorldDepartment[] }>("GET", "/v3/chat/world")).departments,
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
