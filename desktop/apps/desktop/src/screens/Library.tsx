@@ -12,6 +12,7 @@ import type { Language, StringKey, Translate } from "../strings/catalog";
 import { duration, relativeDay, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDetail, meetingSource } from "./MeetingDetail";
+import { MemoryWiki } from "./MemoryWiki";
 import { useRelayNotice } from "./RelayNotice";
 import "../styles/swift-library.css";
 
@@ -68,15 +69,20 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, openWiki, onRecord, recording, recordingRequest, focus = null, startSearching = false }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
-  openWiki?: () => void; onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
+  onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
+  /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
+  startWiki?: boolean; promiseId?: string; onOpenChat?: (threadId: string) => void;
   /** A local recording to open first (Memory's recent recordings). */
   focus?: string | null;
   /** Open with the search field ready (Memory's "See all"). */
   startSearching?: boolean;
 }) {
   const { t } = useLanguage();
+  // Recordings and Wiki are one place: the toggle swaps the list column in place, never the page.
+  const [wiki, setWiki] = useState(startWiki);
+  const [opened, setOpened] = useState(focus);
   const [searching, setSearching] = useState(startSearching);
   const [query, setQuery] = useState("");
   // The shell's Record button bumps the counter; the stage then replaces the
@@ -117,19 +123,21 @@ export function Library({ data, relay, openProfile, openWiki, onRecord, recordin
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} />
         ) : <h1 className="swiftLib-listTitle">{t("library")}</h1>}
-        <button type="button" className="swiftLib-glass swiftLib-round"
+        {!wiki && <button type="button" className="swiftLib-glass swiftLib-round"
           aria-label={t(searching ? "libraryUiCloseSearch" : "libraryUiSearch")}
           onClick={searching ? closeSearch : () => setSearching(true)}>
           {searching ? <CloseGlyph /> : <SearchGlyph />}
-        </button>
+        </button>}
       </header>
       <div className="swiftLib-segments swiftLib-glass">
-        <button type="button" className="swiftLib-segment" aria-current="true">{t(data.localMeetings ? "meetingRecordings" : "recordings")}</button>
-        <button type="button" className="swiftLib-segment" disabled={!openWiki} onClick={openWiki}>{t("libraryUiWiki")}</button>
+        <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t(data.localMeetings ? "meetingRecordings" : "recordings")}</button>
+        <button type="button" className="swiftLib-segment" aria-current={wiki || undefined} onClick={() => { closeSearch(); setWiki(true); }}>{t("libraryUiWiki")}</button>
       </div>
     </>
   );
-  if (data.localMeetings) return <LocalLibrary data={data} api={data.localMeetings} chrome={chrome} query={query} initial={focus} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+  if (wiki) return <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat}
+    onOpenLibrary={(id) => { setOpened(id); setSearching(id === null); setWiki(false); }} />;
+  if (data.localMeetings) return <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
   if (relay && connected) {
     return (
       <div className="swiftLib">

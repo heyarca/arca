@@ -66,6 +66,7 @@ describe("thread management", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadArchive }));
     await waitFor(() => expect(manageChatThread).toHaveBeenCalledWith("a", { action: "archive" }));
     await waitFor(() => expect(list.queryByRole("button", { name: "Release notes" })).toBeNull());
+    fireEvent.click(list.getByRole("button", { name: labels.history }));
     fireEvent.click(list.getByRole("button", { name: labels.archivedChats }));
     const archive = within(list.getByRole("region", { name: labels.archivedChats }));
     fireEvent.contextMenu(await archive.findByRole("button", { name: "Release notes" }));

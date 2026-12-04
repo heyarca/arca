@@ -175,16 +175,21 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
   });
 
-  it("puts recent recordings on Memory and opens Library from See all", async () => {
+  it("opens Memory on the Wiki and toggles to recordings in place", async () => {
     const row = { id: "m1", createdAt: Date.parse(at), phase: "complete" as const, title: "Design sync", tldr: "Ship the nav.", provider: null, model: null };
     const localMeetings = { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error("none"); },
       import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false };
     render(<App data={fixtureData({ localMeetings })} />);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByText("Design sync")).toBeTruthy();
-    fireEvent.click(recent.getByRole("button", { name: labels.memorySeeAll }));
-    expect(await screen.findByPlaceholderText(labels.libraryUiSearchLibrary)).toBeTruthy();
+    const wiki = await screen.findByRole("button", { name: labels.libraryUiWiki });
+    expect(wiki.getAttribute("aria-current")).toBe("true");
+    expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
+    expect(screen.queryByText("Design sync")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: labels.meetingRecordings }));
+    expect(await screen.findByText("Design sync")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
+    expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
     expect(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 

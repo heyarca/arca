@@ -22,12 +22,13 @@ fn root_turns(p: &Value) -> impl DoubleEndedIterator<Item = &Value> {
 /// Files listed per turn for read-only summaries (the paired phone). `fileCount` keeps the total.
 pub(super) const SUMMARY_FILES: usize = 50;
 
-/// The turns the chat offers "View diff" and "Undo" for. A turn whose snapshot was read and is
-/// empty (a reply that touched nothing) has nothing to show or restore; one whose snapshot is
-/// missing stays, because files may have changed. Each turn also carries a capped file summary.
+/// The turns the chat offers "View diff" and "Undo" for: only snapshots that were read and list
+/// files. An empty one touched nothing; a `missing` one is a folder Git doesn't track (the engine's
+/// word for "no repository"), so there is nothing to show or restore. Each turn carries a capped
+/// file summary.
 pub(super) fn turns(p: &Value) -> Value {
     let mut turns: Vec<_> = root_turns(p)
-        .filter(|c| c["status"] != "ready" || c["files"].as_array().is_some_and(|f| !f.is_empty()))
+        .filter(|c| c["status"] == "ready" && c["files"].as_array().is_some_and(|f| !f.is_empty()))
         .collect();
     turns.sort_by_key(|c| c["appRunOrdinal"].as_u64());
     json!(
@@ -450,7 +451,6 @@ mod tests {
         assert_eq!(
             turns(&p),
             json!([
-                {"runId":"gone","ordinal":2,"fileCount":0,"files":[]},
                 {"runId":"edit","ordinal":3,"fileCount":1,"files":[{"path":"a.rs","additions":1,"deletions":0}]}
             ])
         );

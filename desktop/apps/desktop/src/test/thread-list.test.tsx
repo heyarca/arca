@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { App } from "../App";
 import type { ChatThread } from "../data/contract";
@@ -68,6 +68,7 @@ it("groups realistic rows by project and activity while retaining separate Scrat
   const system = within(list.getByRole("region", { name: labels.systemChats }));
   expect(system.getByText("Morning briefing")).toBeTruthy();
   expect(system.getByText("Scheduled summary")).toBeTruthy();
+  fireEvent.click(list.getByRole("button", { name: labels.history }));
   fireEvent.click(list.getByRole("button", { name: labels.archivedChats }));
   expect(await list.findByRole("button", { name: "Earlier release" })).toBeTruthy();
 });
@@ -113,4 +114,27 @@ it("starts a new chat in a project with that project's default place and model",
   fireEvent.click(list.getByRole("button", { name: labels.newChatInProject.replace("{project}", "Synthetic Orchard") }));
   expect(JSON.parse(localStorage.getItem("arcaThreadModel:new") ?? "null")).toEqual({ provider: "codex", model: "gpt-test" });
   expect(await screen.findByRole("radio", { name: labels.runInWorktree, checked: true })).toBeTruthy();
+});
+
+it("starts the main chat from the sidebar: its first message makes the thread that stays on top", async () => {
+  const labels = catalogs.en;
+  const at = "2026-12-04T09:00:00Z";
+  const id = "a".repeat(64);
+  let threads: ChatThread[] = [];
+  render(<App data={fixtureData({
+    listChatThreads: async () => threads,
+    createChatThread: async () => {
+      threads = [{ id, title: "Plan my day", createdAt: at, updatedAt: at, messages: [{ id: "u", role: "user", markdown: "Plan my day", createdAt: at }] }];
+      return { ...threads[0]!, messages: [] };
+    },
+  })} />);
+  const list = within(await screen.findByRole("region", { name: labels.recentChats }));
+  fireEvent.click(await list.findByRole("button", { name: labels.mainChat }));
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+  fireEvent.change(composer, { target: { value: "Plan my day" } });
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("arcaSidebarPrefs") ?? "{}").mainThread).toBe(id));
+  const top = within(await list.findByRole("region", { name: labels.systemChats }));
+  expect(await top.findByRole("button", { name: "Plan my day" })).toBeTruthy();
+  expect(list.queryByRole("button", { name: labels.mainChat })).toBeNull();
 });

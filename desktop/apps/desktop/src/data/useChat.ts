@@ -2,6 +2,7 @@ import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
 import { dropFiles } from "./sidebarDrafts";
+import { setSidebarPrefs } from "./sidebarPrefs";
 import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
@@ -184,7 +185,9 @@ export function useChat(data: DesktopData) {
     await loadThreads();
   }, [data, loadThreads]);
 
+  const startingMain = useRef(false);
   const openThread = useCallback(async (id: string) => {
+    startingMain.current = false;
     void visit(id, true);
     viewGeneration.current++;
     dispatchReady.current = null;
@@ -206,6 +209,7 @@ export function useChat(data: DesktopData) {
   }, [data, visit]);
 
   const newChat = useCallback(() => {
+    startingMain.current = false;
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -339,6 +343,8 @@ export function useChat(data: DesktopData) {
         const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
           ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
+        // The first message of "Main chat" makes the thread that stays the main chat.
+        if (startingMain.current) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;
@@ -505,6 +511,13 @@ export function useChat(data: DesktopData) {
     moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
     revealProject: data.revealProject,
     target,
+    /** "Main chat" before there is one: a plain new chat whose first message becomes the main chat. */
+    startMain: () => {
+      newChat();
+      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+      setTarget(targetRef.current);
+      startingMain.current = true;
+    },
     /// Opens a new chat in this project (null: Scratch).
     newChatIn: (projectId: string | null) => {
       // A project's settings choose where its new chats start, and with which model (the picker reads it on the next open).

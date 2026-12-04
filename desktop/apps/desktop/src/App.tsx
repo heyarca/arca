@@ -69,7 +69,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
   // Memory's "See all" (no recording) lands on the search field; the Record button does not.
   const [librarySearch, setLibrarySearch] = useState(false);
-  const openLibrary = useCallback((recordingId: string | null) => { setLibraryFocus(recordingId); setLibrarySearch(recordingId === null); setPlace("library"); setSheet(null); }, []);
+  const openLibrary = useCallback((recordingId: string | null, search = recordingId === null) => { setLibraryFocus(recordingId); setLibrarySearch(search); setPlace("library"); setSheet(null); }, []);
   const [draft, setDraft] = useState("");
   const consumeDraft = useCallback(() => setDraft(""), []);
   const { t } = useLanguage();
@@ -247,7 +247,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {places.map((location) => (
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
-                className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => { if (location === "memory" && data.localMeetings) openLibrary(null); else selectPlace(location); }}>
+                className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => { if (location === "memory" && data.localMeetings) openLibrary(null, false); else selectPlace(location); }}>
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
                   : <Icon name={location === "insights" ? "insights" : location === "connect" ? "people" : "globe"} />}</span>
                 <span>{t(location)}</span>
@@ -328,7 +328,9 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          openWiki={props.openPeople} recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} />
+          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
+          : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
+            recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />

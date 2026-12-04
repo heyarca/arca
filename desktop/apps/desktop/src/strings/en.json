@@ -802,7 +802,7 @@
   "executeContext": "Context from the conversation:",
   "addProject": "Add a project folder",
   "addProjectUnavailable": "Adding folders works in the Arca Mac app",
-  "projectScratch": "Scratch",
+  "projectScratch": "Other chats",
   "newChatInProject": "New chat in {project}",
   "runsIn": "Runs in",
   "runInFolder": "Folder",
@@ -1730,5 +1730,9 @@
   "stashDeleteShort": "Delete",
   "worktreeCleanupConfirm": "Delete {count} unused worktrees with no changes?",
   "worktreeCleanupNone": "No worktrees to delete.",
-  "saShortcutReserved": "Arca or macOS already uses this shortcut."
+  "saShortcutReserved": "Arca or macOS already uses this shortcut.",
+  "threads": "Threads",
+  "mainChat": "Main chat",
+  "mainChatStart": "Your ongoing chat with Arca",
+  "history": "History"
 }

@@ -128,3 +128,16 @@ li[data-drop="after"] { box-shadow: 0 2px 0 0 var(--accent); }
 .thread-row:focus-visible, .thread-group-fold:focus-visible, .thread-archived-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .thread-draft { color: var(--accent); font-weight: 600; }
 li[data-file-over] > .thread-row { background: var(--surface3); box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* Main chat on top (Muse): its row stands alone above the Threads header, with a little air below. */
+.thread-system, .thread-main-start { margin-bottom: 10px; }
+.thread-main-start .thread-meta { color: var(--mute); }
+/* History: everything that is done or set aside, folded into one grey line at the bottom. */
+.thread-history { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--mute); }
+.thread-history-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; padding-inline: 10px 6px; border: 0; background: transparent; color: var(--mute); font: 600 12px/16px var(--font); text-align: start; }
+.thread-history-toggle .icon { width: 11px; height: 11px; transition: transform .18s ease; }
+.thread-history-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.thread-history-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.thread-history .thread-row { opacity: .72; }
+.thread-history .thread-row:hover, .thread-history .thread-row[aria-current] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .thread-history-toggle .icon { transition: none; } }

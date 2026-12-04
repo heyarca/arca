@@ -282,11 +282,25 @@ export function ThreadList({ chat, active, onOpen }: {
   const removedProjects = Array.isArray(chat.archivedProjects) ? chat.archivedProjects : [];
   const empty = shown.length === 0 && chat.projects.length === 0;
   const toggleSearch = () => { setSearching(true); searchInput.current?.focus(); };
+  const projectAdd = useProjectAdd(chat, onOpen);
+  const hasMain = groups.system.some(isMainThread);
+  const historyOpen = prefs.historyOpen || Boolean(needle);
+  const history = groups.snoozed.length + groups.settled.length > 0 || chat.listArchivedProjects || chat.listArchived;
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
+      {!needle && !only && !hasMain && <button type="button" className="thread-row thread-main-start" data-nav data-main aria-label={t("mainChat")}
+        onClick={() => { onOpen(null); chat.startMain(); }}>
+        <span className="thread-avatar" aria-hidden="true"><ArcaPet size="nav" /></span>
+        <span className="thread-stack"><span className="thread-title">{t("mainChat")}</span>
+          <span className="thread-meta">{t("mainChatStart")}</span></span>
+      </button>}
+      {groups.system.length > 0 && <section className="thread-group thread-system" aria-label={t("systemChats")}>
+        <ol className="thread-rows">{groups.system.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
+      </section>}
       <header className="thread-list-header">
-        <h2>{t("chats")}</h2>
+        <h2>{t("threads")}</h2>
         <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={t("searchChats")} onClick={toggleSearch}><Icon name="search" /></button>
+        {projectAdd.buttons}
         <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
           onClick={() => { setQuery(""); onOpen(null); }}><Icon name="plus" /></button>
       </header>
@@ -297,11 +311,8 @@ export function ThreadList({ chat, active, onOpen }: {
       </div>}
       {only && <button type="button" className="thread-filter-chip" onClick={() => setOnly(null)} title={t("projectFilterClear")} aria-label={t("projectFilterClear")}>
         {projectTitles.get(only) ?? ""}<Icon name="close" /></button>}
+      {projectAdd.form}
       <div className="thread-scroll" ref={scroller} onKeyDown={onListKey}>
-      {groups.system.length > 0 && <section className="thread-group" aria-label={t("systemChats")}>
-        <div className="thread-group-head"><span className="thread-group-title">{t("systemChats")}</span></div>
-        <ol className="thread-rows">{groups.system.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
-      </section>}
       {groups.pinned.length > 0 && <section className="thread-group thread-pinned" aria-label={t("pinnedThread")}>
         <ol className="thread-rows">{groups.pinned.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} group="pinned" />)}</ol>
       </section>}
@@ -309,7 +320,6 @@ export function ThreadList({ chat, active, onOpen }: {
         <div className="thread-group-head"><span className="thread-group-title">{t("sectionWorking")}</span></div>
         <ol className="thread-rows">{groups.working.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</ol>
       </section>}
-      <ProjectHead chat={chat} onOpen={onOpen} />
       {searching && messageSearch.searching && <p className="thread-note" role="status">{t("searchMessagesHint")}</p>}
       {chat.actionFailed && <p className="thread-note" role="alert">{t("threadActionError")}</p>}
       {chat.keptWorktree && <div className="thread-note" role="status"><p>{t("worktreeKept").replace("{path}", chat.keptWorktree)}</p>
@@ -319,6 +329,10 @@ export function ThreadList({ chat, active, onOpen }: {
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
           : empty ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
             : <ThreadGroups {...groupProps} groups={groups} collapsed={prefs.collapsedProjects} only={only} setOnly={setOnly} />}
+      {history && <section className="thread-history" aria-label={t("history")}>
+      <button type="button" className="thread-history-toggle" aria-expanded={historyOpen} data-nav
+        onClick={() => setSidebarPrefs({ historyOpen: !prefs.historyOpen })}><Icon name="chevron" />{t("history")}</button>
+      {historyOpen && <>
       {groups.snoozed.length > 0 && <Shelf name="snoozed" title={t("sectionSnoozed")} open={prefs.snoozedOpen} count={groups.snoozed.length}
         toggle={() => setSidebarPrefs({ snoozedOpen: !prefs.snoozedOpen })}>
         {groups.snoozed.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} />)}</Shelf>}
@@ -335,6 +349,8 @@ export function ThreadList({ chat, active, onOpen }: {
           : chat.archived === "error" ? <p className="thread-note" role="alert">{t("loadError")}</p>
             : archived.length === 0 ? <p className="thread-note">{t("archivedEmpty")}</p>
               : <ol className="thread-rows">{archived.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} grouped={false} archived />)}</ol>)}
+      </section>}
+      </>}
       </section>}
       </div>
       {undo && <div className="thread-toast" role="status" key={undo.id}>
@@ -364,8 +380,8 @@ function Shelf({ name, title, open, count, toggle, children }: { name: string; t
   </section>;
 }
 
-/** The "Projects" heading with its add button and, when the host can, clone and new-repository forms. */
-function ProjectHead({ chat, onOpen }: { chat: Chat; onOpen: (id: string | null) => void }) {
+/** The add-project buttons for the Threads header and, when the host can, the clone and new-repository forms below it. */
+function useProjectAdd(chat: Chat, onOpen: (id: string | null) => void) {
   const { t } = useLanguage();
   const [form, setForm] = useState<"clone" | "new" | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -381,15 +397,15 @@ function ProjectHead({ chat, onOpen }: { chat: Chat; onOpen: (id: string | null)
       if (made) { setForm(null); setValue(""); chat.newChatIn(made.id); onOpen(null); }
     } catch { setFailed(true); }
   };
-  return <>
-    <div className="project-head">
-      <h3>{t("projects")}</h3>
+  return {
+    buttons: <>
       {more && <button type="button" className="icon-button subtle" aria-label={t("addProjectMore")} title={t("addProjectMore")} aria-haspopup="menu"
         onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ id: "add", x: box.left, y: box.bottom + 4 }); }}><Icon name="more" /></button>}
       <button type="button" className="icon-button subtle" aria-label={t(chat.addProject ? "addProject" : "addProjectUnavailable")}
         title={t(chat.addProject ? "addProject" : "addProjectUnavailable")} disabled={!chat.addProject}
-        onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="plus" /></button>
-    </div>
+        onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="folderAdd" /></button>
+    </>,
+    form: <>
     {menu && <AddMenu menu={menu} close={() => setMenu(null)} items={[
       chat.cloneProject && { key: "projectClone" as const, run: () => { setValue(""); setForm("clone"); } },
       chat.createProject && { key: "projectNewRepo" as const, run: () => { setValue(""); setForm("new"); } },
@@ -404,7 +420,8 @@ function ProjectHead({ chat, onOpen }: { chat: Chat; onOpen: (id: string | null)
         <button type="submit" className="button primary" disabled={!value.trim()}>{t(form === "clone" ? "projectCloneGo" : "projectNewGo")}</button>
       </div>
     </form>}
-  </>;
+  </>,
+  };
 }
 
 function AddMenu({ menu, close, items }: { menu: Menu; close: () => void; items: ({ key: "projectClone" | "projectNewRepo"; run: () => void } | undefined | false | 0)[] }) {
@@ -494,7 +511,7 @@ function ThreadGroups({ groups: grouped, collapsed, only, setOnly, ...props }: G
             <button type="button" className="button danger" autoFocus onClick={() => { setRemoving(null); void chat.removeProject?.(g.id!); }}>{t("projectRemove")}</button>
           </div>
         </div>}
-        {g.rows.length > 0 && !folded && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} {...props} thread={thread} grouped={g.id !== null} group={`p:${g.id ?? ""}`} />)}</ol>}
+        {g.rows.length > 0 && !folded && <ol className="thread-rows">{g.rows.map((thread) => <ThreadRow key={thread.id} {...props} thread={thread} grouped group={`p:${g.id ?? ""}`} />)}</ol>}
       </section>;
     })}
     {menu && <ProjectMenu chat={chat} menu={menu} close={setMenu} onRename={(id) => setRenaming(id)} onRemove={(id) => setRemoving(id)}
@@ -573,7 +590,7 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, grouped, rowStat
         {status && <span className="thread-live" data-status={status} />}
       </span>
       <span className="thread-stack">
-        <span className="thread-project">{main || thread.pinned ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}
+        <span className="thread-project">{main ? t("mainChat") : thread.pinned ? <><Icon name="pin" />{t("pinnedThread")}</> : project ?? t("product")}
           {badge && <span className="thread-badge">{badge}</span>}</span>
         <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
         <span className="thread-meta" data-snippet={snippet ? true : undefined}>

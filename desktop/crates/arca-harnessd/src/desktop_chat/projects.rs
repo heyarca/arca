@@ -601,10 +601,13 @@ pub(super) fn in_scratch(p: &Value, scratch: Option<&Value>) -> bool {
     scratch.is_some_and(|s| !s["projectId"].is_null() && s["projectId"] == p["thread"]["projectId"])
 }
 
+/// A turn after the last readable snapshot whose own snapshot failed (`error`): files may have
+/// changed unrecorded. `missing` is not a failure: the engine says that for a folder Git doesn't
+/// track, where there are no changes to read at all.
 pub(super) fn missing_changes(p: &Value) -> bool {
     let ready = last_turn(p);
     p["checkpoints"].as_array().into_iter().flatten().any(|c| {
-        c["status"] != "stale"
+        c["status"] == "error"
             && c["appRunOrdinal"]
                 .as_u64()
                 .is_some_and(|n| ready.is_none_or(|last| n > last))
@@ -781,6 +784,10 @@ mod tests {
         );
         assert_eq!(last_turn(&p), Some(2));
         assert!(missing_changes(&p));
+        // A folder Git doesn't track: every snapshot is `missing`, and that is not "couldn't read".
+        let plain = json!({"runs":[{"id":"a","status":"completed"}],"checkpoints":[
+            {"status":"missing","runId":"a","appRunOrdinal":1,"files":[]}]});
+        assert!(!missing_changes(&plain));
         let shell = json!({"projects":[
             {"id":"s","title":"Scratch","workspaceRoot":"/s","archivedAt":null,"createdAt":"2026-12-01T00:00:00Z"},
             {"id":"r","title":"repo","workspaceRoot":"/r","archivedAt":null,"createdAt":"2026-12-01T01:00:00Z"},

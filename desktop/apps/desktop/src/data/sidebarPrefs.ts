@@ -3,9 +3,10 @@
 import { useSyncExternalStore } from "react";
 
 const KEY = "arcaSidebarPrefs";
-/** `onlyProject`: the "show only this project" filter; the sidebar and ⌘1-9 both read it. */
-export type SidebarPrefs = { collapsedProjects: string[]; snoozedOpen: boolean; settledOpen: boolean; onlyProject: string | null };
-const DEFAULTS: SidebarPrefs = { collapsedProjects: [], snoozedOpen: true, settledOpen: false, onlyProject: null };
+/** `onlyProject`: the "show only this project" filter; the sidebar and ⌘1-9 both read it.
+ *  `mainThread`: the one ongoing chat with Arca, pinned on top (Muse's main chat). `historyOpen`: the grey History fold. */
+export type SidebarPrefs = { collapsedProjects: string[]; snoozedOpen: boolean; settledOpen: boolean; onlyProject: string | null; mainThread: string | null; historyOpen: boolean };
+const DEFAULTS: SidebarPrefs = { collapsedProjects: [], snoozedOpen: true, settledOpen: false, onlyProject: null, mainThread: null, historyOpen: false };
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; value: SidebarPrefs } = { raw: null, value: DEFAULTS };
 
@@ -21,6 +22,8 @@ function snapshot(): SidebarPrefs {
       snoozedOpen: parsed.snoozedOpen ?? DEFAULTS.snoozedOpen,
       settledOpen: parsed.settledOpen ?? DEFAULTS.settledOpen,
       onlyProject: typeof parsed.onlyProject === "string" ? parsed.onlyProject : null,
+      mainThread: typeof parsed.mainThread === "string" ? parsed.mainThread : null,
+      historyOpen: parsed.historyOpen === true,
     };
   } catch { /* defaults */ }
   cache = { raw, value };
@@ -38,6 +41,9 @@ export const toggleProjectCollapsed = (id: string, collapsed: boolean) => {
   const rest = snapshot().collapsedProjects.filter((value) => value !== id);
   setSidebarPrefs({ collapsedProjects: collapsed ? [...rest, id] : rest });
 };
+
+/** The main chat's thread id, read outside React (thread grouping is plain functions). */
+export const mainThreadId = () => snapshot().mainThread;
 
 export function useSidebarPrefs(): SidebarPrefs {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, snapshot, () => DEFAULTS);

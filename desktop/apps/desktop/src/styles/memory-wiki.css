@@ -123,3 +123,15 @@
 .memory-notes-primary { border-color: transparent; background: var(--memory-accent); color: #fff; }
 .memory-notes-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); font: 500 13px/18px var(--font); color: var(--dim); }
 .memory-more { margin: 8px 10px 0; }
+
+/* The wiki inside Library's two columns (Memory → Recordings | Wiki): same list column, same detail pane. */
+.memory-lib { --memory-accent: var(--o1); }
+.memory-lib .memory-search { max-width: none; }
+.memory-lib .memory-segments { justify-self: stretch; display: flex; }
+.memory-lib .memory-segments button { flex: 1 1 auto; padding-inline: 6px; }
+.memory-lib .memory-list { flex: 1; min-height: 0; padding: 0 0 24px; border: 0; }
+.memory-lib .memory-detail { overflow-y: auto; }
+@media (max-width: 760px) {
+  .memory-lib[data-detail] .swiftLib-list, .memory-lib:not([data-detail]) .memory-detail { display: none; }
+  .memory-lib .memory-back { display: inline-flex; }
+}

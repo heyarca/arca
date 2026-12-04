@@ -98,6 +98,8 @@ describe("settle, snooze and undo", () => {
     const list = await sidebar();
     await list.findByRole("button", { name: "Active chat" });
     expect(list.queryByRole("button", { name: "Put away" })).toBeNull();
+    expect(list.queryByRole("button", { name: "Later" })).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: labels.history }));
     expect(within(list.getByRole("region", { name: labels.sectionSnoozed })).getByRole("button", { name: "Later" })).toBeTruthy();
     fireEvent.click(within(list.getByRole("region", { name: labels.sectionSettled })).getByRole("button", { name: new RegExp(labels.sectionSettled) }));
     expect(await list.findByRole("button", { name: "Put away" })).toBeTruthy();
@@ -112,6 +114,7 @@ describe("settle, snooze and undo", () => {
     await waitFor(() => expect(calls.find(([, a]) => a.action === "snooze")).toBeTruthy());
     const snooze = calls.find(([, a]) => a.action === "snooze")![1] as { until: string };
     expect(Date.parse(snooze.until) - Date.now()).toBeGreaterThan(2.9 * 3_600_000);
+    fireEvent.click(list.getByRole("button", { name: labels.history }));
     fireEvent.contextMenu(within(list.getByRole("region", { name: labels.sectionSnoozed })).getByRole("button", { name: "Sleeping" }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadWake }));
     await waitFor(() => expect(calls).toContainEqual([hex(2), { action: "unsnooze" }]));
@@ -176,6 +179,7 @@ describe("projects", () => {
     expect(list.queryByRole("button", { name: "Elsewhere" })).toBeNull();
     fireEvent.click(list.getByRole("button", { name: labels.projectFilterClear }));
     expect(await list.findByRole("button", { name: "Elsewhere" })).toBeTruthy();
+    fireEvent.click(list.getByRole("button", { name: labels.history }));
     fireEvent.click(list.getByRole("button", { name: labels.projectsRemoved }));
     fireEvent.click(await list.findByRole("button", { name: labels.projectRestore }));
     await waitFor(() => expect(edits).toContainEqual({ id: "gone", restore: true }));

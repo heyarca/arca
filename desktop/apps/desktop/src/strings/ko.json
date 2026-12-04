@@ -802,7 +802,7 @@
   "executeContext": "대화 맥락:",
   "addProject": "프로젝트 폴더 추가",
   "addProjectUnavailable": "폴더 추가는 Arca Mac 앱에서 돼요",
-  "projectScratch": "스크래치",
+  "projectScratch": "그 밖의 대화",
   "newChatInProject": "{project}에서 새 채팅",
   "runsIn": "실행 위치",
   "runInFolder": "폴더",
@@ -1730,5 +1730,9 @@
   "stashDeleteShort": "지우기",
   "worktreeCleanupConfirm": "변경 없는 미사용 워크트리 {count}개를 지울까요?",
   "worktreeCleanupNone": "지울 워크트리가 없어요.",
-  "saShortcutReserved": "Arca나 macOS가 이미 쓰는 단축키예요."
+  "saShortcutReserved": "Arca나 macOS가 이미 쓰는 단축키예요.",
+  "threads": "쓰레드",
+  "mainChat": "메인 채팅",
+  "mainChatStart": "Arca와 계속 이어지는 대화",
+  "history": "지난 대화"
 }

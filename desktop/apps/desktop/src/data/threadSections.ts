@@ -2,6 +2,7 @@
 // project groups as the Active part). Pure functions over the engine's shell fields, so the list,
 // the ⌘1-9 jump order and the palette all agree on one order.
 import type { ChatThread } from "./contract";
+import { mainThreadId } from "./sidebarPrefs";
 import { isListed, isSettled, isSnoozed, isWorking } from "./threadStatus";
 
 const MAIN_TITLES = ["메인 관제", "main control", "main control tower"];
@@ -12,8 +13,9 @@ export function isBriefingThread(thread: ChatThread) {
   return thread.briefing === true || thread.id === "arca-briefings";
 }
 
-/** The main control thread: flagged by the engine, or titled that way. */
+/** The main chat: the one this Mac chose (sidebar prefs), flagged by the engine, or titled that way. */
 export function isMainThread(thread: ChatThread) {
+  if (thread.id === mainThreadId()) return true;
   const extra = thread as ChatThread & { isMain?: unknown; kind?: unknown; role?: unknown };
   if (extra.isMain === true || str(extra.kind) === "main" || str(extra.role) === "main") return true;
   const title = thread.title.trim().toLocaleLowerCase();

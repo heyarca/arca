@@ -65,10 +65,12 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary }: {
+export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary, chrome }: {
   data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; onOpenChat?: (threadId: string) => void;
   /** Opens Library on one recording, or on the recording search for `null`. */
   onOpenLibrary?: (meetingId: string | null) => void;
+  /** Library's list header (title, search, Recordings | Wiki): the wiki then sits in Library's own two columns. */
+  chrome?: ReactNode;
 }) {
   const { t, lang } = useLanguage();
   const memory = hasMemory(data) ? data : null;
@@ -102,6 +104,32 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const brainEmpty = unavailable || !index || index.entries.length === 0;
   const banner = snap && <NotesBanner snap={snap} brainEmpty={brainEmpty} onConnect={connect} onDisconnect={disconnect} />;
   const noteRows = snap?.notes ?? [];
+  const onSegment = (id: MemorySegment) => { setSegment(id); setQuery(""); setSelection(null); };
+  const list = unavailable && !notesApi ? <Empty text={t("memoryUnavailable")} /> : !(index ?? (unavailable ? EMPTY_INDEX : null)) ? null : searching
+    ? <SearchList index={index ?? EMPTY_INDEX} query={query} notes={notes} noteHits={noteHits} snap={snap} selection={selection} onOpen={open} />
+    : segment === "biography" ? null : <SegmentList memory={memory} index={index ?? EMPTY_INDEX} segment={segment}
+      noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />;
+  const page = selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
+    title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
+    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
+      onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
+      : segment === "biography" && !searching && (memory || notesApi) ? <Biography key={lang} memory={memory} index={index}
+        notes={noteRows.filter((n) => n.section === "biography")} snap={snap} onOpen={open} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
+        : <p className="memory-pick">{t("memoryPick")}</p>;
+  if (chrome) {
+    return <div className="swiftLib memory-lib" data-detail={selection ? "open" : undefined}>
+      <aside className="swiftLib-list">
+        {chrome}
+        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} />
+        <nav className="memory-list" aria-label={searching ? t("memorySearch") : t(SEGMENTS.find((s) => s.id === segment)!.label)}>{list}</nav>
+      </aside>
+      <article className="swiftLib-detail memory-detail" aria-live="polite">
+        {banner}
+        {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
+        {page}
+      </article>
+    </div>;
+  }
   if (segment === "biography" && !searching && !selection && (memory || notesApi)) {
     return <div className="memory">
       <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching}
@@ -145,15 +173,24 @@ function MemoryTop({ data, query, setQuery, segment, searching, onSegment, onOpe
       <header className="memory-top">
         <h1 className="visually-hidden">{t("memory")}</h1>
         <RecentRecordings data={data} onOpenLibrary={onOpenLibrary} real={real} />
-        <label className="memory-search"><Icon name="search" />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("memorySearch")} aria-label={t("memorySearch")} /></label>
-        <div className="memory-segments" role="tablist" aria-label={t("memorySegments")} data-hidden={searching || undefined}>
-          {SEGMENTS.map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={!searching && segment === id}
-            onClick={() => onSegment(id)}>{t(label)}</button>)}
-        </div>
+        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} />
       </header>
   );
+}
+
+function MemoryControls({ query, setQuery, segment, searching, onSegment }: {
+  query: string; setQuery: (q: string) => void; segment: MemorySegment; searching: boolean; onSegment: (id: MemorySegment) => void;
+}) {
+  const { t } = useLanguage();
+  return <>
+    <label className="memory-search"><Icon name="search" />
+      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+        placeholder={t("memorySearch")} aria-label={t("memorySearch")} /></label>
+    <div className="memory-segments" role="tablist" aria-label={t("memorySegments")} data-hidden={searching || undefined}>
+      {SEGMENTS.map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={!searching && segment === id}
+        onClick={() => onSegment(id)}>{t(label)}</button>)}
+    </div>
+  </>;
 }
 
 /** The latest three local meetings, newest first; "See all" opens the Library search. */
