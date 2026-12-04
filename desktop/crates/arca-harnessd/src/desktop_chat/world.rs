@@ -18,21 +18,65 @@ const FAILED_SECS: i64 = 6 * 3600;
 const ROLES: &[(&str, &[&str])] = &[
     (
         "reviewer",
-        &["review", "eval", "verif", "test", "audit", "qa", "검수", "검증", "리뷰", "평가", "테스트"],
+        &[
+            "review",
+            "eval",
+            "verif",
+            "test",
+            "audit",
+            "qa",
+            "검수",
+            "검증",
+            "리뷰",
+            "평가",
+            "테스트",
+        ],
     ),
     (
         "content",
         &[
-            "render", "video", "reel", "image", "content", "thumbnail", "shoot", "영상", "릴스", "이미지", "콘텐츠", "썸네일", "촬영",
+            "render",
+            "video",
+            "reel",
+            "image",
+            "content",
+            "thumbnail",
+            "shoot",
+            "영상",
+            "릴스",
+            "이미지",
+            "콘텐츠",
+            "썸네일",
+            "촬영",
         ],
     ),
     (
         "researcher",
-        &["research", "survey", "benchmark", "investigat", "리서치", "조사", "벤치마크", "분석"],
+        &[
+            "research",
+            "survey",
+            "benchmark",
+            "investigat",
+            "리서치",
+            "조사",
+            "벤치마크",
+            "분석",
+        ],
     ),
     (
         "ops",
-        &["deploy", "release", "infra", "ci", "ops", "ship", "배포", "릴리스", "인프라", "운영"],
+        &[
+            "deploy",
+            "release",
+            "infra",
+            "ci",
+            "ops",
+            "ship",
+            "배포",
+            "릴리스",
+            "인프라",
+            "운영",
+        ],
     ),
 ];
 
@@ -40,15 +84,23 @@ fn matches(text: &str, keyword: &str) -> bool {
     if !keyword.is_ascii() {
         return text.contains(keyword);
     }
-    text.split(|c: char| !c.is_alphanumeric())
-        .any(|word| if keyword.len() <= 3 { word == keyword } else { word.starts_with(keyword) })
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        if keyword.len() <= 3 {
+            word == keyword
+        } else {
+            word.starts_with(keyword)
+        }
+    })
 }
 
 /// A role from the thread title, then from its last line when the title says nothing.
 pub(super) fn role(title: &str, last_line: &str) -> &'static str {
     for text in [title, last_line] {
         let text = text.to_lowercase();
-        if let Some((role, _)) = ROLES.iter().find(|(_, words)| words.iter().any(|w| matches(&text, w))) {
+        if let Some((role, _)) = ROLES
+            .iter()
+            .find(|(_, words)| words.iter().any(|w| matches(&text, w)))
+        {
             return role;
         }
     }
@@ -56,27 +108,45 @@ pub(super) fn role(title: &str, last_line: &str) -> &'static str {
 }
 
 fn at(value: &Value) -> Option<OffsetDateTime> {
-    OffsetDateTime::parse(value.as_str()?, &time::format_description::well_known::Rfc3339).ok()
+    OffsetDateTime::parse(
+        value.as_str()?,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()
 }
 
 fn clip(text: &str, chars: usize) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(chars).collect()
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(chars)
+        .collect()
 }
 
 /// What the little Arca is doing. Order of priority: waiting on the person, working, failed,
 /// just finished, otherwise sitting.
 fn status(t: &Value, now: OffsetDateTime) -> &'static str {
-    if t["pendingRuntimeRequest"].is_object() && t["pendingRuntimeRequest"]["kind"] != "auth_refresh" {
+    if t["pendingRuntimeRequest"].is_object()
+        && t["pendingRuntimeRequest"]["kind"] != "auth_refresh"
+    {
         return "approval";
     }
     let run = t["status"].as_str().unwrap_or("idle");
-    if matches!(run, "running" | "waiting" | "preparing" | "starting" | "queued") && t["blockedOnThreadWait"] != true {
+    if matches!(
+        run,
+        "running" | "waiting" | "preparing" | "starting" | "queued"
+    ) && t["blockedOnThreadWait"] != true
+    {
         return "working";
     }
     let done = at(&t["latestRunCompletedAt"]).or_else(|| at(&t["updatedAt"]));
     let age = done.map(|d| (now - d).whole_seconds());
     let seen = at(&t["lastVisitedAt"]);
-    if run == "failed" && age.is_some_and(|a| a < FAILED_SECS) && seen.zip(done).is_none_or(|(seen, done)| done > seen) {
+    if run == "failed"
+        && age.is_some_and(|a| a < FAILED_SECS)
+        && seen.zip(done).is_none_or(|(seen, done)| done > seen)
+    {
         return "failed";
     }
     if run == "completed" && age.is_some_and(|a| a < DONE_SECS) {
@@ -140,6 +210,7 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
                 "role": role(&title, &last_line),
                 "status": state,
                 "startedAt": started,
+                "updatedAt": t["updatedAt"],
                 "parentId": if subagent { t["lineage"]["parentThreadId"].clone() } else { Value::Null },
                 "lastLine": last_line,
             });
@@ -163,7 +234,10 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
         .into_iter()
         .map(|project| {
             let agents = by_project.remove(&project).unwrap_or_default();
-            let title = project.as_deref().and_then(|id| titles.get(id)).map(|t| clip(t, 60));
+            let title = project
+                .as_deref()
+                .and_then(|id| titles.get(id))
+                .map(|t| clip(t, 60));
             json!({"id": project.as_deref().unwrap_or("loose"), "title": title, "agents": agents})
         })
         .collect();
@@ -172,7 +246,11 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
 
 pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    Ok(Json(departments(&shell, s.memory.memory_thread().as_deref(), OffsetDateTime::now_utc())))
+    Ok(Json(departments(
+        &shell,
+        s.memory.memory_thread().as_deref(),
+        OffsetDateTime::now_utc(),
+    )))
 }
 
 #[cfg(test)]
@@ -180,7 +258,11 @@ mod tests {
     use super::*;
 
     fn now() -> OffsetDateTime {
-        OffsetDateTime::parse("2026-12-04T10:00:00Z", &time::format_description::well_known::Rfc3339).unwrap()
+        OffsetDateTime::parse(
+            "2026-12-04T10:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
     }
     fn id(n: u8) -> String {
         format!("{n:02x}").repeat(32)
@@ -198,11 +280,23 @@ mod tests {
     #[test]
     fn roles_follow_the_title_then_the_last_line() {
         for (title, expected) in [
-            ("Review the diff", "reviewer"), ("eval run 3", "reviewer"), ("verify checkout", "reviewer"), ("테스트 돌리기", "reviewer"),
-            ("Render the reel", "content"), ("영상 편집", "content"), ("thumbnail pass", "content"),
-            ("Research pricing", "researcher"), ("벤치마크 정리", "researcher"), ("Survey tools", "researcher"),
-            ("Deploy to prod", "ops"), ("release notes", "ops"), ("CI is red", "ops"), ("인프라 점검", "ops"),
-            ("Add dark mode", "builder"), ("Fix login", "builder"), ("", "builder"),
+            ("Review the diff", "reviewer"),
+            ("eval run 3", "reviewer"),
+            ("verify checkout", "reviewer"),
+            ("테스트 돌리기", "reviewer"),
+            ("Render the reel", "content"),
+            ("영상 편집", "content"),
+            ("thumbnail pass", "content"),
+            ("Research pricing", "researcher"),
+            ("벤치마크 정리", "researcher"),
+            ("Survey tools", "researcher"),
+            ("Deploy to prod", "ops"),
+            ("release notes", "ops"),
+            ("CI is red", "ops"),
+            ("인프라 점검", "ops"),
+            ("Add dark mode", "builder"),
+            ("Fix login", "builder"),
+            ("", "builder"),
         ] {
             assert_eq!(role(title, ""), expected, "{title}");
         }
@@ -219,7 +313,8 @@ mod tests {
         let n = now();
         let mut t = thread(1, "x", "p", "running", "2026-12-04T09:59:00Z");
         assert_eq!(status(&t, n), "working");
-        t["pendingRuntimeRequest"] = json!({"kind": "approval", "createdAt": "2026-12-04T09:59:00Z"});
+        t["pendingRuntimeRequest"] =
+            json!({"kind": "approval", "createdAt": "2026-12-04T09:59:00Z"});
         assert_eq!(status(&t, n), "approval");
         t["pendingRuntimeRequest"] = json!({"kind": "auth_refresh"});
         assert_eq!(status(&t, n), "working");
@@ -233,12 +328,21 @@ mod tests {
         assert_eq!(status(&t, n), "done");
         t["latestRunCompletedAt"] = json!("2026-12-04T09:50:00Z");
         assert_eq!(status(&t, n), "idle");
-        assert_eq!(status(&thread(4, "x", "p", "idle", "2026-12-04T09:00:00Z"), n), "idle");
+        assert_eq!(
+            status(&thread(4, "x", "p", "idle", "2026-12-04T09:00:00Z"), n),
+            "idle"
+        );
     }
 
     #[test]
     fn departments_group_by_project_busiest_first() {
-        let mut sub = thread(5, "Verify the build", "p1", "running", "2026-12-04T09:59:50Z");
+        let mut sub = thread(
+            5,
+            "Verify the build",
+            "p1",
+            "running",
+            "2026-12-04T09:59:50Z",
+        );
         sub["lineage"] = json!({"parentThreadId": id(1), "relationshipToParent": "subagent", "rootThreadId": id(1)});
         let mut archived = thread(6, "old", "p1", "idle", "2026-12-04T09:00:00Z");
         archived["archivedAt"] = json!("2026-12-04T09:10:00Z");
@@ -262,17 +366,34 @@ mod tests {
         let hidden = id(11);
         let out = departments(&shell, Some(&hidden), now());
         let rows = out["departments"].as_array().unwrap();
-        let names: Vec<_> = rows.iter().map(|d| (d["id"].as_str().unwrap(), d["agents"].as_array().unwrap().len())).collect();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|d| {
+                (
+                    d["id"].as_str().unwrap(),
+                    d["agents"].as_array().unwrap().len(),
+                )
+            })
+            .collect();
         // Both p1 and p2 have a working agent; p1's is newer, so p1 comes first. Idle ones follow.
         assert_eq!(names, vec![("p1", 2), ("p2", 1), ("loose", 1)], "{out}");
         let p1 = &rows[0];
         assert_eq!(p1["title"], "Arca app");
-        assert_eq!(p1["agents"][0]["id"], id(5), "the working sub-agent sits first");
+        assert_eq!(
+            p1["agents"][0]["id"],
+            id(5),
+            "the working sub-agent sits first"
+        );
         assert_eq!(p1["agents"][0]["parentId"], id(1));
         assert_eq!(p1["agents"][0]["role"], "reviewer");
+        assert_eq!(p1["agents"][0]["updatedAt"], "2026-12-04T09:59:50Z");
         assert_eq!(p1["agents"][1]["parentId"], Value::Null);
         assert_eq!(p1["agents"][1]["lastLine"], "done with the thing");
-        assert_eq!(rows[2]["title"], Value::Null, "loose chats carry no department title");
+        assert_eq!(
+            rows[2]["title"],
+            Value::Null,
+            "loose chats carry no department title"
+        );
         assert_eq!(rows[2]["agents"][0]["title"], "Loose");
         assert_eq!(rows[1]["agents"][0]["role"], "content");
         assert_eq!(rows[1]["agents"][0]["model"], "claude-opus-5-5");
@@ -281,8 +402,13 @@ mod tests {
 
     #[test]
     fn the_floor_is_capped() {
-        let threads: Vec<_> = (0u8..=250).map(|n| thread(n, "t", "p", "idle", "2026-12-04T09:00:00Z")).collect();
+        let threads: Vec<_> = (0u8..=250)
+            .map(|n| thread(n, "t", "p", "idle", "2026-12-04T09:00:00Z"))
+            .collect();
         let out = departments(&json!({"projects": [], "threads": threads}), None, now());
-        assert_eq!(out["departments"][0]["agents"].as_array().unwrap().len(), MAX_AGENTS);
+        assert_eq!(
+            out["departments"][0]["agents"].as_array().unwrap().len(),
+            MAX_AGENTS
+        );
     }
 }

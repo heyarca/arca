@@ -65,7 +65,7 @@ export type WorldAgent = {
   id: string; title: string; model: string | null; provider: string | null;
   role: "builder" | "reviewer" | "content" | "researcher" | "ops";
   status: "working" | "approval" | "failed" | "done" | "idle";
-  startedAt: string | null; parentId: string | null; lastLine: string;
+  startedAt: string | null; updatedAt: string | null; parentId: string | null; lastLine: string;
 };
 /** A project as a department; `title` is null for chats that belong to no project. */
 export type WorldDepartment = { id: string; title: string | null; agents: WorldAgent[] };

@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { Sample } from "../components/Sample";
+import { WorldFloor } from "../components/WorldFloor";
 import { WorldScene } from "../components/WorldScene";
-import type { DesktopData, PromiseCounts, SkillEntry } from "../data/contract";
+import type { DesktopData, PromiseCounts } from "../data/contract";
 import type { HarnessData, RunListItem } from "../data/harness";
 import { useLocalToday, localDateOffset, type MeetingRow } from "../data/localMeetings";
 import { progress, REPAIRS, type ProgressSource, type RepairId } from "../data/progress";
 import { samples } from "../data/samples";
 import { useSource } from "../data/useSource";
+import { useWorldAgents } from "../data/useWorldAgents";
 import type { useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -16,15 +18,11 @@ import "../styles/insights.css";
 import "../styles/connect.css";
 import "../styles/world.css";
 
-// World: my Arca and the world it lives in, then Explore and the skills market.
-// The Arca grows from real counts on this Mac (chats, active days, recordings, finished runs, kept
-// promises); a source this host cannot read is left out, never shown as zero. Each level repairs a
-// piece of the world. Explore needs sharing between Arcas, which does not exist yet, so it is a
-// tagged sample. The market is the built-in skill catalog (all included, nothing to buy yet).
-const REQUIREMENT_KEYS: Record<SkillEntry["requirement"]["kind"], StringKey> = {
-  none: "worldNeedsNothing", anthropic: "worldNeedsAi", openAi: "worldNeedsAi",
-  connector: "worldNeedsConnector", screenRecording: "worldNeedsScreen",
-};
+// World: the city my Arca runs. Each project is a department with the agents working in it (from the
+// daemon's threads and sub-agents), then my Arca's level and what it earned. The Arca grows from real
+// counts on this Mac (chats, active days, recordings, finished runs, kept promises); a source this host
+// cannot read is left out, never shown as zero. Each level repairs a piece of the world. Explore, at the
+// bottom, is other Arcas' skill books: made-up samples bundled here (no sign-in, no network), tagged.
 const SOURCE_KEYS: Record<ProgressSource, StringKey> = {
   chats: "worldSourceChats", days: "worldSourceDays", recordings: "worldSourceRecordings", runs: "worldSourceRuns", promises: "worldSourcePromises",
 };
@@ -70,11 +68,14 @@ function useCountUp(target: number) {
   return shown;
 }
 
-export function World({ data, chat, harness, seed = "local", onTry }: {
+export function World({ data, chat, harness, seed = "local", onTry, onOpen }: {
   data: DesktopData; chat: ReturnType<typeof useChat>; harness?: HarnessData; seed?: string; onTry: (prompt: string) => void;
+  /** Opens an agent's thread (a click on its little Arca). */
+  onOpen?: (threadId: string) => void;
 }) {
   const { lang, t } = useLanguage();
-  const [skills, setSkills] = useState<SkillEntry[] | null>(null);
+  const [scenePaused, setScenePaused] = useState(false);
+  const departments = useWorldAgents(data, scenePaused);
   const today = useLocalToday();
   // null while loading; "error" when the source failed (left out, never shown as zero).
   const [meetings, setMeetings] = useState<MeetingRow[] | "error" | null>(null);
@@ -82,15 +83,6 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
   const promises = useSource<PromiseCounts>(data.promiseCounts, "promise counts");
   const readRuns = useMemo(() => harness ? () => harness.listRuns() : undefined, [harness]);
   const runs = useSource<RunListItem[]>(readRuns, "runs");
-  useEffect(() => {
-    let current = true;
-    if (data.skillCatalog) void Promise.resolve().then(() => data.skillCatalog!()).then(
-      (rows) => { if (current) setSkills(rows); },
-      (error: unknown) => { console.warn("Arca world: the skill catalog could not be read", error); if (current) setSkills([]); },
-    );
-    else setSkills([]);
-    return () => { current = false; };
-  }, [data]);
   useEffect(() => {
     let current = true;
     if (data.chatActivityDays) void data.chatActivityDays().then(
@@ -134,11 +126,16 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
   const xp = useCountUp(grown.xp);
   const nextRepair = REPAIRS.find((repair) => repair.level > grown.level);
   const example = samples(lang);
+  const floorRows = Array.isArray(departments) ? departments.filter((department) => department.agents.length > 0) : [];
+  const hasFloor = floorRows.length > 0;
   return (
     <div className="insights world">
       <header className="insights-header"><h1>{t("world")}</h1></header>
       <section className="world-home" aria-label={t("worldMyArca")}>
-        <WorldScene level={grown.level} seed={seed} label={fill("worldSceneLabel", { level: grown.level })} />
+        <WorldScene level={grown.level} seed={seed} label={fill("worldSceneLabel", { level: grown.level })} onPaused={setScenePaused}>
+          {hasFloor ? <WorldFloor departments={floorRows} onOpen={onOpen} /> : undefined}
+        </WorldScene>
+        {!hasFloor && departments !== undefined && <p className="world-empty-hint">{t("worldEmptyHint")}</p>}
         {ready && <div className="world-level">
           <div className="world-level-main">
             <p className="world-level-head">
@@ -183,35 +180,25 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
           })}</ul>
         </section>
       </div>}
+      {departments !== undefined && !hasFloor && <section className="world-section" aria-label={t("worldFloorSample")}>
+        <Sample hint={t("worldFloorSampleHint")} label={t("worldFloorSample")}><WorldFloor departments={example.floor} sample /></Sample>
+      </section>}
       <section className="world-section" aria-label={t("worldExplore")}>
-        <h2>{t("worldExplore")}</h2>
+        <div className="world-explore-head">
+          <h2>{t("worldExplore")}</h2>
+          <span className="sample-tag" title={t("sampleArcasConnect")}>{t("sampleTag")}</span>
+        </div>
         <p className="connect-note">{t("worldExploreDetail")}</p>
-        <Sample hint={t("sampleArcasConnect")} label={t("worldExplore")}>
-          <ul className="world-arcas">{example.arcas.map((arca) => <li key={arca.owner} className="world-arca">
-            <ArcaPet size="card" colorId={arca.color} />
-            <span className="world-arca-owner">{arca.owner}</span>
-            <span className="world-arca-level">{fill("worldExploreLevel", { level: arca.level })}</span>
-            <p>{arca.building}</p>
-            <ul className="world-chips">{arca.skills.map((skill) => <li key={skill}>{skill}</li>)}</ul>
+        <ul className="world-arcas">{example.arcas.map((arca) => <li key={arca.handle} className="world-arca">
+          <ArcaPet size="card" colorId={arca.color} />
+          <span className="world-arca-owner">{arca.handle}</span>
+          <span className="world-arca-level">{fill("worldExploreLevel", { level: arca.level })}</span>
+          <p className="world-arca-does">{arca.does}</p>
+          <ul className="world-book" aria-label={`${arca.handle} · ${t("worldSkillBook")}`}>{arca.book.map((skill) => <li key={skill.name}>
+            <span className="world-book-name">{skill.name}</span>
+            <button type="button" className="world-try" onClick={() => onTry(skill.prompt)}><Icon name="bolt" /><span>{t("worldTry")}</span></button>
           </li>)}</ul>
-        </Sample>
-      </section>
-      <section className="world-section" aria-label={t("worldSkills")}>
-        <h2>{t("worldSkills")}</h2>
-        <p className="connect-note">{t("worldSkillsDetail")}</p>
-        {skills === null ? <div className="workspace-skeleton" aria-hidden="true" />
-          : skills.length === 0 ? <p className="quest-note">{t("worldSkillsEmpty")}</p>
-            : <ul className="world-skills">{skills.map((skill) => {
-              const prompt = lang === "ko" ? skill.tryPromptKo : skill.tryPromptEn;
-              return <li key={skill.id} className="world-skill">
-                <h3>{lang === "ko" ? skill.nameKo : skill.nameEn}</h3>
-                <p>{lang === "ko" ? skill.blurbKo : skill.blurbEn}</p>
-                <div className="world-skill-foot">
-                  <span className="world-tag">{t(REQUIREMENT_KEYS[skill.requirement.kind])}</span>
-                  {prompt && <button type="button" className="world-try" onClick={() => onTry(prompt)}><Icon name="bolt" /><span>{t("worldTry")}</span></button>}
-                </div>
-              </li>;
-            })}</ul>}
+        </li>)}</ul>
       </section>
     </div>
   );

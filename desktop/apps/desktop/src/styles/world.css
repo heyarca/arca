@@ -1,5 +1,5 @@
-/* World: my Arca's home (a quiet, overgrown city after the end), what it earned, what came back,
-   then Explore and the skills market. The scene is muted sage and dust; orange is the Arca alone. */
+/* World: the city my Arca runs (a quiet, overgrown city after the end, with a floor of agents on it),
+   what it earned, what came back, then Explore. The scene is muted sage and dust; orange is the Arca alone. */
 .world { --w-ease: cubic-bezier(.22, 1, .36, 1); }
 /* The page scrolls; its blocks keep their height instead of shrinking (the scene clips its art). */
 .world > * { flex: none; }
@@ -9,19 +9,22 @@
   --w-sky1: #c7d6d4; --w-sky2: #e2e1d5; --w-sky3: #f0e5d1; --w-sun: #fff6df; --w-haze: #ffffff;
   --w-far2: #c1cac6; --w-far: #a7b3b0; --w-mid: #8b9895; --w-ground: #b6ae9c; --w-ground2: #a39b88;
   --w-leaf: #5e8a5c; --w-petal: #f6f1e4; --w-light: #ffe6a3; --w-cloth: #7b9592; --w-pole: #6b6a62; --w-mote: #ffffff; --w-star: transparent; }
+.world-floor[data-sample] { --w-far: #a7b3b0; --w-mid: #8b9895; --w-pole: #6b6a62; --w-light: #ffe6a3; --w-ground2: #a39b88; }
 .world-scene[data-grass] { --w-ground: #a9b297; --w-ground2: #8e9d7e; }
-.world-scene svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.world-scene > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-appearance="light"]) .world-scene {
     --w-sky1: #0a1317; --w-sky2: #13232a; --w-sky3: #22363b; --w-sun: #dce8e4; --w-haze: #2e4a50;
     --w-far2: #172429; --w-far: #1c2d33; --w-mid: #25383e; --w-ground: #262c29; --w-ground2: #1d2321;
     --w-leaf: #4a7a58; --w-petal: #d9e2dc; --w-light: #ffd98c; --w-cloth: #3d5655; --w-pole: #4b5a58; --w-mote: #ffe7a6; --w-star: #e9f1ee; }
+  :root:not([data-appearance="light"]) .world-floor[data-sample] { --w-far: #1c2d33; --w-mid: #25383e; --w-pole: #4b5a58; --w-light: #ffd98c; --w-ground2: #1d2321; }
   :root:not([data-appearance="light"]) .world-scene[data-grass] { --w-ground: #1f2f2a; --w-ground2: #18251f; }
 }
 :root[data-appearance="dark"] .world-scene {
   --w-sky1: #0a1317; --w-sky2: #13232a; --w-sky3: #22363b; --w-sun: #dce8e4; --w-haze: #2e4a50;
   --w-far2: #172429; --w-far: #1c2d33; --w-mid: #25383e; --w-ground: #262c29; --w-ground2: #1d2321;
   --w-leaf: #4a7a58; --w-petal: #d9e2dc; --w-light: #ffd98c; --w-cloth: #3d5655; --w-pole: #4b5a58; --w-mote: #ffe7a6; --w-star: #e9f1ee; }
+:root[data-appearance="dark"] .world-floor[data-sample] { --w-far: #1c2d33; --w-mid: #25383e; --w-pole: #4b5a58; --w-light: #ffd98c; --w-ground2: #1d2321; }
 :root[data-appearance="dark"] .world-scene[data-grass] { --w-ground: #1f2f2a; --w-ground2: #18251f; }
 
 .w-ground { transition: fill 1.2s ease; }
@@ -98,18 +101,19 @@
 
 .world-section { display: grid; gap: 8px; margin-bottom: 24px; }
 .world-section h2 { font: 600 16px/20px var(--font); letter-spacing: -.16px; }
-.world-arcas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 10px; }
-.world-arca { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; padding: 14px 16px; border-radius: 20px; background: var(--surface); }
-.world-arca .arca-pet { grid-row: span 2; width: 46px; height: 46px; }
-.world-arca-owner { font: 600 15px/20px var(--font); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.world-arca-level { font: 500 12px/16px var(--font); color: var(--mute); }
-.world-arca p { grid-column: 1 / -1; font: 400 14px/20px var(--font); color: var(--dim); }
-.world-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 2px 0 0; padding: 0; }
-.world-chips li { padding: 3px 10px; border-radius: 999px; background: var(--surface2); font: 500 12px/16px var(--font); color: var(--dim); }
 
-.world-skills { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 10px; }
-.world-skill { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 14px 16px; border-radius: 20px; background: var(--surface); }
-.world-skill h3 { font: 600 15px/20px var(--font); }
-.world-skill p { color: var(--dim); font: 400 14px/20px var(--font); }
-.world-skill-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
-.world-tag { font: 500 12px/16px var(--font); color: var(--mute); }
+/* Explore: other Arcas, each with a small skill book. */
+.world-arcas { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.world-arca { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-content: start; padding: 16px; border-radius: 22px; background: var(--surface); }
+.world-arca .arca-pet { grid-row: span 2; width: 50px; height: 50px; }
+.world-arca-owner { align-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 15px/20px var(--font); letter-spacing: -.1px; }
+.world-arca-level { align-self: start; font: 500 12px/16px var(--font); color: var(--mute); }
+.world-arca-does { grid-column: 1 / -1; margin: 8px 0 10px; font: 400 14px/20px var(--font); color: var(--dim); }
+.world-book { grid-column: 1 / -1; list-style: none; margin: 0; padding: 4px 0 0; display: grid; border-top: 1px solid var(--line); }
+.world-book li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--line); }
+.world-book li:last-child { border-bottom: 0; }
+.world-book-name { min-width: 0; font: 500 14px/20px var(--font); }
+.world-book .world-try { flex: none; }
+.world-book-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0; font: 600 12px/16px var(--font); color: var(--mute); letter-spacing: .02em; }
+.world-explore-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.world-empty-hint { margin: 0; padding: 14px 20px 0; font: 500 14px/20px var(--font); color: var(--dim); }

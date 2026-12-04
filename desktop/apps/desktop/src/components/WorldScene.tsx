@@ -12,7 +12,7 @@ import { litShare } from "../data/progress";
 const W = 1200;
 const H = 420;
 
-function random(seed: string) {
+export function random(seed: string) {
   let h = 2166136261;
   for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   return () => {
@@ -83,7 +83,7 @@ function useWorld(seed: string) {
 }
 
 /** Paused while the page is hidden or the scene is off screen. */
-function usePaused(target: React.RefObject<Element | null>) {
+export function usePaused(target: React.RefObject<Element | null>) {
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
   const [away, setAway] = useState(false);
   useEffect(() => {
@@ -101,10 +101,17 @@ function usePaused(target: React.RefObject<Element | null>) {
   return hidden || away;
 }
 
-export function WorldScene({ level, seed, label }: { level: number; seed: string; label: string }) {
+export function WorldScene({ level, seed, label, children, onPaused }: {
+  level: number; seed: string; label: string;
+  /** The department floor, drawn over the city. Without it my Arca stands alone in the middle. */
+  children?: React.ReactNode;
+  /** Reports when the scene is hidden or scrolled away, so the floor can stop reading. */
+  onPaused?: (paused: boolean) => void;
+}) {
   const world = useWorld(seed);
   const root = useRef<HTMLDivElement>(null);
   const paused = usePaused(root);
+  useEffect(() => onPaused?.(paused), [paused, onPaused]);
   // The world wakes up on open: grass grows and lights fade in from the first frame.
   const [awake, setAwake] = useState(false);
   useEffect(() => { const id = requestAnimationFrame(() => setAwake(true)); return () => cancelAnimationFrame(id); }, []);
@@ -131,7 +138,7 @@ export function WorldScene({ level, seed, label }: { level: number; seed: string
   const depth = (value: number) => ({ "--depth": value }) as CSSProperties;
   return (
     <div ref={root} className="world-scene" data-paused={paused || undefined} data-awake={awake || undefined}
-      data-grass={on(2)} onPointerMove={move} onPointerLeave={leave}>
+      data-floor={children ? "" : undefined} data-grass={on(2)} onPointerMove={move} onPointerLeave={leave}>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMax slice" role="img" aria-label={label}>
         <defs>
           <linearGradient id="w-sky" x1="0" y1="0" x2="0" y2="1">
@@ -220,13 +227,14 @@ export function WorldScene({ level, seed, label }: { level: number; seed: string
               </g>
             </g>)}
           </g>
-          <foreignObject x="534" y="244" width="132" height="132" className="w-pet">
+          {!children && <foreignObject x="534" y="244" width="132" height="132" className="w-pet">
             <div className="world-pet"><ArcaPet size="hero" mood="idle" /></div>
-          </foreignObject>
+          </foreignObject>}
           <g className="w-motes" fill="var(--w-mote)">{world.motes.map((m, i) => <circle key={i} cx={m.x} cy={m.y} r={m.r}
             style={{ animationDelay: `${m.delay}s`, animationDuration: `${m.dur.toFixed(1)}s` }} />)}</g>
         </g>
       </svg>
+      {children}
     </div>
   );
 }
