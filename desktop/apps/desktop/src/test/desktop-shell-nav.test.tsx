@@ -35,6 +35,81 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
+  it("opens project skill links from /agent-skills without sending a chat message", async () => {
+    const preview = vi.fn(async () => ({ skills: [] }));
+    const link = vi.fn(preview);
+    const send = vi.fn();
+    const project = { id: "app", title: "Arca project", workspaceRoot: "/fixture/arca" };
+    const session = thread("p", "Review", { projectId: project.id });
+    render(<App data={fixtureData({
+      listProjects: async () => [project],
+      listChatThreads: async () => [session],
+      readChatThread: async () => session,
+      sendChatMessage: send,
+      agentSkillLinks: { preview, link },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    expect(send).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it("keeps the chat's project for /agent-skills while the project list is still loading", async () => {
+    const preview = vi.fn(async () => ({ skills: [] }));
+    const project = { id: "app", title: "Arca project", workspaceRoot: "/fixture/arca" };
+    const session = thread("p", "Review", { projectId: project.id });
+    let listed!: (projects: typeof project[]) => void;
+    render(<App data={fixtureData({
+      listProjects: () => new Promise((resolve) => { listed = resolve; }),
+      listChatThreads: async () => [session],
+      readChatThread: async () => session,
+      agentSkillLinks: { preview, link: vi.fn() },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    await screen.findByRole("heading", { name: labels.worldAgentSkills });
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => listed([project]));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: labels.worldAgentSkillsProject }).value).toBe(project.id);
+  });
+
+  it("opens and focuses Agent Skills from Scratch without waiting for a project", async () => {
+    const preview = vi.fn();
+    const send = vi.fn();
+    const scratch = thread("scratch-thread", "Scratch notes", { projectId: "unlisted-project" });
+    render(<App data={fixtureData({
+      listProjects: async () => [],
+      listChatThreads: async () => [scratch],
+      readChatThread: async () => scratch,
+      sendChatMessage: send,
+      agentSkillLinks: { preview, link: vi.fn() },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Scratch notes" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    const heading = await screen.findByRole("heading", { name: labels.worldAgentSkills });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(screen.getByText(labels.worldAgentSkillsNoProjects)).toBeTruthy();
+    expect(preview).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("pins the main control thread first, reads optional engine fields, and jumps with ⌘1…⌘9", async () => {
     render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));

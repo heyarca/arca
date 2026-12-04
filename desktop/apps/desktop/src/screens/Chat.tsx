@@ -69,8 +69,10 @@ const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", 
 const REPLIED = "arcaFirstReplyDone";
 function readReplied() { try { return localStorage.getItem(REPLIED) === "1"; } catch { return false; } }
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, welcomeExtra, owner = "local" }: {
+export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, onAgentSkills, welcomeExtra, owner = "local" }: {
   data: DesktopData; chat: ChatState; onRecord?: () => void;
+  /** `/agent-skills`: opens World's Agent Skills for this chat's project. */
+  onAgentSkills?: (projectId: string | undefined) => void;
   draft?: string;
   onDraftUsed?: () => void;
   /** Opens a normal new chat with the composer pre-filled (the briefing "Ask about this" draft). */
@@ -394,6 +396,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       terminal: () => setTerminal((was) => !was),
       diff: thread && data.threadDiff ? () => press("diff") : undefined,
       commit: thread && data.runGit ? () => press("commit") : undefined,
+      // The panel checks the id against the project list itself, which may still be loading here.
+      "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(projectId ?? undefined) : undefined,
     },
   };
   return (<>

@@ -223,6 +223,11 @@ export type SkillEntry = {
   tryPromptKo: string | null; tryPromptEn: string | null;
 };
 
+/** Project skills detected in .agents/skills and their Claude Code link status. */
+export type AgentSkillLinks = {
+  skills: { name: string; source: string; target: string; status: "ready" | "linked" | "conflict" }[];
+};
+
 /** Where the composer's `@` and `/` menus look: the open thread's folder, else the chosen project's. */
 export type ComposerScope = { threadId?: string | null; projectId?: string | null; provider?: string | null };
 export type ComposerFile = { path: string; kind: "file" | "directory" };
@@ -376,6 +381,10 @@ export interface DesktopData {
   promiseCounts?(): Promise<PromiseCounts>;
   /** GET /v3/skills: the built-in skill catalog. */
   skillCatalog?(): Promise<SkillEntry[]>;
+  agentSkillLinks?: {
+    preview(projectId: string): Promise<AgentSkillLinks>;
+    link(projectId: string, name: string): Promise<AgentSkillLinks>;
+  };
   /** The macOS share menu (Messages, Mail, AirDrop…) for a piece of text. */
   shareText?(text: string): Promise<void>;
 }

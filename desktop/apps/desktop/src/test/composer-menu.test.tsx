@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "../components/Composer";
 import type { ComposerMenuSource } from "../components/ComposerMenu";
+import type { ComposerAttachment } from "../data/attachments";
 import { detectTrigger, fileLink, serializeMentions } from "../data/composerMenu";
 import type { ComposerScope } from "../data/contract";
 import { catalogs } from "../strings/catalog";
@@ -118,6 +119,98 @@ describe("composer @ and / menus", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(field().value).toBe("Show me what you know");
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("runs an Arca command typed out in full instead of sending it as text", async () => {
+    const send = vi.fn();
+    const terminal = vi.fn();
+    const { menu } = source({}, { terminal });
+    render(<Composer onSend={send} menu={menu} />);
+    // The menu closes after the space, so Enter submits the field.
+    type("/terminal ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(terminal).toHaveBeenCalledOnce();
+    expect(field().value).toBe("");
+    type("/terminal");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(terminal).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    // Prose that mentions a command, and a command this chat cannot run, still go out as text.
+    type("open /terminal later ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    type("/commit ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    type("/constructor ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(send.mock.calls.map(([text]) => text)).toEqual(["open /terminal later ", "/commit ", "/constructor "]);
+    expect(terminal).toHaveBeenCalledTimes(2);
+  });
+
+  it("with files attached, runs a typed command that stays in the chat and sends one that would leave it", async () => {
+    const send = vi.fn();
+    const terminal = vi.fn();
+    const newChat = vi.fn();
+    const { menu } = source({}, { terminal, new: newChat });
+    const file = { key: "a", type: "file" as const, name: "notes.txt", mimeType: "text/plain", file: new Blob(["x"]) } as unknown as ComposerAttachment;
+    render(<Composer onSend={send} menu={menu} attachments={[file]} />);
+    type("/terminal ");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(terminal).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    type("/new ");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(newChat).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([text]) => text)).toEqual(["/new "]);
+  });
+
+  it("offers navigation only when the slash token is the entire draft", async () => {
+    const openSkills = vi.fn();
+    const newChat = vi.fn();
+    const send = vi.fn(() => false);
+    const { menu } = source({}, { new: newChat, "agent-skills": openSkills });
+    render(<Composer onSend={send} menu={menu} />);
+
+    type("/");
+    await waitFor(() => expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/new/), expect.stringMatching(/^\/agent-skills/)])));
+    type("keep this /");
+    expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/review/)]));
+    expect(options()).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/new|^\/agent-skills/)]));
+
+    for (const command of ["/new", "/agent-skills"]) {
+      const draft = "keep this " + command;
+      type(draft);
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(send).toHaveBeenLastCalledWith(draft);
+      expect(field().value).toBe(draft);
+    }
+    // A caret at the end of the command does not make later draft text disposable.
+    type("/agent-skills");
+    expect(screen.getByRole("option", { name: /\/agent-skills/ })).toBeTruthy();
+    const suffix = "/agent-skills and keep this";
+    field().value = suffix;
+    field().setSelectionRange(13, 13);
+    fireEvent.input(field());
+    expect(screen.queryByRole("option", { name: /\/agent-skills/ })).toBeNull();
+    expect(openSkills).not.toHaveBeenCalled();
+    expect(newChat).not.toHaveBeenCalled();
+  });
+
+  it("hides navigation with an attachment and sends the draft normally", async () => {
+    const newChat = vi.fn();
+    const openSkills = vi.fn();
+    const send = vi.fn(() => false);
+    const { menu } = source({}, { new: newChat, "agent-skills": openSkills });
+    const attachment = { key: "photo", type: "image" as const, name: "photo.png", mimeType: "image/png", file: new File(["x"], "photo.png") };
+    render(<Composer onSend={send} menu={menu} attachments={[attachment]} />);
+    type("/");
+    await screen.findByRole("option", { name: /\/review/ });
+    expect(screen.queryByRole("option", { name: /\/new|\/agent-skills/ })).toBeNull();
+    type("/new");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("/new");
+    expect(field().value).toBe("/new");
+    expect(newChat).not.toHaveBeenCalled();
+    expect(openSkills).not.toHaveBeenCalled();
   });
 
   it("in Korean, shows Korean commands and Arca skills", async () => {

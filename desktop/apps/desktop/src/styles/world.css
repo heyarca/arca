@@ -113,3 +113,24 @@
 .world-skill p { color: var(--dim); font: 400 14px/20px var(--font); }
 .world-skill-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .world-tag { font: 500 12px/16px var(--font); color: var(--mute); }
+
+.world-agent-skills { display: grid; gap: 12px; min-width: 0; padding: 14px 16px; margin: 4px 0 8px; border-radius: 20px; background: var(--surface); }
+.world-agent-skills-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px 16px; }
+.world-agent-skills-header > div:first-child { flex: 1 1 300px; }
+.world-agent-skills h3, .world-agent-skill h4 { margin: 0; font: 600 15px/20px var(--font); }
+.world-agent-skills h3 { width: fit-content; margin-bottom: 4px; scroll-margin-top: 20px; }
+.world-agent-skills h3:focus { outline: none; }
+.world-agent-skills-project { display: flex; flex-direction: column; gap: 4px; width: min(100%, 220px); color: var(--mute); font: 500 13px/18px var(--font); }
+.world-agent-skills-project select { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface2); color: var(--ink); font: inherit; }
+.world-agent-skills-project code { overflow-wrap: anywhere; font-size: 12px; }
+.world-agent-skills-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.world-agent-skill { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface2); }
+.world-agent-skill-head, .world-agent-skills-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.world-agent-skill h4, .world-agent-skill-paths code { overflow-wrap: anywhere; }
+.world-agent-skill-status { padding: 3px 8px; border-radius: 999px; background: var(--surface3); color: var(--mute); font: 500 12px/16px var(--font); }
+.world-agent-skill-status[data-state="linked"] { color: var(--live); }
+.world-agent-skill-paths { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 8px; margin: 0; }
+.world-agent-skill-paths dt { color: var(--mute); font: 500 12px/16px var(--font); }
+.world-agent-skill-paths dd { margin: 0; color: var(--dim); }
+.world-agent-skill-paths code { font-size: 12px; }
+.world-agent-skills .world-try:is(:disabled, [aria-disabled="true"]) { opacity: .6; cursor: default; transform: none; }

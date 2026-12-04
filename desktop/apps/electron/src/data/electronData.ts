@@ -261,6 +261,13 @@ export function electronBriefings(client: DaemonClient): NonNullable<DesktopData
   };
 }
 
+export function electronAgentSkillLinks(client: DaemonClient): NonNullable<DesktopData["agentSkillLinks"]> {
+  return {
+    preview: (projectId) => client.json("GET", "/v3/chat/skill-links?" + new URLSearchParams({ projectId })),
+    link: (projectId, name) => client.json("POST", "/v3/chat/skill-links?" + new URLSearchParams({ projectId }), { name }),
+  };
+}
+
 export interface ElectronDesktopOptions {
   client?: DaemonClient;
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
