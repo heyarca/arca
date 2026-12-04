@@ -1,0 +1,33 @@
+/* A small Arca strolling above the composer. The wrapper has no height and no pointer events, so
+   nothing moves or gets covered; only the pet takes clicks. Hidden on narrow windows. */
+.chat-composer-area { position: relative; }
+.walking-arca { position: absolute; inset-inline: 24px; bottom: 100%; height: 0; pointer-events: none; z-index: 2; }
+.walking-arca-track { position: absolute; inset: 0; container-type: inline-size; }
+.walking-arca-x { position: absolute; bottom: 2px; left: 0; display: block; width: 58px; height: 58px; }
+.walking-arca-flip, .walking-arca-hop { position: absolute; inset: 0; display: block; }
+.walking-arca-pet { position: absolute; inset: 0; padding: 0; border: 0; background: none; border-radius: 18px; pointer-events: auto; cursor: pointer; }
+.walking-arca-pet:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.walking-arca .character-popover { pointer-events: auto; }
+@media (max-width: 519.98px) { .walking-arca { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .walking-arca-x { animation: arca-stroll 64s linear infinite; }
+  .walking-arca-flip { animation: arca-turn 64s step-end infinite; }
+  .walking-arca-hop { animation: arca-hop 13s ease-out infinite; }
+  .walking-arca-pet:active { scale: .94; }
+}
+@media (prefers-reduced-motion: reduce) { .walking-arca { display: none; } }
+/* Right for 40%, rest, left for 40%, rest. The turn happens during a rest. */
+@keyframes arca-stroll {
+  0%, 4% { transform: translateX(0); }
+  44% { transform: translateX(calc(100cqw - 58px)); }
+  52% { transform: translateX(calc(100cqw - 58px)); }
+  92% { transform: translateX(0); }
+  100% { transform: translateX(0); }
+}
+@keyframes arca-turn { 0% { transform: scaleX(1); } 48% { transform: scaleX(-1); } 96% { transform: scaleX(1); } }
+@keyframes arca-hop {
+  0%, 82%, 100% { transform: translateY(0); }
+  88% { transform: translateY(-14px); }
+  94% { transform: translateY(0) scale(1.06, .94); }
+  97% { transform: translateY(0); }
+}

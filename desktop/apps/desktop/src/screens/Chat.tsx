@@ -30,7 +30,9 @@ import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor } from "../data/brain";
 import type { HighlightAction, HighlightSelection } from "../data/brain";
 import { arcaReaction, reactionName } from "../data/reaction";
-import { ChatColorSection } from "../components/ChatColorSection";
+import { CharacterPopover } from "../components/CharacterSheet";
+import { WalkingArca } from "../components/WalkingArca";
+import { useCharacterName } from "../design/characterPrefs";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
@@ -327,6 +329,10 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     ? { id: chat.selectedId, title: selected?.title || t("newChat"), messages: live }
     : undefined;
   const mood = streaming ? "thinking" : "idle";
+  // The walking Arca steps aside while text is in the box.
+  const [typed, setTyped] = useState<{ scope: string; has: boolean } | null>(null);
+  const typing = typed?.scope === draftScope ? typed.has : Boolean(draftStore.get(draftScope)?.trim());
+  const { name: characterName } = useCharacterName();
   // Work rows by run, shown above the reply of that run; the turn in flight shows its own rows.
   const byRun = useMemo(() => {
     const groups = new Map<string, ChatActivity[]>();
@@ -555,7 +561,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
           <header className="chat-canvas-header">
             <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
-            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{t("product")}</span></div>
+            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{characterName || t("product")}</span></div>
             <div className="chat-header-tools">{fileScope && <button type="button" className="icon-button subtle" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
               aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="note" /></button>}
               <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
@@ -637,6 +643,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           <MemoryImportOffer data={data} />
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">
+        <WalkingArca hidden={chat.busy || streaming || typing || Boolean(talk.phase)} />
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
@@ -668,7 +675,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           act={async (askId, action) => { const id = chat.selectedId!; await data.actOnAsk!(id, askId, action); await chat.refresh(id).catch(() => {}); }} /> : null}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
-          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
+          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); setTyped({ scope: draftScope, has: text.trim().length > 0 }); }}
           onDetachedDraft={text => {
             const current = draftStore.get(draftScope);
             draftStore.set(draftScope, current ? current + "\n" + text : text);
@@ -877,59 +884,19 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
   </div>;
 }
 
-/** The character at the top of the chat: pressing it opens the color editor anchored below it. */
+/** The character at the top of the chat: pressing it opens "My Arca" anchored below it. */
 function CharacterButton({ size, mood }: { size: "hero" | "avatar"; mood: "idle" | "thinking" }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
-  const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
-  // Fixed under the character, so the scrolling welcome area never clips it.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      const box = trigger.current?.getBoundingClientRect();
-      if (!box) return;
-      // Below the character when it fits; otherwise slide up over it, staying on screen.
-      const height = panel.current?.offsetHeight ?? 0;
-      setPlace({ top: Math.max(16, Math.min(box.bottom + 8, window.innerHeight - height - 16)), left: box.left + box.width / 2 });
-    };
-    measure();
-    const frame = requestAnimationFrame(measure);
-    window.addEventListener("resize", measure);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("resize", measure); };
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    panel.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
-    }
-    function onPointer(event: PointerEvent) {
-      if (!wrapper.current?.contains(event.target as Node)) setOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
-    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("pointerdown", onPointer); };
-  }, [open]);
+  const close = useCallback(() => { setOpen(false); trigger.current?.focus(); }, []);
   return (
-    <div className="character-anchor" ref={wrapper} data-size={size}>
+    <div className="character-anchor" data-size={size}>
       <button ref={trigger} type="button" className="character-button" aria-label={t("characterEditorOpen")} title={t("characterEditorOpen")}
         aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ArcaPet size={size} mood={mood} />
       </button>
-      {open && <div ref={panel} className="character-popover" role="dialog" aria-label={t("characterEditor")}
-        style={place ? { top: place.top, left: place.left, maxHeight: "calc(100vh - 32px)" } : undefined}>
-        <header className="character-popover-header">
-          <h2>{t("characterEditor")}</h2>
-          <button type="button" className="icon-button subtle" aria-label={t("closeSheet")} onClick={() => { setOpen(false); trigger.current?.focus(); }}><Icon name="close" /></button>
-        </header>
-        <ChatColorSection compact />
-      </div>}
+      {open && <CharacterPopover anchor={trigger} onClose={close} />}
     </div>
   );
 }
