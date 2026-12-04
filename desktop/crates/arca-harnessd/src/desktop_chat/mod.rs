@@ -944,7 +944,7 @@ async fn providers(
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {
-    #[serde(default = "subscription_default", rename = "subscriptionOnly")]
+    #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
     #[serde(default, rename = "talkTurn")]
     talk_turn: bool,
@@ -982,9 +982,6 @@ pub(super) struct Selection {
     captain: bool,
 }
 
-fn subscription_default() -> bool {
-    true
-}
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
     // The pin starts background provider probes. Wait only on explicit chat actions.
@@ -1231,9 +1228,11 @@ mod work_tests {
     use super::*;
 
     #[test]
-    fn chat_selection_defaults_to_subscription_only() {
+    fn chat_selection_allows_a_signed_in_custom_endpoint_by_default() {
+        // Claude through the user's own gateway reports subscription=false. Requiring a
+        // subscription by default refused every chat turn on such Macs (seen 2026-12-04).
         let selection: Selection = serde_json::from_value(json!({})).unwrap();
-        assert!(selection.subscription_only);
+        assert!(!selection.subscription_only);
     }
 
     #[test]
