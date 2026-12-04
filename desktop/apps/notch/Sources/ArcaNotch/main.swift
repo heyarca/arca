@@ -1,0 +1,111 @@
+import AppKit
+import NotchCore
+
+// arca-notch: launched by the Arca shell, never by hand. The first stdin line is the config with
+// the daemon's port and bearer; the helper exits when stdin closes, so it never outlives the app.
+
+setvbuf(stdout, nil, _IOLBF, 0)
+
+func send(_ message: Outbound) {
+    FileHandle.standardOutput.write(Data((message.line + "\n").utf8))
+}
+
+/// The built-in notched display if there is one, else the screen with the menu bar.
+@MainActor func notchScreen() -> NSScreen? {
+    NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first
+}
+
+@MainActor func geometry(of screen: NSScreen) -> NotchGeometry {
+    // Dev only: draw the notched layout on a display without a notch ("185x32").
+    if let size = ProcessInfo.processInfo.environment["ARCA_NOTCH_SIMULATE"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+        let side = (Double(screen.frame.width) - size[0]) / 2
+        return NotchGeometry(screenWidth: screen.frame.width, safeTop: size[1], leftWidth: side, rightWidth: side)
+    }
+    return NotchGeometry(screenWidth: screen.frame.width, safeTop: screen.safeAreaInsets.top,
+                  leftWidth: screen.auxiliaryTopLeftArea.map { Double($0.width) }, rightWidth: screen.auxiliaryTopRightArea.map { Double($0.width) })
+}
+
+@MainActor final class Helper {
+    private var panel: NotchPanel?
+    private var poller: Poller?
+    private var config: LaunchConfig?
+    private var korean = false
+
+    func handle(_ message: Inbound) {
+        switch message {
+        case .config(let config) where self.config == nil:
+            self.config = config
+            korean = config.korean
+            build()
+            send(.ready)
+        case .config:
+            break
+        case .refresh:
+            poller?.nudge()
+        case .language(let korean):
+            self.korean = korean
+            panel?.model.copy = Copy(korean: korean)
+        case .snapshot(let path, let expanded):
+            guard let panel else { return }
+            panel.setExpanded(expanded)
+            poller?.nudge()
+            // Let the read land and the spring settle before drawing.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                MainActor.assumeIsolated { if panel.snapshot(to: path) { send(.snapshotSaved(path)) } }
+            }
+        }
+    }
+
+    /// (Re)builds the panel for the current notch screen; the geometry is fixed per panel.
+    private func build() {
+        guard let config, let screen = notchScreen() else { return }
+        let model = NotchModel(geometry: geometry(of: screen)) { [weak self] message in
+            if case .attach = message {} else { self?.panel?.collapse() }
+            send(message)
+        }
+        model.copy = Copy(korean: korean)
+        model.art = NSImage(contentsOfFile: (config.art as NSString).appendingPathComponent("arca-character-body.png"))
+        if let old = panel { model.snap = old.model.snap; model.recent = old.model.recent; old.close() }
+        panel = nil
+        let next = NotchPanel(model: model, screen: screen)
+        let poller = Poller(daemon: Daemon(port: config.port, bearer: config.bearer), model: model)
+        next.onExpand = { [weak poller] open in if open { poller?.nudge() } }
+        self.poller?.stop()
+        self.poller = poller
+        panel = next
+        poller.start()
+    }
+
+    func screensChanged() {
+        if config != nil { build() }
+    }
+
+    func sleeping(_ value: Bool) { poller?.setAsleep(value) }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let helper = MainActor.assumeIsolated { Helper() }
+
+let center = NotificationCenter.default
+center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.screensChanged() }
+}
+let workspace = NSWorkspace.shared.notificationCenter
+workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.sleeping(true) }
+}
+workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.sleeping(false) }
+}
+
+Thread.detachNewThread {
+    while let line = readLine(strippingNewline: true) {
+        guard let message = readInbound(line) else { continue }
+        DispatchQueue.main.async { MainActor.assumeIsolated { helper.handle(message) } }
+    }
+    // The shell closed the pipe (quit, crash, or the setting turned off).
+    DispatchQueue.main.async { exit(0) }
+}
+
+app.run()
