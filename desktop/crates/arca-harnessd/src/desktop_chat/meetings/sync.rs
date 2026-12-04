@@ -12,6 +12,72 @@ pub(super) struct Replica {
     projection: Value,
 }
 
+const SHARE_KEYS: [&str; 4] = [
+    "sharedAt",
+    "sharedTo",
+    "sharedSlackChannel",
+    "sharedReceipts",
+];
+
+fn merge_share_fields(wire: &mut Value, previous: &Value) {
+    // Sent state only spreads. A device that has not heard about a send is
+    // silent about it, so an absent or null field must not erase the claim.
+    if previous["sharedAt"].is_string() {
+        for key in SHARE_KEYS {
+            if !wire[key].is_string() && previous[key].is_string() {
+                wire[key] = previous[key].clone();
+            }
+        }
+    }
+}
+
+pub(super) fn record_share(
+    s: &Meetings,
+    id: Uuid,
+    shared_at: &str,
+    shared_to: Option<&str>,
+    slack_channel: Option<&str>,
+    receipts: Option<&str>,
+) -> Result<()> {
+    let mut m = s.get(id)?;
+    if m.relay.is_none() {
+        return Ok(());
+    }
+    let projection = project(&m);
+    let replica = m.relay.as_mut().expect("checked above");
+    replica.wire["sharedAt"] = json!(shared_at);
+    if let Some(value) = shared_to {
+        replica.wire["sharedTo"] = json!(value);
+    }
+    if let Some(value) = slack_channel {
+        replica.wire["sharedSlackChannel"] = json!(value);
+    }
+    if let Some(value) = receipts {
+        replica.wire["sharedReceipts"] = json!(value);
+    }
+    replica.projection = projection;
+    s.save(&m)
+}
+
+pub(super) fn shared_at(m: &Meeting) -> Option<&str> {
+    m.relay.as_ref()?.wire["sharedAt"].as_str()
+}
+
+pub(super) fn share_state(m: &Meeting) -> Value {
+    let wire = m.relay.as_ref().map(|r| &r.wire);
+    json!({
+        "alreadySent": wire.is_some_and(|w| w["sharedAt"].is_string()),
+        "sharedAt": wire.and_then(|w| w.get("sharedAt")),
+        "sharedTo": wire.and_then(|w| w.get("sharedTo")),
+        "sharedSlackChannel": wire.and_then(|w| w.get("sharedSlackChannel")),
+        "sharedReceipts": wire.and_then(|w| w.get("sharedReceipts")),
+    })
+}
+
+pub(super) fn wire(m: &Meeting) -> Option<&Value> {
+    m.relay.as_ref().map(|r| &r.wire)
+}
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -136,6 +202,8 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
         .as_ref()
         .map(|r| r.wire.clone())
         .unwrap_or_else(|| project(&m));
+    let mut wire = wire;
+    merge_share_fields(&mut wire, &prev);
     let fresh = !s.folder(id).join("meeting.json").exists();
     let changed = |k: &str| fresh || prev.get(k) != wire.get(k);
     if changed("segments") {

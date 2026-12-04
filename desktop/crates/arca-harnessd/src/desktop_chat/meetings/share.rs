@@ -101,7 +101,9 @@ impl Share {
         }
     }
     pub(super) fn composio() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         Self::new(Arc::new(Composio {
             path: home.join(".arca/connections.json"),
             http: reqwest::Client::builder()
@@ -125,7 +127,9 @@ impl Share {
             .await
             .ok()?;
         let profile = data.get("response_data").unwrap_or(&data);
-        let email = profile["emailAddress"].as_str().filter(|e| valid_email(e))?;
+        let email = profile["emailAddress"]
+            .as_str()
+            .filter(|e| valid_email(e))?;
         *self.owner.lock().ok()? = Some(email.to_owned());
         Some(email.to_owned())
     }
@@ -154,7 +158,9 @@ impl Connections for Composio {
     fn connected(&self, toolkit: &str) -> bool {
         self.config().is_some_and(|c| {
             c.composio_api_key.is_some_and(|k| !k.is_empty())
-                && c.connected_accounts.get(toolkit).is_some_and(|a| !a.is_empty())
+                && c.connected_accounts
+                    .get(toolkit)
+                    .is_some_and(|a| !a.is_empty())
         })
     }
     async fn tool(
@@ -288,10 +294,7 @@ fn html(subject: &str, summary: &str, created_at: i64) -> String {
         if heading.len() < line.len() && heading.starts_with(' ') {
             out += &format!("<h3>{}</h3>", escape(heading.trim()));
         } else if let Some(item) = line.strip_prefix("- ").or(line.strip_prefix("• ")) {
-            out += &format!(
-                r#"<p style="margin:2px 0 2px 12px">• {}</p>"#,
-                escape(item)
-            );
+            out += &format!(r#"<p style="margin:2px 0 2px 12px">• {}</p>"#, escape(item));
         } else if line.len() > 4
             && line.starts_with("**")
             && line.ends_with("**")
@@ -317,9 +320,14 @@ fn html(subject: &str, summary: &str, created_at: i64) -> String {
 }
 fn receipt(data: &Value) -> Option<String> {
     let inner = data.get("response_data").unwrap_or(data);
-    [&inner["id"], &inner["ts"], &inner["message"]["ts"], &data["log_id"]]
-        .into_iter()
-        .find_map(|v| v.as_str().map(str::to_owned))
+    [
+        &inner["id"],
+        &inner["ts"],
+        &inner["message"]["ts"],
+        &data["log_id"],
+    ]
+    .into_iter()
+    .find_map(|v| v.as_str().map(str::to_owned))
 }
 
 fn settings_path(s: &Meetings) -> PathBuf {
@@ -368,7 +376,11 @@ pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     }
     let me = match s.share.owner().await {
         Some(email) => tools
-            .tool("SLACK", "SLACK_FIND_USER_BY_EMAIL_ADDRESS", json!({"email":email}))
+            .tool(
+                "SLACK",
+                "SLACK_FIND_USER_BY_EMAIL_ADDRESS",
+                json!({"email":email}),
+            )
             .await
             .ok()
             .and_then(|d| d["user"]["id"].as_str().map(str::to_owned))
@@ -468,7 +480,10 @@ pub(super) async fn approve(
     if recipients.len() > MAX_RECIPIENTS || !recipients.iter().all(|r| valid_email(r)) {
         return Err(Failure("invalid recipient"));
     }
-    let channel = a.slack_channel.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    let channel = a
+        .slack_channel
+        .map(|c| c.trim().to_owned())
+        .filter(|c| !c.is_empty());
     if channel.as_deref().is_some_and(|c| !valid_channel(c)) {
         return Err(Failure("invalid Slack channel"));
     }
@@ -476,6 +491,9 @@ pub(super) async fn approve(
         return Err(Failure("no recipient"));
     }
     let _sending = s.share.lock.lock().await;
+    if sync::shared_at(&m).is_some() {
+        return Ok(Json(sync::share_state(&m)));
+    }
     let mut shared = load(&s, id)?.unwrap_or_default();
     // Under the lock nothing is in flight: a claim without a result was cut off.
     for d in shared.emails.iter_mut().chain(shared.slack.as_mut()) {
@@ -484,7 +502,12 @@ pub(super) async fn approve(
         }
     }
     let delivered = |d: &Delivery| d.sent_at.is_some();
-    if !shared.emails.iter().chain(shared.slack.as_ref()).any(delivered) {
+    if !shared
+        .emails
+        .iter()
+        .chain(shared.slack.as_ref())
+        .any(delivered)
+    {
         shared.subject = subject.into();
         shared.summary = a.summary;
     }
@@ -520,12 +543,21 @@ pub(super) async fn approve(
     if !a.send {
         return Ok(Json(json!(shared)));
     }
+    // Claim the relay record while holding the same lock as share.json. This
+    // closes the Mac/iPhone race before the first external request starts.
+    let claimed_at = jiff::Timestamp::from_millisecond(now())
+        .map_err(|_| Failure("could not timestamp meeting share"))?
+        .to_string();
+    sync::record_share(&s, id, &claimed_at, None, None, None)?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
     for target in queue {
         let delivery = match target {
             Some(i) => &mut shared.emails[i],
-            None => shared.slack.as_mut().ok_or(Failure("missing Slack delivery"))?,
+            None => shared
+                .slack
+                .as_mut()
+                .ok_or(Failure("missing Slack delivery"))?,
         };
         delivery.started_at = Some(now());
         delivery.error = None;
@@ -555,7 +587,10 @@ pub(super) async fn approve(
         };
         let delivery = match target {
             Some(i) => &mut shared.emails[i],
-            None => shared.slack.as_mut().ok_or(Failure("missing Slack delivery"))?,
+            None => shared
+                .slack
+                .as_mut()
+                .ok_or(Failure("missing Slack delivery"))?,
         };
         match result {
             Ok(data) => {
@@ -566,6 +601,38 @@ pub(super) async fn approve(
         }
         write(&path, &shared)?;
     }
+    let shared_to = shared
+        .emails
+        .iter()
+        .filter(|d| d.sent_at.is_some())
+        .map(|d| d.to.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let slack_channel = shared
+        .slack
+        .as_ref()
+        .filter(|d| d.sent_at.is_some())
+        .map(|d| d.to.as_str());
+    let receipts = shared
+        .emails
+        .iter()
+        .filter_map(|d| d.receipt.as_ref().map(|r| format!("gmail:{}={r}", d.to)))
+        .chain(
+            shared
+                .slack
+                .as_ref()
+                .and_then(|d| d.receipt.as_ref().map(|r| format!("slack:{}={r}", d.to))),
+        )
+        .collect::<Vec<_>>()
+        .join("; ");
+    sync::record_share(
+        &s,
+        id,
+        &claimed_at,
+        (!shared_to.is_empty()).then_some(shared_to.as_str()),
+        slack_channel,
+        (!receipts.is_empty()).then_some(receipts.as_str()),
+    )?;
     Ok(Json(json!(shared)))
 }
 
@@ -596,7 +663,9 @@ mod tests {
                 return Ok(json!({"response_data":{"emailAddress":"owner@example.com"}}));
             }
             self.calls.lock().unwrap().push((slug.into(), args.clone()));
-            let to = args["recipient_email"].as_str().or(args["channel"].as_str());
+            let to = args["recipient_email"]
+                .as_str()
+                .or(args["channel"].as_str());
             if to.is_some_and(|to| self.fail.lock().unwrap().iter().any(|f| f == to)) {
                 return Err("synthetic rejection".into());
             }
@@ -623,7 +692,10 @@ mod tests {
             id: at.to_string(),
             at,
             body: "Sync".into(),
-            participants: emails.iter().map(|e| json!({"name":"x","email":e})).collect(),
+            participants: emails
+                .iter()
+                .map(|e| json!({"name":"x","email":e}))
+                .collect(),
             candidates: vec![],
             reference: json!({"endAt": end}),
         }
@@ -650,7 +722,11 @@ mod tests {
         let first = approve(
             State(s.clone()),
             Path(m.id),
-            Json(approval(&["Owner@example.com", "owner@example.com ", "bad@example.com"], Some("U0SELF"), true)),
+            Json(approval(
+                &["Owner@example.com", "owner@example.com ", "bad@example.com"],
+                Some("U0SELF"),
+                true,
+            )),
         )
         .await
         .unwrap()
@@ -660,14 +736,21 @@ mod tests {
         assert_eq!(first["emails"][1]["error"], "synthetic rejection");
         assert_eq!(first["slack"]["receipt"], "msg-3");
         assert_eq!(fake.calls.lock().unwrap().len(), 3);
-        let body = fake.calls.lock().unwrap()[0].1["body"].as_str().unwrap().to_owned();
+        let body = fake.calls.lock().unwrap()[0].1["body"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(body.contains("<h3>Decisions</h3>") && body.contains("• We decided to ship."));
         // A retry (or a relaunch replaying the click) never resends delivered targets.
         fake.fail.lock().unwrap().clear();
         let again = approve(
             State(s.clone()),
             Path(m.id),
-            Json(approval(&["owner@example.com", "bad@example.com"], Some("U0SELF"), true)),
+            Json(approval(
+                &["owner@example.com", "bad@example.com"],
+                Some("U0SELF"),
+                true,
+            )),
         )
         .await
         .unwrap()
@@ -701,16 +784,31 @@ mod tests {
         m.duration_ms = 2_000_000;
         s.save(&m).unwrap();
         let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
-        assert_eq!(read["recipients"], json!(["owner@example.com", "guest@example.com"]));
+        assert_eq!(
+            read["recipients"],
+            json!(["owner@example.com", "guest@example.com"])
+        );
         assert_eq!(read["autoSend"], true);
         assert!(read["shared"].is_null());
-        write(&settings_path(&s), &Settings { auto_send: false, recipients: Rule::Me, slack_channel: None }).unwrap();
+        write(
+            &settings_path(&s),
+            &Settings {
+                auto_send: false,
+                recipients: Rule::Me,
+                slack_channel: None,
+            },
+        )
+        .unwrap();
         let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
         assert_eq!(read["recipients"], json!(["owner@example.com"]));
-        let held = approve(State(s.clone()), Path(m.id), Json(approval(&["owner@example.com"], None, false)))
-            .await
-            .unwrap()
-            .0;
+        let held = approve(
+            State(s.clone()),
+            Path(m.id),
+            Json(approval(&["owner@example.com"], None, false)),
+        )
+        .await
+        .unwrap()
+        .0;
         assert!(held["approvedAt"].is_i64());
         assert!(held["emails"][0]["sentAt"].is_null());
         assert!(fake.calls.lock().unwrap().is_empty());
@@ -719,7 +817,11 @@ mod tests {
             approval(&[], Some("C1;rm"), true),
             approval(&[], None, true),
         ] {
-            assert!(approve(State(s.clone()), Path(m.id), Json(bad)).await.is_err());
+            assert!(
+                approve(State(s.clone()), Path(m.id), Json(bad))
+                    .await
+                    .is_err()
+            );
         }
         assert!(fake.calls.lock().unwrap().is_empty());
     }
@@ -736,14 +838,24 @@ mod tests {
         cut.started_at = Some(1);
         write(
             &s.folder(m.id).join("share.json"),
-            &Shared { approved_at: Some(1), subject: "Review".into(), summary: "x".into(), emails: vec![cut], slack: None },
+            &Shared {
+                approved_at: Some(1),
+                subject: "Review".into(),
+                summary: "x".into(),
+                emails: vec![cut],
+                slack: None,
+            },
         )
         .unwrap();
         // The unrelated new recipient goes out; the cut-off one waits for its own retry.
-        let shared = approve(State(s.clone()), Path(m.id), Json(approval(&["new@example.com"], None, true)))
-            .await
-            .unwrap()
-            .0;
+        let shared = approve(
+            State(s.clone()),
+            Path(m.id),
+            Json(approval(&["new@example.com"], None, true)),
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(shared["emails"][0]["error"], INTERRUPTED);
         assert!(shared["emails"][1]["sentAt"].is_i64());
         assert_eq!(fake.calls.lock().unwrap().len(), 1);
@@ -755,9 +867,70 @@ mod tests {
         let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
         let m = fixture(&s);
         s.save(&m).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        assert!(rt
-            .block_on(approve(State(s.clone()), Path(m.id), Json(approval(&["a@example.com"], None, true))))
-            .is_err());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        assert!(
+            rt.block_on(approve(
+                State(s.clone()),
+                Path(m.id),
+                Json(approval(&["a@example.com"], None, true))
+            ))
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn relayed_shared_at_blocks_a_mac_send() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let path = s.folder(m.id).join("meeting.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["relay"] = json!({"wire":{"sharedAt":"2026-12-04T01:02:03Z","sharedTo":"me@example.com"},"projection":{}});
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let result = approve(
+            State(s),
+            Path(m.id),
+            Json(approval(&["me@example.com"], None, true)),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(result["alreadySent"], true);
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_send_emits_the_shared_wire_keys() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let path = s.folder(m.id).join("meeting.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["relay"] = json!({"wire":{},"projection":{}});
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let _ = approve(
+            State(s.clone()),
+            Path(m.id),
+            Json(approval(&["me@example.com"], Some("U0SELF"), true)),
+        )
+        .await
+        .unwrap();
+        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
+        let wire = sync::wire(&saved).unwrap();
+        assert!(wire["sharedAt"].as_str().is_some());
+        assert_eq!(wire["sharedTo"], "me@example.com");
+        assert_eq!(wire["sharedSlackChannel"], "U0SELF");
+        assert_eq!(
+            wire["sharedReceipts"],
+            "gmail:me@example.com=msg-1; slack:U0SELF=msg-2"
+        );
     }
 }
