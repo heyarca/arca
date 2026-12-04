@@ -44,7 +44,9 @@ export interface DiagramSpec {
   nodes: { id: string; label: string; group?: string; ref?: string }[];
   edges: { from: string; to: string; label?: string }[];
 }
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean };
+/** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
+export interface MeetingSnapshot { atMs: number; text: string }
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean; snapshots?: MeetingSnapshot[] };
 export type MeetingModel = { provider: string; model: string };
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
@@ -57,6 +59,9 @@ export interface LocalMeetings {
   retry(id: string): Promise<string>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;
+  /** The image address of one meeting snapshot (local, through the shell's proxy). */
+  snapshotUrl?(id: string, atMs: number): string;
+  deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
   share?: MeetingSharing;

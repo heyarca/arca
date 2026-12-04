@@ -96,6 +96,8 @@ export type NotchOptions = {
   language: "ko" | "en";
   /** The saved character color (#rrggbb); null keeps the art as drawn. */
   color?: string | null;
+  /** "Ask when a meeting starts"; the helper treats a missing value as on. */
+  askMeetings?: boolean;
   onMessage: (message: NotchMessage) => void;
   log: (line: string) => void;
 };
@@ -109,6 +111,7 @@ export type NotchControl = {
   setMain(id: string | null): void;
   setTalk(phase: NotchTalkPhase): void;
   recordFailed(): void;
+  setAskMeetings(on: boolean): void;
   stop(graceMs?: number): Promise<void>;
   readonly child: ChildProcess;
 };
@@ -125,7 +128,8 @@ export function startNotch(options: NotchOptions): NotchControl {
     if (message) options.onMessage(message);
   });
   if (child.stderr) createInterface({ input: child.stderr }).on("line", (line) => options.log(`notch: ${line}`));
-  write({ type: "config", port: options.target.port, bearer: options.bearer, art: options.art, language: options.language, ...(options.color ? { color: options.color } : {}) });
+  write({ type: "config", port: options.target.port, bearer: options.bearer, art: options.art, language: options.language, ...(options.color ? { color: options.color } : {}),
+    ...(options.askMeetings === false ? { askMeetings: false } : {}) });
   return {
     child,
     refresh: () => write({ type: "refresh" }),
@@ -134,6 +138,7 @@ export function startNotch(options: NotchOptions): NotchControl {
     setMain: (id) => write({ type: "main", id }),
     setTalk: (phase) => write({ type: "talk", phase }),
     recordFailed: () => write({ type: "record-failed" }),
+    setAskMeetings: (on) => write({ type: "ask-meetings", value: on }),
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));

@@ -12,6 +12,8 @@ public struct LaunchConfig: Equatable, Sendable {
     public var korean: Bool
     /// The saved character color as #rrggbb; nil draws the art as it is (the default color).
     public var color: String? = nil
+    /// "Ask when a meeting starts" (on unless the person turned it off).
+    public var askMeetings: Bool = true
 }
 
 public enum Inbound: Equatable, Sendable {
@@ -31,6 +33,8 @@ public enum Inbound: Equatable, Sendable {
     case talk(TalkPhase)
     /// Recording could not start (the microphone was refused or busy).
     case recordFailed
+    /// The "ask when a meeting starts" setting changed.
+    case askMeetings(Bool)
 }
 
 /// What the window's voice session is doing (`TalkPhase` in components/talk/session.ts, plus off).
@@ -59,7 +63,7 @@ public func readInbound(_ line: String) -> Inbound? {
               bearer.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f }),
               let art = object["art"] as? String, art.hasPrefix("/") else { return nil }
         return .config(LaunchConfig(port: port, bearer: bearer, art: art, korean: (object["language"] as? String) == "ko",
-                                       color: validColor(object["color"])))
+                                       color: validColor(object["color"]), askMeetings: object["askMeetings"] as? Bool ?? true))
     case "refresh":
         return .refresh
     case "language":
@@ -81,6 +85,9 @@ public func readInbound(_ line: String) -> Inbound? {
         return .talk(phase)
     case "record-failed":
         return .recordFailed
+    case "ask-meetings":
+        guard let value = object["value"] as? Bool else { return nil }
+        return .askMeetings(value)
     default:
         return nil
     }

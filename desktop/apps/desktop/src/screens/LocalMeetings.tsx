@@ -9,6 +9,7 @@ import {
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingDiagram } from "../components/MeetingDiagram";
+import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 import type { DesktopData } from "../data/contract";
@@ -261,6 +262,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
   const [redrawing, setRedrawing] = useState(false);
+  const [cleared, setCleared] = useState(false);
   const words = diagramCopy[lang];
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? value.meeting : null;
@@ -377,6 +379,10 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                 <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
               </section>
             )}
+            {api.snapshotUrl && !cleared && value.snapshots?.length ? (
+              <MeetingSnapshots items={value.snapshots} src={(at) => api.snapshotUrl!(m.id, at)}
+                onDelete={api.deleteSnapshots ? async () => { await api.deleteSnapshots!(m.id); setCleared(true); } : undefined} />
+            ) : null}
             {notes.decisions.length > 0 && (
               <section className="swiftLib-card">
                 <h3>{t("decisions")}</h3>

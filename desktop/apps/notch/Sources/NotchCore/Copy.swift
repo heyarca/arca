@@ -45,6 +45,17 @@ public struct Copy: Sendable {
     public var undo: String { t("되돌리기", "Undo") }
     public var overdue: String { t("지났어요", "Overdue") }
     public var close: String { t("닫기", "Close") }
+    public var meetingAsk: String { t("회의 중인 것 같아요. Arca가 들을까요?", "Looks like a meeting. Should Arca listen?") }
+    public var meetingListen: String { t("들어 줘", "Listen") }
+    public var meetingSkip: String { t("이번엔 괜찮아", "Not this time") }
+    public var snapshot: String { t("회의 화면 저장", "Save meeting screen") }
+    public var snapshotting: String { t("회의 화면을 저장하고 있어요", "Saving meeting screens") }
+    public var snapshotSaved: String { t("화면을 저장했어요", "Screen saved") }
+    public var snapshotFailed: String { t("회의 창을 찾지 못했어요", "No meeting window to save") }
+    public var snapshotAsk: String { t("회의 화면도 남기려면 화면 기록 권한이 필요해요. 회의 창만 찍어요.", "To keep the meeting's screen too, allow Screen Recording. Only the meeting window is captured.") }
+    public var snapshotAllow: String { t("허용하기", "Allow") }
+    public var snapshotRestart: String { t("허용한 뒤 Arca를 다시 열어 주세요", "After allowing it, reopen Arca") }
+    public var snapshotNo: String { t("괜찮아요", "No thanks") }
     public func talkPhase(_ phase: TalkPhase?) -> String {
         switch phase {
         case nil, .idle?: return t("깨우는 중", "Waking up")

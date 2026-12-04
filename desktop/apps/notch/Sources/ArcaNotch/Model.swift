@@ -19,6 +19,17 @@ final class NotchModel: ObservableObject {
     @Published var recordFailed = false
     /// The Talk overlay is open.
     @Published var talking = false
+    /// "회의 중인 것 같아요. Arca가 들을까요?" for this call (its app's name), until answered.
+    @Published var meetingPrompt: String?
+    /// While a recording runs: a meeting window was found, and snapshots of it are being kept.
+    @Published var snapshotWindow = false
+    @Published var snapshotting = false
+    /// Screen Recording is off: one line asks for it; "No thanks" hides it for this recording.
+    @Published var snapshotNeedsPermission = false
+    var snapshotDeclined = false { didSet { if snapshotDeclined { snapshotNeedsPermission = false } } }
+    /// The 📸 button's result, shown for a moment.
+    @Published var snapshotFlash: Bool?
+    weak var meeting: MeetingAgent?
     /// Escape in the message field.
     var onEscape: (() -> Void)?
     weak var poller: Poller?
@@ -82,16 +93,25 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    func flashSnapshot(_ ok: Bool) {
+        snapshotFlash = ok
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if self?.snapshotFlash == ok { self?.snapshotFlash = nil }
+        }
+    }
+
     // MARK: Layout (points). The band hugs the notch; the open panel hangs below it.
 
     var leftFlank: CGFloat { 38 }
-    var rightFlank: CGFloat { snap.capture != nil ? 86 : 38 }
+    var rightFlank: CGFloat { snap.capture != nil ? (snapshotting ? 104 : 86) : 38 }
     var bandHeight: CGFloat { geometry.hasNotch ? geometry.notchHeight : 26 }
     var bandWidth: CGFloat { geometry.notchWidth + leftFlank + rightFlank }
     var openWidth: CGFloat { max(bandWidth, 400) }
     /// The band, the open panel, or the drop well, whichever is showing.
     var shapeSize: CGSize {
         if dropping { return CGSize(width: max(bandWidth, 300), height: bandHeight + 64) }
+        if meetingPrompt != nil, !expanded { return CGSize(width: max(bandWidth, 360), height: bandHeight + 86) }
         if expanded { return CGSize(width: openWidth, height: bandHeight + panelHeight) }
         return CGSize(width: bandWidth, height: bandHeight)
     }

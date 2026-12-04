@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import NotchCore
 
 // arca-notch: launched by the Arca shell, never by hand. The first stdin line is the config with
@@ -34,6 +35,10 @@ func send(_ message: Outbound) {
     private var mainId: String?
     private var talk: TalkOverlay?
     private var art: NSImage?
+    private var meeting: MeetingAgent?
+    private var askMeetings = true
+    private let hotKey = SnapshotHotKey()
+    private var recordingWatch: AnyCancellable?
 
     func handle(_ message: Inbound) {
         switch message {
@@ -41,6 +46,7 @@ func send(_ message: Outbound) {
             self.config = config
             korean = config.korean
             color = config.color
+            askMeetings = config.askMeetings
             build()
             send(.ready)
         case .config:
@@ -62,6 +68,10 @@ func send(_ message: Outbound) {
             talk?.phase(phase)
         case .recordFailed:
             panel?.model.flagRecordFailed()
+        case .askMeetings(let on):
+            askMeetings = on
+            meeting?.asking = on
+            if !on { panel?.model.meetingPrompt = nil }
         case .snapshot(let path, _, true):
             if talk == nil { toggleTalk() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
@@ -100,7 +110,17 @@ func send(_ message: Outbound) {
         if let old = panel { model.snap = old.model.snap; model.recent = old.model.recent; old.close() }
         panel = nil
         let next = NotchPanel(model: model, screen: screen)
-        let poller = Poller(daemon: Daemon(port: config.port, bearer: config.bearer), model: model)
+        let daemon = Daemon(port: config.port, bearer: config.bearer)
+        let poller = Poller(daemon: daemon, model: model)
+        meeting?.stop()
+        let agent = MeetingAgent(daemon: daemon, model: model)
+        agent.asking = askMeetings
+        model.meeting = agent
+        meeting = agent
+        agent.start()
+        hotKey.onPress = { [weak agent] in agent?.snapshotNow() }
+        recordingWatch = model.$snap.map { $0.capture?.phase == "recording" }.removeDuplicates()
+            .sink { [weak self] on in self?.hotKey.set(on) }
         next.onExpand = { [weak poller] open in if open { poller?.nudge() } }
         model.poller = poller
         poller.mainId = mainId

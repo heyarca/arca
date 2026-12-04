@@ -50,6 +50,8 @@ struct NotchView: View {
                     band
                     if model.dropping {
                         dropWell.transition(.opacity)
+                    } else if let app = model.meetingPrompt, !model.expanded {
+                        meetingPrompt(app).transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
                     } else if model.expanded {
                         panel
                             .background(GeometryReader { Color.clear.preference(key: PanelHeight.self, value: $0.size.height) })
@@ -94,6 +96,12 @@ struct NotchView: View {
                 Image(systemName: capture.phase == "paused" ? "pause.fill" : "mic.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(ember)
+                if model.snapshotting {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(ember)
+                        .accessibilityLabel(model.copy.snapshotting)
+                }
                 Group {
                     if let start = model.recordingStart {
                         Text(timerInterval: start...Date.distantFuture, countsDown: false)
@@ -199,6 +207,14 @@ struct NotchView: View {
                         Text(copy.record).font(.system(size: 12, weight: .semibold))
                     }
                 }
+                if capture != nil {
+                    Pill(ink: ink, active: false, label: copy.snapshot) {
+                        model.meeting?.snapshotNow()
+                    } content: {
+                        Image(systemName: model.snapshotFlash == true ? "checkmark" : "camera").font(.system(size: 11, weight: .semibold))
+                    }
+                    .help(copy.snapshot + " (⌃⌥S)")
+                }
                 Pill(ink: ink, active: model.talking, label: copy.talk) {
                     model.send(model.talking ? .stopTalk : .startTalk)
                 } content: {
@@ -209,6 +225,30 @@ struct NotchView: View {
             }
             if model.recordFailed {
                 Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(ember).padding(.leading, 4)
+            }
+            if capture != nil, model.snapshotting {
+                Label(copy.snapshotting, systemImage: "camera.fill")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(dim).padding(.leading, 4)
+            }
+            if let flash = model.snapshotFlash {
+                Text(flash ? copy.snapshotSaved : copy.snapshotFailed).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(flash ? dim : ember).padding(.leading, 4)
+            }
+            if capture != nil, model.snapshotNeedsPermission {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(copy.snapshotAsk).font(.system(size: 11, weight: .medium)).foregroundStyle(ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Pill(ink: ink, active: true, label: copy.snapshotAllow) { model.meeting?.allowSnapshots() } content: {
+                            Text(copy.snapshotAllow).font(.system(size: 12, weight: .semibold))
+                        }
+                        Pill(ink: ink, active: false, label: copy.snapshotNo) { model.snapshotDeclined = true } content: {
+                            Text(copy.snapshotNo).font(.system(size: 12, weight: .semibold))
+                        }
+                    }
+                }
+                .padding(.leading, 4)
+                .padding(.top, 2)
             }
         }
     }
@@ -244,6 +284,36 @@ struct NotchView: View {
         case .working, .connecting: return ink.opacity(0.7)
         case .completed: return Color(red: 0.3, green: 0.78, blue: 0.47)
         }
+    }
+
+    /// "회의 중인 것 같아요. Arca가 들을까요?" under the band, with the two answers.
+    private func meetingPrompt(_ app: String) -> some View {
+        let copy = model.copy
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "video.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(ember)
+                Text(copy.meetingAsk).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(2)
+                Spacer(minLength: 0)
+                Text(app).font(.system(size: 11, weight: .medium)).foregroundStyle(dim).lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                Button { model.meeting?.answer(listen: true) } label: {
+                    Text(copy.meetingListen).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).frame(height: 28).background(Capsule().fill(ember))
+                }
+                .buttonStyle(PressStyle())
+                .keyboardShortcut(.defaultAction)
+                Pill(ink: ink, active: false, label: copy.meetingSkip) { model.meeting?.answer(listen: false) } content: {
+                    Text(copy.meetingSkip).font(.system(size: 12, weight: .semibold))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .frame(width: model.shapeSize.width, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 
     private var dropWell: some View {

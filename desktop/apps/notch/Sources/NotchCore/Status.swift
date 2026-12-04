@@ -160,6 +160,8 @@ public struct MeetingIndex: Decodable, Equatable, Sendable {
 public struct Capture: Decodable, Equatable, Sendable {
     public var phase: String
     public var elapsedMs: Double
+    /// The meeting this recording becomes: a new id is a new recording.
+    public var sessionId: String?
     public var recording: Bool { phase == "recording" || phase == "paused" }
 }
 

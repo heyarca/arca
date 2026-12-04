@@ -13,6 +13,7 @@ mod diagram;
 mod inference;
 mod notes;
 mod share;
+mod snapshots;
 mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -367,7 +368,19 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 .post(share::approve)
                 .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
         )
+        .route(
+            "/v3/meetings/capture/snapshot",
+            post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
+        )
         .route("/v3/meetings/capture/{action}", post(capture::command))
+        .route(
+            "/v3/meetings/{id}/snapshots/{at}",
+            get(snapshots::read_image),
+        )
+        .route(
+            "/v3/meetings/{id}/snapshots/delete",
+            post(snapshots::remove),
+        )
         .with_state(app))
 }
 async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteModel>>> {
@@ -466,7 +479,7 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     diagram::ensure(&s, &m, false);
     let (diagram, drawing) = diagram::cached(&s, id);
     Ok(Json(
-        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing}),
+        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
     ))
 }
 async fn import(
