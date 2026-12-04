@@ -89,6 +89,23 @@ contextBridge.exposeInMainWorld(
         check: () => ipcRenderer.invoke("arca:system", "check-updates"),
         setAuto: auto => ipcRenderer.invoke("arca:system", "set-auto-updates", auto),
       },
+      notch: {
+        enabled: () => ipcRenderer.invoke("arca:notch"),
+        setEnabled: on => ipcRenderer.invoke("arca:notch", on),
+        onOpenMeeting: listener => {
+          const forward = (_event: IpcRendererEvent, id: unknown) => { if (typeof id === "string") listener(id); };
+          ipcRenderer.on("arca:notch-open-meeting", forward);
+          return () => ipcRenderer.removeListener("arca:notch-open-meeting", forward);
+        },
+        onAttach: listener => {
+          const forward = (_event: IpcRendererEvent, files: unknown) => {
+            if (!Array.isArray(files)) return;
+            listener(files.filter(f => f && typeof f.name === "string" && f.bytes instanceof Uint8Array));
+          };
+          ipcRenderer.on("arca:notch-attach", forward);
+          return () => ipcRenderer.removeListener("arca:notch-attach", forward);
+        },
+      },
     },
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
     onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {

@@ -80,6 +80,16 @@ export type SystemData = {
   loginItem(): Promise<boolean>;
   setLoginItem(open: boolean): Promise<boolean>;
   updates: { status(): Promise<UpdateStatus>; check(): Promise<UpdateStatus>; setAuto(auto: boolean): Promise<UpdateStatus> };
+  /** Arca in the Mac notch: the setting, and what a click or a drop there asks the window to open. */
+  notch?: NotchData;
+};
+
+export type NotchData = {
+  enabled(): Promise<boolean>;
+  setEnabled(on: boolean): Promise<boolean>;
+  onOpenMeeting(listener: (meetingId: string) => void): () => void;
+  /** Files dropped on the notch, read by the shell, for a new chat. Plain bytes: a File cannot cross the bridge. */
+  onAttach(listener: (files: { name: string; bytes: Uint8Array<ArrayBuffer> }[]) => void): () => void;
 };
 
 export type PendingSecret = {

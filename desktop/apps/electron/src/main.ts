@@ -25,6 +25,7 @@ import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
 import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
+import { notchEnabled, readDroppedFiles, resolveNotch, saveNotchEnabled, startNotch, type NotchControl, type NotchMessage } from "./notch";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -61,6 +62,9 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let stopVoice = () => {};
 let updateControl: UpdateControl | null = null;
+// Arca in the notch: the helper runs while the bundled chat daemon does and the setting is on.
+let notch: NotchControl | null = null;
+let chatBackend: { target: { port: number }; bearer: string } | null = null;
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
@@ -121,13 +125,59 @@ const alerts = chatAlertCoordinator({
     notification.once("click", open);
     notification.show();
   },
-  open: thread => {
-    openFromAlert = thread;
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
-    focusMainWindow();
-    mainWindow?.webContents.send("arca:open-chat");
-  },
+  open: thread => openChatThread(thread),
 });
+
+function openChatThread(thread: string): void {
+  openFromAlert = thread;
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  focusMainWindow();
+  mainWindow?.webContents.send("arca:open-chat");
+}
+
+const notchFile = () => join(app.getPath("userData"), "notch");
+function notchLanguage(): "ko" | "en" { return (alertLanguage ?? app.getLocale()).startsWith("ko") ? "ko" : "en"; }
+
+/** Starts or stops the notch helper to match the setting and the daemon. */
+function syncNotch(): void {
+  const want = process.platform === "darwin" && !quitting && chatBackend !== null && notchEnabled(notchFile());
+  if (!want) {
+    const running = notch;
+    notch = null;
+    void running?.stop();
+    return;
+  }
+  if (notch || !chatBackend) return;
+  const found = resolveNotch({ isPackaged: app.isPackaged, resourcesPath: app.isPackaged ? process.resourcesPath : null, env: process.env, appPath: app.getAppPath() });
+  if (!found) { log("no notch helper; Arca stays out of the notch"); return; }
+  const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(),
+    onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
+  control.child.once("exit", (code, signal) => {
+    if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
+  });
+  notch = control;
+}
+
+function onNotchMessage(message: NotchMessage): void {
+  if (message.type === "toggle-window") {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) { mainWindow.hide(); return; }
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    app.focus({ steal: true });
+    focusMainWindow();
+  } else if (message.type === "open-thread") {
+    app.focus({ steal: true });
+    openChatThread(message.id);
+  } else if (message.type === "open-meeting" || message.type === "attach") {
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    app.focus({ steal: true });
+    focusMainWindow();
+    const payload = message.type === "attach" ? readDroppedFiles(message.paths) : message.id;
+    if (message.type === "attach" && !payload.length) return;
+    const window = mainWindow!;
+    const deliver = () => window.webContents.send(message.type === "attach" ? "arca:notch-attach" : "arca:notch-open-meeting", payload);
+    if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
+  }
+}
 
 function handleLinkUrl(url: string): void {
   if (!url.startsWith(`${LINK_SCHEME}://`)) return;
@@ -153,6 +203,14 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!value) alerts.clear();
     return value;
   });
+  ipcMain.handle("arca:notch", (event, value?: unknown) => {
+    trusted(event);
+    if (value === undefined) return notchEnabled(notchFile());
+    if (typeof value !== "boolean") throw new Error("invalid preference");
+    saveNotchEnabled(notchFile(), value);
+    syncNotch();
+    return value;
+  });
   // The sidebar's count of threads that need the person (approval, question, failure, unread result).
   ipcMain.handle("arca:attention", (event, count: unknown) => {
     trusted(event);
@@ -166,7 +224,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     return id;
   });
   if (app.isPackaged) ipcMain.on("arca:update-language", (event, lang) => {
-    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) alertLanguage = lang;
+    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) { alertLanguage = lang; notch?.setLanguage(lang); }
   });
   ipcMain.handle("arca:provider-login", async (event, driver: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
@@ -411,6 +469,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   stopVoice();
+  syncNotch();
   event.preventDefault();
   const stopped = (async () => {
     await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
@@ -471,8 +530,10 @@ app.whenReady().then(() => {
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => alerts.receive(signal));
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { alerts.receive(signal); notch?.refresh(); });
     attachPhoneLink(store, backend);
+    chatBackend = backend;
+    syncNotch();
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
   }
