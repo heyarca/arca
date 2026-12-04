@@ -98,6 +98,27 @@ describe("World Agent Skills", () => {
     expect(link.mock.calls).toHaveLength(2);
   });
 
+  it("brings the section into view only once the requested project's skills are listed", async () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      let finish!: (result: AgentSkillLinks) => void;
+      const preview = vi.fn(() => new Promise<AgentSkillLinks>((resolve) => { finish = resolve; }));
+      const data = fixtureData({ agentSkillLinks: { preview, link: vi.fn() }, listProjects: async () => projects });
+      render(<TestWorld data={data} focusAgentSkills initialSkillProjectId="ink" />);
+      await waitFor(() => expect(preview).toHaveBeenCalledWith("ink"));
+      expect(scroll).not.toHaveBeenCalled();
+      await act(async () => finish({ skills: [skill("format")] }));
+      const heading = section().getByRole("heading", { name: t.worldAgentSkills });
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(scroll.mock.contexts[0]).toBe(heading);
+      expect(document.activeElement).toBe(heading);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("focuses the panel when requested without showing actions on an unsupported host", async () => {
     const data = fixtureData({ listProjects: async () => projects });
     render(<TestWorld data={data} focusAgentSkills />);

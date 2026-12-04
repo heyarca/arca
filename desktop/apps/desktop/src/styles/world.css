@@ -119,6 +119,7 @@
 .world-agent-skills-header > div { flex: 1 1 300px; }
 .world-agent-skills h3, .world-agent-skill h4 { margin: 0; font: 600 15px/20px var(--font); }
 .world-agent-skills h3 { width: fit-content; margin-bottom: 4px; scroll-margin-top: 20px; }
+.world-agent-skills h3:focus { outline: none; }
 .world-agent-skills-project { display: flex; flex-direction: column; gap: 4px; width: min(100%, 220px); color: var(--mute); font: 500 13px/18px var(--font); }
 .world-agent-skills-project select { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface2); color: var(--ink); font: inherit; }
 .world-agent-skills-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }

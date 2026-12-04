@@ -23,11 +23,15 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
   const [linkError, setLinkError] = useState<string | null>(null);
   const result = preview?.projectId === projectId ? preview.result : null;
 
+  // `/agent-skills` brings the section into view once its preview is in, since the rows set the page height.
+  const reveal = useRef(Boolean(focus));
+  const settled = !selected || (projectId ? result !== null : projects.length > 0);
   useEffect(() => {
-    if (!focus || !heading.current) return;
+    if (!reveal.current || !settled || !heading.current) return;
+    reveal.current = false;
     heading.current.focus({ preventScroll: true });
     heading.current.scrollIntoView?.({ block: "start" });
-  }, [focus]);
+  }, [settled]);
 
   useEffect(() => {
     if (!api || !projectId) return;
