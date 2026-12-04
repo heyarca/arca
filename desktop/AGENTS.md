@@ -160,3 +160,9 @@ Separate automated results from packaged-app checks. A build or merged change
 does not prove sign-in, Talk, capture, provider setup, Git actions, or account
 isolation works in a packaged app. Record what was actually exercised and
 what remains unverified.
+
+Drive the installed app with `apps/electron/scripts/installed-app.mjs`, not
+with screen-level tools that click, type, or activate Arca. It relaunches Arca
+in the background with a loopback DevTools port and acts through the Chrome
+DevTools Protocol, so the person at the Mac keeps their focus and front app.
+Run `stop` afterwards to relaunch Arca without the port.
