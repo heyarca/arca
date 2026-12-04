@@ -71,6 +71,17 @@ export function matchScore(label: string, query: string) {
   return i === q.length ? 1 : 0;
 }
 
+/** Before a `/` query, searches only skills; skill rows read the same way. */
+export const SKILL_PREFIX = "skill:";
+
+/** What `/` skills match (T3 composerSlashCommandSearch): `skill` lists every skill, and `skill:<query>`
+ * searches only skills, leaving the other kinds out. */
+export function skillQuery(query: string) {
+  const lower = query.toLowerCase();
+  const only = lower.startsWith(SKILL_PREFIX);
+  return { only, query: only ? query.slice(SKILL_PREFIX.length) : lower === "skill" ? "" : query };
+}
+
 export function rank<T>(rows: T[], query: string, labels: (row: T) => string[]) {
   return rows.map((row, index) => ({ row, index, score: Math.max(...labels(row).map(l => matchScore(l, query))) }))
     .filter(r => r.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).map(r => r.row);

@@ -152,6 +152,13 @@
 .composer-menu-detail, .composer-menu-hintarg { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-weight: 400; font-size: 13px; }
 .composer-menu-hintarg { flex: 0 1 auto; font-family: var(--mono, ui-monospace, monospace); }
 .composer-menu-status { margin: 0; padding: 12px 16px; color: var(--mute); font: 400 13px/18px var(--font); }
+.composer-menu-prefix { color: var(--mute); }
+/* The active row's whole description. It wraps; past four and a half lines it scrolls, and the cut line shows there is
+   more. The other rows' descriptions share its cell unseen, up to four lines, so the area keeps one height. */
+.composer-menu-description { display: grid; flex: none; max-height: 90px; padding: 8px 16px; overflow-y: auto; overscroll-behavior: contain;
+  border-top: 1px solid var(--line); color: var(--mute); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.composer-menu-description > p { grid-area: 1 / 1; margin: 0; }
+.composer-menu-description > p:not([data-active]) { visibility: hidden; max-height: 4lh; overflow: hidden; }
 .composer-menu-hint { margin: 0; padding: 6px 14px; border-top: 1px solid var(--line); background: var(--surface); color: var(--faint, var(--mute)); font: 400 11px/15px var(--font); }
 @keyframes composer-menu-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 /* Files picked with `@`, above the field until sent. */

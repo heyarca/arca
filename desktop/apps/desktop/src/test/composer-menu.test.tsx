@@ -18,6 +18,17 @@ function type(value: string, target = field()) {
 }
 const options = () => screen.queryAllByRole("option").map((o) => o.textContent);
 const selected = () => screen.getByRole("option", { selected: true }).textContent;
+/** The text the active option points at with aria-describedby. */
+function description() {
+  const id = screen.getByRole("option", { selected: true }).getAttribute("aria-describedby");
+  return id === null ? null : document.getElementById(id)?.textContent;
+}
+const agentSkills = [
+  { name: "agent-browser", label: "agent-browser", description: "Browser automation CLI for AI agents. Use when the user needs to interact with websites, including navigating pages, filling forms, clicking buttons, taking screenshots, extracting data, testing web apps, or automating any browser task." },
+  { name: "agent-sessions", label: "agent-sessions", description: "Grep and read local coding-agent session transcripts. Use when the user asks what a previous or concurrent agent session was doing, to resume or pick up context from another harness, or to find which session touched a file, repo, error, or topic." },
+  { name: "agent-message", label: "agent-message", description: "Message an agent's parent, siblings, or direct children through the daemon. Discover reachable agents first, then send direct text without spoofing sender identity." },
+  { name: "agent-observe", label: "agent-observe", description: "Read-only roster and observation of an agent's parent, siblings, and direct children, with bounded recent-message previews." },
+];
 
 function source(overrides: Partial<ComposerMenuSource["data"]> = {}, builtins: ComposerMenuSource["builtins"] = {}) {
   const composerFiles = vi.fn(async (_scope: ComposerScope, query: string) => ({
@@ -51,6 +62,7 @@ describe("composer @ and / menus", () => {
     await waitFor(() => expect(options()).toEqual(["app.tssrc", "my file.tssrc"]));
     expect(composerFiles).toHaveBeenLastCalledWith({ threadId: "t1", provider: "codex" }, "src", expect.any(AbortSignal));
     expect(selected()).toBe("app.tssrc");
+    expect(description()).toBeNull();
     fireEvent.keyDown(field(), { key: "ArrowDown" });
     expect(selected()).toBe("my file.tssrc");
     fireEvent.keyDown(field(), { key: "ArrowDown" });
@@ -97,25 +109,29 @@ describe("composer @ and / menus", () => {
     const { menu } = source({}, { terminal, new: vi.fn() });
     render(<Composer onSend={send} menu={menu} />);
     type("/");
-    await waitFor(() => expect(options()).toEqual([
-      "/newNew chatStart a fresh conversation", "/terminalTerminalShow or hide the terminal",
-      "/review[target]Review the diff", "$deployDeployShip it", "BrainLinks what it learns",
-    ]));
+    await waitFor(() => expect(options()).toEqual(["/newNew chat", "/terminalTerminal", "/review[target]", "skill:deployDeploy", "Brain"]));
     expect(screen.getAllByText(labels.composerMenuArcaCommands)).toHaveLength(1);
+    // The description under the list follows the active row through every kind.
+    const descriptions = options().map(() => {
+      const text = description();
+      fireEvent.keyDown(field(), { key: "ArrowDown" });
+      return text;
+    });
+    expect(descriptions).toEqual(["Start a fresh conversation", "Show or hide the terminal", "Review the diff", "Ship it", "Links what it learns"]);
     type("/term");
-    await waitFor(() => expect(options()).toEqual(["/terminalTerminalShow or hide the terminal"]));
+    await waitFor(() => expect(options()).toEqual(["/terminalTerminal"]));
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(terminal).toHaveBeenCalledOnce();
     expect(field().value).toBe("");
     type("/rev");
-    await waitFor(() => expect(options()).toEqual(["/review[target]Review the diff"]));
+    await waitFor(() => expect(options()).toEqual(["/review[target]"]));
     fireEvent.keyDown(field(), { key: "Tab" });
     expect(field().value).toBe("/review ");
     type("/dep");
     fireEvent.click(await screen.findByRole("option", { name: /deploy/ }));
     expect(field().value).toBe("$deploy ");
     type("/brain");
-    await waitFor(() => expect(options()).toEqual(["BrainLinks what it learns"]));
+    await waitFor(() => expect(options()).toEqual(["Brain"]));
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(field().value).toBe("Show me what you know");
     expect(send).not.toHaveBeenCalled();
@@ -173,7 +189,8 @@ describe("composer @ and / menus", () => {
     type("/");
     await waitFor(() => expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/new/), expect.stringMatching(/^\/agent-skills/)])));
     type("keep this /");
-    expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/review/)]));
+    // Mid-sentence the menu keeps skills; provider commands wait for the start of the message.
+    expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^skill:deploy/)]));
     expect(options()).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/new|^\/agent-skills/)]));
 
     for (const command of ["/new", "/agent-skills"]) {
@@ -219,8 +236,57 @@ describe("composer @ and / menus", () => {
     render(<LanguageProvider><Composer onSend={vi.fn()} menu={menu} /></LanguageProvider>);
     const korean = screen.getByRole<HTMLTextAreaElement>("textbox", { name: catalogs.ko.talkToArca });
     type("/", korean);
-    await waitFor(() => expect(screen.getAllByRole("option").map((o) => o.textContent)).toContain("/new새 대화처음부터 다시 이야기해요"));
+    await waitFor(() => expect(screen.getAllByRole("option").map((o) => o.textContent)).toContain("/new새 대화"));
+    expect(description()).toBe("처음부터 다시 이야기해요");
     expect(screen.getAllByRole("option").at(-1)!.textContent).toBe("브레인");
+  });
+
+  it("lists skills mid-sentence as skill:<name>, describes the active one under the list, and picks $name", async () => {
+    const { menu } = source({ composerCommands: vi.fn(async () => ({ commands: [{ name: "agent", description: "Run the provider agent" }], skills: agentSkills })) }, { new: vi.fn() });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    type("하고 input 창에서 skill /agent");
+    await waitFor(() => expect(options()).toEqual(["skill:agent-browser", "skill:agent-sessions", "skill:agent-message", "skill:agent-observe"]));
+    expect(description()).toBe(agentSkills[0]!.description);
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(selected()).toBe("skill:agent-sessions");
+    expect(description()).toBe(agentSkills[1]!.description);
+    // Only the active option points at the description.
+    expect(screen.getAllByRole("option").filter((o) => o.hasAttribute("aria-describedby"))).toHaveLength(1);
+    fireEvent.mouseEnter(screen.getAllByRole("option")[3]!);
+    expect(description()).toBe(agentSkills[3]!.description);
+    fireEvent.mouseEnter(screen.getAllByRole("option")[1]!);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(field().value).toBe("하고 input 창에서 skill $agent-sessions ");
+  });
+
+  it("/skill lists every skill and /skill:<query> searches only skills", async () => {
+    const { menu } = source({ composerCommands: vi.fn(async () => ({ commands: [{ name: "agent", description: "Run the provider agent" }], skills: agentSkills })) }, { new: vi.fn() });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    const all = agentSkills.map((s) => "skill:" + s.name);
+    type("/skill");
+    await waitFor(() => expect(options()).toEqual(all));
+    type("/skill:");
+    await waitFor(() => expect(options()).toEqual(all));
+    type("/skill:sess");
+    await waitFor(() => expect(options()).toEqual(["skill:agent-sessions"]));
+    // The provider's /agent matches too, except under skill:.
+    type("/agent");
+    await waitFor(() => expect(options()).toEqual(["/agent", ...all]));
+    type("/skill:agent");
+    await waitFor(() => expect(options()).toEqual(all));
+  });
+
+  it("offers provider commands only at the start of the message", async () => {
+    const { menu } = source({}, { new: vi.fn(), terminal: vi.fn() });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    const review = () => screen.queryByRole("option", { name: /review/ });
+    type("/");
+    await waitFor(() => expect(review()).not.toBeNull());
+    type("ship it /");
+    expect(review()).toBeNull();
+    expect(options()).toEqual(["/terminalTerminal", "skill:deployDeploy", "Brain"]);
+    type("ship it /rev");
+    expect(screen.getByRole("status").textContent).toBe(labels.composerMenuNoCommands);
   });
 
   it("Esc closes the menu so Enter sends, until the trigger word changes", async () => {
