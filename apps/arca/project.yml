@@ -88,6 +88,27 @@ targets:
       testTargets:
         - AudioRelayTests
 
+  # Phone notes: markdown typing rules, autosave, the sync queue and its conflict rule.
+  NotesTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: NotesTests
+      - path: ArcaVoice/Features/Notes/NoteMarkdown.swift
+      - path: ArcaVoice/Features/Notes/NoteStore.swift
+      - path: ArcaVoice/App/PhoneLastSpot.swift
+    dependencies:
+      - package: ArcaVoiceKit
+        product: ArcaVoiceKit
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets:
+        - NotesTests
+
   # Gateway usage chips in the Mac dashboard, against a captured response.
   GatewayUsageTests:
     type: bundle.unit-test
@@ -289,6 +310,11 @@ targets:
             CFBundleURLSchemes: [arca]
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.thezone.arca.voice.relaysync]
+        # Home Screen long-press: straight into a blank note (QuickActionSceneDelegate).
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: com.thezone.arca.newnote
+            UIApplicationShortcutItemTitle: 새 메모
+            UIApplicationShortcutItemIconSymbolName: square.and.pencil
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:

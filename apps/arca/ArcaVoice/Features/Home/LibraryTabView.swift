@@ -7,6 +7,9 @@ struct LibraryTabView: View {
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
+    @AppStorage("memoryPane") private var pane: MemoryPane = .meetings
+    @State private var openNote: String?
+    @State private var notes = NoteCenter.shared
     @State private var searchText = ""
     @State private var isSearching = false
     @FocusState private var searchFocused: Bool
@@ -26,6 +29,11 @@ struct LibraryTabView: View {
                 } detail: {
                     if showRecorder {
                         recorder
+                    } else if let openNote {
+                        NavigationStack {
+                            NoteEditorScreen(id: openNote, onClose: { self.openNote = nil })
+                        }
+                        .id(openNote)
                     } else if let selectedSession {
                         SessionDetailView(session: selectedSession, onClose: { self.selectedSession = nil })
                             .id(selectedSession.persistentModelID)
@@ -55,6 +63,9 @@ struct LibraryTabView: View {
                         .navigationDestination(isPresented: $showRecorder) { recorder }
                         .navigationDestination(item: $selectedSession) { session in
                             SessionDetailView(session: session)
+                        }
+                        .navigationDestination(item: $openNote) { id in
+                            NoteEditorScreen(id: id)
                         }
                 }
             }
@@ -137,6 +148,16 @@ struct LibraryTabView: View {
             if !SidebarFixtureMode.isActive, phase == .active { inbox.refresh() }
         }
         .task { if !SidebarFixtureMode.isActive { inbox.refresh() } }
+        // Quick action, shortcut, restore or "새 메모": open that note here.
+        .onChange(of: notes.pendingOpen, initial: true) { _, id in
+            guard let id else { return }
+            notes.pendingOpen = nil
+            pane = .notes
+            selectedSession = nil
+            showRecorder = false
+            openNote = id
+        }
+        .onChange(of: openNote) { _, id in if id == nil { PhoneLastSpot.update { $0.note = nil } } }
         .safeAreaInset(edge: .bottom) {
             if let item = inbox.offering {
                 SharedOfferBanner(
@@ -160,28 +181,37 @@ struct LibraryTabView: View {
     private var libraryList: some View {
         HomeView(selection: Binding(
             get: { selectedSession },
-            set: { selectedSession = $0; showRecorder = false }), searchText: searchText, isSearching: isSearching)
+            set: { selectedSession = $0; showRecorder = false; openNote = nil }), pane: $pane,
+            searchText: searchText, isSearching: isSearching,
+            openNote: { id in selectedSession = nil; showRecorder = false; openNote = id })
             .analyticsScreen("홈")
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 8) {
                     ArcaFloatingHeader {
-                        ArcaHeaderRoundButton(symbol: "magnifyingglass", label: L("녹음 검색", "Search recordings")) {
+                        ArcaHeaderRoundButton(symbol: "magnifyingglass", label: pane == .notes ? L("메모 검색", "Search notes") : L("녹음 검색", "Search recordings")) {
                             isSearching.toggle()
                             if !isSearching { searchText = ""; searchFocused = false }
                         }
                     } center: {
                         ArcaHeaderTitlePill(title: L("메모리", "Memory"))
                     } trailing: {
-                        ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
-                            selectedSession = nil
-                            showRecorder = true
+                        if pane == .notes {
+                            ArcaHeaderRoundButton(symbol: "square.and.pencil", label: L("새 메모", "New note")) {
+                                notes.newNote()
+                            }
+                            .keyboardShortcut("n", modifiers: .command)
+                        } else {
+                            ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
+                                selectedSession = nil
+                                showRecorder = true
+                            }
+                            .keyboardShortcut("n", modifiers: .command)
                         }
-                        .keyboardShortcut("n", modifiers: .command)
                     }
                     if isSearching {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(ArcaTheme.mute)
-                            TextField(L("제목과 요약 검색", "Search titles and summaries"), text: $searchText)
+                            TextField(pane == .notes ? L("메모 검색", "Search notes") : L("제목과 요약 검색", "Search titles and summaries"), text: $searchText)
                                 .focused($searchFocused)
                                 .task { searchFocused = true }
                                 .textInputAutocapitalization(.never)

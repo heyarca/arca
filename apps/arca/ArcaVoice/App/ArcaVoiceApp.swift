@@ -390,6 +390,15 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         return true
     }
 
+    /// Home Screen quick actions arrive through the scene, cold launch or not.
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let item = options.shortcutItem { QuickActionSceneDelegate.route(item) }
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = QuickActionSceneDelegate.self
+        return config
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PhoneRelay.shared.receivedToken(deviceToken)
     }
@@ -429,6 +438,21 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             AppServices.shared.recoverOrphanedRecordings()
             AppServices.shared.retryFailedFinalPasses()
         }
+    }
+}
+#endif
+
+#if os(iOS)
+final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
+    static func route(_ item: UIApplicationShortcutItem) {
+        guard item.type == "com.thezone.arca.newnote" else { return }
+        MainActor.assumeIsolated { AppServices.shared.pendingRoute = "newnote" }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        Self.route(shortcutItem)
+        completionHandler(shortcutItem.type == "com.thezone.arca.newnote")
     }
 }
 #endif

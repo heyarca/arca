@@ -24,12 +24,19 @@ struct ChatTabView: View {
                 projects.refresh(fromSnapshot: snapshot)
             }
             .task {
-                // Land on the main chat with Arca, not an empty scratch thread.
+                // Land on the chat left open last, or the main chat with Arca on the first
+                // launch (or when that chat is gone), never an empty scratch thread.
                 guard !SidebarFixtureMode.isActive, chat.messages.isEmpty,
                       !PhoneChatStorage.isLocal(chat.conversationId) else { return }
-                let main = ChatSession(conversationId: PhoneChatStorage.mainID)
-                main.restore(from: log.filter { $0.conversationId == PhoneChatStorage.mainID })
-                chat = main
+                let id = PhoneLastSpot.chatToOpen(saved: PhoneLastSpot.load()?.chat, main: PhoneChatStorage.mainID,
+                                                  exists: { id in log.contains { $0.conversationId == id } })
+                let next = ChatSession(conversationId: id)
+                next.restore(from: log.filter { $0.conversationId == id })
+                chat = next
+            }
+            .onChange(of: chat.conversationId) { _, id in
+                guard !SidebarFixtureMode.isActive else { return }
+                PhoneLastSpot.update { $0.chat = id }
             }
     }
 }

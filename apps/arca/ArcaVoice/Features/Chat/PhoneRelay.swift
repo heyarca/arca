@@ -39,12 +39,14 @@ struct RelayDestination: Identifiable, Equatable {
     let account: String?
     let id: UUID
     let initialDraft: String
+    var title: String?
 
-    init(host: String, thread: String?, account: String?, initialDraft: String = "") {
+    init(host: String, thread: String?, account: String?, initialDraft: String = "", title: String? = nil) {
         self.host = host
         self.thread = thread
         self.account = account
         self.initialDraft = initialDraft
+        self.title = title
         id = UUID()
     }
 }
@@ -58,6 +60,7 @@ final class PhoneRelay {
     private var registeredCredential: String?
     private var currentAccount: String?
     private var pending: RelayDestination?
+    var hasPendingRoute: Bool { pending != nil }
     private static var origin: URL? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "ArcaPhoneRelayURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host != nil else { return nil }
@@ -145,7 +148,7 @@ final class PhoneRelay {
         return try JSONDecoder().decode([String].self, from: bytes)
     }
 
-    func connection(host: String, libraryAccount: String? = nil) throws -> URLSessionWebSocketTask {
+    func connection(host: String, libraryAccount: String? = nil, allowsCellular: Bool = false) throws -> URLSessionWebSocketTask {
         guard let credential = ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
         var req = try request("phone", credential: credential)
         guard var url = URLComponents(url: req.url!, resolvingAgainstBaseURL: false) else { throw RelayError.offline }
@@ -154,12 +157,79 @@ final class PhoneRelay {
         req.url = url.url
         if let libraryAccount {
             req.setValue(libraryAccount, forHTTPHeaderField: "x-expected-account")
-            req.allowsCellularAccess = false
+            req.allowsCellularAccess = allowsCellular
         }
         let task = URLSession.shared.webSocketTask(with: req)
         task.resume()
         return task
     }
+    /// One library request and its reply on an open phone socket.
+    private static func exchange(_ socket: URLSessionWebSocketTask, _ collection: String, _ body: [String: Any],
+                                 check: () throws -> Void) async throws -> [String: Any] {
+        try check()
+        let id = UUID().uuidString
+        let bytes = try JSONSerialization.data(withJSONObject: ["type":"librarySync","request":id,
+            "collection":collection,"body":body] as [String:Any])
+        guard bytes.count <= 256 * 1024 else { throw RelayError.offline }
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(15))
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        defer { deadline.cancel() }
+        try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
+        let response = try await socket.receive()
+        try check()
+        guard case .string(let raw) = response, raw.utf8.count <= 256 * 1024,
+              let frame = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
+              frame["request"] as? String == id, frame["type"] as? String == "libraryResult",
+              let result = frame["body"] as? [String:Any] else { throw RelayError.offline }
+        return result
+    }
+
+    /// Trade notes with the Mac this phone writes notes with, over any network (they are small
+    /// text, unlike meeting audio). The first Mac seen becomes that Mac.
+    // ponytail: one Mac per phone; a second Mac's notes need a per-host base, add when someone has two.
+    func syncNotes(_ store: NoteStore) async throws {
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              let credential = ArcaCloudAccount.storedToken else { return }
+        let key = "phoneNotesHost.v1"
+        let online = try await hosts(timeout: 5)
+        let saved = AccountDefaults.string(key)
+        guard let host = saved.map({ online.contains($0) ? $0 : nil }) ?? online.sorted().first else { return }
+        AccountDefaults.set(host, for: key)
+        var identity = try request("identity", credential: credential)
+        identity.timeoutInterval = 5
+        guard let owner = try JSONDecoder().decode([String: String].self, from: await data(identity))["account"] else { return }
+        let socket = try connection(host: host, libraryAccount: owner, allowsCellular: true)
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        let check = {
+            try Task.checkCancellation()
+            guard ArcaCloudAccount.storedToken == credential,
+                  AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+        }
+        try await NoteSync.run(store: store) { body in try await Self.exchange(socket, "notes", body, check: check) }
+    }
+
+    /// The Mac's main chat, if one is online and has a chat titled like the desktop's main chat.
+    func macMainChat(timeout: TimeInterval = 3) async -> RelayDestination? {
+        guard let host = (try? await hosts(timeout: timeout))?.sorted().first,
+              let socket = try? connection(host: host) else { return nil }
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        let request = UUID().uuidString
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(timeout))
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        defer { deadline.cancel() }
+        guard let bytes = try? JSONEncoder().encode(RelayFrame(type: "list", request: request, details: true)),
+              (try? await socket.send(.string(String(decoding: bytes, as: UTF8.self)))) != nil,
+              case .string(let raw)? = try? await socket.receive(),
+              let frame = try? JSONDecoder().decode(RelayFrame.self, from: Data(raw.utf8)),
+              frame.request == request,
+              let main = frame.threads?.first(where: { PhoneLastSpot.isMacMainTitle($0.title) }) else { return nil }
+        return RelayDestination(host: host, thread: main.id, account: nil, title: main.title)
+    }
+
     private(set) var libraryScope: String?
     private let libraryPath = NWPathMonitor()
     private var libraryLoop: Task<Void, Never>?
@@ -212,24 +282,7 @@ final class PhoneRelay {
             librarySocket = socket
             defer { if librarySocket === socket { libraryScope = nil }; socket.cancel(with: .goingAway, reason: nil) }
             func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
-                try check()
-                let id = UUID().uuidString
-                let bytes = try JSONSerialization.data(withJSONObject: ["type":"librarySync","request":id,
-                    "collection":collection,"body":body] as [String:Any])
-                guard bytes.count <= 256 * 1024 else { throw RelayError.offline }
-                let deadline = Task {
-                    try await Task.sleep(for: .seconds(15))
-                    socket.cancel(with: .goingAway, reason: nil)
-                }
-                defer { deadline.cancel() }
-                try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
-                let response = try await socket.receive()
-                try check()
-                guard case .string(let raw) = response, raw.utf8.count <= 256 * 1024,
-                      let frame = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
-                      frame["request"] as? String == id, frame["type"] as? String == "libraryResult",
-                      let result = frame["body"] as? [String:Any] else { throw RelayError.offline }
-                return result
+                try await Self.exchange(socket, collection, body, check: check)
             }
             try? await MeetingLibrarySync.run(context: context, scope: owner + "." + host) { try await exchange("meetings", $0) }
             try check()
@@ -394,7 +447,7 @@ struct PhoneRelayChat: View {
         self.route = route
         self.sendOnIPhone = sendOnIPhone
         _draft = State(initialValue: route.initialDraft)
-        _selected = State(initialValue: route.thread.map { RelayThread(id: $0, title: L("Mac 대화", "Mac chat")) })
+        _selected = State(initialValue: route.thread.map { RelayThread(id: $0, title: route.title ?? L("Mac 대화", "Mac chat")) })
         _ownerCredential = State(initialValue: ArcaCloudAccount.storedToken)
     }
 
@@ -436,6 +489,14 @@ struct PhoneRelayChat: View {
         }
         .task(id: "\(generation)/\(phase == .active)") {
             if phase == .active { await connect() }
+        }
+        // Reopened on the next cold launch while the Mac is online (PhoneLastSpot).
+        .onChange(of: selected?.id, initial: true) { _, id in
+            PhoneLastSpot.update {
+                $0.macHost = id == nil ? nil : route.host
+                $0.macThread = id
+                $0.macTitle = selected?.title
+            }
         }
         .onChange(of: retrying || stopped) { _, disconnected in
             guard disconnected, !route.initialDraft.isEmpty, draft == route.initialDraft else { return }

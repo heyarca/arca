@@ -3,21 +3,27 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
+/// The three places in Memory.
+enum MemoryPane: String { case meetings, notes, wiki }
+
 /// Library's companion hero and recording index. A tap records and a hold talks.
 struct HomeView: View {
     @Binding var selection: RecordingSession?
-    private enum Pane: Hashable { case meetings, wiki }
-    @State private var pane: Pane = .meetings
+    @Binding var pane: MemoryPane
+    var openNote: (String) -> Void = { _ in }
 
     let searchText: String
     let isSearching: Bool
     @State private var visibleRecordingCount = 50
     @State private var warningRevision = 0
 
-    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool) {
+    init(selection: Binding<RecordingSession?>, pane: Binding<MemoryPane> = .constant(.meetings),
+         searchText: String, isSearching: Bool, openNote: @escaping (String) -> Void = { _ in }) {
         _selection = selection
+        _pane = pane
         self.searchText = searchText
         self.isSearching = isSearching
+        self.openNote = openNote
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -150,10 +156,12 @@ struct HomeView: View {
             VStack(spacing: 18) {
                 if !isSearching {
                     ArcaSegmented(selection: $pane, options: [
-                        (.meetings, L("녹음", "Recordings")), (.wiki, L("위키", "Wiki"))
+                        (.meetings, L("녹음", "Recordings")), (.notes, L("메모", "Notes")), (.wiki, L("위키", "Wiki"))
                     ])
                 }
-                if isSearching || pane == .meetings {
+                if pane == .notes {
+                    NotesPane(searchText: isSearching ? searchText : "", open: openNote)
+                } else if isSearching || pane == .meetings {
                     VStack(alignment: .leading, spacing: 0) {
                         LibraryRecordingWarnings(revision: warningRevision).equatable()
                         SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching,
@@ -215,7 +223,7 @@ struct HomeView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
         .onChange(of: searchText) { _, text in
-            if !text.isEmpty { pane = .meetings }
+            if !text.isEmpty, pane == .wiki { pane = .meetings }
         }
         .sheet(item: $openSection) { section in
             NavigationStack {

@@ -17,7 +17,8 @@ struct RootView: View {
     @State private var phoneRelay = PhoneRelay.shared
     @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
-    @State private var selectedTab: ArcaPhoneTab = .chat
+    /// Cold launch reopens the tab left last; the first launch is Chat (PhoneLastSpot).
+    @State private var selectedTab: ArcaPhoneTab = PhoneLaunch.restoreTab()
     @State private var profileScreen: PhoneRoute.ProfileScreen?
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
@@ -83,6 +84,17 @@ struct RootView: View {
             .id(route.id)
         }
         .task(id: relayAccount) { if !SidebarFixtureMode.isActive { await phoneRelay.refresh() } }
+        .onChange(of: selectedTab) { _, tab in PhoneLastSpot.update { $0.tab = tab.rawValue } }
+        .onChange(of: phoneRelay.destination == nil) { _, closed in
+            if closed { PhoneLastSpot.update { $0.macHost = nil; $0.macThread = nil; $0.macTitle = nil } }
+        }
+        // First launch: the Mac's main chat when one is online. Later: the Mac chat left open.
+        // A notification or link that opened a Mac chat already wins.
+        .task(id: onboarded) {
+            guard onboarded, !SidebarFixtureMode.isActive, let route = await PhoneLaunch.macChatToReopen(),
+                  phoneRelay.destination == nil, !phoneRelay.hasPendingRoute, selectedTab == .chat else { return }
+            phoneRelay.destination = route
+        }
         .fullScreenCover(isPresented: Binding(get: { !SidebarFixtureMode.isActive && !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }
         }
@@ -112,6 +124,7 @@ struct RootView: View {
         }
         .task(id: scenePhase) {
             guard !SidebarFixtureMode.isActive, scenePhase == .active else { return }
+            NoteCenter.shared.scheduleSync()
             await NowCardSync.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
@@ -194,6 +207,9 @@ struct RootView: View {
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
+            case "newnote":
+                selectedTab = .memory
+                NoteCenter.shared.newNote()
             case "home", "library", "memory", "tasks", "actions", "profile", "insights", "connect", "world":
                 openPhonePlace(route)
             case "context":
