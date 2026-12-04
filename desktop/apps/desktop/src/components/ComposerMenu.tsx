@@ -22,6 +22,7 @@ export type ComposerMenuItem =
 const BUILTIN_TEXT: Record<BuiltinCommand, [StringKey, StringKey]> = {
   new: ["cmdNew", "cmdNewDetail"], "clear-queue": ["cmdClearQueue", "cmdClearQueueDetail"],
   terminal: ["cmdTerminal", "cmdTerminalDetail"], diff: ["cmdDiff", "cmdDiffDetail"], commit: ["cmdCommit", "cmdCommitDetail"],
+  "agent-skills": ["cmdAgentSkills", "cmdAgentSkillsDetail"],
 };
 const MAX_COMMANDS = 60;
 /** The folder a scope searches: its thread, else its project. Results and picked files carry it. */

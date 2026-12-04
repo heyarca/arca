@@ -92,7 +92,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  // `/agent-skills` opens World on its Agent Skills section for the chat's project; plain navigation does not.
+  const [skillLinks, setSkillLinks] = useState<{ projectId?: string } | null>(null);
+  function selectPlace(next: Place) { setPlace(next); setSheet(null); setSkillLinks(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  const openAgentSkills = useCallback((projectId: string | undefined) => { setSkillLinks({ projectId }); setPlace("world"); setSheet(null); }, []);
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
   const openChat = useCallback((id: string | null) => {
     setDraft("");
@@ -199,12 +202,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner}
+            skillLinks={skillLinks} onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner}
+            skillLinks={skillLinks} onAgentSkills={openAgentSkills} />}
         </main>
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
@@ -230,6 +235,9 @@ type WorkspaceProps = {
   onAskAbout: (text: string) => void;
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
+  /** Set when `/agent-skills` opened World: the chat's project to preview. */
+  skillLinks: { projectId?: string } | null;
+  onAgentSkills: (projectId: string | undefined) => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -242,7 +250,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   return <>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
-        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout}
+        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} />
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
@@ -251,7 +259,8 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
               : place === "connect" ? <Connect data={data} chat={chat} />
-                : place === "world" ? <World data={data} chat={chat} harness={harness} seed={props.owner} onTry={props.onTry} />
+                : place === "world" ? <World data={data} chat={chat} harness={harness} seed={props.owner} onTry={props.onTry}
+                  focusAgentSkills={props.skillLinks !== null} initialSkillProjectId={props.skillLinks?.projectId} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}

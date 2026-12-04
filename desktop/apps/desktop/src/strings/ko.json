@@ -968,6 +968,8 @@
   "cmdDiffDetail": "이 대화에서 바뀐 내용",
   "cmdCommit": "커밋",
   "cmdCommitDetail": "바뀐 파일을 커밋해요",
+  "cmdAgentSkills": "에이전트 스킬",
+  "cmdAgentSkillsDetail": "이 프로젝트의 스킬을 Claude Code에 연결해요",
   "composerMenuFiles": "파일",
   "composerMenuArcaCommands": "Arca",
   "composerMenuCommands": "명령",

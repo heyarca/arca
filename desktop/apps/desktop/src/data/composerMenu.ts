@@ -2,8 +2,8 @@
 
 export type ComposerTrigger = { kind: "path" | "slash"; query: string; start: number; end: number };
 /** Arca's own `/` commands. A command shows only where the chat gives it a handler. */
-export type BuiltinCommand = "new" | "clear-queue" | "terminal" | "diff" | "commit";
-export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear-queue", "terminal", "diff", "commit"];
+export type BuiltinCommand = "new" | "clear-queue" | "terminal" | "diff" | "commit" | "agent-skills";
+export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear-queue", "terminal", "diff", "commit", "agent-skills"];
 
 const space = (char: string | undefined) => char !== undefined && /\s/.test(char);
 

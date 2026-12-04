@@ -35,6 +35,31 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
+  it("opens project skill links from /agent-skills without sending a chat message", async () => {
+    const preview = vi.fn(async () => ({ skills: [] }));
+    const link = vi.fn(preview);
+    const send = vi.fn();
+    const project = { id: "app", title: "Arca project", workspaceRoot: "/fixture/arca" };
+    const session = thread("p", "Review", { projectId: project.id });
+    render(<App data={fixtureData({
+      listProjects: async () => [project],
+      listChatThreads: async () => [session],
+      readChatThread: async () => session,
+      sendChatMessage: send,
+      agentSkillLinks: { preview, link },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    expect(send).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+  });
+
   it("pins the main control thread first, reads optional engine fields, and jumps with ⌘1…⌘9", async () => {
     render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));

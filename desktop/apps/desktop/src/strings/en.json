@@ -968,6 +968,8 @@
   "cmdDiffDetail": "What changed in this chat",
   "cmdCommit": "Commit",
   "cmdCommitDetail": "Commit the changed files",
+  "cmdAgentSkills": "Agent Skills",
+  "cmdAgentSkillsDetail": "Link this project's skills for Claude Code",
   "composerMenuFiles": "Files",
   "composerMenuArcaCommands": "Arca",
   "composerMenuCommands": "Commands",
