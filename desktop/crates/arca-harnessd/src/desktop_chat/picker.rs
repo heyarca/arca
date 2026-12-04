@@ -45,6 +45,10 @@ pub(super) fn can_run(p: &Value) -> bool {
 }
 
 pub(super) fn subscription(p: &Value) -> bool {
+    subscription_with_gateway_header(p, std::env::var("ANTHROPIC_CUSTOM_HEADERS").ok().as_deref())
+}
+
+fn subscription_with_gateway_header(p: &Value, custom_headers: Option<&str>) -> bool {
     if p["enabled"] != true
         || p["installed"] != true
         || p["auth"]["status"] != "authenticated"
@@ -66,9 +70,14 @@ pub(super) fn subscription(p: &Value) -> bool {
                         && p["usageLimits"]["unavailable"]["reason"] != "unsupported"))
         }
         Some("claudeAgent") if !p["auth"]["claudeSubscriptionRoute"].is_null() => {
-            p["auth"]["claudeSubscriptionRoute"] == "subscription"
-                && (p["auth"]["endpoint"].is_null()
-                    || p["auth"]["endpoint"] == "https://api.anthropic.com")
+            let route = p["auth"]["claudeSubscriptionRoute"].as_str().unwrap_or("");
+            let endpoint = p["auth"]["endpoint"].as_str();
+            let native = route == "subscription"
+                && (endpoint.is_none() || endpoint == Some("https://api.anthropic.com"));
+            let gateway = route == "customServer"
+                && endpoint.is_some_and(loopback_endpoint)
+                && custom_headers.is_some_and(gateway_subscription_header);
+            native || gateway
         }
         // Older engine catalogs only report a plan name. Keep their display behavior;
         // the toolless RPC requires a current engine and verifies its own snapshot.
@@ -99,6 +108,23 @@ pub(super) fn subscription(p: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+fn loopback_endpoint(endpoint: &str) -> bool {
+    url::Url::parse(endpoint).ok().is_some_and(|url| {
+        url.host_str().is_some_and(|host| {
+            matches!(
+                host.trim_matches(['[', ']']),
+                "127.0.0.1" | "localhost" | "::1"
+            )
+        })
+    })
+}
+
+fn gateway_subscription_header(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .is_some_and(|headers| headers["x-ai-gateway-subscription-only"].as_str() == Some("1"))
 }
 
 /// The catalog rows with `subscription` set, so the first-run UI never queues a turn for an API-key route.
@@ -195,6 +221,44 @@ mod tests {
             assert_eq!(subscription(&p), allowed);
             assert!(can_run(&p));
         }
+    }
+
+    #[test]
+    fn loopback_custom_server_is_subscription_only_only_with_gateway_header() {
+        let p = json!({"driver":"claudeAgent","enabled":true,"installed":true,
+            "auth":{"status":"authenticated","type":"customEndpoint",
+                "claudeSubscriptionRoute":"customServer","endpoint":"http://127.0.0.1:8787"}});
+        assert!(!subscription_with_gateway_header(&p, None));
+        assert!(!subscription_with_gateway_header(&p, Some("{}")));
+        assert!(!subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"0"}"#)
+        ));
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1","authorization":"secret"}"#)
+        ));
+    }
+
+    #[test]
+    fn gateway_subscription_requires_a_loopback_endpoint() {
+        let mut p = json!({"driver":"claudeAgent","enabled":true,"installed":true,
+            "auth":{"status":"authenticated","type":"customEndpoint",
+                "claudeSubscriptionRoute":"customServer","endpoint":"https://proxy.example"}});
+        assert!(!subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
+        p["auth"]["endpoint"] = json!("http://localhost:8787");
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
+        p["auth"]["endpoint"] = json!("http://[::1]:8787");
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
     }
 
     #[test]
