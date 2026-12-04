@@ -182,9 +182,11 @@ public struct ComposioEmailSender: Sendable {
         return ["name": attachment.name, "mimetype": attachment.mimetype, "s3key": key]
     }
 
+    /// Returns Composio's receipt: the Gmail message id and the execution log id.
+    @discardableResult
     private static func executeGmailTool(slug: String, apiKey: String, userId: String,
                                          connectedAccountId: String,
-                                         arguments: [String: Any]) async throws {
+                                         arguments: [String: Any]) async throws -> String? {
         var request = URLRequest(url: URL(string: "\(ArcaCloud.composioBase)/tools/execute/\(slug)")!)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -207,6 +209,17 @@ public struct ComposioEmailSender: Sendable {
                 ?? (json["error"] as? String) ?? "tool error"
             throw EmailError.tool(message)
         }
+        return receipt(fromComposio: data)
+    }
+
+    /// `data.response_data.id` (Gmail message id) and top-level `log_id`, when present.
+    static func receipt(fromComposio data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let payload = json["data"] as? [String: Any]
+        let message = ((payload?["response_data"] as? [String: Any])?["id"] as? String)
+            ?? (payload?["id"] as? String)
+        let parts = [message.map { "msg \($0)" }, (json["log_id"] as? String).map { "log \($0)" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     private static func sendViaComposio(apiKey: String, userId: String, connectedAccountId: String,
@@ -228,6 +241,21 @@ public struct ComposioEmailSender: Sendable {
         let subject = "📝 \(notes.title.isEmpty ? sessionTitle : notes.title)"
         try await send(to: recipient, subject: subject,
                        htmlBody: Self.html(sessionTitle: sessionTitle, notes: notes, date: date))
+    }
+
+    /// Same mail as `sendSummary`, returning Composio's receipt as evidence.
+    public func sendSummaryWithReceipt(to recipient: String, sessionTitle: String,
+                                       notes: MeetingNotes, date: Date) async throws -> String? {
+        let subject = "📝 \(notes.title.isEmpty ? sessionTitle : notes.title)"
+        let html = Self.html(sessionTitle: sessionTitle, notes: notes, date: date)
+        guard !apiKey.isEmpty else {
+            try await sendHandler(recipient, subject, html)
+            return nil
+        }
+        return try await Self.executeGmailTool(
+            slug: "GMAIL_SEND_EMAIL", apiKey: apiKey, userId: userId,
+            connectedAccountId: connectedAccountId,
+            arguments: ["recipient_email": recipient, "subject": subject, "body": html, "is_html": true])
     }
 
     public func sendSummary(to recipients: [String], sessionTitle: String,
@@ -299,7 +327,7 @@ public struct ComposioEmailSender: Sendable {
         var html = """
         <div style="font-family:-apple-system,sans-serif;max-width:640px">
         <h2 style="margin-bottom:2px">\(escape(notes.title.isEmpty ? sessionTitle : notes.title))</h2>
-        <p style="color:#777;margin-top:0">\(formatter.string(from: date)) · ARCA</p>
+        <p style="color:#777;margin-top:0">\(formatter.string(from: date)) · Arca</p>
         <h3>\(L("요약", "Summary"))</h3>\(paragraphs(notes.summaryMarkdown))
         """
         if let enhanced = notes.enhancedNotesMarkdown, !enhanced.isEmpty {
