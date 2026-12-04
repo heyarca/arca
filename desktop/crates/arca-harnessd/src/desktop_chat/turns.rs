@@ -2,6 +2,7 @@ use super::*;
 use arca_t3::{ChatAttachment, DispatchMode, ThreadId, ThreadItem, ThreadStream};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use std::convert::Infallible;
+use std::process::Stdio;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -470,6 +471,9 @@ pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) 
         selection.provider = other_toolless(&catalog["providers"], avoid);
     }
     let (model, _) = choose(&rpc, &selection).await?;
+    if gateway_provider(&rpc, &model).await? {
+        return gateway_toolless(&model, text).await;
+    }
     let reply = rpc
         .unary(TOOLLESS_RPC, &toolless_request(&model, text))
         .await?;
@@ -479,6 +483,73 @@ pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) 
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or(Failure("empty subscription reply"))
+}
+
+/// The bundled engine's toolless precondition only recognizes Claude's native subscription
+/// route. A loopback custom server explicitly marked subscription-only is the same trusted route
+/// for Arca, so run the provider's own no-tools CLI path when the engine still has the older check.
+async fn gateway_provider(rpc: &T3Client, model: &Value) -> Result<bool> {
+    let catalog = catalog(rpc).await?;
+    Ok(catalog["providers"].as_array().is_some_and(|providers| {
+        providers.iter().any(|p| {
+            p["instanceId"] == model["instanceId"]
+                && p["driver"] == "claudeAgent"
+                && p["auth"]["claudeSubscriptionRoute"] == "customServer"
+                && picker::subscription(p)
+        })
+    }))
+}
+
+async fn gateway_toolless(model: &Value, text: &str) -> Result<String> {
+    let binary = std::env::var_os("ARCA_CLAUDE_BINARY")
+        .or_else(|| Some(std::ffi::OsString::from("claude")))
+        .ok_or(Failure("Claude CLI unavailable"))?;
+    let model_name = model["model"]
+        .as_str()
+        .ok_or(Failure("missing Claude model"))?;
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args([
+            "--print",
+            "--output-format",
+            "text",
+            "--tools=",
+            "--disallowedTools=*",
+            "--permission-mode=dontAsk",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--model",
+            model_name,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|_| Failure("Claude CLI unavailable"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(text.as_bytes())
+            .await
+            .map_err(|_| Failure("Claude CLI input failed"))?;
+    }
+    let output = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output())
+        .await
+        .map_err(|_| Failure("Claude toolless turn timed out"))?
+        .map_err(|_| Failure("Claude toolless turn failed"))?;
+    if !output.status.success() {
+        return Err(Failure("Claude toolless turn failed"));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|_| Failure("invalid Claude toolless reply"))
+        .and_then(|reply| {
+            let reply = reply.trim().to_owned();
+            (!reply.is_empty())
+                .then_some(reply)
+                .ok_or(Failure("empty subscription reply"))
+        })
 }
 
 #[cfg(test)]
