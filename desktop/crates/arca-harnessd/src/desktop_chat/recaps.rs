@@ -86,6 +86,83 @@ pub(super) fn list_docs(dir: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
+const MAX_KEPT: usize = 200;
+const MAX_WINDOW_MS: i64 = 400 * 24 * 60 * 60 * 1000;
+/// The evidence text both the to-do and the chat checklist write when the user closes one.
+const BY_USER: &str = "Marked done by you";
+
+/// `from` and `to` of `GET /v3/recaps/kept`: epoch milliseconds, `to >= from`, at most 400 days apart.
+pub(super) fn kept_window(
+    query: &std::collections::HashMap<String, String>,
+) -> std::result::Result<(i64, i64), &'static str> {
+    let num = |k: &str| query.get(k).and_then(|v| v.parse::<i64>().ok());
+    match (num("from"), num("to")) {
+        (Some(from), Some(to)) if to >= from && to.checked_sub(from).is_some_and(|d| d <= MAX_WINDOW_MS) => Ok((from, to)),
+        (Some(_), Some(_)) => Err("to must not be before from, and the window is at most 400 days"),
+        _ => Err("from and to must be epoch milliseconds"),
+    }
+}
+
+impl super::brain::Memory {
+    /// Every promise closed as done with its closing time in `[from, to)`, newest first.
+    pub(super) fn kept_json(
+        &self,
+        from: i64,
+        to: i64,
+    ) -> std::result::Result<Vec<Value>, arca_brain::BrainError> {
+        let mut rows = Vec::new();
+        for p in self.store.list_promises(None)? {
+            let Some(evidence) = p
+                .evidence_event_id
+                .as_deref()
+                .filter(|_| p.status == arca_brain::PromiseStatus::Done)
+            else {
+                continue;
+            };
+            let closed_at = self.store.get_event(evidence)?.occurred_at;
+            if closed_at < from || closed_at >= to {
+                continue;
+            }
+            let by_user = self.store.event_text(evidence)?.as_deref() == Some(BY_USER);
+            let other = if p.promisor_id == self.owner {
+                &p.beneficiary_id
+            } else {
+                &p.promisor_id
+            };
+            // Arca and the owner are not "the other party".
+            let with = (*other != self.arca && *other != self.owner)
+                .then(|| self.store.get_entity(other).ok())
+                .flatten();
+            rows.push((
+                closed_at,
+                json!({"id": p.id, "action": p.action, "closedAt": closed_at, "byUser": by_user,
+                       "withId": with.as_ref().map(|e| e.id.clone()),
+                       "withName": with.map(|e| e.display_name),
+                       "source": self.promise_json(&p)["source"].clone(),
+                       "arca": p.promisor_id == self.arca}),
+            ));
+        }
+        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(rows.into_iter().take(MAX_KEPT).map(|(_, v)| v).collect())
+    }
+}
+
+pub(super) async fn kept(
+    State(s): State<App>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let (from, to) = match kept_window(&query) {
+        Ok(w) => w,
+        Err(m) => return bad(m),
+    };
+    let memory = s.memory.clone();
+    match tokio::task::spawn_blocking(move || memory.kept_json(from, to)).await {
+        Ok(Ok(kept)) => Json(json!({"kept": kept})).into_response(),
+        Ok(Err(e)) => super::brain::brain_err(e).into_response(),
+        Err(_) => Failure("memory store failed").into_response(),
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) struct LineRequest {
     korean: bool,
@@ -285,6 +362,190 @@ mod tests {
             "only the good one was written"
         );
         assert!(!dir.path().join("x.json").exists());
+    }
+
+    #[test]
+    fn kept_lists_promises_closed_inside_the_window_newest_first() {
+        use arca_brain::BrainStore;
+        let m = super::super::brain::Memory::with_store(
+            BrainStore::open_in_memory().unwrap(),
+            PathBuf::from("/nonexistent/memory-thread"),
+        )
+        .unwrap();
+        let todo = |c: &str, a: &str| {
+            let t = super::super::todos::todo_input(&json!({"commandId": c, "action": a})).unwrap();
+            m.add_todo(&t).unwrap()["id"].as_str().unwrap().to_owned()
+        };
+        let (a, b, open) = (
+            todo("c1", "Call the bank"),
+            todo("c2", "Pay rent"),
+            todo("c3", "Still open"),
+        );
+        let before = now_ms() - 1;
+        m.set_todo_state(&a, &super::super::todos::StateAction::Done)
+            .ok()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        m.set_todo_state(&b, &super::super::todos::StateAction::Done)
+            .ok()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let asks = super::super::asks::parse_asks(
+            r#"{"asks":[{"action":"Create a.txt","quote":"a.txt"}]}"#,
+        );
+        let ask = m
+            .record_asks("t1", "m1", "create a.txt", asks)
+            .unwrap()
+            .remove(0);
+        m.act_on_ask("t1", &ask, &super::super::asks::AskAction::Done)
+            .ok()
+            .unwrap();
+        let after = now_ms() + 60_000;
+
+        let rows = m.kept_json(before, after).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.windows(2)
+                .all(|w| w[0]["closedAt"].as_i64() >= w[1]["closedAt"].as_i64()),
+            "newest first"
+        );
+        assert_eq!(rows[0]["id"], ask.as_str());
+        assert_eq!(
+            (rows[0]["arca"].as_bool(), rows[0]["byUser"].as_bool()),
+            (Some(true), Some(true))
+        );
+        assert_eq!(rows[1]["id"], b.as_str());
+        assert_eq!(rows[1]["action"], "Pay rent");
+        assert_eq!(
+            (rows[1]["arca"].as_bool(), rows[1]["byUser"].as_bool()),
+            (Some(false), Some(true))
+        );
+        assert!(
+            rows[1]["withId"].is_null() && rows[1]["withName"].is_null(),
+            "Arca is not a person"
+        );
+        assert_eq!(rows[1]["source"]["quote"], "Pay rent");
+        assert!(
+            rows.iter().all(|r| r["id"] != open.as_str()),
+            "an open promise is not kept"
+        );
+
+        // Outside the window, and the end is exclusive.
+        assert!(m.kept_json(0, before).unwrap().is_empty());
+        assert!(m.kept_json(after, after + 1000).unwrap().is_empty());
+        let end = rows[1]["closedAt"].as_i64().unwrap();
+        assert_eq!(
+            m.kept_json(before, end).unwrap().len(),
+            1,
+            "to is exclusive: only the earlier close"
+        );
+        assert_eq!(m.kept_json(end, end).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn kept_names_the_other_party_of_a_meeting_promise() {
+        use arca_brain::{BrainStore, EntityKind, NewPromise, SourceSpan};
+        let m = super::super::brain::Memory::with_store(
+            BrainStore::open_in_memory().unwrap(),
+            PathBuf::from("/nonexistent/memory-thread"),
+        )
+        .unwrap();
+        let hana = m
+            .store
+            .create_entity(
+                &super::super::brain::commit("t", "hana"),
+                EntityKind::Person,
+                "Hana",
+            )
+            .unwrap()
+            .value
+            .id;
+        let event = |key: &str| {
+            m.store
+                .record_event(
+                    &super::super::brain::commit("t", key),
+                    arca_brain::NewEvent {
+                        channel: arca_brain::EventChannel::Meeting,
+                        source_account: "a".into(),
+                        source_object: key.into(),
+                        source_revision: "1".into(),
+                        segment_key: key.into(),
+                        thread_key: None,
+                        occurred_at: now_ms(),
+                        trust: arca_brain::EventTrust::Direct,
+                        source_ref: json!({}),
+                        content_hash: key.into(),
+                    },
+                )
+                .unwrap()
+                .value
+                .id
+        };
+        let (source, proof) = (event("src"), event("proof"));
+        let p = m
+            .store
+            .add_promise(
+                &super::super::brain::commit("t", "p"),
+                NewPromise {
+                    commitment_key: "p".into(),
+                    promisor_id: m.owner.clone(),
+                    beneficiary_id: hana.clone(),
+                    action: "Send Hana the report".into(),
+                    source_event_id: source,
+                    source_span: SourceSpan::Record,
+                    due: None,
+                },
+                None,
+            )
+            .unwrap()
+            .value;
+        m.store
+            .set_promise_state(
+                &super::super::brain::commit("t", "d"),
+                &p.id,
+                p.seq,
+                arca_brain::PromiseState::Done {
+                    evidence: arca_brain::Citation {
+                        event_id: proof,
+                        span: SourceSpan::Record,
+                    },
+                },
+            )
+            .unwrap();
+        let rows = m.kept_json(0, now_ms() + 60_000).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0]["withId"].as_str(), rows[0]["withName"].as_str()),
+            (Some(hana.as_str()), Some("Hana"))
+        );
+        assert_eq!(
+            (rows[0]["byUser"].as_bool(), rows[0]["arca"].as_bool()),
+            (Some(false), Some(false))
+        );
+    }
+
+    #[test]
+    fn the_kept_window_is_checked() {
+        let q = |from: &str, to: &str| {
+            std::collections::HashMap::from([
+                ("from".to_owned(), from.to_owned()),
+                ("to".to_owned(), to.to_owned()),
+            ])
+        };
+        assert_eq!(kept_window(&q("1000", "2000")), Ok((1000, 2000)));
+        assert_eq!(kept_window(&q("1000", "1000")), Ok((1000, 1000)));
+        assert!(kept_window(&q("0", &MAX_WINDOW_MS.to_string())).is_ok());
+        for (from, to) in [
+            ("2000", "1000"),
+            ("0", &(MAX_WINDOW_MS + 1).to_string()),
+            ("x", "1"),
+            ("1", ""),
+            ("1.5", "9"),
+            ("-9223372036854775808", "9223372036854775807"),
+        ] {
+            assert!(kept_window(&q(from, to)).is_err(), "{from} {to}");
+        }
+        assert!(kept_window(&std::collections::HashMap::new()).is_err());
     }
 
     #[test]
