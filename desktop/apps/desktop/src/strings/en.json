@@ -1947,5 +1947,6 @@
   "recapShared": "Copied to your clipboard",
   "recapShareFailed": "Couldn't copy the image",
   "recapShareFooter": "Made with Arca",
-  "recapPlayPause": "Pause or play"
+  "recapPlayPause": "Pause or play",
+  "memoryVaultFallback": "Obsidian"
 }

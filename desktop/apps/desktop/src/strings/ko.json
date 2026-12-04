@@ -1947,5 +1947,6 @@
   "recapShared": "클립보드에 복사했어요",
   "recapShareFailed": "이미지를 복사하지 못했어요",
   "recapShareFooter": "Arca로 만들었어요",
-  "recapPlayPause": "일시정지 또는 재생"
+  "recapPlayPause": "일시정지 또는 재생",
+  "memoryVaultFallback": "Obsidian"
 }

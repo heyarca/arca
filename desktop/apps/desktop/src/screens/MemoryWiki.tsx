@@ -130,7 +130,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
     : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
       onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
     : segment === "biography" && !searching && (memory || notesApi) ? <BiographyRecap memory={memory} index={index}
-        notes={noteRows.filter((n) => n.section === "biography")} snap={snap} dayKey={selection?.kind === "biography" ? selection.id : null}
+        notes={noteRows.filter((n) => n.section === "biography")} snap={snap} dayKey={null}
         onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
         : <p className="memory-pick">{t("memoryPick")}</p>;
   if (chrome) {
@@ -172,8 +172,6 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
           {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
           {selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
             title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
-            : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
-              snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
             : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
               snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
             : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
@@ -623,12 +621,12 @@ function Biography({ memory, index, notes, snap, onOpen, onOpenChat, onOpenLibra
     if (!event.metaKey || Math.abs(event.deltaY) < 1) return;
     const levels = ["year", "month", "week", "day"] as const;
     const next = levels[Math.max(0, Math.min(levels.length - 1, levels.indexOf(zoom) + (event.deltaY > 0 ? 1 : -1)))];
-    if (next !== zoom) { event.preventDefault(); setZoom(next); }
+    if (next && next !== zoom) { event.preventDefault(); setZoom(next); }
   }}>
     <div className="memory-timeline-tools" role="toolbar" aria-label={t("memoryTimelineZoom")}>
       <span>{t("memoryTimelineZoom")}</span>
       {(["year", "month", "week", "day"] as const).map((level) => <button key={level} type="button" aria-pressed={zoom === level}
-        onClick={() => setZoom(level)}>{t(`memoryZoom${level[0].toUpperCase()}${level.slice(1)}` as StringKey)}</button>)}
+        onClick={() => setZoom(level)}>{t(`memoryZoom${level.charAt(0).toUpperCase()}${level.slice(1)}` as StringKey)}</button>)}
     </div>
     <ol ref={list} className="memory-days" data-zoom={zoom}>{entries.map(({ day: key, brain: d, notes: dayNotes }) => {
       const special = d?.episodes.map((episode) => ({ episode, kind: specialEpisodeKind(episode, d) })).find((item) => item.kind) ?? null;
@@ -639,8 +637,8 @@ function Biography({ memory, index, notes, snap, onOpen, onOpenChat, onOpenLibra
       <h2 className="memory-day-title">{title(key)}</h2>
       {marked && <div className="memory-day-moment"><MomentPet kind={special?.kind ?? "moment"} anniversary={anniversary} />
         <button type="button" className="memory-star" aria-label={starred.has(key) ? t("memoryUnstar") : t("memoryStar")} aria-pressed={starred.has(key)} onClick={() => setStarred((prev) => {
-          const next = new Set(prev); next.has(key) ? next.delete(key) : next.add(key); return next;
-        })}>★</button>
+          const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next;
+        })}><Icon name="star" /></button>
       </div>}
       {d && <>
       {d.summary ? <p className="memory-day-summary">{d.summary}</p>
@@ -661,7 +659,7 @@ function Biography({ memory, index, notes, snap, onOpen, onOpenChat, onOpenLibra
         <ul className="memory-plain">{dayNotes.map((n) => <li key={n.id}>
           <button type="button" className="memory-plain-row" onClick={() => onOpen({ kind: "note", id: n.id })}>
             <span>{n.title === n.date ? t("memoryDailyNote") : n.title}</span>
-            <span className="memory-row-detail">{n.source === "arca" ? t("memoryArcaMemories") : snap?.vault?.name ?? "Obsidian"}</span></button></li>)}</ul></div>}
+            <span className="memory-row-detail">{n.source === "arca" ? t("memoryArcaMemories") : snap?.vault?.name ?? t("memoryVaultFallback")}</span></button></li>)}</ul></div>}
       {marked && <button type="button" className="memory-recap-link" onClick={() => onOpen({ kind: "biography", id: key })}>{t("memoryOpenRecap")}</button>}
     </li>;
     })}</ol>

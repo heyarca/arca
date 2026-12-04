@@ -4,7 +4,7 @@
 //! asks against the reply and the work, records kept ones with their evidence, and sends the
 //! still-open ones back to the agent once, quoting the user's own words. See
 //! `docs/promise-keeper.md`.
-use super::brain::{brain_err, commit, hash, local_timezone, now_ms, span_of, Memory};
+use super::brain::{Memory, brain_err, commit, hash, local_timezone, now_ms, span_of};
 use super::*;
 use arca_brain::{
     BrainError, Citation, DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, NewSearchDoc,
@@ -291,10 +291,16 @@ impl Memory {
             let mut rows: Vec<_> = promises
                 .iter()
                 .filter_map(|p| Some((p, b.asks.get(&p.id)?)))
-                .filter(|(p, n)| n.thread == thread && !n.dropped && p.status != PromiseStatus::Broken)
+                .filter(|(p, n)| {
+                    n.thread == thread && !n.dropped && p.status != PromiseStatus::Broken
+                })
                 .collect();
             rows.sort_by_key(|(_, n)| (n.at, n.message.clone(), n.index));
-            json!(rows.iter().map(|(p, n)| self.ask_json(p, n, now)).collect::<Vec<_>>())
+            json!(
+                rows.iter()
+                    .map(|(p, n)| self.ask_json(p, n, now))
+                    .collect::<Vec<_>>()
+            )
         }))
     }
 
@@ -310,16 +316,28 @@ impl Memory {
                 .collect();
             rows.sort_by_key(|(p, n)| {
                 let due = super::briefing::due_instant(p);
-                (due.is_none(), due.unwrap_or(0), std::cmp::Reverse(n.at), n.index)
+                (
+                    due.is_none(),
+                    due.unwrap_or(0),
+                    std::cmp::Reverse(n.at),
+                    n.index,
+                )
             });
-            json!(rows.iter().map(|(p, n)| self.ask_json(p, n, now)).collect::<Vec<_>>())
+            json!(
+                rows.iter()
+                    .map(|(p, n)| self.ask_json(p, n, now))
+                    .collect::<Vec<_>>()
+            )
         }))
     }
 
     /// Arca's record for Insights: asks kept, and asks still open past their due date.
     pub(super) fn ask_score(&self, now: i64) -> std::result::Result<(usize, usize), BrainError> {
         let promises = self.arca_promises()?;
-        let kept = promises.iter().filter(|p| p.status == PromiseStatus::Done).count();
+        let kept = promises
+            .iter()
+            .filter(|p| p.status == PromiseStatus::Done)
+            .count();
         let missed = self.asks.read(|b| {
             promises
                 .iter()
@@ -332,7 +350,10 @@ impl Memory {
     }
 
     /// Open asks past due that have not alerted yet, marked as alerted: (thread, ask id).
-    pub(super) fn due_alerts(&self, now: i64) -> std::result::Result<Vec<(String, String)>, BrainError> {
+    pub(super) fn due_alerts(
+        &self,
+        now: i64,
+    ) -> std::result::Result<Vec<(String, String)>, BrainError> {
         let promises = self.arca_promises()?;
         Ok(self.asks.edit(|b| {
             let mut out = Vec::new();
@@ -351,7 +372,12 @@ impl Memory {
     }
 
     /// A verdict citation: one bookkeeping event carrying the evidence text.
-    fn verdict_event(&self, id: &str, kind: &str, text: &str) -> std::result::Result<String, BrainError> {
+    fn verdict_event(
+        &self,
+        id: &str,
+        kind: &str,
+        text: &str,
+    ) -> std::result::Result<String, BrainError> {
         let key = format!("ask-{kind}\u{1f}{id}");
         let event = self.store.record_event(
             &commit("event", &key),
@@ -402,7 +428,10 @@ impl Memory {
         id: &str,
         action: &AskAction,
     ) -> std::result::Result<(), AskRefusal> {
-        if self.asks.read(|b| b.asks.get(id).is_none_or(|n| n.thread != thread)) {
+        if self
+            .asks
+            .read(|b| b.asks.get(id).is_none_or(|n| n.thread != thread))
+        {
             return Err(AskRefusal::NotFound);
         }
         let p = self
@@ -486,7 +515,10 @@ pub(super) fn work_summary(projection: &Value, run: &str) -> String {
                 let exit = i["exitCode"]
                     .as_i64()
                     .map_or_else(|| "no exit code".to_owned(), |c| format!("exit {c}"));
-                commands.push(format!("- `{}` ({exit})", clip(i["input"].as_str().unwrap_or(""), 300)));
+                commands.push(format!(
+                    "- `{}` ({exit})",
+                    clip(i["input"].as_str().unwrap_or(""), 300)
+                ));
             }
             _ => {}
         }
@@ -504,7 +536,13 @@ pub(super) fn work_summary(projection: &Value, run: &str) -> String {
     let commands = if commands.is_empty() {
         "none".to_owned()
     } else {
-        commands.into_iter().rev().take(40).rev().collect::<Vec<_>>().join("\n")
+        commands
+            .into_iter()
+            .rev()
+            .take(40)
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     format!("Changed files: {files}\nCommands:\n{commands}")
 }
@@ -561,7 +599,11 @@ pub(super) fn parse_verdicts(reply: &str, count: usize) -> Option<Vec<Judged>> {
                 let Some(v) = v.verdicts.iter().find(|v| v.ask == n) else {
                     return Judged::Open(None);
                 };
-                let text = |t: &Option<String>| t.as_deref().map(|t| clip(t, MAX_TEXT)).filter(|t| !t.is_empty());
+                let text = |t: &Option<String>| {
+                    t.as_deref()
+                        .map(|t| clip(t, MAX_TEXT))
+                        .filter(|t| !t.is_empty())
+                };
                 match (v.state.as_str(), text(&v.evidence), text(&v.reason)) {
                     ("kept", Some(e), _) => Judged::Kept(e),
                     ("deferred", _, Some(r)) => Judged::Deferred(r),
@@ -574,7 +616,11 @@ pub(super) fn parse_verdicts(reply: &str, count: usize) -> Option<Vec<Judged>> {
 
 impl Memory {
     /// The open asks of this thread from messages up to and including `upto` (message order).
-    pub(super) fn judgeable(&self, thread: &str, upto: &[String]) -> std::result::Result<Vec<Open>, BrainError> {
+    pub(super) fn judgeable(
+        &self,
+        thread: &str,
+        upto: &[String],
+    ) -> std::result::Result<Vec<Open>, BrainError> {
         let promises = self.arca_promises()?;
         Ok(self.asks.read(|b| {
             let mut rows: Vec<_> = promises
@@ -612,7 +658,9 @@ impl Memory {
                 Judged::Kept(evidence) => {
                     match self.close(p, "kept", &evidence) {
                         // The user closed it meanwhile: their action stands.
-                        Err(BrainError::VersionConflict { .. } | BrainError::InvalidTransition(_)) => continue,
+                        Err(
+                            BrainError::VersionConflict { .. } | BrainError::InvalidTransition(_),
+                        ) => continue,
                         other => other?,
                     }
                     self.asks.edit(|b| {
@@ -664,9 +712,11 @@ impl Memory {
 
 /// The follow-up Arca sends: the open asks in the user's own words, then what to report.
 pub(super) fn follow_up_text(open: &[Open]) -> String {
-    let korean = open
-        .iter()
-        .any(|a| a.quote.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c)));
+    let korean = open.iter().any(|a| {
+        a.quote
+            .chars()
+            .any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+    });
     let quotes: String = open
         .iter()
         .map(|a| {
@@ -680,17 +730,34 @@ pub(super) fn follow_up_text(open: &[Open]) -> String {
         })
         .collect();
     if korean {
-        format!("아직 안 끝난 요청이 있어요:\n\n{quotes}끝냈으면 근거(테스트 결과·파일·링크)를 붙이고, 못 하면 이유를 적어 주세요.")
+        format!(
+            "아직 안 끝난 요청이 있어요:\n\n{quotes}끝냈으면 근거(테스트 결과·파일·링크)를 붙이고, 못 하면 이유를 적어 주세요."
+        )
     } else {
-        format!("Some requests are not finished yet:\n\n{quotes}If you finished one, add the evidence (test result, file, link). If you can't, say why.")
+        format!(
+            "Some requests are not finished yet:\n\n{quotes}If you finished one, add the evidence (test result, file, link). If you can't, say why."
+        )
     }
 }
 
 /// A message id for the follow-up derived from the messages it covers, so a retried dispatch
 /// is the same message to the engine.
 fn follow_up_id(open: &[Open]) -> String {
-    let h = hash(&open.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(","));
-    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    let h = hash(
+        &open
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
 }
 
 /// Nothing may answer for the user: no follow-up while a run waits on them or another runs.
@@ -732,8 +799,18 @@ fn messages_upto(projection: &Value, run: &str) -> Vec<String> {
 // ---- async glue ----
 
 /// Split the message into asks in the background. Never blocks or fails the send.
-pub(super) fn capture(s: &App, thread: &str, message: &str, text: &str) -> tokio::task::JoinHandle<()> {
-    let (s, thread, message, text) = (s.clone(), thread.to_owned(), message.to_owned(), text.to_owned());
+pub(super) fn capture(
+    s: &App,
+    thread: &str,
+    message: &str,
+    text: &str,
+) -> tokio::task::JoinHandle<()> {
+    let (s, thread, message, text) = (
+        s.clone(),
+        thread.to_owned(),
+        message.to_owned(),
+        text.to_owned(),
+    );
     let activity = s.idle.track();
     tokio::spawn(async move {
         let _activity = activity;
@@ -758,7 +835,9 @@ pub(super) fn capture(s: &App, thread: &str, message: &str, text: &str) -> tokio
         let asks = parse_asks(&reply);
         let memory = s.memory.clone();
         let t = thread.clone();
-        match tokio::task::spawn_blocking(move || memory.record_asks(&t, &message, &text, asks)).await {
+        match tokio::task::spawn_blocking(move || memory.record_asks(&t, &message, &text, asks))
+            .await
+        {
             Ok(Ok(ids)) => {
                 eprintln!("Arca asks: {} recorded", ids.len());
                 if let Some(first) = ids.first() {
@@ -772,7 +851,12 @@ pub(super) fn capture(s: &App, thread: &str, message: &str, text: &str) -> tokio
 
 /// The turn-end check. Judges the thread's open asks against the finished run and, once per
 /// user message, sends the still-open ones back. Phone runs never get here.
-pub(super) async fn after_run(s: App, thread: String, capture: tokio::task::JoinHandle<()>, reply: Value) {
+pub(super) async fn after_run(
+    s: App,
+    thread: String,
+    capture: tokio::task::JoinHandle<()>,
+    reply: Value,
+) {
     let _ = capture.await;
     let _activity = s.idle.track();
     let mut reply = reply;
@@ -815,8 +899,14 @@ async fn check(s: &App, thread: &str, reply: &Value) -> Result<Option<Sent>> {
     if asks.is_empty() {
         return Ok(None);
     }
-    let prompt = judge_prompt(&asks, reply["markdown"].as_str().unwrap_or(""), &work_summary(&p, run));
-    let avoid = p["thread"]["modelSelection"]["instanceId"].as_str().map(str::to_owned);
+    let prompt = judge_prompt(
+        &asks,
+        reply["markdown"].as_str().unwrap_or(""),
+        &work_summary(&p, run),
+    );
+    let avoid = p["thread"]["modelSelection"]["instanceId"]
+        .as_str()
+        .map(str::to_owned);
     let answer = turns::toolless_avoiding(s, &prompt, avoid.as_deref()).await?;
     let Some(verdicts) = parse_verdicts(&answer, asks.len()) else {
         return Err(Failure("judge reply was not JSON"));
@@ -850,7 +940,9 @@ pub(super) fn watch_due(s: App) -> tokio::task::JoinHandle<()> {
         loop {
             tick.tick().await;
             let memory = s.memory.clone();
-            if let Ok(Ok(due)) = tokio::task::spawn_blocking(move || memory.due_alerts(now_ms())).await {
+            if let Ok(Ok(due)) =
+                tokio::task::spawn_blocking(move || memory.due_alerts(now_ms())).await
+            {
                 for (thread, id) in due {
                     turns::desktop_event("overdue", &thread, &json!(id));
                 }
@@ -900,7 +992,13 @@ pub(super) async fn act(
     Path((id, ask)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bad = |m: &'static str| (StatusCode::BAD_REQUEST, Json(json!({"code":"badRequest","message":m}))).into_response();
+    let bad = |m: &'static str| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"code":"badRequest","message":m})),
+        )
+            .into_response()
+    };
     if briefing::is_reserved(&id) || !valid_thread_id(&id) || s.require_visible(&id).is_err() {
         return bad("unknown chat thread");
     }
@@ -921,8 +1019,16 @@ pub(super) async fn act(
     .await;
     match done {
         Ok(Ok(asks)) => Json(json!({"asks": asks})).into_response(),
-        Ok(Err(AskRefusal::NotFound)) => (StatusCode::NOT_FOUND, Json(json!({"code":"notFound","message":"no such ask"}))).into_response(),
-        Ok(Err(AskRefusal::Closed)) => (StatusCode::CONFLICT, Json(json!({"code":"conflict","message":"this ask is already closed"}))).into_response(),
+        Ok(Err(AskRefusal::NotFound)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"code":"notFound","message":"no such ask"})),
+        )
+            .into_response(),
+        Ok(Err(AskRefusal::Closed)) => (
+            StatusCode::CONFLICT,
+            Json(json!({"code":"conflict","message":"this ask is already closed"})),
+        )
+            .into_response(),
         Ok(Err(AskRefusal::Bad(m))) => bad(m),
         Ok(Err(AskRefusal::Store(e))) => brain_err(e).into_response(),
         Err(_) => Failure("memory store failed").into_response(),
@@ -935,7 +1041,11 @@ mod tests {
     use arca_brain::BrainStore;
 
     fn memory() -> Memory {
-        Memory::with_store(BrainStore::open_in_memory().unwrap(), PathBuf::from("/nonexistent/memory-thread")).unwrap()
+        Memory::with_store(
+            BrainStore::open_in_memory().unwrap(),
+            PathBuf::from("/nonexistent/memory-thread"),
+        )
+        .unwrap()
     }
     fn asks(json: &str) -> Vec<Ask> {
         parse_asks(json)
@@ -944,16 +1054,23 @@ mod tests {
 
     #[test]
     fn extraction_reads_good_json_ignores_junk_and_caps_at_eight() {
-        let got = asks(r#"```json
+        let got = asks(
+            r#"```json
 {"asks":[{"action":"Create a.txt","doneWhen":"a.txt exists","due":null,"quote":"create a.txt"},
          {"action":"Create b.txt","doneWhen":"b.txt exists","due":"2026-12-05","quote":"create b.txt"}]}
-```"#);
+```"#,
+        );
         assert_eq!(got.len(), 2);
         assert_eq!(got[1].due.as_deref(), Some("2026-12-05"));
         assert!(asks("I could not find any asks.").is_empty());
         assert!(asks(r#"{"asks":"nope"}"#).is_empty());
-        assert!(asks(r#"{"asks":[{"action":"  ","quote":"x"}]}"#).is_empty(), "an empty action is not an ask");
-        let many: Vec<Value> = (0..12).map(|i| json!({"action": format!("Do {i}"), "quote": "x"})).collect();
+        assert!(
+            asks(r#"{"asks":[{"action":"  ","quote":"x"}]}"#).is_empty(),
+            "an empty action is not an ask"
+        );
+        let many: Vec<Value> = (0..12)
+            .map(|i| json!({"action": format!("Do {i}"), "quote": "x"}))
+            .collect();
         let capped = asks(&json!({"asks": many}).to_string());
         assert_eq!(capped.len(), 8);
         assert_eq!(capped[7].action, "Do 7");
@@ -962,8 +1079,12 @@ mod tests {
     #[test]
     fn a_replayed_capture_never_duplicates_and_keeps_the_users_words() {
         let m = memory();
-        let x = || asks(r#"{"asks":[{"action":"Create a.txt","doneWhen":"a.txt exists","quote":"create a.txt"},
-                                     {"action":"Create b.txt","doneWhen":"b.txt exists","quote":"invented words"}]}"#);
+        let x = || {
+            asks(
+                r#"{"asks":[{"action":"Create a.txt","doneWhen":"a.txt exists","quote":"create a.txt"},
+                                     {"action":"Create b.txt","doneWhen":"b.txt exists","quote":"invented words"}]}"#,
+            )
+        };
         let first = m.record_asks("t1", "m1", TEXT, x()).unwrap();
         let again = m.record_asks("t1", "m1", TEXT, x()).unwrap();
         assert_eq!(first, again);
@@ -971,7 +1092,10 @@ mod tests {
         let rows = rows.as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["quote"], "create a.txt");
-        assert_eq!(rows[1]["quote"], TEXT, "a quote not in the message falls back to the message");
+        assert_eq!(
+            rows[1]["quote"], TEXT,
+            "a quote not in the message falls back to the message"
+        );
         assert_eq!(rows[0]["state"], "open");
         assert!(m.thread_asks("t2").unwrap().as_array().unwrap().is_empty());
         // Asks stay out of people's promises and out of the Biography.
@@ -979,8 +1103,17 @@ mod tests {
         assert!(index["promises"].as_array().unwrap().is_empty());
         assert!(index["entries"].as_array().unwrap().is_empty());
         assert_eq!(m.open_asks().unwrap().as_array().unwrap().len(), 2);
-        assert!(m.days_json(0, Some("UTC"), "en", None, 7).unwrap()["days"].as_array().unwrap().is_empty());
-        assert!(m.record_asks("t1", "m2", "thanks!", Vec::new()).unwrap().is_empty());
+        assert!(
+            m.days_json(0, Some("UTC"), "en", None, 7).unwrap()["days"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            m.record_asks("t1", "m2", "thanks!", Vec::new())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1006,9 +1139,19 @@ mod tests {
         m.record_asks("t1", "m1", TEXT, asks(r#"{"asks":[{"action":"Create a.txt","quote":"create a.txt"},{"action":"Create b.txt","quote":"create b.txt"},{"action":"Make c","quote":"1)"}]}"#)).unwrap();
         let open = m.judgeable("t1", &["m1".into()]).unwrap();
         assert_eq!(open.len(), 3);
-        assert!(m.judgeable("t1", &["other".into()]).unwrap().is_empty(), "later messages wait for their own run");
+        assert!(
+            m.judgeable("t1", &["other".into()]).unwrap().is_empty(),
+            "later messages wait for their own run"
+        );
         let left = m
-            .apply_verdicts(&open, vec![Judged::Kept("a.txt exists".into()), Judged::Open(Some("no b.txt".into())), Judged::Deferred("blocked".into())])
+            .apply_verdicts(
+                &open,
+                vec![
+                    Judged::Kept("a.txt exists".into()),
+                    Judged::Open(Some("no b.txt".into())),
+                    Judged::Deferred("blocked".into()),
+                ],
+            )
             .unwrap();
         assert_eq!(left.len(), 1);
         let rows = m.thread_asks("t1").unwrap();
@@ -1023,16 +1166,34 @@ mod tests {
         let text = follow_up_text(&due);
         assert!(text.contains("> create b.txt"));
         assert!(text.starts_with("Some requests are not finished yet:"));
-        assert!(m.claim_follow_up(left).is_empty(), "a second follow-up for the same message never goes out");
-        let korean = Open { id: "x".into(), message: "m".into(), action: "a".into(), done_when: String::new(), quote: "a.txt 만들어 줘".into() };
-        assert!(follow_up_text(&[korean]).starts_with("아직 안 끝난 요청이 있어요:\n\n> a.txt 만들어 줘\n\n끝냈으면"));
+        assert!(
+            m.claim_follow_up(left).is_empty(),
+            "a second follow-up for the same message never goes out"
+        );
+        let korean = Open {
+            id: "x".into(),
+            message: "m".into(),
+            action: "a".into(),
+            done_when: String::new(),
+            quote: "a.txt 만들어 줘".into(),
+        };
+        assert!(
+            follow_up_text(&[korean])
+                .starts_with("아직 안 끝난 요청이 있어요:\n\n> a.txt 만들어 줘\n\n끝냈으면")
+        );
         assert_eq!(m.ask_score(now_ms()).unwrap(), (1, 0));
     }
 
     #[test]
     fn the_follow_up_setting_turns_follow_ups_off() {
         let m = memory();
-        m.record_asks("t1", "m1", TEXT, asks(r#"{"asks":[{"action":"Create a.txt","quote":"create a.txt"}]}"#)).unwrap();
+        m.record_asks(
+            "t1",
+            "m1",
+            TEXT,
+            asks(r#"{"asks":[{"action":"Create a.txt","quote":"create a.txt"}]}"#),
+        )
+        .unwrap();
         m.asks.set_follow_up(false);
         let open = m.judgeable("t1", &["m1".into()]).unwrap();
         assert!(m.claim_follow_up(open.clone()).is_empty());
@@ -1050,7 +1211,8 @@ mod tests {
         let question = json!({"runs":[],"turnItems":[{"type":"user_input_request","requestId":"q","questions":[{"id":"1"}]}],
             "runtimeRequests":[{"id":"q","kind":"user_input","status":"pending","responseCapability":live}]});
         assert!(!may_follow_up(&question));
-        let busy = json!({"runs":[{"id":"r2","status":"running"}],"turnItems":[],"runtimeRequests":[]});
+        let busy =
+            json!({"runs":[{"id":"r2","status":"running"}],"turnItems":[],"runtimeRequests":[]});
         assert!(!may_follow_up(&busy));
     }
 
@@ -1060,33 +1222,69 @@ mod tests {
             {"id":"m1","role":"user"},{"id":"x","role":"assistant"},{"id":"m2","role":"user"},{"id":"m3","role":"user"}]});
         assert_eq!(messages_upto(&p, "r1"), ["m1", "m2"]);
         assert!(messages_upto(&p, "gone").is_empty());
-        let work = work_summary(&json!({"turnItems":[
+        let work = work_summary(
+            &json!({"turnItems":[
             {"runId":"r1","type":"file_change","fileName":"a.txt"},
             {"runId":"r1","type":"command_execution","input":"cargo test","exitCode":0},
-            {"runId":"r0","type":"file_change","fileName":"old.txt"}]}), "r1");
-        assert_eq!(work, "Changed files: a.txt\nCommands:\n- `cargo test` (exit 0)");
+            {"runId":"r0","type":"file_change","fileName":"old.txt"}]}),
+            "r1",
+        );
+        assert_eq!(
+            work,
+            "Changed files: a.txt\nCommands:\n- `cargo test` (exit 0)"
+        );
     }
 
     #[test]
     fn user_actions_are_checked_and_drop_leaves_the_checklist() {
-        assert_eq!(ask_action(&json!({"action":"done"})).ok(), Some(AskAction::Done));
-        assert_eq!(ask_action(&json!({"action":"edit","text":"  Create a.txt  "})).ok(), Some(AskAction::Edit("Create a.txt".into())));
-        for bad in [json!({"action":"edit","text":" "}), json!({"action":"edit","text":"x".repeat(301)}), json!({"action":"delete"}), json!({})] {
+        assert_eq!(
+            ask_action(&json!({"action":"done"})).ok(),
+            Some(AskAction::Done)
+        );
+        assert_eq!(
+            ask_action(&json!({"action":"edit","text":"  Create a.txt  "})).ok(),
+            Some(AskAction::Edit("Create a.txt".into()))
+        );
+        for bad in [
+            json!({"action":"edit","text":" "}),
+            json!({"action":"edit","text":"x".repeat(301)}),
+            json!({"action":"delete"}),
+            json!({}),
+        ] {
             assert!(matches!(ask_action(&bad), Err(AskRefusal::Bad(_))), "{bad}");
         }
         let m = memory();
         let ids = m.record_asks("t1", "m1", TEXT, asks(r#"{"asks":[{"action":"Create a.txt","quote":"create a.txt"},{"action":"Create b.txt","quote":"create b.txt"}]}"#)).unwrap();
-        assert!(matches!(m.act_on_ask("t2", &ids[0], &AskAction::Done), Err(AskRefusal::NotFound)), "an ask belongs to its thread");
-        m.act_on_ask("t1", &ids[0], &AskAction::Edit("Create a.txt with a title".into())).ok().unwrap();
+        assert!(
+            matches!(
+                m.act_on_ask("t2", &ids[0], &AskAction::Done),
+                Err(AskRefusal::NotFound)
+            ),
+            "an ask belongs to its thread"
+        );
+        m.act_on_ask(
+            "t1",
+            &ids[0],
+            &AskAction::Edit("Create a.txt with a title".into()),
+        )
+        .ok()
+        .unwrap();
         m.act_on_ask("t1", &ids[0], &AskAction::Done).ok().unwrap();
-        assert!(matches!(m.act_on_ask("t1", &ids[0], &AskAction::Drop), Err(AskRefusal::Closed)));
+        assert!(matches!(
+            m.act_on_ask("t1", &ids[0], &AskAction::Drop),
+            Err(AskRefusal::Closed)
+        ));
         m.act_on_ask("t1", &ids[1], &AskAction::Drop).ok().unwrap();
         let rows = m.thread_asks("t1").unwrap();
         assert_eq!(rows.as_array().unwrap().len(), 1);
         assert_eq!(rows[0]["action"], "Create a.txt with a title");
         assert_eq!(rows[0]["state"], "kept");
         assert!(m.open_asks().unwrap().as_array().unwrap().is_empty());
-        assert_eq!(m.ask_score(now_ms()).unwrap(), (1, 0), "a drop is the user's call, not a miss");
+        assert_eq!(
+            m.ask_score(now_ms()).unwrap(),
+            (1, 0),
+            "a drop is the user's call, not a miss"
+        );
     }
 
     #[test]
@@ -1094,7 +1292,10 @@ mod tests {
         let m = memory();
         let ids = m.record_asks("t1", "m1", TEXT, asks(r#"{"asks":[{"action":"Create a.txt","quote":"create a.txt","due":"2020-01-01"},{"action":"Later","quote":"x","due":"2999-01-01"}]}"#)).unwrap();
         let now = now_ms();
-        assert_eq!(m.due_alerts(now).unwrap(), vec![("t1".to_owned(), ids[0].clone())]);
+        assert_eq!(
+            m.due_alerts(now).unwrap(),
+            vec![("t1".to_owned(), ids[0].clone())]
+        );
         assert!(m.due_alerts(now).unwrap().is_empty());
         assert_eq!(m.ask_score(now).unwrap(), (0, 1));
         let open = m.open_asks().unwrap();
@@ -1110,26 +1311,61 @@ mod tests {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message;
         for ending in ["failed", "interrupted"] {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
             let url = format!("ws://{}", listener.local_addr().unwrap());
             let engine = tokio::spawn(async move {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
-                let request: Value = serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
-                let event = |i: usize, kind: &str, payload: Value| json!({"kind":"event","sequence":i,"event":{"id":format!("e{i}"),
-                    "threadId":"chat","occurredAt":"2026-12-04T12:00:00Z","type":kind,"payload":payload}});
+                let request: Value =
+                    serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+                let event = |i: usize, kind: &str, payload: Value| {
+                    json!({"kind":"event","sequence":i,"event":{"id":format!("e{i}"),
+                    "threadId":"chat","occurredAt":"2026-12-04T12:00:00Z","type":kind,"payload":payload}})
+                };
                 let values = vec![
-                    event(1, "run.created", json!({"id":"r","status":"running","userMessageId":"m"})),
-                    event(2, "message.updated", json!({"runId":"r","role":"assistant","text":"half done"})),
-                    event(3, "run.updated", json!({"id":"r","status":ending,"userMessageId":"m"})),
+                    event(
+                        1,
+                        "run.created",
+                        json!({"id":"r","status":"running","userMessageId":"m"}),
+                    ),
+                    event(
+                        2,
+                        "message.updated",
+                        json!({"runId":"r","role":"assistant","text":"half done"}),
+                    ),
+                    event(
+                        3,
+                        "run.updated",
+                        json!({"id":"r","status":ending,"userMessageId":"m"}),
+                    ),
                 ];
-                ws.send(Message::Text(json!({"_tag":"Chunk","requestId":request["id"],"values":values}).to_string().into())).await.unwrap();
+                ws.send(Message::Text(
+                    json!({"_tag":"Chunk","requestId":request["id"],"values":values})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
                 let _ = ws.next().await;
             });
-            let rpc = T3Client::connect(url.parse().unwrap(), arca_t3::T3Auth::Bearer("fixture".into())).await.unwrap();
-            let mut stream = rpc.subscribe_thread(arca_t3::ThreadId::new("chat"), None, true).await.unwrap();
-            let ended = turns::follow(&rpc, &mut stream, "chat", "m", None, false, false, false).await;
-            assert!(ended.is_err(), "{ending} must not look like a finished reply");
+            let rpc = T3Client::connect(
+                url.parse().unwrap(),
+                arca_t3::T3Auth::Bearer("fixture".into()),
+            )
+            .await
+            .unwrap();
+            let mut stream = rpc
+                .subscribe_thread(arca_t3::ThreadId::new("chat"), None, true)
+                .await
+                .unwrap();
+            let ended =
+                turns::follow(&rpc, &mut stream, "chat", "m", None, false, false, false).await;
+            assert!(
+                ended.is_err(),
+                "{ending} must not look like a finished reply"
+            );
             drop(stream);
             engine.abort();
         }

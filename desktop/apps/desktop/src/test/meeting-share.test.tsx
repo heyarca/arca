@@ -19,6 +19,7 @@ function api(state: ShareState, approve: MeetingSharing["approve"] = vi.fn()): M
     state: vi.fn().mockResolvedValue(state), approve,
     settings: vi.fn(), setSettings: vi.fn(),
     slack: vi.fn().mockResolvedValue({ connected: false, me: null, channels: [] }),
+    adopt: vi.fn(),
   };
 }
 const delivery = (to: string, fields: Partial<SharedNotes["emails"][number]> = {}) =>

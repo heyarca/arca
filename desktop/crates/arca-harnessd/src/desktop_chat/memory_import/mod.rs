@@ -616,7 +616,9 @@ const FROM_PHONE: &str = "importing memory is done on the Mac";
 
 /// Reading this Mac's files is never something a request from the phone relay may start.
 fn mac_only(phone: &Phone) -> Option<Response> {
-    phone.is_some().then(|| refuse(FROM_PHONE, StatusCode::FORBIDDEN))
+    phone
+        .is_some()
+        .then(|| refuse(FROM_PHONE, StatusCode::FORBIDDEN))
 }
 
 async fn scan_one(home: PathBuf, id: String, ask: bool) -> Value {

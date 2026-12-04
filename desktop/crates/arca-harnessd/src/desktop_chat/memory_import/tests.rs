@@ -369,8 +369,17 @@ fn notes_shorter_than_a_sentence_are_searchable_but_not_sent_to_the_model() {
         title: key.into(),
     };
     f.imp.ledger.put(&row("short", 30)).unwrap();
-    f.imp.ledger.put(&row("long", ledger::MIN_EXTRACT_CHARS)).unwrap();
-    let pending: Vec<_> = f.imp.ledger.pending(&sources(&["notes"]), 10).into_iter().map(|r| r.key).collect();
+    f.imp
+        .ledger
+        .put(&row("long", ledger::MIN_EXTRACT_CHARS))
+        .unwrap();
+    let pending: Vec<_> = f
+        .imp
+        .ledger
+        .pending(&sources(&["notes"]), 10)
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
     assert_eq!(pending, ["long"]);
     assert_eq!(f.imp.ledger.counts(&sources(&["notes"])), (2, 1));
 }
