@@ -711,11 +711,16 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
         Some("send") => {
             let mut changes = QUESTIONS.subscribe();
             let mut asks = EVENTS.subscribe();
+            let mut body = json!({"text":msg["text"],"messageId":msg["request"],"phoneApproves":msg["approvalCards"] == true});
+            // A phone outbox can flush while a run is going: queue behind it instead of failing.
+            if msg["approvalCards"] == true
+                && read_json(chat, &path).await?["runInProgress"] == true
+            {
+                body["dispatchMode"] = json!({"type":"queue_after_active"});
+            }
             let req = Request::post(format!("{path}/messages"))
                 .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"text":msg["text"],"messageId":msg["request"],"phoneApproves":msg["approvalCards"] == true}).to_string(),
-                ))
+                .body(Body::from(body.to_string()))
                 .map_err(|_| ())?;
             let res = chat.clone().oneshot(req).await.unwrap();
             if !res.status().is_success() {
@@ -725,6 +730,11 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
             tx.send(frame("accepted", json!({})))
                 .await
                 .map_err(|_| ())?;
+            // Queued, or already stored by an earlier attempt: no stream of its own. `done` makes
+            // the phone reopen the thread and follow the run there.
+            if res.status() == StatusCode::ACCEPTED {
+                return tx.send(frame("done", json!({}))).await.map_err(|_| ());
+            }
             let mut stream = res.into_body().into_data_stream();
             let mut last_questions = (Vec::new(), Vec::new());
             let mut bytes = Vec::new();
@@ -1230,16 +1240,21 @@ mod tests {
     async fn only_phones_with_approval_cards_keep_approvals_pending() {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = seen.clone();
-        let chat = Router::new().route(
-            "/v3/chat/threads/{id}/messages",
-            post(move |Json(body): Json<Value>| {
-                let log = log.clone();
-                async move {
-                    log.lock().unwrap().push(body["phoneApproves"].clone());
-                    "event: done\ndata: {\"markdown\":\"OK\"}\n\n"
-                }
-            }),
-        );
+        let chat = Router::new()
+            .route(
+                "/v3/chat/threads/{id}",
+                get(|| async { Json(json!({"messages":[],"runInProgress":false})) }),
+            )
+            .route(
+                "/v3/chat/threads/{id}/messages",
+                post(move |Json(body): Json<Value>| {
+                    let log = log.clone();
+                    async move {
+                        log.lock().unwrap().push(body["phoneApproves"].clone());
+                        "event: done\ndata: {\"markdown\":\"OK\"}\n\n"
+                    }
+                }),
+            );
         let (tx, mut rx) = mpsc::channel(8);
         let id = "e".repeat(64);
         for approvals in [json!(null), json!(true), json!("yes")] {
@@ -1253,6 +1268,38 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![json!(false), json!(true), json!(false)]
+        );
+    }
+
+    #[tokio::test]
+    async fn phone_sends_queue_behind_a_running_turn_and_acknowledge_stored_retries() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let chat = Router::new()
+            .route(
+                "/v3/chat/threads/{id}",
+                get(|| async { Json(json!({"messages":[],"runInProgress":true})) }),
+            )
+            .route(
+                "/v3/chat/threads/{id}/messages",
+                post(move |Json(body): Json<Value>| {
+                    let log = log.clone();
+                    async move {
+                        log.lock().unwrap().push(body["dispatchMode"].clone());
+                        (StatusCode::ACCEPTED, Json(Value::Null))
+                    }
+                }),
+            );
+        let (tx, mut rx) = mpsc::channel(8);
+        let id = "f".repeat(64);
+        respond(&chat, &json!({"type":"send","request":"r","channel":"c","thread":id,"text":"Hi","approvalCards":true}), &tx)
+            .await
+            .unwrap();
+        assert_eq!(rx.recv().await.unwrap()["type"], "accepted");
+        assert_eq!(rx.recv().await.unwrap()["type"], "done");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![json!({"type":"queue_after_active"})]
         );
     }
 

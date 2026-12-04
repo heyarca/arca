@@ -37,7 +37,8 @@ final class PhoneMacLink {
     private(set) var streaming = false
     private(set) var lastSeen: Date?
     private(set) var failedApproval: String?
-    private(set) var answeringApprovals = Set<String>()
+    /// Approvals answered on the open thread's socket, by request id, so a failure can put the card back.
+    @ObservationIgnored private var answeringApprovals: [String: RelayApproval] = [:]
     private(set) var answering: [String: String] = [:]
     private(set) var failedAnswers = Set<String>()
     let outbox: PhoneOutboxQueue = {
@@ -64,6 +65,12 @@ final class PhoneMacLink {
     @ObservationIgnored private var activeRequest = ""
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<Void, Error>] = [:]
     @ObservationIgnored private var sendingText: [String: String] = [:]
+    /// Bumped whenever the open thread's socket is replaced; a stale loop never touches the new one.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var running = false
+    @ObservationIgnored private var pathStarted = false
+    /// The new Mac chat being written: every message typed into it goes to the one thread it makes.
+    @ObservationIgnored private var draftKey: String?
     @ObservationIgnored private let path = NWPathMonitor()
     @ObservationIgnored private var cacheKey: String { "phoneMacLink.v1" }
 
@@ -91,6 +98,7 @@ final class PhoneMacLink {
         if PhoneMacFixture.isActive { return }
         #endif
         guard loop == nil else { return }
+        running = true
         loop = Task { [weak self] in
             var backoff = 2.0
             while !Task.isCancelled, let self {
@@ -99,17 +107,26 @@ final class PhoneMacLink {
                 try? await Task.sleep(for: .seconds(ok ? 20 : backoff))
             }
         }
+        guard !pathStarted else { return }
+        pathStarted = true
         path.pathUpdateHandler = { [weak self] update in
             guard update.status == .satisfied else { return }
-            Task { @MainActor in _ = await self?.refresh() }
+            Task { @MainActor in
+                guard let self, self.running else { return }
+                _ = await self.refresh()
+            }
         }
         path.start(queue: DispatchQueue(label: "app.heyarca.maclink.path"))
     }
 
     func stop() {
+        running = false
+        generation += 1
         loop?.cancel(); loop = nil
         threadLoop?.cancel(); threadLoop = nil
         threadSocket?.cancel(with: .goingAway, reason: nil); threadSocket = nil
+        // A cancelled loop skips its own cleanup; never leave a send waiting forever.
+        failWaiters()
     }
 
     /// Account changed: forget everything about the previous one.
@@ -147,7 +164,7 @@ final class PhoneMacLink {
             lastSeen = .now
             cache.threads = threads; cache.lastSeen = lastSeen
             saveCache()
-            if openThread != nil, threadLoop == nil { subscribe() }
+            if running, openThread != nil, threadLoop == nil { subscribe() }
             await flushOutbox()
             if waitingCount > 0, let reply = try? await request(RelayFrame(type: "approvals", request: UUID().uuidString)) {
                 inbox = reply.approvals ?? []
@@ -189,8 +206,11 @@ final class PhoneMacLink {
 
     /// Opens a Mac thread in Chat (nil goes back to the phone's own chat).
     func open(_ thread: RelayThread?) {
+        generation += 1
+        draftKey = nil
         threadLoop?.cancel(); threadLoop = nil
         threadSocket?.cancel(with: .goingAway, reason: nil); threadSocket = nil
+        failWaiters()
         openThread = thread
         drafting = false
         questions = []; approvals = []; streaming = false
@@ -202,13 +222,14 @@ final class PhoneMacLink {
             $0.macThread = thread?.id
             $0.macTitle = thread?.title
         }
-        if thread != nil, state == .online { subscribe() }
+        if thread != nil, state == .online, running { subscribe() }
     }
 
     /// An empty Mac chat; the first message sent makes the thread on the Mac.
     func startNewThread() {
         open(nil)
         drafting = true
+        draftKey = UUID().uuidString
     }
 
     /// Opens the Mac's main chat (first launch) or the thread left open.
@@ -227,10 +248,11 @@ final class PhoneMacLink {
     private func subscribe() {
         guard let thread = openThread, let host else { return }
         threadLoop?.cancel()
+        let mine = generation
         threadLoop = Task { [weak self] in
             var backoff = 2.0
             while !Task.isCancelled, let self, self.openThread?.id == thread.id {
-                guard let socket = try? PhoneRelay.shared.connection(host: host) else { return }
+                guard let socket = try? PhoneRelay.shared.connection(host: host) else { break }
                 self.threadSocket = socket
                 let started = ContinuousClock.now
                 // The relay stops routing a phone socket after five minutes.
@@ -246,15 +268,18 @@ final class PhoneMacLink {
                 } catch {}
                 expiry.cancel()
                 socket.cancel(with: .goingAway, reason: nil)
+                // A replaced loop leaves the new thread's sends and cards alone.
+                guard !Task.isCancelled, self.generation == mine else { return }
                 if self.threadSocket === socket { self.threadSocket = nil }
                 self.failWaiters()
-                guard !Task.isCancelled else { return }
                 if started.duration(to: .now) >= .seconds(30) { backoff = 2 }
                 if !(await self.refresh()) {
                     try? await Task.sleep(for: .seconds(backoff))
                     backoff = min(backoff * 2, 30)
                 }
             }
+            // Ended on its own: let the next refresh subscribe again.
+            if let self, self.generation == mine { self.threadLoop = nil }
         }
     }
 
@@ -268,8 +293,19 @@ final class PhoneMacLink {
         sendWaiters = [:]
         sendingText = [:]
         streaming = false
-        answeringApprovals = []
+        for (_, card) in answeringApprovals where !approvals.contains(card) { approvals.append(card) }
+        answeringApprovals = [:]
         answering = [:]
+    }
+
+    /// Asks the Mac for the open thread again: after a run ends, or when a send on it failed (the
+    /// Mac stops a channel's watcher when a send arrives on it, so it must be reopened).
+    private func reopen(_ thread: String) {
+        streaming = false
+        activeRequest = UUID().uuidString
+        guard let socket = threadSocket else { return }
+        let open = RelayFrame(type: "open", request: activeRequest, thread: thread, details: true)
+        Task { try? await self.write(open, on: socket) }
     }
 
     private func handle(_ frame: RelayFrame, thread: String) {
@@ -281,13 +317,17 @@ final class PhoneMacLink {
                     messages.append(RelayMessage(id: "user-" + frame.request, role: "user", text: text))
                 }
                 waiter.resume()
-            } else { waiter.resume(throwing: RelayError.offline) }
-            if frame.type == "error" { streaming = false }
+            } else {
+                waiter.resume(throwing: RelayError.offline)
+                reopen(thread)
+            }
             return
         }
-        if answeringApprovals.contains(frame.request) {
-            answeringApprovals.remove(frame.request)
-            if frame.type != "approved" { failedApproval = frame.request }
+        if let card = answeringApprovals.removeValue(forKey: frame.request) {
+            if frame.type != "approved" {
+                failedApproval = card.id
+                if !approvals.contains(card) { approvals.append(card) }
+            }
             return
         }
         if let id = answering.removeValue(forKey: frame.request) {
@@ -312,16 +352,9 @@ final class PhoneMacLink {
             } else {
                 messages.append(RelayMessage(id: frame.request, role: "assistant", text: frame.text ?? ""))
             }
-        case "done":
-            streaming = false
-            // Reopen once to read the stored turn and keep listening.
-            activeRequest = UUID().uuidString
-            if let socket = threadSocket {
-                let open = RelayFrame(type: "open", request: activeRequest, thread: thread, details: true)
-                Task { try? await self.write(open, on: socket) }
-            }
-        case "error":
-            streaming = false
+        case "done", "error":
+            // Read the stored turn (or recover from a failed one) and keep listening.
+            reopen(thread)
         default: break
         }
     }
@@ -334,7 +367,7 @@ final class PhoneMacLink {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, showsMac else { return }
         let thread = drafting ? nil : openThread?.id
-        guard outbox.enqueue(trimmed, thread: thread) != nil else { return }
+        guard outbox.enqueue(trimmed, thread: thread, draft: drafting ? draftKey : nil) != nil else { return }
         Task { await flushOutbox() }
     }
 
@@ -347,7 +380,12 @@ final class PhoneMacLink {
             guard reply.type == "created", let id = reply.threadId else { throw RelayError.offline }
             let made = RelayThread(id: id, title: reply.title ?? title, status: "connecting", tier: 1)
             self.threads.insert(made, at: self.threads.firstIndex { ($0.tier ?? 3) > 1 } ?? self.threads.count)
-            if self.drafting { self.open(made) }
+            if self.drafting {
+                let key = self.draftKey
+                self.open(made)
+                // Keep typing into the same new thread until it is open.
+                self.draftKey = key
+            }
             return id
         }, send: { [weak self] item, thread in
             guard let self else { throw RelayError.offline }
@@ -371,6 +409,15 @@ final class PhoneMacLink {
                         if let w = self.sendWaiters.removeValue(forKey: request) { w.resume(throwing: error) }
                     }
                 }
+                // The Mac acknowledges as soon as it stored the message; never wait longer than this.
+                Task {
+                    try? await Task.sleep(for: .seconds(30))
+                    if let w = self.sendWaiters.removeValue(forKey: request) {
+                        self.sendingText[request] = nil
+                        w.resume(throwing: RelayError.offline)
+                        self.reopen(thread)
+                    }
+                }
             }
         } else {
             let reply = try await self.request(frame, timeout: 20)
@@ -388,7 +435,7 @@ final class PhoneMacLink {
         }
         let request = UUID().uuidString
         failedApproval = nil
-        answeringApprovals.insert(request)
+        answeringApprovals[request] = card
         approvals.removeAll { $0.id == card.id }
         let frame = RelayFrame(type: "approve", request: request, thread: thread, approval: card.requestId,
                                decision: decision, child: card.threadId)

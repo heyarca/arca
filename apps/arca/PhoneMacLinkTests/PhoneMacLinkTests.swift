@@ -59,6 +59,20 @@ final class PhoneMacLinkTests: XCTestCase {
         XCTAssertTrue(queue.items.isEmpty)
     }
 
+    func testMessagesTypedIntoOneNewChatShareTheOneThreadItMakes() async {
+        let queue = PhoneOutboxQueue(defaults: defaults())
+        queue.enqueue("새 작업 시작해 줘", thread: nil, draft: "d1")
+        queue.enqueue("테스트도 돌려 줘", thread: nil, draft: "d1")
+        queue.enqueue("다른 새 대화", thread: nil, draft: "d2")
+        var creates: [String] = []
+        var sent: [String] = []
+        let n = await queue.flush(create: { title in creates.append(title); return "t\(creates.count)" },
+                                  send: { item, thread in sent.append("\(thread):\(item.text)") })
+        XCTAssertEqual(n, 3)
+        XCTAssertEqual(creates, ["새 작업 시작해 줘", "다른 새 대화"])
+        XCTAssertEqual(sent, ["t1:새 작업 시작해 줘", "t1:테스트도 돌려 줘", "t2:다른 새 대화"])
+    }
+
     func testCardsDecodeMacRowsAndOlderRows() throws {
         let json = #"""
         [{"id":"a","title":"메인 관제","status":null,"tier":-1,"main":true,"pinned":false},

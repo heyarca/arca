@@ -206,7 +206,8 @@ pub(super) async fn send(
 ) -> Result<Response> {
     // Older phones show questions but not approval cards, so a run they start declines approvals
     // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
-    let decline_approvals = phone.is_some() && !input.phone_approves;
+    let from_phone = phone.is_some();
+    let decline_approvals = from_phone && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -214,8 +215,9 @@ pub(super) async fn send(
     s.require_visible(&id)?;
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
-    // A follow-up retried with the id it was first sent under is already queued or steered.
-    if follow_up && stored(&s.detail(&id).await?, &input.message_id) {
+    // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
+    // it was first sent under is already stored: acknowledge it, never post it twice.
+    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
@@ -272,7 +274,7 @@ pub(super) async fn send(
                 // keep-awake and provider fibers between these calls, so starting extraction
                 // while the coding run is still streaming can interrupt that run and leave its
                 // projection stuck in `running`.
-                if !decline_approvals {
+                if !from_phone {
                     let captured = super::asks::capture(
                         &s,
                         &id,

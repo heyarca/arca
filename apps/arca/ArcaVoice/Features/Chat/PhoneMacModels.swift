@@ -149,6 +149,8 @@ struct PhoneOutbox: Codable, Equatable {
         var thread: String?
         let text: String
         let createdAt: Date
+        /// The new chat it was typed into: items of one draft share the one thread made for the first.
+        var draft: String? = nil
     }
 
     var items: [Item] = []
@@ -167,10 +169,11 @@ struct PhoneOutbox: Codable, Equatable {
     }
 
     @discardableResult
-    mutating func enqueue(_ text: String, thread: String?, now: Date = .now) -> Item? {
+    mutating func enqueue(_ text: String, thread: String?, draft: String? = nil, now: Date = .now) -> Item? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let item = Item(id: UUID().uuidString.lowercased(), thread: thread, text: trimmed, createdAt: now)
+        let item = Item(id: UUID().uuidString.lowercased(), thread: thread, text: trimmed, createdAt: now,
+                        draft: thread == nil ? draft : nil)
         items.append(item)
         return item
     }
@@ -194,8 +197,8 @@ final class PhoneOutboxQueue {
     var items: [PhoneOutbox.Item] { box.items }
 
     @discardableResult
-    func enqueue(_ text: String, thread: String?) -> PhoneOutbox.Item? {
-        let item = box.enqueue(text, thread: thread)
+    func enqueue(_ text: String, thread: String?, draft: String? = nil) -> PhoneOutbox.Item? {
+        let item = box.enqueue(text, thread: thread, draft: draft)
         box.save(defaults: defaults)
         return item
     }
@@ -203,8 +206,9 @@ final class PhoneOutboxQueue {
     /// Reloads after an account switch.
     func reload() { box = PhoneOutbox.load(defaults: defaults) }
 
-    /// Sends every item in order. `create` makes a Mac thread for an item without one (each such item
-    /// gets its own); `send` must return only after the Mac accepted the message. Stops at the first
+    /// Sends every item in order. `create` makes a Mac thread for an item without one; later items
+    /// typed into the same new chat (same `draft`) go to that thread too. `send` must return only
+    /// after the Mac accepted the message. Stops at the first
     /// failure so order holds, and saves after every step, so a crash never sends twice or loses one.
     /// Returns the number sent; a second call while one runs returns 0.
     @discardableResult
@@ -219,7 +223,10 @@ final class PhoneOutboxQueue {
                 if thread == nil {
                     let created = try await create(String(item.text.prefix(80)))
                     thread = created
-                    if let i = box.items.firstIndex(where: { $0.id == item.id }) { box.items[i].thread = created }
+                    for i in box.items.indices where box.items[i].id == item.id
+                        || (item.draft != nil && box.items[i].draft == item.draft && box.items[i].thread == nil) {
+                        box.items[i].thread = created
+                    }
                     box.save(defaults: defaults)
                 }
                 var current = item
