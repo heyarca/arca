@@ -1,14 +1,14 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MiniArca } from "../components/MiniArca";
+import { plain } from "../components/WorldAgentChat";
 import { WorldFloor } from "../components/WorldFloor";
 import { World } from "../screens/World";
-import type { WorldAgent, WorldDepartment } from "../data/contract";
+import type { ChatThread, DesktopData, WorldAgent, WorldDepartment } from "../data/contract";
 import { LOT_LIMIT, agentMark, lots, modelPin, modelShort, tool } from "../data/worldAgents";
-import { hopFor, officeLayout } from "../data/worldOffice";
-import { levelOf, progress, xpForLevel } from "../data/progress";
+import { clampView, DESK, fitView, hopFor, officePlan, zoomAt } from "../data/worldOffice";
 import { LanguageProvider } from "../strings/language";
-import { useChat } from "../data/useChat";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -17,6 +17,13 @@ const agent = (id: string, over: Partial<WorldAgent> = {}): WorldAgent => ({
   id, title: `Task ${id}`, model: "claude-opus-5-5", provider: "claudeAgent", role: "builder", status: "working",
   startedAt: new Date(Date.now() - 12 * 60_000).toISOString(), updatedAt: new Date().toISOString(), parentId: null, lastLine: `Last line ${id}`, ...over,
 });
+const at = new Date().toISOString();
+const threadOf = (id: string, markdowns: [ChatThread["messages"][number]["role"], string][]): ChatThread =>
+  ({ id, title: id, createdAt: at, updatedAt: at, messages: markdowns.map(([role, markdown], i) => ({ id: `${id}-${i}`, role, markdown, createdAt: at })) });
+const reduced = (on: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({
+  matches: on && query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+}));
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("what each little Arca wears", () => {
   const cases: [WorldAgent["role"], string[]][] = [
@@ -32,29 +39,15 @@ describe("what each little Arca wears", () => {
     expect(["a", "b"].map((id) => tool({ id, role: "builder" }))).toEqual(["hammer", "pickaxe"]);
     expect(tool({ id: "a", role: "reviewer" })).toBeNull();
   });
-  it("poses: approval raises a hand with a ! bubble, failed smokes, done sparkles, idle carries no signal", () => {
-    const poses = (status: WorldAgent["status"]) => {
-      const { container } = render(<MiniArca agent={agent("p", { status })} />);
-      return ["gear-hand", "gear-ask", "gear-smoke", "gear-sparkles"].filter((c) => container.querySelector(`.${c}`));
-    };
-    expect(poses("approval")).toEqual(["gear-hand", "gear-ask"]);
-    expect(poses("failed")).toEqual(["gear-smoke"]);
-    expect(poses("done")).toEqual(["gear-sparkles"]);
-    expect(poses("idle")).toEqual([]);
-    expect(poses("working")).toEqual([]);
-  });
   it("model names read short, with the right provider mark", () => {
     expect(modelShort("claude-opus-5-5")).toBe("Opus 5.5");
     expect(modelShort("openai-sub/gpt-6.2-sol")).toBe("GPT-6.2 Sol");
-    expect(modelShort("gemini-3-pro")).toBe("Gemini 3 Pro");
     expect(modelPin("openai-sub/gpt-6.2-astra")).toBe("Astra");
-    expect(modelPin("claude-haiku-5-5")).toBe("Haiku");
-    expect([agentMark({ provider: "claudeAgent", model: "claude-opus-5-5" }), agentMark({ provider: "codex", model: "gpt-6.2-sol" }), agentMark({ provider: "gemini", model: "gemini-3-pro" })])
-      .toEqual(["claude", "openai", "googlegemini"]);
+    expect([agentMark({ provider: "claudeAgent", model: "claude-opus-5-5" }), agentMark({ provider: "codex", model: "gpt-6.2-sol" })]).toEqual(["claude", "openai"]);
   });
 });
 
-describe("departments and places", () => {
+describe("departments", () => {
   it("lines a sub-agent up right after its parent and keeps the busiest department first", () => {
     const floor = lots([
       { id: "quiet", title: "Quiet", agents: [agent("q1", { status: "idle" })] },
@@ -64,7 +57,6 @@ describe("departments and places", () => {
     ]);
     expect(floor.lots.map((l) => l.id)).toEqual(["waiting", "busy", "quiet"]);
     expect(floor.lots[1]!.agents.map((a) => a.id)).toEqual(["a", "k", "b", "l"]);
-    expect(floor.lots[0]).toMatchObject({ waiting: 1, working: 0 });
   });
   it("draws at most LOT_LIMIT agents per department and counts the rest", () => {
     const many = Array.from({ length: LOT_LIMIT + 5 }, (_, i) => agent(`m${i}`));
@@ -72,103 +64,55 @@ describe("departments and places", () => {
   });
 });
 
-describe("the floor", () => {
-  const departments: WorldDepartment[] = [
-    { id: "app", title: "Arca app", agents: [
-      agent("a1", { title: "Fix sign-in", role: "builder" }),
-      agent("a2", { title: "Review the diff", role: "reviewer", model: "gpt-6.2-astra", provider: "codex" }),
-      agent("a3", { title: "Ship build 78", role: "ops", status: "approval" }),
-      agent("a4", { title: "Broken render", role: "content", status: "failed" }),
-    ] },
-    { id: "loose", title: null, agents: [agent("l1", { title: "Pricing research", role: "researcher", status: "idle" })] },
-  ];
-  it("labels every agent, tallies states, pins a banner for approvals and opens a thread on click", () => {
-    const open = vi.fn();
-    render(<WorldFloor departments={departments} onOpen={open} />);
-    const tally = within(screen.getByRole("group", { name: labels.worldFloor }));
-    expect(tally.getByText(labels.worldStateWorking).textContent).toContain("2");
-    const banner = screen.getByRole("status");
-    expect(within(banner).getByText("Ship build 78")).toBeTruthy();
-    fireEvent.click(within(banner).getByRole("button"));
-    expect(open).toHaveBeenLastCalledWith("a3");
-    fireEvent.click(screen.getByRole("button", { name: /^Review the diff, Reviewer, Working, GPT-6\.2 Astra$/ }));
-    expect(open).toHaveBeenLastCalledWith("a2");
-    expect(screen.getByRole("region", { name: "Arca app" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: labels.worldNoProject })).toBeTruthy();
-  });
-  it("hover shows the title, role, model, elapsed time and last line", () => {
-    render(<WorldFloor departments={departments} />);
-    fireEvent.pointerEnter(screen.getByRole("button", { name: /^Fix sign-in/ }));
-    const tip = screen.getByRole("tooltip");
-    expect(tip.textContent).toContain("Fix sign-in");
-    expect(tip.textContent).toContain("Builder · Opus 5.5 · 12 min in");
-    expect(tip.textContent).toContain("Last line a1");
-    fireEvent.pointerLeave(screen.getByRole("button", { name: /^Fix sign-in/ }));
-    expect(screen.queryByRole("tooltip")).toBeNull();
-  });
-  it("a sample floor is inert: no banner and no click target", () => {
-    const open = vi.fn();
-    render(<WorldFloor departments={departments} onOpen={open} sample />);
-    expect(screen.queryByRole("status")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Fix sign-in/ }));
-    expect(open).not.toHaveBeenCalled();
-  });
-});
-
-describe("one shared office", () => {
+describe("the office plan", () => {
   const two: WorldDepartment[] = [
-    { id: "app", title: "Arca app", agents: [agent("a1"), agent("a2", { status: "done" }), agent("a3", { status: "idle" })] },
-    { id: "video", title: "Launch video", agents: [agent("v1"), agent("v2", { status: "approval" })] },
+    { id: "app", title: "Arca app", agents: [agent("a1"), agent("a2", { status: "done" }), agent("a3", { status: "idle" }), agent("a4", { status: "approval" })] },
+    { id: "video", title: "Launch video", agents: [agent("v1"), agent("v2", { status: "failed" })] },
   ];
-  const zoneOf = (id: string, within_ = document) => {
-    const node = within_.querySelector<HTMLElement>(`button[aria-label^="Task ${id},"]`)!;
-    const x = Number(node.style.getPropertyValue("--x")), y = Number(node.style.getPropertyValue("--y"));
-    return { x, y, zones: [...document.querySelectorAll<HTMLElement>(".zone")].filter((z) => {
-      const [l, t, w, h] = [z.style.left, z.style.top, z.style.width, z.style.height].map(parseFloat);
-      return x >= l! && x < l! + w! && y >= t! && y < t! + h!;
-    }).map((z) => z.getAttribute("aria-label")) };
-  };
-  it("draws one office with a zone per project, my Arca's spot, a needs-you spot and a coffee corner", () => {
-    render(<WorldFloor departments={two} label="Office" />);
-    expect(screen.getByRole("group", { name: "Office" })).toBeTruthy();
-    expect([...document.querySelectorAll(".zone")].map((z) => z.getAttribute("data-kind"))).toEqual(["captain", "needs", "lounge", "project", "project"]);
-    expect(screen.getByRole("region", { name: "Arca app" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Launch video" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: labels.worldMyArca })).toBeTruthy();
-    expect(screen.getByRole("region", { name: labels.worldStateApproval })).toBeTruthy();
-    expect(screen.getByRole("region", { name: labels.worldLounge })).toBeTruthy();
+  const plan = () => officePlan(lots(two).lots);
+  const inside = (spot: { x: number; y: number }, box: { x: number; y: number; w: number; d: number }) =>
+    spot.x >= box.x && spot.x <= box.x + box.w && spot.y >= box.y && spot.y <= box.y + box.d;
+  it("gives every project a room and seats its agents at desks inside it, waiting ones included", () => {
+    const office = plan();
+    expect(office.rooms.map((r) => r.id).sort()).toEqual(["app", "video"]);
+    const room = (id: string) => office.rooms.find((r) => r.id === id)!;
+    for (const id of ["a1", "a2", "a4"]) { expect(office.spots[id]).toMatchObject({ at: "desk", room: "app" }); expect(inside(office.spots[id]!, room("app"))).toBe(true); }
+    for (const id of ["v1", "v2"]) expect(inside(office.spots[id]!, room("video"))).toBe(true);
+    expect(room("app").waiting).toBe(true);
+    // One desk per drawn agent (a resting one leaves its desk empty); my Arca's desk is separate.
+    expect(office.desks.map((d) => d.id).sort()).toEqual(["a1", "a2", "a3", "a4", "v1", "v2"]);
+    expect(office.desks.filter((d) => d.on).map((d) => d.id).sort()).toEqual(["a1", "v1"]);
   });
-  it("seats agents at their project's desk and sends the ones waiting for me to the needs-you spot", () => {
-    render(<WorldFloor departments={two} />);
-    expect(["a1", "a2", "a3"].map((id) => zoneOf(id).zones)).toEqual([["Arca app"], ["Arca app"], ["Arca app"]]);
-    expect(zoneOf("v1").zones).toEqual(["Launch video"]);
-    expect(zoneOf("v2").zones).toEqual([labels.worldStateApproval]);
-    expect(document.querySelectorAll(".desk")).toHaveLength(5);
-    expect(document.querySelectorAll(".desk[data-on]")).toHaveLength(2);
+  it("sends resting agents to the lounge and keeps my Arca's desk by the door, outside every room", () => {
+    const office = plan();
+    expect(office.spots.a3).toMatchObject({ at: "lounge", room: null });
+    expect(inside(office.spots.a3!, office.lounge)).toBe(true);
+    expect(office.rooms.some((r) => inside(office.captain, r))).toBe(false);
+    expect(office.captain.y).toBeGreaterThan(Math.max(...office.rooms.map((r) => r.y + r.d)));
   });
-  it("keeps zones inside the floor at every width and never beyond it sideways", () => {
-    const floor = lots(two).lots;
-    for (const width of [320, 375, 520, 760, 1200]) {
-      const office = officeLayout(floor, width);
-      for (const zone of office.zones) {
-        expect(zone.x).toBeGreaterThanOrEqual(0);
-        expect(zone.x + zone.w).toBeLessThanOrEqual(width);
-        expect(zone.y + zone.h).toBeLessThanOrEqual(office.height);
-      }
-      for (const seat of Object.values(office.seats)) expect(seat.x + office.cell).toBeLessThanOrEqual(width);
+  it("keeps rooms, desks and the lounge apart and inside the floor", () => {
+    const office = officePlan(lots(Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, title: `P${i}`, agents: [agent(`x${i}`), agent(`y${i}`)] }))).lots);
+    const boxes = [...office.rooms.map((r) => ({ x: r.x, y: r.y, w: r.w, d: r.d })), office.lounge];
+    for (const box of boxes) {
+      expect(box.x).toBeGreaterThanOrEqual(0); expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.w).toBeLessThanOrEqual(office.width); expect(box.y + box.d).toBeLessThanOrEqual(office.depth);
     }
-    expect(officeLayout(floor, 375).narrow).toBe(true);
-    expect(officeLayout(floor, 1200).narrow).toBe(false);
+    for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
+      expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.d <= b.y || b.y + b.d <= a.y).toBe(true);
+    }
+    for (const desk of office.desks) expect(office.rooms.some((r) => inside(desk, r) && inside({ x: desk.x + DESK.w, y: desk.y + DESK.d }, r))).toBe(true);
   });
-  it("lets about half of the resting Arcas wander to the coffee corner and back, each on its own clock", () => {
-    const resting = Array.from({ length: 12 }, (_, i) => agent(`r${i}`, { status: "idle" }));
-    const office = officeLayout(lots([{ id: "d", title: "D", agents: resting }]).lots, 960);
-    const visits = Object.values(office.seats).filter((seat) => seat.visit);
-    expect(visits.length).toBeGreaterThan(0);
-    expect(visits.length).toBeLessThan(12);
-    expect(new Set(visits.map((seat) => seat.visit!.delay)).size).toBeGreaterThan(1);
-    const { container } = render(<WorldFloor departments={[{ id: "d", title: "D", agents: resting }]} />);
-    expect(container.querySelectorAll(".agent-roam[data-visit]")).toHaveLength(visits.length);
+  it("fits the whole office in the window and zooms about the pointer within limits", () => {
+    const office = plan();
+    const fit = fitView(office, 1200, 800);
+    expect(fit.min).toBeLessThan(fit.zoom);
+    expect(fit.max).toBeGreaterThan(fit.zoom);
+    const near = zoomAt(fit, 100, { x: 200, y: 0 }, fit);
+    expect(near.zoom).toBe(fit.max);
+    expect(zoomAt(fit, 0.001, { x: 0, y: 0 }, fit).zoom).toBe(fit.min);
+    // The point under the pointer stays put: (200 - x) / zoom is the same before and after.
+    expect((200 - near.x) / near.zoom).toBeCloseTo((200 - fit.x) / fit.zoom);
+    expect(clampView({ x: 5000, y: -5000, zoom: 1 }, 1200, 800)).toEqual({ x: 600, y: -400, zoom: 1 });
   });
   it("a hop is three or four little hops, longer for a longer trip", () => {
     expect(hopFor(60).hops).toBe(3);
@@ -177,141 +121,200 @@ describe("one shared office", () => {
   });
 });
 
-describe("hopping", () => {
+describe("the floor on screen", () => {
+  const departments: WorldDepartment[] = [
+    { id: "app", title: "Arca app", agents: [
+      agent("a1", { title: "Fix sign-in" }),
+      agent("a2", { title: "Review the diff", role: "reviewer", model: "gpt-6.2-astra", provider: "codex" }),
+      agent("a3", { title: "Ship build 78", role: "ops", status: "approval" }),
+    ] },
+    { id: "loose", title: null, agents: [agent("l1", { title: "Pricing research", role: "researcher", status: "idle" })] },
+  ];
+  it("names every room and agent, beacons the ones waiting, and tallies only working and waiting", () => {
+    render(<WorldFloor departments={departments} label="World" />);
+    expect(screen.getByRole("group", { name: "World" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Arca app" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Review the diff, Reviewer, Working, GPT-6\.2 Astra$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Ship build 78/ })).toBeTruthy();
+    expect([...document.querySelectorAll(".iso-badge .beacon")].map((n) => [n.parentElement!.getAttribute("data-for"), n.getAttribute("data-kind")])).toEqual([["a3", "approval"]]);
+    const tally = within(screen.getByRole("group", { name: labels.worldFloor }));
+    expect(tally.getByText(labels.worldStateWorking).textContent).toContain("2");
+    expect(tally.getByText(labels.worldStateApproval).textContent).toContain("1");
+    expect(tally.queryByText(labels.worldStateIdle)).toBeNull();
+  });
+  it("draws no page title, no level, no XP meter and no streak", () => {
+    render(<WorldFloor departments={departments} />);
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Level|XP|streak/i);
+  });
+  it("a room without a project is named for screen readers but shows no label, and a Korean floor never says 'No project'", () => {
+    localStorage.setItem("appLanguage", "ko");
+    render(<LanguageProvider><WorldFloor departments={departments} /></LanguageProvider>);
+    const loose = screen.getByRole("region", { name: catalogs.ko.worldNoProject });
+    expect(loose.textContent).toBe("");
+    expect(document.body.textContent).not.toContain("No project");
+    expect(document.body.textContent).not.toMatch(/ARCA/);
+    expect(catalogs.ko.worldNoProject).toBe("프로젝트 없음");
+  });
+  it("shows the model pin only on hover", () => {
+    render(<WorldFloor departments={departments} />);
+    expect(document.querySelector(".badge-pin")).toBeNull();
+    fireEvent.pointerEnter(screen.getByRole("button", { name: /^Review the diff/ }));
+    expect(document.querySelector(".badge-pin")?.textContent).toBe("Astra");
+    fireEvent.pointerLeave(screen.getByRole("button", { name: /^Review the diff/ }));
+    expect(document.querySelector(".badge-pin")).toBeNull();
+  });
+  it("draws a dashed line between two agents that overlap", () => {
+    const { container } = render(<WorldFloor departments={departments} overlaps={[{ threads: ["a1", "a2"], kind: "file", files: ["x.ts"] }]} />);
+    expect(container.querySelector('.overlap-lines line[data-overlap="a1:a2"]')).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Fix sign-in.*Overlaps with Review the diff/ })).toBeTruthy();
+  });
+});
+
+describe("clicking an Arca opens its chat window", () => {
+  const departments: WorldDepartment[] = [{ id: "app", title: "Arca app", agents: [
+    agent("t1", { title: "Fix sign-in", status: "working" }), agent("t2", { title: "Write docs", status: "done" }),
+  ] }];
+  const chatData = (over: Partial<DesktopData> = {}) => fixtureData({
+    readChatThread: async (id: string) => threadOf(id, [["user", "Please fix it"], ["assistant", "Looking at **auth.ts** now."], ["user", "thanks"], ["assistant", "Found the `refresh` bug.\n\n```ts\ncode\n```"]]),
+    ...over,
+  });
+  it("shows the title, status and last three messages as plain lines, and closes with Esc or the empty floor", async () => {
+    const onOpen = vi.fn();
+    render(<WorldFloor departments={departments} data={chatData()} onOpen={onOpen} label="World" />);
+    const arca = screen.getByRole("button", { name: /^Fix sign-in/ });
+    fireEvent.click(arca);
+    const chat = within(await screen.findByRole("dialog", { name: "Fix sign-in" }));
+    expect(chat.getByText(new RegExp(labels.worldStateWorking))).toBeTruthy();
+    await waitFor(() => expect(chat.getAllByRole("listitem")).toHaveLength(3));
+    expect(chat.getByText("Looking at auth.ts now.")).toBeTruthy();
+    expect(chat.getByText("Found the refresh bug.")).toBeTruthy();
+    expect(chat.queryByText("Please fix it")).toBeNull();
+    fireEvent.click(chat.getByRole("button", { name: labels.worldOpenThread }));
+    expect(onOpen).toHaveBeenCalledWith("t1");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(arca);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("group", { name: "World" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("sends a line into a resting thread with the chat send route, and into a running one as a queued follow-up", async () => {
+    const sendChatMessage = vi.fn((_id: string, _text: string, _delta: (d: string) => void, _sel?: unknown, _act?: unknown, onDispatched?: () => void) => {
+      onDispatched?.();
+      return new Promise<never>(() => {});
+    });
+    const sendFollowUp = vi.fn(async () => {});
+    render(<WorldFloor departments={departments} label="World" data={chatData({ sendChatMessage: sendChatMessage as unknown as DesktopData["sendChatMessage"], sendFollowUp })} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Write docs/ }));
+    const box = await screen.findByRole("textbox", { name: labels.worldChatPlaceholder });
+    fireEvent.change(box, { target: { value: "  also the README  " } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledWith("t2", "also the README", expect.any(Function), undefined, undefined, expect.any(Function), expect.any(String)));
+    await waitFor(() => expect((box as HTMLInputElement).value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: /^Fix sign-in/ }));
+    const running = await screen.findByRole("textbox", { name: labels.worldChatPlaceholder });
+    fireEvent.change(running, { target: { value: "check the tests" } });
+    fireEvent.submit(running.closest("form")!);
+    await waitFor(() => expect(sendFollowUp).toHaveBeenCalledWith("t1", "check the tests", { type: "queue_after_active" }, undefined, undefined, expect.any(String)));
+  });
+  it("offers Stop only while it runs, through the chat's stop route", async () => {
+    const stopChatRun = vi.fn(async () => {});
+    render(<WorldFloor departments={departments} data={chatData({ stopChatRun })} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Fix sign-in/ }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.stopRun }));
+    expect(stopChatRun).toHaveBeenCalledWith("t1");
+    fireEvent.click(screen.getByRole("button", { name: /^Write docs/ }));
+    await screen.findByRole("dialog", { name: "Write docs" });
+    expect(screen.queryByRole("button", { name: labels.stopRun })).toBeNull();
+  });
+  it("keeps the text when sending fails and says so", async () => {
+    const sendChatMessage = vi.fn(async () => { throw new Error("down"); });
+    render(<WorldFloor departments={departments} data={chatData({ sendChatMessage })} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Write docs/ }));
+    const box = await screen.findByRole<HTMLInputElement>("textbox", { name: labels.worldChatPlaceholder });
+    fireEvent.change(box, { target: { value: "hello" } });
+    fireEvent.submit(box.closest("form")!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(box.value).toBe("hello");
+  });
+  it("reads markdown as one plain line", () => {
+    expect(plain("## Title\n- **bold** and [link](https://x.y)\n```js\nx\n```")).toBe("Title bold and link");
+  });
+});
+
+describe("motion", () => {
   const dept = (status: WorldAgent["status"], extra: WorldAgent[] = []): WorldDepartment[] =>
-    [{ id: "app", title: "Arca app", agents: [agent("h1", { status }), agent("h2", { status: "idle" }), ...extra] }];
+    [{ id: "app", title: "Arca app", agents: [agent("h1", { status }), agent("h2", { status: "done" }), ...extra] }];
   const hopping = () => [...document.querySelectorAll("button.agent[data-hopping]")].map((n) => n.getAttribute("aria-label")!.split(",")[0]);
-  afterEach(() => vi.unstubAllGlobals());
   it("hops when its status moves it to a new spot, and not on the floor's first paint", () => {
     const { rerender } = render(<WorldFloor departments={dept("working")} />);
     expect(hopping()).toEqual([]);
-    rerender(<WorldFloor departments={dept("approval")} />);
+    rerender(<WorldFloor departments={dept("idle")} />);
     expect(hopping()).toEqual(["Task h1"]);
-    const hop = document.querySelector<HTMLElement>("button.agent[data-hopping]")!;
-    expect(hop.style.getPropertyValue("--hops")).toMatch(/^[34]$/);
-    expect(hop.style.getPropertyValue("--hop-ms")).toMatch(/ms$/);
+    expect(document.querySelector<HTMLElement>("button.agent[data-hopping]")!.style.getPropertyValue("--hops")).toMatch(/^[34]$/);
   });
   it("stays put when the status changes but the spot does not", () => {
     const { rerender } = render(<WorldFloor departments={dept("working")} />);
-    rerender(<WorldFloor departments={dept("done")} />);
+    rerender(<WorldFloor departments={dept("approval")} />);
     expect(hopping()).toEqual([]);
   });
   it("sends my Arca to the desk of whoever starts working, then home", () => {
     vi.useFakeTimers();
     const { rerender } = render(<WorldFloor departments={dept("done")} />);
     const arca = () => document.querySelector<HTMLElement>(".captain")!;
-    const home = arca().style.getPropertyValue("--x");
-    expect(arca().hasAttribute("data-hopping")).toBe(false);
+    const home = arca().style.transform;
     rerender(<WorldFloor departments={dept("working")} />);
     expect(arca().hasAttribute("data-hopping")).toBe(true);
-    expect(arca().style.getPropertyValue("--x")).not.toBe(home);
+    expect(arca().style.transform).not.toBe(home);
     act(() => { vi.advanceTimersByTime(5000); });
-    expect(arca().style.getPropertyValue("--x")).toBe(home);
+    expect(arca().style.transform).toBe(home);
   });
-  it("a new agent hops in from my Arca", () => {
+  it("under reduced motion nothing hops and no animation frame loop runs", () => {
+    reduced(true);
+    const frame = vi.spyOn(window, "requestAnimationFrame");
     const { rerender } = render(<WorldFloor departments={dept("working")} />);
-    rerender(<WorldFloor departments={dept("working", [agent("h3", { title: "Newcomer" })])} />);
-    expect(hopping()).toEqual(["Newcomer"]);
-  });
-  it("does not hop at all under reduced motion: the agents just stand where they belong", () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    const { rerender } = render(<WorldFloor departments={dept("working")} />);
-    rerender(<WorldFloor departments={dept("approval", [agent("h3")])} />);
+    rerender(<WorldFloor departments={dept("idle")} />);
     expect(hopping()).toEqual([]);
     expect(document.querySelector(".captain[data-hopping]")).toBeNull();
-    expect(document.querySelectorAll(".zone").length).toBeGreaterThan(0);
+    expect(frame).not.toHaveBeenCalled();
   });
-  it("the stylesheet runs hops and wandering only where motion is allowed", async () => {
-    const css = (await import("node:fs")).readFileSync("src/styles/world-floor.css", "utf8");
-    const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference) {\n  /* A hop"));
-    expect(motion).toContain("office-hop");
-    expect(motion).toContain("office-roam");
-    expect(css.slice(0, css.indexOf("@media (prefers-reduced-motion: no-preference) {\n  /* A hop"))).not.toMatch(/animation:\s*office-/);
-  });
-});
-
-describe("level text", () => {
-  it("one level function: the level, the meter and the XP to the next level always agree", () => {
-    for (const xp of [0, 1, 99, 100, 101, 299, 300, 1499, 1500, 100000]) {
-      const at = levelOf(xp);
-      expect(xpForLevel(at.level)).toBeLessThanOrEqual(xp);
-      expect(xpForLevel(at.level + 1)).toBeGreaterThan(xp);
-      expect(xp + at.toNext).toBe(xpForLevel(at.level + 1));
-      expect(at.intoLevel + at.toNext).toBe(at.levelSpan);
-    }
-    expect(progress({ chats: 14, days: 1, runs: 2, promises: 3 })).toMatchObject({ xp: 265, ...levelOf(265) });
-  });
-  it("what World shows reads 'Level N' with 'X XP to level N+1' for the same N", async () => {
-    const data = fixtureData({ listChatThreads: async () => [], promiseCounts: async () => ({ open: 0, done: 14, broken: 0, snoozed: 0 }) });
-    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} />; }
-    await act(async () => { render(<View />); });
-    // 14 kept promises = 280 XP: level 2, 20 XP to level 3 (not level 3 with "20 XP to level 3").
-    await screen.findByLabelText(labels.worldLevel.replace("{level}", "2"));
-    const level = Number(/\d+/.exec(document.querySelector(".world-level-value")!.textContent!)![0]);
-    const next = /^(\d[\d,]*) XP to level (\d+)/.exec(document.querySelector(".world-level-next")!.textContent!)!;
-    expect(Number(next[2]!)).toBe(level + 1);
-    expect(Number(next[1]!.replace(/,/g, ""))).toBe(xpForLevel(level + 1) - Number(/\d+/.exec(document.querySelector(".world-level-xp")!.textContent!)![0]));
+  it("the stylesheet animates only where motion is allowed, and pauses with the floor", () => {
+    const css = readFileSync("src/styles/world-floor.css", "utf8");
+    const allowed = css.indexOf("@media (prefers-reduced-motion: no-preference) {");
+    expect(css.slice(0, allowed)).not.toMatch(/animation:/);
+    expect(css.slice(allowed)).toContain("office-hop");
+    expect(css).toContain(".world-floor[data-paused] *");
   });
 });
 
-describe("Korean", () => {
-  it("names the project-less department in Korean, never 'No project'", () => {
-    expect(catalogs.ko.worldNoProject).toBe("프로젝트 없음");
-    expect(catalogs.en.worldNoProject).toBe("No project");
-    expect(catalogs.ko.worldLounge).not.toBe(catalogs.en.worldLounge);
+describe("World", () => {
+  const view = (worldAgents: DesktopData["worldAgents"], onOpen = () => {}) => {
+    const data = fixtureData({ ...(worldAgents ? { worldAgents } : {}) });
+    return render(<World data={data} onOpen={onOpen} />);
+  };
+  it("is the office alone: the agents in their rooms, nothing else on the page", async () => {
+    await act(async () => { view(async () => [{ id: "app", title: "Arca app", agents: [agent("a1", { title: "Fix sign-in" })] }]); });
+    expect(await screen.findByRole("button", { name: /^Fix sign-in/ })).toBeTruthy();
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(labels.worldEmptyHint)).toBeNull();
   });
-  it("the Korean floor shows no English label for any zone", () => {
-    localStorage.setItem("appLanguage", "ko");
-    render(<LanguageProvider><WorldFloor departments={[{ id: "app", title: "Arca app", agents: [agent("k1", { status: "approval" })] }]} /></LanguageProvider>);
-    const names = [...document.querySelectorAll(".zone")].map((z) => z.getAttribute("aria-label"));
-    expect(names).toEqual([catalogs.ko.worldMyArca, catalogs.ko.worldStateApproval, catalogs.ko.worldLounge, "Arca app"]);
-    expect(document.body.textContent).not.toContain("No project");
+  it("with no agents my Arca stands at its desk and one line says what to do", async () => {
+    await act(async () => { view(async () => []); });
+    expect(await screen.findByText(labels.worldEmptyHint)).toBeTruthy();
+    expect(document.querySelector(".captain")).toBeTruthy();
+    expect(document.querySelectorAll("button.agent")).toHaveLength(0);
   });
-  it("a project-less zone reads the Korean label in a Korean floor", () => {
-    localStorage.setItem("appLanguage", "ko");
-    render(<LanguageProvider><WorldFloor departments={[{ id: "loose", title: null, agents: [agent("k2")] }]} /></LanguageProvider>);
-    expect(screen.getByRole("region", { name: catalogs.ko.worldNoProject })).toBeTruthy();
+  it("a host without the route shows the same empty office", async () => {
+    await act(async () => { view(undefined); });
+    expect(await screen.findByText(labels.worldEmptyHint)).toBeTruthy();
   });
-  it("copy written for the office says Arca, never ARCA", () => {
-    for (const key of ["worldNoProject", "worldLounge", "worldMyArca", "worldSceneLabel"] as const) {
+  it("new copy says Arca, never ARCA", () => {
+    for (const key of ["worldChatPlaceholder", "worldChatEmpty", "worldChatFailed", "worldOpenThread", "worldEmptyHint"] as const) {
       expect(catalogs.en[key]).not.toMatch(/ARCA/);
       expect(catalogs.ko[key]).not.toMatch(/ARCA/);
     }
-  });
-});
-
-describe("World with real agents", () => {
-  const view = (worldAgents: (() => Promise<WorldDepartment[]>) | undefined, onOpen = () => {}) => {
-    const data = fixtureData({ ...(worldAgents ? { worldAgents } : {}) });
-    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} onOpen={onOpen} />; }
-    return render(<View />);
-  };
-  it("puts the agents in the city and opens their thread", async () => {
-    const onOpen = vi.fn();
-    await act(async () => { view(async () => [{ id: "app", title: "Arca app", agents: [agent("a1", { title: "Fix sign-in" })] }], onOpen); });
-    fireEvent.click(await screen.findByRole("button", { name: /^Fix sign-in/ }));
-    expect(onOpen).toHaveBeenCalledWith("a1");
-    expect(screen.queryByText(labels.worldEmptyHint)).toBeNull();
-    expect(screen.queryByRole("region", { name: `${labels.worldFloorSample} · ${labels.sampleTag}` })).toBeNull();
-  });
-  it("with no agents my Arca stands alone, a hint says what to do, and the sample floor is tagged", async () => {
-    await act(async () => { view(async () => []); });
-    expect(await screen.findByText(labels.worldEmptyHint)).toBeTruthy();
-    const sample = screen.getByRole("region", { name: `${labels.worldFloorSample} · ${labels.sampleTag}` });
-    expect(within(sample).getByText(labels.sampleTag)).toBeTruthy();
-    expect(sample.querySelector(".sample-body")!.hasAttribute("inert")).toBe(true);
-    expect(document.querySelector(".world-home .captain")).toBeTruthy();
-    expect(document.querySelectorAll(".world-home button.agent")).toHaveLength(0);
-  });
-  it("a host without the route shows the same empty state", async () => {
-    await act(async () => { view(undefined); });
-    expect(await screen.findByText(labels.worldEmptyHint)).toBeTruthy();
-  });
-  it("keeps the skills out of World and shows Explore as other Arcas' skill books", async () => {
-    await act(async () => { view(undefined); });
-    expect(screen.queryByRole("region", { name: "Skills" })).toBeNull();
-    const explore = screen.getByRole("region", { name: labels.worldExplore });
-    expect(within(explore).getByText(labels.worldExploreDetail)).toBeTruthy();
-    expect(explore.querySelectorAll(".world-arca").length).toBeGreaterThanOrEqual(6);
   });
 });

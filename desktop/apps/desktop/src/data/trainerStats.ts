@@ -6,10 +6,8 @@ import { progress } from "./progress";
 import { useSource } from "./useSource";
 import type { useChat } from "./useChat";
 
-// The level and streak on my trainer card, counted the way World counts them (same `progress()`
-// table, same sources). A source this Mac cannot read earns nothing and is never shown as zero.
-// `streak` here is the same rule as World's: consecutive active days ending today (or yesterday).
-// World is being rebuilt by another slice; when it exports these from a shared module, import them here.
+// The level and streak on my trainer card, from the `progress()` table and real sources. A source this Mac cannot read earns nothing and is never shown as zero.
+// `streakDays`: consecutive active days ending today (or yesterday, so a streak survives until the day ends).
 
 const dayKey = (value: string | number) => {
   const date = new Date(value);

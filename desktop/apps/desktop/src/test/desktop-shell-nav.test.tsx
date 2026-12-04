@@ -1,7 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { World } from "../screens/World";
-import { useChat } from "../data/useChat";
 import { App } from "../App";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
@@ -233,21 +231,7 @@ describe("desktop shell navigation", () => {
     expect(copy).toHaveBeenCalledWith(expect.stringContaining("Body of Release notes"));
   });
 
-  it("counts the 30 local dates ending today and expires old activity at midnight", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 59));
-    const data = fixtureData({ chatActivityDays: async () => ["2026-10-31", "2026-11-01", "2026-11-10", "2026-11-28", "2026-11-29"],
-      listChatThreads: async () => [thread("metadata", "Renamed", { updatedAt: new Date().toISOString(), messages: [] })] });
-    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} />; }
-    await act(async () => { render(<View />); });
-    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "2"))).toBeTruthy();
-    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "4"))).toBeTruthy();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "0"))).toBeTruthy();
-    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "3"))).toBeTruthy();
-  });
-
-  it("shows Actions' week from real sources and World's skills with Try it filling the composer", async () => {
+  it("shows Actions' week from real sources and opens World as the office", async () => {
     render(<App data={fixtureData({
       listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
         messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
@@ -261,18 +245,7 @@ describe("desktop shell navigation", () => {
     const week = within(await screen.findByRole("region", { name: labels.weekChanges }));
     expect(week.getByText(labels.deltaChats).parentElement?.textContent).toContain("3");
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
-    expect(await screen.findByText(labels.worldStreakDays.replace("{count}", "1"))).toBeTruthy();
-    const explore = within(await screen.findByRole("region", { name: labels.worldExplore }));
-    expect(await explore.findByText("@yuna.writes")).toBeTruthy();
-    fireEvent.click(explore.getAllByRole("button", { name: labels.worldTry })[0]!);
-    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
-    expect(composer.value).toBe("Turn my latest voice notes into a newsletter draft with a subject line");
-    fireEvent.input(composer, { target: { value: "" } });
-    const nav = within(screen.getByRole("navigation", { name: labels.primaryNavigation }));
-    fireEvent.click(nav.getByRole("button", { name: labels.memory }));
-    await screen.findByRole("heading", { name: labels.memory });
-    fireEvent.click(nav.getByRole("button", { name: labels.chat }));
-    expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca })).value).toBe("");
+    expect(await screen.findByRole("group", { name: labels.world })).toBeTruthy();
   });
 });
 

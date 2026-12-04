@@ -365,7 +365,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
               onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />
-                : place === "world" ? <World data={data} chat={chat} harness={harness} onTry={props.onTry} onOpen={props.onOpenChat} />
+                : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}

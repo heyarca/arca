@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { cleanName, DEFAULT_CHARACTER_NAME, MAX_NAME_LENGTH, useCharacterName, useCharacterWalk } from "../design/characterPrefs";
+import { cleanName, DEFAULT_CHARACTER_NAME, MAX_NAME_LENGTH, useCharacterName } from "../design/characterPrefs";
 import { SEASONS, useSeasonal } from "../data/season";
 import type { SeasonChoice } from "../data/season";
 import { useLanguage } from "../strings/language";
@@ -38,14 +38,7 @@ function SeasonRows() {
   </>;
 }
 
-function WalkRow() {
-  const { t } = useLanguage();
-  const { walk, setWalk } = useCharacterWalk();
-  return <label className="sa-row"><span>{t("characterWalk")}<small>{t("characterWalkNote")}</small></span>
-    <input type="checkbox" role="switch" aria-label={t("characterWalk")} checked={walk} onChange={event => setWalk(event.currentTarget.checked)} /></label>;
-}
-
-/** "My Arca": a small sheet fixed under whatever opened it (the hero character or the walking one). */
+/** "My Arca": a small sheet fixed under whatever opened it (the hero character). */
 export function CharacterPopover({ anchor, onClose }: { anchor: RefObject<HTMLElement | null>; onClose: () => void }) {
   const { t } = useLanguage();
   const panel = useRef<HTMLDivElement>(null);
@@ -89,6 +82,6 @@ export function CharacterPopover({ anchor, onClose }: { anchor: RefObject<HTMLEl
     </header>
     <NameField />
     <ChatColorSection compact />
-    <div className="character-popover-switches"><SeasonRows /><WalkRow /></div>
+    <div className="character-popover-switches"><SeasonRows /></div>
   </div>;
 }

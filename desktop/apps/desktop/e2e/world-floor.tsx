@@ -1,12 +1,10 @@
-// Proof fixture for World's agent floor: a busy scene (every role and pose, two departments, a sub-agent)
-// or the empty one. ?lang=ko|en &theme=light|dark &scene=busy|empty &w=<css px> (a narrow column) &flip=<ms>
-// (after that long, one working agent starts waiting for me and another starts working, so the hops can be seen). Screenshots go to docs/world.
+// Proof fixture for World's office: a busy scene (every role and pose, three projects, a sub-agent, one without a project)
+// or the empty one. ?lang=ko|en &theme=light|dark &scene=busy|empty &flip=<ms> (after that long, one working agent
+// starts waiting for me and a resting one starts working, so the hops can be seen).
 import { createRoot } from "react-dom/client";
 import { World } from "../src/screens/World";
-import type { ChatThread, WorldAgent, WorldDepartment } from "../src/data/contract";
-import { useChat } from "../src/data/useChat";
+import type { ChatThread, DesktopData, WorldAgent, WorldDepartment } from "../src/data/contract";
 import { LanguageProvider } from "../src/strings/language";
-import type { DesktopData } from "../src/data/contract";
 import "../src/design/fonts.css";
 import "../src/design/tokens.css";
 import "../src/design/base.css";
@@ -36,20 +34,28 @@ const busy: WorldDepartment[] = [
     a("9", ko ? "가격 페이지 만들기" : "Build the pricing page", "builder", "working", "gpt-6.2-sol", "codex", 15),
     a("10", ko ? "배포 점검" : "Deploy check", "ops", "idle", "claude-haiku-5-5", "claudeAgent", 120),
   ] },
+  { id: "loose", title: null, agents: [
+    a("11", ko ? "이사 견적 비교" : "Compare moving quotes", "researcher", "working", "claude-sonnet-5-5", "claudeAgent", 6),
+  ] },
 ];
+const said: Record<string, [string, string][]> = {
+  "1": [["user", ko ? "로그인이 계속 풀려요. 원인 찾아서 고쳐 줘요." : "Sign-in keeps dropping. Find out why and fix it."],
+    ["assistant", ko ? "세션 토큰 갱신 경로를 찾았어요. `refreshToken`이 만료 직전에 두 번 불려요." : "Found the token refresh path. `refreshToken` fires twice right before expiry."],
+    ["assistant", ko ? "중복 호출을 막는 잠금을 넣고 테스트를 돌리는 중이에요." : "Adding a lock against the double call and running the tests now."]],
+};
 const thread = (id: string): ChatThread => ({ id, title: id, createdAt: ago(60 * 24 * 3), updatedAt: ago(3), messages: [{ id: id + "m", role: "user", markdown: "hi", createdAt: ago(60 * 24 * 3) }] });
 const flipAt = Date.now() + Number(params.get("flip") ?? Infinity);
 const flipped = () => Date.now() >= flipAt;
-const flip = (departments: WorldDepartment[]) => departments.map((d) => ({ ...d, agents: d.agents.map((x) => x.id === "1" ? { ...x, status: "approval" as const } : x.id === "5" ? { ...x, status: "working" as const } : x) }));
+const flip = (departments: WorldDepartment[]) => departments.map((d) => ({ ...d, agents: d.agents.map((x) => x.id === "1" ? { ...x, status: "approval" as const } : x.id === "10" ? { ...x, status: "working" as const } : x) }));
 // Not fixtureData: that module pulls in vitest, which a browser page cannot load. World reads only these.
 const data = {
   listChatThreads: async () => ["a", "b", "c", "d"].map(thread),
+  readChatThread: async (id: string) => ({ ...thread(id), messages: (said[id] ?? [["user", ko ? "진행 상황 알려 줘요" : "How is it going?"]]).map(([role, markdown], i) => ({ id: `${id}-${i}`, role, markdown, createdAt: ago(5 - i) })) }),
+  sendChatMessage: async () => new Promise(() => {}),
+  stopChatRun: async () => {},
   worldAgents: async () => params.get("scene") === "empty" ? [] : flipped() ? flip(busy) : busy,
-  promiseCounts: async () => ({ open: 1, done: 9, broken: 0, snoozed: 0 }),
 } as unknown as DesktopData;
 localStorage.setItem("appLanguage", lang);
-const width = params.get("w");
-if (width) document.getElementById("root")!.style.maxWidth = `${width}px`;
 document.documentElement.dataset.appearance = params.get("theme") ?? "light";
-function View() { return <LanguageProvider><World data={data} chat={useChat(data)} onTry={() => {}} onOpen={() => {}} /></LanguageProvider>; }
+function View() { return <LanguageProvider><World data={data} onOpen={() => {}} /></LanguageProvider>; }
 createRoot(document.getElementById("root")!).render(<View />);

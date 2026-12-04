@@ -1,78 +1,121 @@
 import type { WorldAgent } from "./contract";
 import type { Lot } from "./worldAgents";
 
-// World's office: one shared floor. Every project is a desk zone, plus three shared spots: my Arca's
-// own, a "needs you" spot and a coffee corner. This turns the floor's agents and its width into pixel
-// positions (zones, seats, desks) and nothing else, so the screen only has to place things.
-// Working, finished and stuck agents sit at their project's desk, waiting ones stand at "needs you",
-// resting ones stay at their desk and (some of them) wander to the coffee corner now and then.
+// World's office, seen from above: one floor plan in floor units (CSS px on the floor before the camera
+// tilts it). Every project is a room with a desk per agent; the front of the office is a commons with my
+// Arca's desk by the door and a small lounge where resting agents sit. Pure: agents and lots in, rooms,
+// desks, props and spots out, so the screen only places things and tests can read the plan directly.
+// Floor axes: x runs to the right corner of the diamond, y to the left one; the viewer looks from +x +y.
 
-export type ZoneKind = "captain" | "needs" | "lounge" | "project";
-export type Zone = { id: string; kind: ZoneKind; lot?: Lot; x: number; y: number; w: number; h: number; cols: number; slots: number };
-/** Where an agent stands: its zone kind, a pixel position, and the round trip to the coffee corner. */
-export type Seat = { kind: "home" | "needs"; zone: string; x: number; y: number;
-  visit: { dx: number; dy: number; dur: number; delay: number } | null };
-export type Desk = { x: number; y: number; on: boolean };
+/** Camera tilt (degrees from straight down) and the turn of the floor; the view math below uses both. */
+export const TILT = 56;
+export const TURN = 45;
+
+export const DESK = { w: 46, d: 26, h: 15 } as const;
+/** How tall an Arca stands, in floor units. */
+export const FIGURE = 40;
+const PITCH_X = 74, PITCH_Y = 76, PAD = 22, SEAT = 22, LABEL = 26, CORRIDOR = 36, MARGIN = 34, COMMONS = 132, SLOT = 34;
+
+export type Room = { id: string; title: string | null; hidden: number; x: number; y: number; w: number; d: number; waiting: boolean };
+export type Desk = { id: string; x: number; y: number; on: boolean };
+export type Spot = { x: number; y: number; at: "desk" | "lounge" | "captain"; room: string | null };
+export type Prop = { kind: "plant" | "sofa" | "table" | "mat"; x: number; y: number; w: number; d: number };
 export type Office = {
-  width: number; height: number; cell: number; row: number; body: number; narrow: boolean;
-  zones: Zone[]; captain: { x: number; y: number }; seats: Record<string, Seat>; desks: Desk[];
+  width: number; depth: number; rooms: Room[]; desks: Desk[]; props: Prop[];
+  lounge: { x: number; y: number; w: number; d: number };
+  captain: Spot; captainDesk: Desk; spots: Record<string, Spot>;
 };
 
-const PAD = 16, GAP = 14, HEAD = 30, FOOT = 12, INSET = 12;
-/** A stable number from an id, to stagger the idle wandering without a random source. */
-export function hash(id: string) {
-  let sum = 0;
-  for (const c of id) sum = (sum * 31 + c.charCodeAt(0)) >>> 0;
-  return sum;
-}
+/** Desks per row in a room: two for a pair, three up to six, four beyond. */
+const columnsFor = (n: number) => (n <= 2 ? Math.max(1, n) : n <= 6 ? 3 : 4);
 
-export function officeLayout(lots: readonly Lot[], width: number): Office {
-  const narrow = width < 520;
-  const cell = narrow ? 56 : 76, row = narrow ? 90 : 104, body = narrow ? 42 : 58;
-  const maxCols = Math.max(1, Math.min(6, Math.floor((width - 2 * PAD - 2 * INSET) / cell)));
-  const agents = lots.flatMap((lot) => lot.agents);
-  const waiting = agents.filter((a) => a.status === "approval");
-  const idle = agents.filter((a) => a.status === "idle");
+export function officePlan(lots: readonly Lot[]): Office {
+  const most = Math.max(2, ...lots.map((lot) => lot.agents.length));
+  const cols = columnsFor(most), rows = Math.ceil(most / cols);
+  // Every room is the same size, so the floor reads as one tidy grid; a quieter room just has more air.
+  const roomW = 2 * PAD + (cols - 1) * PITCH_X + DESK.w;
+  const roomD = PAD + SEAT + (rows - 1) * PITCH_Y + DESK.d + LABEL;
+  const grid = lots.length <= 1 ? 1 : lots.length <= 4 ? 2 : 3;
+  const gridRows = Math.ceil(lots.length / grid);
+  const idle = lots.flatMap((lot) => lot.agents).filter((a) => a.status === "idle");
+  const loungeCols = Math.min(6, Math.max(4, idle.length));
+  const lounge = { w: Math.max(176, 40 + loungeCols * SLOT), d: 0, x: 0, y: 0 };
+  const loungeRows = Math.max(1, Math.ceil(idle.length / loungeCols));
+  lounge.d = 74 + loungeRows * 26;
+  const roomsW = lots.length ? grid * roomW + (grid - 1) * CORRIDOR : 0;
+  const width = 2 * MARGIN + Math.max(roomsW, 150 + CORRIDOR + lounge.w);
+  const roomsD = lots.length ? gridRows * roomD + (gridRows - 1) * CORRIDOR + CORRIDOR : 0;
+  const commons = Math.max(COMMONS, lounge.d + 28);
+  const depth = 2 * MARGIN + roomsD + commons;
 
-  let x = PAD, y = PAD, line = 0;
-  const zones: Zone[] = [];
-  const zone = (id: string, kind: ZoneKind, count: number, lot?: Lot): Zone => {
-    const slots = Math.max(kind === "project" ? 1 : 2, count), cols = Math.min(slots, maxCols), rows = Math.ceil(slots / cols);
-    const w = cols * cell + 2 * INSET, h = HEAD + rows * row + FOOT;
-    if (x > PAD && x + w > width - PAD) { x = PAD; y += line + GAP; line = 0; }
-    const placed: Zone = { id, kind, lot, x, y, w, h, cols, slots };
-    x += w + GAP; line = Math.max(line, h);
-    zones.push(placed);
-    return placed;
-  };
-  const slotAt = (z: Zone, i: number) => ({ x: z.x + INSET + (i % z.cols) * cell, y: z.y + HEAD + Math.floor(i / z.cols) * row });
-
-  const captain = zone("captain", "captain", 1);
-  const needs = agents.length > 0 ? zone("needs", "needs", waiting.length) : undefined;
-  const lounge = agents.length > 0 ? zone("lounge", "lounge", idle.length) : undefined;
-  const projects = lots.map((lot) => zone(lot.id, "project", lot.agents.length, lot));
-
-  const seats: Record<string, Seat> = {};
-  const desks: Desk[] = [];
-  projects.forEach((z) => z.lot!.agents.forEach((agent, i) => {
-    const at = slotAt(z, i);
-    desks.push({ ...at, on: agent.status === "working" });
-    seats[agent.id] = { kind: "home", zone: z.id, ...at, visit: null };
-  }));
-  waiting.forEach((agent, i) => { seats[agent.id] = { kind: "needs", zone: "needs", ...slotAt(needs!, i), visit: null }; });
-  idle.forEach((agent, i) => {
-    const h = hash(agent.id);
-    if (h % 2) return;
-    const home = seats[agent.id]!, there = slotAt(lounge!, i);
-    seats[agent.id] = { ...home, visit: { dx: there.x - home.x, dy: there.y - home.y, dur: 26 + (h % 14), delay: -(h % 23) } };
+  const rooms: Room[] = [], desks: Desk[] = [], spots: Record<string, Spot> = {};
+  // Center the room grid when the commons is the wider of the two.
+  const left = MARGIN + (width - 2 * MARGIN - roomsW) / 2;
+  lots.forEach((lot, i) => {
+    const x = left + (i % grid) * (roomW + CORRIDOR), y = MARGIN + Math.floor(i / grid) * (roomD + CORRIDOR);
+    rooms.push({ id: lot.id, title: lot.title, hidden: lot.hidden, x, y, w: roomW, d: roomD, waiting: lot.waiting > 0 });
+    lot.agents.forEach((agent, j) => {
+      const dx = x + PAD + (j % cols) * PITCH_X, dy = y + PAD + SEAT + Math.floor(j / cols) * PITCH_Y;
+      desks.push({ id: agent.id, x: dx, y: dy, on: agent.status === "working" });
+      // The agent stands behind its desk, so the desk sits between it and the viewer.
+      spots[agent.id] = { x: dx + DESK.w * 0.64, y: dy - 4, at: "desk", room: lot.id };
+    });
   });
-  return { width, height: y + line + PAD, cell, row, body, narrow, zones, captain: slotAt(captain, 0), seats, desks };
+
+  const front = MARGIN + roomsD;
+  lounge.x = width - MARGIN - lounge.w;
+  lounge.y = front + (commons - lounge.d) / 2;
+  idle.forEach((agent, i) => {
+    spots[agent.id] = { x: lounge.x + 34 + (i % loungeCols) * SLOT, y: lounge.y + 66 + Math.floor(i / loungeCols) * 26, at: "lounge", room: null };
+  });
+  const captainDesk: Desk = { id: "captain", x: MARGIN + 46, y: front + commons / 2 - 2, on: true };
+  const captain: Spot = { x: captainDesk.x + DESK.w * 0.64, y: captainDesk.y - 4, at: "captain", room: null };
+  const props: Prop[] = [
+    { kind: "mat", x: MARGIN + 34, y: depth - 18, w: 70, d: 18 },
+    { kind: "sofa", x: lounge.x + 20, y: lounge.y + 10, w: Math.min(120, lounge.w - 70), d: 22 },
+    { kind: "table", x: lounge.x + lounge.w / 2 - 18, y: lounge.y + 38, w: 36, d: 20 },
+    { kind: "plant", x: lounge.x + lounge.w - 26, y: lounge.y + 12, w: 16, d: 16 },
+    { kind: "plant", x: MARGIN - 20, y: MARGIN - 20, w: 16, d: 16 },
+    { kind: "plant", x: width - MARGIN + 4, y: MARGIN - 20, w: 16, d: 16 },
+  ];
+  return { width, depth, rooms, desks, props, lounge, captain, captainDesk, spots };
 }
 
-/** Which spot an agent stands at for its status; a change of spot is what makes it hop. */
-export const spotOf = (status: WorldAgent["status"]): "home" | "needs" => status === "approval" ? "needs" : "home";
+/** Which kind of spot an agent stands at for its status; a change of spot is what makes it hop. */
+export const spotOf = (status: WorldAgent["status"]): "desk" | "lounge" => (status === "idle" ? "lounge" : "desk");
 
-/** A hop across `distance` px: how long it takes and how many little hops it is made of. */
+/** A hop across `distance` floor units: how long it takes and how many little hops it is made of. */
 export function hopFor(distance: number) {
   return { ms: Math.round(Math.min(1700, Math.max(850, 650 + distance * 1.4))), hops: distance < 170 ? 3 : 4 };
+}
+
+// The camera: screen px from floor units, relative to the office's center, before zoom.
+const rad = (deg: number) => (deg * Math.PI) / 180;
+const C = Math.cos(rad(TURN)), S = Math.sin(rad(TURN)), CT = Math.cos(rad(TILT)), ST = Math.sin(rad(TILT));
+export function project(office: Pick<Office, "width" | "depth">, x: number, y: number, z = 0) {
+  const u = x - office.width / 2, v = y - office.depth / 2;
+  return { x: (u - v) * C, y: (u + v) * S * CT - z * ST };
+}
+
+export type View = { x: number; y: number; zoom: number };
+/** The view that fits the whole office in a viewport of `w` x `h` px, and the zoom limits around it. */
+export function fitView(office: Pick<Office, "width" | "depth">, w: number, h: number): View & { min: number; max: number } {
+  const span = (office.width + office.depth) * C;
+  const tall = (office.width + office.depth) * S * CT + (FIGURE + 30) * ST;
+  // A narrow window would shrink the whole office to a stamp: start closer there and let a drag reach the rest.
+  const narrow = w < 640 ? 1.5 : 1;
+  const zoom = Math.max(0.2, Math.min((w * 0.9 * narrow) / span, (h * 0.86) / tall, 1.6));
+  return { x: 0, y: ((FIGURE + 30) * ST * zoom) / 2, zoom, min: zoom * 0.6, max: Math.max(zoom * 2.6, 2.4) };
+}
+
+/** Zoom by `factor` about a point (px from the viewport center), within the limits. */
+export function zoomAt(view: View, factor: number, at: { x: number; y: number }, limits: { min: number; max: number }): View {
+  const zoom = Math.min(limits.max, Math.max(limits.min, view.zoom * factor));
+  const k = zoom / view.zoom;
+  return { zoom, x: at.x - (at.x - view.x) * k, y: at.y - (at.y - view.y) * k };
+}
+
+/** Keeps the office's center within the viewport so it can never be dragged out of sight. */
+export function clampView(view: View, w: number, h: number): View {
+  return { ...view, x: Math.max(-w / 2, Math.min(w / 2, view.x)), y: Math.max(-h / 2, Math.min(h / 2, view.y)) };
 }

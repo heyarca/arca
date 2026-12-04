@@ -31,7 +31,6 @@ import { brainLabel, buildHighlightRequestFor } from "../data/brain";
 import type { HighlightAction, HighlightSelection } from "../data/brain";
 import { arcaReaction, reactionName } from "../data/reaction";
 import { CharacterPopover } from "../components/CharacterSheet";
-import { WalkingArca } from "../components/WalkingArca";
 import { useCharacterName } from "../design/characterPrefs";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
@@ -329,9 +328,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     ? { id: chat.selectedId, title: selected?.title || t("newChat"), messages: live }
     : undefined;
   const mood = streaming ? "thinking" : "idle";
-  // The walking Arca steps aside while text is in the box.
-  const [typed, setTyped] = useState<{ scope: string; has: boolean } | null>(null);
-  const typing = typed?.scope === draftScope ? typed.has : Boolean(draftStore.get(draftScope)?.trim());
   const { name: characterName } = useCharacterName();
   // Work rows by run, shown above the reply of that run; the turn in flight shows its own rows.
   const byRun = useMemo(() => {
@@ -643,7 +639,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           <MemoryImportOffer data={data} />
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">
-        <WalkingArca hidden={chat.busy || streaming || typing || Boolean(talk.phase)} />
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
           canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
@@ -675,7 +670,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           act={async (askId, action) => { const id = chat.selectedId!; await data.actOnAsk!(id, askId, action); await chat.refresh(id).catch(() => {}); }} /> : null}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
-          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); setTyped({ scope: draftScope, has: text.trim().length > 0 }); }}
+          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
           onDetachedDraft={text => {
             const current = draftStore.get(draftScope);
             draftStore.set(draftScope, current ? current + "\n" + text : text);
