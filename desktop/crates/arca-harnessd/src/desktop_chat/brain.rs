@@ -1070,9 +1070,19 @@ TURN>>>"#,
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
-        let claims: Vec<Value> = self
-            .store
-            .search_claims(q)?
+        let indexed = self.store.search(q)?.claims;
+        let substring = self.store.search_claims(q)?;
+        let mut claims = indexed;
+        let mut seen = claims
+            .iter()
+            .map(|claim| claim.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        claims.extend(
+            substring
+                .into_iter()
+                .filter(|claim| seen.insert(claim.id.clone())),
+        );
+        let claims: Vec<Value> = claims
             .iter()
             .filter(|c| {
                 matches!(
@@ -1741,6 +1751,12 @@ mod tests {
         assert_eq!(
             m.search_json("evening").unwrap()["claims"][0]["value"],
             "Hana Kim prefers evening calls"
+        );
+        let korean = highlight("remember", "cmd-ko", "민성은 저녁 회의를 선호한다");
+        done(m.gesture(&korean).unwrap());
+        assert_eq!(
+            m.search_json("저녁 회의에서").unwrap()["claims"][0]["value"],
+            "민성은 저녁 회의를 선호한다"
         );
     }
 
