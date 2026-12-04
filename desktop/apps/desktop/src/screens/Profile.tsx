@@ -15,6 +15,7 @@ import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
+import { MemoryImportPanel } from "../components/MemoryImport";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
 import { Account } from "./Account";
@@ -134,6 +135,19 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
       </div>
     </div>
   );
+}
+
+/** Settings → Memory: bring in what the Mac already holds, and the folder Arca's own memories live in. */
+function MemorySettings({ data }: { data: DesktopData }) {
+  const { t } = useLanguage();
+  const folder = data.notes?.openFolder;
+  return <>
+    {data.memoryImport && <section className="swift-profile-section">
+      <p className="settings-note">{t("miHint")}</p>
+      <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
+    </section>}
+    {folder && <MemoryFolder openFolder={folder} />}
+  </>;
 }
 
 /** Settings → Memory: bring in what the Mac already holds, and the folder Arca's own memories live in. */
