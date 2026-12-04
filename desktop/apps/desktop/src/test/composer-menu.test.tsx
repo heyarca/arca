@@ -279,6 +279,48 @@ describe("composer @ and / menus", () => {
     await waitFor(() => expect(options()).toEqual(all));
   });
 
+  it("/skill lists only skills, even beside /agent-skills and a provider /skills command", async () => {
+    const { menu } = source({ composerCommands: vi.fn(async () => ({ commands: [{ name: "skills", description: "List provider skills" }], skills: agentSkills })) },
+      { "agent-skills": vi.fn() });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    type("/skill");
+    await waitFor(() => expect(options()).toEqual(agentSkills.map((s) => "skill:" + s.name)));
+  });
+
+  it("lists every skill under /skill: and says when the mixed list is cut", async () => {
+    const many = Array.from({ length: 70 }, (_, i) => ({ name: `s${String(i).padStart(2, "0")}`, label: `s${String(i).padStart(2, "0")}`, description: null }));
+    const { menu } = source({ composerCommands: vi.fn(async () => ({ commands: [], skills: many })) });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    type("/skill:");
+    await waitFor(() => expect(options()).toHaveLength(70));
+    expect(screen.queryByText(labels.composerMenuMore)).toBeNull();
+    type("/s");
+    await waitFor(() => expect(options()).toHaveLength(60));
+    expect(screen.getByText(labels.composerMenuMore)).toBeTruthy();
+  });
+
+  it("keeps the description area when the active row has no description", async () => {
+    const skills = [agentSkills[0]!, { name: "bare", label: "bare", description: null }];
+    const { menu } = source({ composerCommands: vi.fn(async () => ({ commands: [], skills })) });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    type("/skill:");
+    await waitFor(() => expect(options()).toEqual(["skill:agent-browser", "skill:bare"]));
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(selected()).toBe("skill:bare");
+    expect(description()).toBeNull();
+    expect(screen.getByTestId("composer-menu").querySelector(".composer-menu-description")).not.toBeNull();
+  });
+
+  it("treats a slash after only spaces or a new line as the start of the message", async () => {
+    const { menu } = source();
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    const review = () => screen.queryByRole("option", { name: /review/ });
+    type("  /rev");
+    await waitFor(() => expect(review()).not.toBeNull());
+    type("\n/rev");
+    await waitFor(() => expect(review()).not.toBeNull());
+  });
+
   it("offers provider commands only at the start of the message", async () => {
     const { menu } = source({}, { new: vi.fn(), terminal: vi.fn() });
     render(<Composer onSend={vi.fn()} menu={menu} />);

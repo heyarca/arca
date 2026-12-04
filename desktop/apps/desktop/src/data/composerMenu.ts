@@ -74,12 +74,13 @@ export function matchScore(label: string, query: string) {
 /** Before a `/` query, searches only skills; skill rows read the same way. */
 export const SKILL_PREFIX = "skill:";
 
-/** What `/` skills match (T3 composerSlashCommandSearch): `skill` lists every skill, and `skill:<query>`
- * searches only skills, leaving the other kinds out. */
+/** What `/` skills match (T3 composerSlashCommandSearch): `skill` lists every skill and `skill:<query>`
+ * searches only skills, leaving the other kinds (such as `/agent-skills`) out. */
 export function skillQuery(query: string) {
   const lower = query.toLowerCase();
+  if (lower === "skill") return { only: true, query: "" };
   const only = lower.startsWith(SKILL_PREFIX);
-  return { only, query: only ? query.slice(SKILL_PREFIX.length) : lower === "skill" ? "" : query };
+  return { only, query: only ? query.slice(SKILL_PREFIX.length) : query };
 }
 
 export function rank<T>(rows: T[], query: string, labels: (row: T) => string[]) {

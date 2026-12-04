@@ -35,7 +35,7 @@ export const workspaceOf = (scope: ComposerScope) => JSON.stringify([scope.threa
 type Catalog = { commands: ComposerCommands; arca: SkillEntry[] };
 
 /** What the open menu lists. Files come from the engine's workspace search; commands load once per folder and provider. */
-export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: ComposerTrigger | null, canNavigate: boolean) {
+export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: (ComposerTrigger & { atStart: boolean }) | null, canNavigate: boolean) {
   const { lang, t } = useLanguage();
   const [found, setFiles] = useState<{ workspace: string; query: string; entries: ComposerFile[]; truncated: boolean } | { workspace: string; error: true } | null>(null);
   const workspace = source ? workspaceOf(source.scope) : "";
@@ -88,20 +88,22 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   const q = trigger.query;
   const skill = skillQuery(q);
   const skills = rank(commands.skills, skill.query, (s) => [s.name, s.label]).map((s): ComposerMenuItem => ({ kind: "skill", key: "skill:" + s.name, ...s }));
-  const items: ComposerMenuItem[] = (skill.only ? skills : [
+  const all: ComposerMenuItem[] = skill.only ? skills : [
     ...rank(builtins.filter((id) => canNavigate || !isNavigationCommand(id)), q, (id) => [id, t(BUILTIN_TEXT[id][0])])
       .map((id): ComposerMenuItem => ({ kind: "builtin", key: "builtin:" + id, id })),
-    // A provider runs its commands only from the start of the message (T3 slashCommandItemsForPromptPosition).
-    ...(trigger.start === 0 ? rank(commands.commands.filter((c) => !builtins.includes(c.name as BuiltinCommand)), q, (c) => [c.name])
+    // A provider runs its commands only from the start of the message (T3 slashCommandItemsForPromptPosition); a send is trimmed.
+    ...(trigger.atStart ? rank(commands.commands.filter((c) => !builtins.includes(c.name as BuiltinCommand)), q, (c) => [c.name])
       .map((c): ComposerMenuItem => ({ kind: "command", key: "command:" + c.name, ...c })) : []),
     ...skills,
     ...rank(arca.flatMap((s) => {
       const prompt = lang === "ko" ? s.tryPromptKo : s.tryPromptEn;
       return prompt ? [{ id: s.id, label: lang === "ko" ? s.nameKo : s.nameEn, description: lang === "ko" ? s.blurbKo : s.blurbEn, prompt }] : [];
     }), q, (s) => [s.id, s.label]).map((s): ComposerMenuItem => ({ kind: "arca", key: "arca:" + s.id, label: s.label, description: s.description, prompt: s.prompt })),
-  ]).slice(0, MAX_COMMANDS);
+  ];
+  // Skills asked for by name are all listed; the mixed list stops at MAX_COMMANDS and says so.
+  const items = skill.only ? all : all.slice(0, MAX_COMMANDS);
   const status: StringKey | null = items.length ? null : loaded === null ? "composerMenuLoading" : "composerMenuNoCommands";
-  return { items, status, truncated: false };
+  return { items, status, truncated: all.length > items.length };
 }
 
 const GROUP: Record<ComposerMenuItem["kind"], StringKey> = {
@@ -143,7 +145,7 @@ export function ComposerMenuList({ id, items, active, status, truncated, onHover
     </ul>}
     {/* Every row's description, so the area keeps one height and the list stays put while the active row changes; only
         the active one shows. Keyed by the active row, so its text starts at the top. */}
-    {descriptions[active] && <div key={items[active]!.key} className="composer-menu-description">
+    {descriptions.some(Boolean) && <div key={items[active]?.key} className="composer-menu-description">
       {descriptions.map((text, i) => text && <p key={items[i]!.key} id={`${id}-${i}-description`} data-active={i === active || undefined}>{text}</p>)}
     </div>}
     {status && <p className="composer-menu-status" role="status">{t(status)}</p>}

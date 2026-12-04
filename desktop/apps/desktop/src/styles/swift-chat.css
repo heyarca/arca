@@ -152,8 +152,8 @@
   overflow-y: auto; overscroll-behavior: contain; }
 .composer-menu-group { display: block; padding: var(--space-sm) var(--space-sm) var(--space-xs); color: var(--mute); font: 600 12px/16px var(--font); }
 .composer-menu-item { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; min-height: 36px; padding: var(--space-sm);
-  border-radius: var(--radius-sm); cursor: default; color: var(--ink); font: 500 15px/20px var(--font); letter-spacing: -.15px;
-  transition: background-color .18s ease; }
+  border-radius: var(--radius-sm); cursor: default; color: var(--ink); font: 500 15px/20px var(--font); letter-spacing: -.15px; }
+@media (prefers-reduced-motion: no-preference) { .composer-menu-item { transition: background-color .18s ease; } }
 .composer-menu-item[aria-selected="true"] { background: var(--surface); }
 .composer-menu-item .icon { width: 16px; height: 16px; flex: 0 0 16px; color: var(--dim); }
 .composer-menu-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

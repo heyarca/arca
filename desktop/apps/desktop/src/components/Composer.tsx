@@ -33,7 +33,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const commitFrame = useRef<number | null>(null);
   const [hasDraft, setHasDraft] = useState(() => initialDraft.trim().length > 0);
   const listId = useId();
-  const [trigger, setTrigger] = useState<(ComposerTrigger & { standalone: boolean }) | null>(null);
+  const [trigger, setTrigger] = useState<(ComposerTrigger & { standalone: boolean; atStart: boolean }) | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   // Files picked with `@`, while their `@path` is still in the field; they go out as file links,
@@ -59,10 +59,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   function track(field: HTMLTextAreaElement) {
     if (!menu) return;
     const token = composing.current || field.selectionStart !== field.selectionEnd ? null : detectTrigger(field.value, field.selectionStart);
-    const next = token && { ...token, standalone: isStandaloneSlash(field.value, token) };
+    const next = token && { ...token, standalone: isStandaloneSlash(field.value, token), atStart: !field.value.slice(0, token.start).trim() };
     setTrigger((was) => {
-      if (was?.kind !== next?.kind || was?.query !== next?.query || was?.standalone !== next?.standalone) setActive(0);
-      return was && next && was.kind === next.kind && was.query === next.query && was.start === next.start && was.end === next.end && was.standalone === next.standalone ? was : next;
+      if (was?.kind !== next?.kind || was?.query !== next?.query || was?.standalone !== next?.standalone || was?.atStart !== next?.atStart) setActive(0);
+      return was && next && was.kind === next.kind && was.query === next.query && was.start === next.start && was.end === next.end
+        && was.standalone === next.standalone && was.atStart === next.atStart ? was : next;
     });
     if (!next) setDismissed(null);
   }
