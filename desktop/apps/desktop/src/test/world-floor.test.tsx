@@ -181,7 +181,8 @@ describe("hopping", () => {
   const dept = (status: WorldAgent["status"], extra: WorldAgent[] = []): WorldDepartment[] =>
     [{ id: "app", title: "Arca app", agents: [agent("h1", { status }), agent("h2", { status: "idle" }), ...extra] }];
   const hopping = () => [...document.querySelectorAll("button.agent[data-hopping]")].map((n) => n.getAttribute("aria-label")!.split(",")[0]);
-  afterEach(() => vi.unstubAllGlobals());
+  // unstubAllGlobals also drops setup.ts's jsdom localStorage; put it back.
+  afterEach(() => { vi.unstubAllGlobals(); vi.stubGlobal("localStorage", jsdom.window.localStorage); });
   it("hops when its status moves it to a new spot, and not on the floor's first paint", () => {
     const { rerender } = render(<WorldFloor departments={dept("working")} />);
     expect(hopping()).toEqual([]);
