@@ -879,19 +879,22 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
   </div>;
 }
 
-/** The character at the top of the chat: pressing it opens "My Arca" anchored below it. */
+/** The character at the top of the chat. Stroke or poke it to pet it; "My Arca" opens from the small
+ *  pencil beside it (or a right-click), anchored below, so a click never steals the petting. */
 function CharacterButton({ size, mood }: { size: "hero" | "avatar"; mood: "idle" | "thinking" }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => { setOpen(false); trigger.current?.focus(); }, []);
   return (
     <div className="character-anchor" data-size={size}>
-      <button ref={trigger} type="button" className="character-button" aria-label={t("characterEditorOpen")} title={t("characterEditorOpen")}
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <div ref={stage} className="character-stage" onContextMenu={(event) => { event.preventDefault(); setOpen(true); }}>
         <ArcaPet size={size} mood={mood} />
-      </button>
-      {open && <CharacterPopover anchor={trigger} onClose={close} />}
+        <button ref={trigger} type="button" className="character-edit" aria-label={t("characterEditorOpen")} title={t("characterEditorOpen")}
+          aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="edit" /></button>
+      </div>
+      {open && <CharacterPopover anchor={stage} onClose={close} />}
     </div>
   );
 }

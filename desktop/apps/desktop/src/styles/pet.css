@@ -53,6 +53,18 @@
 .arca-pet:is([data-reaction="happy"], [data-reaction="purr"], [data-reaction="giggle"], [data-life="waking"]) .arca-pet-eye--right {
   d: path("M61 51 C63 48 65 46.5 67.5 46.5 C70 46.5 72 48 74 51");
 }
+/* Dizzy after a burst of taps: little x eyes. */
+.arca-pet[data-reaction="dizzy"] .arca-pet-eyes path { stroke-width: 3.2; }
+.arca-pet[data-reaction="dizzy"] .arca-pet-eye--left { d: path("M34 46 L43 55 M43 46 L34 55"); }
+.arca-pet[data-reaction="dizzy"] .arca-pet-eye--right { d: path("M63 46 L72 55 M72 46 L63 55"); }
+.arca-pet[data-reaction="dizzy"] .arca-pet-blush { opacity: .5; }
+.arca-pet-hearts { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.arca-pet-heart {
+  position: absolute; top: 14%; left: 50%; font: 700 clamp(11px, 11cqw, 20px)/1 var(--font, system-ui);
+  color: #f2788f; opacity: 0; will-change: transform, opacity;
+}
+.arca-pet-heart--sparkle { color: #ffb86b; font-size: clamp(9px, 8cqw, 15px); }
+.arca-pet--hero .arca-pet-hearts { container-type: inline-size; }
 .arca-pet[data-life="dozing"] .arca-pet-eyes path { stroke-width: 2.5; }
 .arca-pet[data-life="dozing"] .arca-pet-eye--left {
   d: path("M32 51 C34 52.5 36 53.8 38.5 53.8 C41 53.8 43 52.5 45 51");
@@ -75,6 +87,8 @@
 .arca-pet[data-life="dozing"] .arca-pet-sleep { display: block; }
 .arca-pet[data-life="paused"] .typing-eye { animation-play-state: paused; }
 .arca-pet[data-life="paused"] .arca-pet-look { transition: none; }
+/* A poke: eyes open wide for a beat, then settle. */
+.arca-pet[data-reaction="bounce"] .arca-pet-eyes { transform: scale(1.2); transition: transform .12s cubic-bezier(.2, .9, .3, 1.4); }
 .arca-pet[data-blink="single"]:not([data-reaction]) .arca-pet-eyes { animation: pet-blink .16s ease-in-out; }
 .arca-pet[data-blink="double"]:not([data-reaction]) .arca-pet-eyes { animation: pet-double-blink .38s ease-in-out; }
 .arca-pet-eyes { transform-origin: 51% 41%; }
@@ -92,6 +106,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .arca-pet-art { transition: none; }
+  .arca-pet-hearts { display: none; }
   .arca-pet-sleep span + span { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -108,6 +123,7 @@
   .arca-pet[data-reaction="pressed"][data-articulated] .arca-pet-art { animation: none; transform: scale(1.037, .94); }
   .arca-pet[data-reaction="bounce"][data-articulated] .arca-pet-art { animation: pet-release .38s ease-out both; }
   .arca-pet[data-reaction="purr"][data-articulated] .arca-pet-art { animation: pet-purr .46s ease-in-out infinite; }
+  .arca-pet[data-reaction="dizzy"][data-articulated] .arca-pet-art { animation: pet-dizzy .9s ease-in-out infinite; }
   .arca-pet[data-reaction="giggle"][data-articulated] .arca-pet-art { animation: pet-giggle .31s ease-in-out infinite; }
   .arca-pet[data-hop][data-articulated] .arca-pet-art { animation: pet-hop .68s both; }
   .arca-pet[data-hop]::before { animation: pet-hop-shadow .68s both; }
@@ -161,6 +177,10 @@
 @keyframes pet-purr {
   0%, 100% { transform: rotate(-1.6deg) scale(1.013, .984); }
   50% { transform: rotate(1.6deg) scale(.995, 1.012); }
+}
+@keyframes pet-dizzy {
+  0%, 100% { transform: translateX(-3%) rotate(-7deg) scale(1.02, .98); }
+  50% { transform: translateX(3%) rotate(7deg) scale(.99, 1.01); }
 }
 @keyframes pet-giggle {
   0%, 100% { transform: translateX(-2.2%) rotate(-4deg) scale(1.035, .954); }

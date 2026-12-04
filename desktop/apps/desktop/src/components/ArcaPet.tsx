@@ -51,7 +51,7 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
   const [faceMissing, setFaceMissing] = useState(false);
   const live = size !== "nav" || colorId === undefined;
   const fullSize = size !== "nav";
-  const { root, face, body, leftEar, rightEar, gestures } = usePetLife({ live, idle: mood === "idle", typing, fullSize });
+  const { root, face, body, leftEar, rightEar, hearts, gestures } = usePetLife({ live, idle: mood === "idle", typing, fullSize });
   const articulated = live && fullSize && !typing && !bodyMissing && !faceMissing;
   const tint = tables ? `url(#${filterId})` : undefined;
   return (
@@ -98,6 +98,7 @@ export function ArcaPet({ size = "hero", mood = "idle", colorId, typing = false 
         </>}
         </span>}
       </span></span>
+      {live && fullSize && !typing && <span className="arca-pet-hearts" ref={hearts} />}
       {live && fullSize && !typing && <span className="arca-pet-sleep"><span /><span /><span /></span>}
     </span>
   );
