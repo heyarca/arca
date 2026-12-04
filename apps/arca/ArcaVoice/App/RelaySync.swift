@@ -227,6 +227,7 @@ final class RelaySync {
                 let remoteDigest = try digest(wire)
                 if let local = localByUID[uid] {
                     if wire.updatedAt > local.updatedAt { wire.apply(to: local, context: context) }
+                    else { wire.adoptShare(into: local) }
                 } else {
                     let session = RecordingSession(
                         title: wire.title, source: SessionSource(rawValue: wire.sourceRaw) ?? .voiceMemo,

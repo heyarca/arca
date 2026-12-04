@@ -181,6 +181,39 @@ struct ArcaVoiceApp: App {
                 try container.mainContext.save()
             }
         }
+        // `-arcaFixtureShareMeeting [-arcaFixtureShareSent]`: a finished meeting
+        // with attendees, opened at its "승인하고 보내기" card. Nothing is sent.
+        if ProcessInfo.processInfo.arguments.contains("-arcaFixtureShareMeeting") {
+            try MainActor.assumeIsolated {
+                AccountDefaults.set("me@thezonebio.com", for: "summaryEmailRecipient")
+                let record = RecordingSession(title: "주간 제품 회의", source: .voiceMemo,
+                                              directoryName: "fixture-share-meeting")
+                record.state = .ready
+                record.duration = 1_860
+                record.participants = [MeetingParticipant(name: "김지민", email: "jimin@example.com"),
+                                       MeetingParticipant(name: "이도윤", email: "doyun@example.com")]
+                record.segments = [StoredSegment(text: "이번 주 안에 베타 피드백을 정리해서 공유할게요.", start: 0, end: 4,
+                                                 channel: .microphone, isFinal: true)]
+                let note = SessionNote()
+                note.summaryMarkdown = "베타 피드백을 정리하고 다음 주 화요일까지 온보딩 개선안을 확정하기로 했어요.\n- 회의록 자동 발송은 승인 후에만 나가요\n- 탭바는 네 개로 돌아가요"
+                note.actionItemsJSON = try JSONEncoder().encode([
+                    MeetingNotes.ActionItem(text: "베타 피드백 정리해서 공유", assigneeName: "김지민"),
+                    MeetingNotes.ActionItem(text: "온보딩 개선안 초안", assigneeName: "이도윤"),
+                ])
+                if ProcessInfo.processInfo.arguments.contains("-arcaFixtureShareSent") {
+                    note.sharedAt = .now
+                    note.sharedTo = "me@thezonebio.com, jimin@example.com, doyun@example.com"
+                    note.sharedSlackChannel = "#product"
+                }
+                record.note = note
+                container.mainContext.insert(record)
+                try container.mainContext.save()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(3))
+                    AppServices.shared.sessionToOpen = record
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-arcaFixtureSyncedRecording") {
             try MainActor.assumeIsolated {
                 let source = RecordingSession(title: "Fictional synced audio meeting", source: .macMeeting)
@@ -366,6 +399,11 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         let info = response.notification.request.content.userInfo
         if let host = info["host"] as? String, let thread = info["thread"] as? String, let account = info["account"] as? String {
             Task { @MainActor in PhoneRelay.shared.tapped(host: host, thread: thread, account: account) }
+        } else if let uid = info["sessionUID"] as? String {
+            // "회의록이 준비됐어요" → that meeting, where the approve card is.
+            Task { @MainActor in
+                if let url = ItemLinkRouter.link(.note, uid) { _ = ItemLinkRouter.shared.open(url) }
+            }
         }
         completion()
     }

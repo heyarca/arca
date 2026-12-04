@@ -656,6 +656,13 @@ struct SessionDetailView: View {
                     // Nothing was captured: one line above says so, nothing else to read.
                     if !isSilent {
                     if meetingNotes != nil || !session.segments.isEmpty { actionRow }
+                    if let notes = meetingNotes {
+                        ApproveSendCard(
+                            session: session, notes: notes,
+                            attendeeEmails: participants(names: model.speakerNames, emails: model.emailsByName)
+                                .compactMap(\.email) + (calendarEvent?.attendees.map(\.email) ?? []))
+                            .id("preview-share")
+                    }
                     notesSection {
                         withAnimation { proxy.scrollTo("transcript", anchor: .top) }
                     }
