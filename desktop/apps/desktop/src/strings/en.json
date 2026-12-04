@@ -1258,6 +1258,8 @@
   "worldEmptyHint": "Start a chat and your agents will show up here.",
   "worldFloorSample": "Agents at work",
   "worldFloorSampleHint": "How your agents will look once they start.",
+  "worldNoProject": "No project",
+  "worldLounge": "Coffee corner",
   "worldSkillBook": "Skill book",
   "modelBillingSubscription": "Subscription",
   "modelBillingMetered": "API key/gateway (billed per use)",

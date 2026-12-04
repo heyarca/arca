@@ -135,7 +135,7 @@ describe("World XP from real counts", () => {
     expect([meter.getAttribute("aria-valuenow"), meter.getAttribute("aria-valuemax")]).toEqual(["45", "200"]);
     const repairs = screen.getByRole("region", { name: labels.worldRepairs });
     expect(within(repairs).getAllByText(labels.worldRepairDone)).toHaveLength(2);
-    expect(screen.getByRole("img", { name: labels.worldSceneLabel.replace("{level}", "2") })).toBeTruthy();
+    expect(screen.getByRole("group", { name: labels.worldSceneLabel.replace("{level}", "2") })).toBeTruthy();
     // No recordings source on this host: no Recordings row, never a zero or a dash.
     expect(within(earned).queryByText(labels.worldSourceRecordings)).toBeNull();
     // Explore is one section at the bottom: a Sample tag on its header (not per card), cards at full strength.
