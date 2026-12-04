@@ -115,12 +115,14 @@ async fn an_import_indexes_documents_then_reads_them_into_people_projects_and_de
             .unwrap()
             .contains("Pilot launch notes")
     );
-    assert_eq!(
-        documents_json(&f.memory.store, "should-never-be-read").unwrap()["documents"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
+    // Search splits queries into words, so ordinary notes can match "never"/"read"; what matters is
+    // that nothing from the skipped .env file was indexed.
+    let leaked = documents_json(&f.memory.store, "should-never-be-read-1234567890").unwrap();
+    assert!(
+        leaked["documents"].as_array().unwrap().iter().all(|d| {
+            !d.to_string().contains("1234567890") && d["title"] != ".env"
+        }),
+        "the .env file must never be indexed: {leaked}"
     );
 }
 
