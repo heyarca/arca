@@ -87,3 +87,74 @@ it("approves without sending when automatic send is off, and the settings save t
   await act(async () => { fireEvent.change(screen.getByLabelText(labels.meetingShareDefault), { target: { value: "me" } }); });
   expect(prefs.setSettings).toHaveBeenCalledWith({ ...settings, recipients: "me" });
 });
+
+it("marks an unconfirmed send as needing a check and sends it again only after an explicit confirm", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("lost@example.com", { error: "unknown" }),
+      delivery("bad@example.com", { sentAt: 7 })],
+  });
+  const sharing = api({ ...fresh, shared: {
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("lost@example.com", { error: "unknown" }),
+      delivery("bad@example.com", { error: "GMAIL refused the message (HTTP 200)" })],
+  } }, approve);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  expect(await screen.findByText("Needs checking")).toBeTruthy();
+  expect(screen.getByText(labels.meetingShareUnconfirmed)).toBeTruthy();
+  // "Retry the unsent ones" covers only the recipient that definitely failed.
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareRetry })); });
+  expect(approve).toHaveBeenLastCalledWith("synthetic-meeting", {
+    subject: "Juniper review", summary: "x", recipients: ["bad@example.com"], slackChannel: null, send: true,
+  });
+  // The unknown one needs its own button and a second, explicit confirm.
+  fireEvent.click(screen.getByRole("button", { name: "Send again (may duplicate)" }));
+  expect(approve).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toMatch(/duplicate/);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send again anyway" })); });
+  expect(approve).toHaveBeenLastCalledWith("synthetic-meeting", expect.objectContaining({
+    recipients: ["lost@example.com"], send: true, resendUnknown: true,
+  }));
+});
+
+it("after a failed send, shows what the daemon recorded instead of the compose form", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockRejectedValue(new Error("connection reset"));
+  const sharing = api(fresh, approve);
+  sharing.state = vi.fn<MeetingSharing["state"]>()
+    .mockResolvedValueOnce(fresh)
+    .mockResolvedValueOnce({ ...fresh, shared: {
+      approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+      emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("guest@example.com", { error: "unknown" })],
+    } });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const send = await screen.findByRole("button", { name: labels.meetingShareApprove });
+  await act(async () => { fireEvent.click(send); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("alert").textContent).toBe(labels.meetingShareError);
+  expect(screen.getByText(/^Sent to 1 · /)).toBeTruthy();
+  expect(screen.getByText("Needs checking")).toBeTruthy();
+  expect(screen.queryByLabelText(labels.meetingShareSummary)).toBeNull();
+});
+
+it("offers attendees of an uncertain calendar match as unselected suggestions", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null, emails: [],
+  });
+  const state = { ...fresh, recipients: ["owner@example.com"], suggestion: { title: "Juniper sync", emails: ["guest@example.com"] } };
+  render(<MeetingShareCard api={api(state, approve)} meeting={meeting} />);
+  expect(await screen.findByText("Invited to Juniper sync on your calendar")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareRemove.replace("{email}", "guest@example.com") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add guest@example.com" }));
+  expect(screen.queryByText("Invited to Juniper sync on your calendar")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareApprove })); });
+  expect(approve).toHaveBeenCalledWith("synthetic-meeting", expect.objectContaining({
+    recipients: ["owner@example.com", "guest@example.com"],
+  }));
+});
+
+it("shows a send claimed by another device and offers no second send", async () => {
+  const sharing = api({ ...fresh, elsewhere: { sharedAt: "2026-12-04T01:02:03Z", sharedTo: "owner@example.com" } } as ShareState);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  expect(await screen.findByText("Already sent from another device.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});

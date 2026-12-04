@@ -4,12 +4,21 @@
 //! user's approval click.
 use super::*;
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 const MAX_RECIPIENTS: usize = 25;
 const MAX_SUMMARY: usize = 200_000;
-const INTERRUPTED: &str = "interrupted";
+/// A send whose outcome is not known: cut off mid-flight, timed out, or a 5xx
+/// after the request left. It may have been delivered, so it is never sent
+/// again without the user's explicit "send again" confirmation.
+const UNKNOWN: &str = "unknown";
+/// What earlier builds recorded for the same case.
+const LEGACY_UNKNOWN: &str = "interrupted";
+/// Auto-fill attendees only when the one overlapping event starts and ends
+/// within this of the recording.
+const TOLERANCE: i64 = 10 * 60_000;
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +53,9 @@ impl Default for Settings {
 #[serde(rename_all = "camelCase")]
 struct Delivery {
     to: String,
+    /// sha256(meeting, target, content): the same send always has the same key.
+    #[serde(default)]
+    key: Option<String>,
     #[serde(default)]
     started_at: Option<i64>,
     #[serde(default)]
@@ -54,9 +66,19 @@ struct Delivery {
     receipt: Option<String>,
 }
 impl Delivery {
+    fn delivered(&self) -> bool {
+        self.sent_at.is_some()
+    }
+    fn unknown(&self) -> bool {
+        matches!(self.error.as_deref(), Some(UNKNOWN | LEGACY_UNKNOWN))
+    }
+    fn in_flight(&self) -> bool {
+        self.started_at.is_some() && self.sent_at.is_none() && self.error.is_none()
+    }
     fn new(to: String) -> Self {
         Self {
             to,
+            key: None,
             started_at: None,
             sent_at: None,
             error: None,
@@ -68,22 +90,43 @@ impl Delivery {
 #[serde(rename_all = "camelCase")]
 struct Shared {
     approved_at: Option<i64>,
+    /// The relay `sharedAt` this Mac wrote; any other value came from another device.
+    #[serde(default)]
+    claimed_at: Option<String>,
     subject: String,
     summary: String,
     emails: Vec<Delivery>,
     slack: Option<Delivery>,
 }
 
+/// A failed tool call. `maybe_sent` is true when the request may have reached
+/// Gmail or Slack anyway (timeout, dropped connection, 5xx). `message` is ours,
+/// short and generic: upstream error text never reaches share.json or the UI.
+pub(super) struct ToolError {
+    message: String,
+    maybe_sent: bool,
+}
+impl ToolError {
+    fn not_sent(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            maybe_sent: false,
+        }
+    }
+}
+
 /// The outside world: Composio tools and the local calendar. Tests swap it.
 #[async_trait]
 pub(super) trait Connections: Send + Sync {
+    /// Called with the daemon's owner and profile before any other method.
+    fn bind(&self, _owner: &str, _state: &FsPath) {}
     fn connected(&self, toolkit: &str) -> bool;
     async fn tool(
         &self,
         toolkit: &str,
         slug: &str,
         args: Value,
-    ) -> std::result::Result<Value, String>;
+    ) -> std::result::Result<Value, ToolError>;
     async fn calendar(&self) -> Vec<arca_connectors::Item>;
 }
 
@@ -101,28 +144,31 @@ impl Share {
         }
     }
     pub(super) fn composio() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
         Self::new(Arc::new(Composio {
-            path: home.join(".arca/connections.json"),
+            path: Default::default(),
+            base: COMPOSIO.into(),
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap_or_default(),
         }))
     }
+    /// The tools, bound to this daemon's owner and profile.
+    fn tools(&self, s: &Meetings) -> &dyn Connections {
+        self.tools.bind(&s.chat.owner, &s.chat.state);
+        &*self.tools
+    }
     /// The Gmail account's own address; cached once known.
-    async fn owner(&self) -> Option<String> {
+    async fn owner(&self, s: &Meetings) -> Option<String> {
         let cached = self.owner.lock().ok().and_then(|o| o.clone());
         if cached.is_some() {
             return cached;
         }
-        if !self.tools.connected("GMAIL") {
+        let tools = self.tools(s);
+        if !tools.connected("GMAIL") {
             return None;
         }
-        let data = self
-            .tools
+        let data = tools
             .tool("GMAIL", "GMAIL_GET_PROFILE", json!({}))
             .await
             .ok()?;
@@ -144,17 +190,39 @@ struct Config {
     connected_accounts: HashMap<String, String>,
 }
 struct Composio {
-    path: PathBuf,
+    /// Set once from the daemon owner; unset or None reads as "not connected".
+    path: std::sync::OnceLock<Option<PathBuf>>,
+    base: String,
     http: reqwest::Client,
+}
+/// Where the owner's Composio links live. The daemon is per account: the
+/// signed-out daemon ("local") is this Mac's own user, whose links the Swift
+/// app keeps in ~/.arca/connections.json. A signed-in owner reads only
+/// `connections.json` in its own profile (the account-scoped state directory
+/// every other per-account file uses) and never falls back to the shared file,
+/// so one account can never send through another's Gmail or Slack. Nothing
+/// writes the per-account file yet, so signed-in sharing stays off until it does.
+fn connections_path(owner: &str, state: &FsPath, home: Option<PathBuf>) -> Option<PathBuf> {
+    if owner == "local" {
+        home.filter(|h| h.is_absolute())
+            .map(|h| h.join(".arca/connections.json"))
+    } else {
+        Some(state.join("connections.json"))
+    }
 }
 impl Composio {
     /// Read on every call so connecting a toolkit later needs no restart.
     fn config(&self) -> Option<Config> {
-        serde_json::from_slice(&fs::read(&self.path).ok()?).ok()
+        let path = self.path.get()?.as_ref()?;
+        serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
 }
 #[async_trait]
 impl Connections for Composio {
+    fn bind(&self, owner: &str, state: &FsPath) {
+        self.path
+            .get_or_init(|| connections_path(owner, state, std::env::home_dir()));
+    }
     fn connected(&self, toolkit: &str) -> bool {
         self.config().is_some_and(|c| {
             c.composio_api_key.is_some_and(|k| !k.is_empty())
@@ -168,37 +236,44 @@ impl Connections for Composio {
         toolkit: &str,
         slug: &str,
         args: Value,
-    ) -> std::result::Result<Value, String> {
-        let config = self.config().ok_or("Composio is not set up")?;
+    ) -> std::result::Result<Value, ToolError> {
+        let config = self
+            .config()
+            .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
         let key = config
             .composio_api_key
             .filter(|k| !k.is_empty())
-            .ok_or("Composio is not set up")?;
+            .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
         let account = config
             .connected_accounts
             .get(toolkit)
             .filter(|a| !a.is_empty())
-            .ok_or_else(|| format!("{toolkit} is not connected"))?;
+            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
         let response = self
             .http
-            .post(format!("{COMPOSIO}/tools/execute/{slug}"))
+            .post(format!("{}/tools/execute/{slug}", self.base))
             .header("x-api-key", key)
             .json(&json!({"user_id":config.user_id.unwrap_or_default(),"connected_account_id":account,"arguments":args}))
             .send()
             .await
-            .map_err(|_| "could not reach Composio".to_owned())?;
+            .map_err(|e| ToolError {
+                // Only a refused connection proves the request never left.
+                maybe_sent: !e.is_connect(),
+                message: "could not reach Composio".into(),
+            })?;
         let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
-        let message = body["error"]["message"]
-            .as_str()
-            .or(body["error"].as_str())
-            .or(body["message"].as_str())
-            .map(|m| m.chars().take(300).collect::<String>());
         if !status.is_success() {
-            return Err(message.unwrap_or_else(|| format!("HTTP {}", status.as_u16())));
+            return Err(ToolError {
+                maybe_sent: status.is_server_error(),
+                message: format!("Composio refused the request (HTTP {})", status.as_u16()),
+            });
         }
+        let body: Value = response.json().await.unwrap_or(Value::Null);
         if body["successful"] == false {
-            return Err(message.unwrap_or_else(|| "tool error".into()));
+            return Err(ToolError::not_sent(format!(
+                "{toolkit} refused the message (HTTP {})",
+                status.as_u16()
+            )));
         }
         let mut data = body["data"].clone();
         if let (Some(fields), Some(log)) = (data.as_object_mut(), body["log_id"].as_str()) {
@@ -241,28 +316,54 @@ fn normalized(recipients: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// Emails of the calendar event that overlaps the recording most.
-/// Recordings are stamped when they stop, so the meeting ran [end - duration, end].
-fn attendees(items: &[arca_connectors::Item], end: i64, duration: i64) -> Vec<String> {
+/// Calendar attendees for a recording. Recordings are stamped when they stop,
+/// so the meeting ran [end - duration, end]. Returns the emails to pre-select,
+/// which is non-empty only when exactly one event overlaps and it starts and
+/// ends within TOLERANCE of the recording. Otherwise the most-overlapping event
+/// comes back as an unselected suggestion: (title, emails).
+fn attendees(
+    items: &[arca_connectors::Item],
+    end: i64,
+    duration: i64,
+) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let start = end - duration.max(60_000);
-    items
+    let overlapping: Vec<_> = items
         .iter()
         .filter_map(|item| {
             let until = item.reference["endAt"].as_i64()?;
             let overlap = until.min(end) - item.at.max(start);
             // Twelve hours or more is an all-day block, not this meeting.
-            (overlap > 0 && until - item.at < 12 * 3_600_000).then_some((overlap, item))
+            (overlap > 0 && until - item.at < 12 * 3_600_000).then_some((overlap, until, item))
         })
-        .max_by_key(|(overlap, _)| *overlap)
-        .map(|(_, item)| {
+        .collect();
+    let emails = |item: &arca_connectors::Item| -> Vec<String> {
+        normalized(
             item.participants
                 .iter()
                 .filter_map(|p| p["email"].as_str())
                 .filter(|e| valid_email(e))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+                .map(str::to_owned),
+        )
+    };
+    if let [(_, until, only)] = overlapping.as_slice()
+        && (only.at - start).abs() <= TOLERANCE
+        && (until - end).abs() <= TOLERANCE
+    {
+        return (emails(only), None);
+    }
+    let suggestion = overlapping
+        .iter()
+        .max_by_key(|(overlap, _, _)| *overlap)
+        .map(|(_, _, item)| (item.body.chars().take(200).collect(), emails(item)))
+        .filter(|(_, list): &(String, Vec<String>)| !list.is_empty());
+    (vec![], suggestion)
+}
+
+/// Same meeting, same target, same text: same key.
+fn idempotency_key(id: Uuid, kind: &str, to: &str, subject: &str, summary: &str) -> String {
+    let content = Sha256::digest(format!("{subject}\n{summary}").as_bytes());
+    let key = Sha256::digest(format!("{id}\n{kind}:{}\n{content:x}", to.to_lowercase()).as_bytes());
+    format!("{key:x}")[..32].to_owned()
 }
 
 fn escape(text: &str) -> String {
@@ -350,31 +451,23 @@ fn load(s: &Meetings, id: Uuid) -> Result<Option<Shared>> {
     }
 }
 
-pub(super) async fn get_settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    Ok(Json(json!(load_settings(&s)?)))
+/// Where this account may post: its own DM and the channels it is a confirmed member of.
+struct SlackTargets {
+    me: Option<String>,
+    channels: Vec<(String, String)>,
 }
-pub(super) async fn set_settings(
-    State(s): State<MeetingsApp>,
-    Json(settings): Json<Settings>,
-) -> Result<Json<Value>> {
-    if settings
-        .slack_channel
-        .as_deref()
-        .is_some_and(|c| !valid_channel(c))
-    {
-        return Err(Failure("invalid Slack channel"));
+impl SlackTargets {
+    fn allows(&self, target: &str) -> bool {
+        self.me.as_deref() == Some(target) || self.channels.iter().any(|(id, _)| id == target)
     }
-    write(&settings_path(&s), &settings)?;
-    Ok(Json(json!(settings)))
 }
-
-/// Slack destinations: the user's own DM and the channels they are in.
-pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    let tools = &s.share.tools;
+/// Read fresh from Slack. Err when Slack is unreachable: callers fail closed.
+async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
+    let tools = s.share.tools(s);
     if !tools.connected("SLACK") {
-        return Ok(Json(json!({"connected":false,"me":null,"channels":[]})));
+        return Err(());
     }
-    let me = match s.share.owner().await {
+    let me = match s.share.owner(s).await {
         Some(email) => tools
             .tool(
                 "SLACK",
@@ -394,19 +487,86 @@ pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
             json!({"types":"public_channel,private_channel","exclude_archived":true,"limit":200}),
         )
         .await
-        .map_err(|_| Failure("could not read Slack channels"))?;
-    let mut channels: Vec<Value> = list["channels"]
+        .map_err(|_| ())?;
+    let mut channels: Vec<(String, String)> = list["channels"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| c["is_member"] != false && c["is_archived"] != true)
+        // Membership must be stated: a missing flag is not membership.
+        .filter(|c| c["is_member"] == true && c["is_archived"] != true)
         .filter_map(|c| {
             let id = c["id"].as_str().filter(|id| valid_channel(id))?;
-            Some(json!({"id":id,"name":c["name"].as_str().unwrap_or(id)}))
+            Some((id.to_owned(), c["name"].as_str().unwrap_or(id).to_owned()))
         })
         .collect();
-    channels.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(Json(json!({"connected":true,"me":me,"channels":channels})))
+    channels.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(SlackTargets { me, channels })
+}
+/// Settings with a saved Slack destination that no longer validates removed
+/// (and the removal saved). Unreachable Slack keeps it saved but unused.
+async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
+    let mut settings = load_settings(s)?;
+    let Some(channel) = settings.slack_channel.clone() else {
+        return Ok((settings, None));
+    };
+    match slack_targets(s).await {
+        Ok(targets) if targets.allows(&channel) => Ok((settings, Some(channel))),
+        Ok(_) => {
+            settings.slack_channel = None;
+            write(&settings_path(s), &settings)?;
+            Ok((settings, None))
+        }
+        Err(()) => Ok((settings, None)),
+    }
+}
+
+pub(super) async fn get_settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
+    Ok(Json(json!(checked_settings(&s).await?.0)))
+}
+pub(super) async fn set_settings(
+    State(s): State<MeetingsApp>,
+    Json(settings): Json<Settings>,
+) -> Result<Json<Value>> {
+    if let Some(channel) = settings.slack_channel.as_deref() {
+        let allowed = valid_channel(channel)
+            && slack_targets(&s)
+                .await
+                .is_ok_and(|targets| targets.allows(channel));
+        if !allowed {
+            return Err(Failure("invalid Slack channel"));
+        }
+    }
+    write(&settings_path(&s), &settings)?;
+    Ok(Json(json!(settings)))
+}
+
+/// Slack destinations: the user's own DM and the channels they are in.
+pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
+    if !s.share.tools(&s).connected("SLACK") {
+        return Ok(Json(json!({"connected":false,"me":null,"channels":[]})));
+    }
+    let targets = slack_targets(&s)
+        .await
+        .map_err(|_| Failure("could not read Slack channels"))?;
+    let channels: Vec<Value> = targets
+        .channels
+        .iter()
+        .map(|(id, name)| json!({"id":id,"name":name}))
+        .collect();
+    Ok(Json(
+        json!({"connected":true,"me":targets.me,"channels":channels}),
+    ))
+}
+
+/// The relay claim, when another device made it.
+fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
+    let remote = sync::shared_at(m)?;
+    if shared.and_then(|sh| sh.claimed_at.as_deref()) == Some(remote) {
+        return None;
+    }
+    Some(
+        json!({"sharedAt": remote, "sharedTo": sync::wire(m).and_then(|w| w["sharedTo"].as_str())}),
+    )
 }
 
 /// What the card needs: past deliveries, or default recipients for a new approval.
@@ -415,30 +575,47 @@ pub(super) async fn state(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
-    let settings = load_settings(&s)?;
     let mut shared = load(&s, id)?;
     // Nothing is sending while the lock is free: a claim without a result was cut off.
     if let (Ok(_idle), Some(sh)) = (s.share.lock.try_lock(), shared.as_mut()) {
         for d in sh.emails.iter_mut().chain(sh.slack.as_mut()) {
-            if d.started_at.is_some() && d.sent_at.is_none() && d.error.is_none() {
-                d.error = Some(INTERRUPTED.into());
+            if d.in_flight() {
+                d.error = Some(UNKNOWN.into());
             }
         }
     }
-    let gmail = s.share.tools.connected("GMAIL");
-    let slack = s.share.tools.connected("SLACK");
+    let tools = s.share.tools(&s);
+    let gmail = tools.connected("GMAIL");
+    let slack = tools.connected("SLACK");
+    let (settings, channel) = if shared.is_none() && slack {
+        checked_settings(&s).await?
+    } else {
+        (load_settings(&s)?, None)
+    };
     let mut recipients = vec![];
+    let mut suggestion = None;
     if shared.is_none() && gmail {
-        recipients.extend(s.share.owner().await);
+        let me = s.share.owner(&s).await;
+        recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
-            let items = s.share.tools.calendar().await;
-            recipients.extend(attendees(&items, m.created_at, m.duration_ms as i64));
+            let items = tools.calendar().await;
+            let (matched, suggested) = attendees(&items, m.created_at, m.duration_ms as i64);
+            recipients.extend(matched);
+            suggestion = suggested.and_then(|(title, emails)| {
+                let emails: Vec<_> = emails
+                    .into_iter()
+                    .filter(|e| !me.as_deref().is_some_and(|me| me.eq_ignore_ascii_case(e)))
+                    .collect();
+                (!emails.is_empty()).then(|| json!({"title":title,"emails":emails}))
+            });
         }
     }
     Ok(Json(json!({
+        "elsewhere": foreign_claim(&m, shared.as_ref()),
         "shared": shared,
         "recipients": normalized(recipients),
-        "slackChannel": settings.slack_channel.filter(|_| slack),
+        "suggestion": suggestion,
+        "slackChannel": channel,
         "autoSend": settings.auto_send,
         "gmail": gmail,
         "slack": slack,
@@ -456,10 +633,14 @@ pub(super) struct Approval {
     slack_channel: Option<String>,
     /// False records the approval only (auto-send off); a later click sends.
     send: bool,
+    /// The user confirmed sending again to targets whose first send is unknown.
+    #[serde(default)]
+    resend_unknown: bool,
 }
 
 /// The approval click. Each address and channel goes out at most once:
-/// a recorded `sentAt` is never sent again, whatever the caller asks.
+/// a recorded `sentAt` is never sent again, whatever the caller asks, and an
+/// unknown outcome is sent again only with `resendUnknown`.
 pub(super) async fn approve(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
@@ -491,27 +672,29 @@ pub(super) async fn approve(
         return Err(Failure("no recipient"));
     }
     let _sending = s.share.lock.lock().await;
-    if sync::shared_at(&m).is_some() {
-        return Ok(Json(sync::share_state(&m)));
-    }
     let mut shared = load(&s, id)?.unwrap_or_default();
+    // Another device already claimed this meeting: never send from here too.
+    if foreign_claim(&m, Some(&shared)).is_some() {
+        return Err(Failure("already shared from another device"));
+    }
     // Under the lock nothing is in flight: a claim without a result was cut off.
     for d in shared.emails.iter_mut().chain(shared.slack.as_mut()) {
-        if d.started_at.is_some() && d.sent_at.is_none() && d.error.is_none() {
-            d.error = Some(INTERRUPTED.into());
+        if d.in_flight() {
+            d.error = Some(UNKNOWN.into());
         }
     }
-    let delivered = |d: &Delivery| d.sent_at.is_some();
+    // The text is fixed once anything may have gone out, so a resend is the same message.
     if !shared
         .emails
         .iter()
         .chain(shared.slack.as_ref())
-        .any(delivered)
+        .any(|d| d.delivered() || d.unknown())
     {
         shared.subject = subject.into();
         shared.summary = a.summary;
     }
     shared.approved_at.get_or_insert_with(now);
+    let wanted = |d: &Delivery| !d.delivered() && (!d.unknown() || a.resend_unknown);
     let mut queue = vec![];
     for to in recipients {
         let index = match shared
@@ -525,13 +708,15 @@ pub(super) async fn approve(
                 shared.emails.len() - 1
             }
         };
-        if !delivered(&shared.emails[index]) {
+        if wanted(&shared.emails[index]) {
             queue.push(Some(index));
         }
     }
     if let Some(channel) = channel {
         match &shared.slack {
-            Some(d) if delivered(d) => {}
+            Some(d) if d.delivered() => {}
+            // An unknown Slack post is kept on record, never replaced by another channel.
+            Some(d) if d.unknown() && !(a.resend_unknown && d.to == channel) => {}
             _ => {
                 shared.slack = Some(Delivery::new(channel));
                 queue.push(None);
@@ -540,18 +725,38 @@ pub(super) async fn approve(
     }
     let path = s.folder(id).join("share.json");
     write(&path, &shared)?;
-    if !a.send {
+    if !a.send || queue.is_empty() {
         return Ok(Json(json!(shared)));
     }
     // Claim the relay record while holding the same lock as share.json. This
     // closes the Mac/iPhone race before the first external request starts.
-    let claimed_at = jiff::Timestamp::from_millisecond(now())
-        .map_err(|_| Failure("could not timestamp meeting share"))?
-        .to_string();
+    let claimed_at = match shared.claimed_at.clone() {
+        Some(claim) => claim,
+        None => jiff::Timestamp::from_millisecond(now())
+            .map_err(|_| Failure("could not timestamp meeting share"))?
+            .to_string(),
+    };
+    shared.claimed_at = Some(claimed_at.clone());
+    write(&path, &shared)?;
     sync::record_share(&s, id, &claimed_at, None, None, None)?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
     for target in queue {
+        // Re-check the Slack destination against Slack itself right before posting.
+        let refused = match target {
+            Some(_) => false,
+            None => {
+                let to = shared
+                    .slack
+                    .as_ref()
+                    .map(|d| d.to.clone())
+                    .unwrap_or_default();
+                !slack_targets(&s)
+                    .await
+                    .is_ok_and(|targets| targets.allows(&to))
+            }
+        };
+        let (subject, summary) = (shared.subject.clone(), shared.summary.clone());
         let delivery = match target {
             Some(i) => &mut shared.emails[i],
             None => shared
@@ -559,6 +764,15 @@ pub(super) async fn approve(
                 .as_mut()
                 .ok_or(Failure("missing Slack delivery"))?,
         };
+        if refused {
+            delivery.started_at = None;
+            delivery.error = Some("This Slack destination is not allowed".into());
+            write(&path, &shared)?;
+            continue;
+        }
+        let kind = if target.is_some() { "gmail" } else { "slack" };
+        // The pending claim, with its key, is on disk before Composio is called.
+        delivery.key = Some(idempotency_key(id, kind, &delivery.to, &subject, &summary));
         delivery.started_at = Some(now());
         delivery.error = None;
         let to = delivery.to.clone();
@@ -566,7 +780,7 @@ pub(super) async fn approve(
         let result = match target {
             Some(_) => {
                 s.share
-                    .tools
+                    .tools(&s)
                     .tool(
                         "GMAIL",
                         "GMAIL_SEND_EMAIL",
@@ -576,7 +790,7 @@ pub(super) async fn approve(
             }
             None => {
                 s.share
-                    .tools
+                    .tools(&s)
                     .tool(
                         "SLACK",
                         "SLACK_SEND_MESSAGE",
@@ -597,7 +811,8 @@ pub(super) async fn approve(
                 delivery.sent_at = Some(now());
                 delivery.receipt = receipt(&data);
             }
-            Err(e) => delivery.error = Some(e),
+            Err(e) if e.maybe_sent => delivery.error = Some(UNKNOWN.into()),
+            Err(e) => delivery.error = Some(e.message),
         }
         write(&path, &shared)?;
     }
@@ -642,10 +857,13 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    /// Records sends only. `fail` rejects before anything goes out; `lost`
+    /// behaves like a timeout, where the message may have gone out.
     #[derive(Default)]
     struct Fake {
         calls: std::sync::Mutex<Vec<(String, Value)>>,
         fail: std::sync::Mutex<Vec<String>>,
+        lost: std::sync::Mutex<Vec<String>>,
         events: Vec<arca_connectors::Item>,
     }
     #[async_trait]
@@ -658,16 +876,36 @@ mod tests {
             _: &str,
             slug: &str,
             args: Value,
-        ) -> std::result::Result<Value, String> {
-            if slug == "GMAIL_GET_PROFILE" {
-                return Ok(json!({"response_data":{"emailAddress":"owner@example.com"}}));
+        ) -> std::result::Result<Value, ToolError> {
+            match slug {
+                "GMAIL_GET_PROFILE" => {
+                    return Ok(json!({"response_data":{"emailAddress":"owner@example.com"}}));
+                }
+                "SLACK_FIND_USER_BY_EMAIL_ADDRESS" => {
+                    return Ok(json!({"user":{"id":"U0SELF"}}));
+                }
+                "SLACK_LIST_CONVERSATIONS" => {
+                    return Ok(json!({"channels":[
+                        {"id":"C0TEAM","name":"team","is_member":true},
+                        {"id":"C0LEFT","name":"left","is_member":false},
+                        {"id":"C0NOFLAG","name":"no-flag"},
+                    ]}));
+                }
+                _ => {}
             }
             self.calls.lock().unwrap().push((slug.into(), args.clone()));
             let to = args["recipient_email"]
                 .as_str()
-                .or(args["channel"].as_str());
-            if to.is_some_and(|to| self.fail.lock().unwrap().iter().any(|f| f == to)) {
-                return Err("synthetic rejection".into());
+                .or(args["channel"].as_str())
+                .unwrap_or_default();
+            if self.fail.lock().unwrap().iter().any(|f| f == to) {
+                return Err(ToolError::not_sent("GMAIL refused the message (HTTP 200)"));
+            }
+            if self.lost.lock().unwrap().iter().any(|f| f == to) {
+                return Err(ToolError {
+                    message: "could not reach Composio".into(),
+                    maybe_sent: true,
+                });
             }
             Ok(json!({"id":format!("msg-{}", self.calls.lock().unwrap().len())}))
         }
@@ -707,7 +945,25 @@ mod tests {
             recipients: recipients.iter().map(|r| r.to_string()).collect(),
             slack_channel: slack.map(str::to_owned),
             send,
+            resend_unknown: false,
         }
+    }
+    fn complete(s: &MeetingsApp) -> Meeting {
+        let mut m = fixture(s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        m
+    }
+    fn add_relay(s: &MeetingsApp, m: &Meeting, wire: Value) {
+        let path = s.folder(m.id).join("meeting.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["relay"] = json!({"wire":wire,"projection":{}});
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+    async fn send(s: &MeetingsApp, m: &Meeting, a: Approval) -> Result<Value> {
+        approve(State(s.clone()), Path(m.id), Json(a))
+            .await
+            .map(|j| j.0)
     }
 
     #[tokio::test]
@@ -716,24 +972,24 @@ mod tests {
         let fake = Arc::new(Fake::default());
         fake.fail.lock().unwrap().push("bad@example.com".into());
         let s = service_with(dir.path(), Share::new(fake.clone()));
-        let mut m = fixture(&s);
-        m.phase = Phase::Complete;
-        s.save(&m).unwrap();
-        let first = approve(
-            State(s.clone()),
-            Path(m.id),
-            Json(approval(
+        let m = complete(&s);
+        let first = send(
+            &s,
+            &m,
+            approval(
                 &["Owner@example.com", "owner@example.com ", "bad@example.com"],
                 Some("U0SELF"),
                 true,
-            )),
+            ),
         )
         .await
-        .unwrap()
-        .0;
+        .unwrap();
         assert_eq!(first["emails"][0]["sentAt"].is_i64(), true);
         assert_eq!(first["emails"][0]["receipt"], "msg-1");
-        assert_eq!(first["emails"][1]["error"], "synthetic rejection");
+        assert_eq!(
+            first["emails"][1]["error"],
+            "GMAIL refused the message (HTTP 200)"
+        );
         assert_eq!(first["slack"]["receipt"], "msg-3");
         assert_eq!(fake.calls.lock().unwrap().len(), 3);
         let body = fake.calls.lock().unwrap()[0].1["body"]
@@ -743,18 +999,17 @@ mod tests {
         assert!(body.contains("<h3>Decisions</h3>") && body.contains("• We decided to ship."));
         // A retry (or a relaunch replaying the click) never resends delivered targets.
         fake.fail.lock().unwrap().clear();
-        let again = approve(
-            State(s.clone()),
-            Path(m.id),
-            Json(approval(
+        let again = send(
+            &s,
+            &m,
+            approval(
                 &["owner@example.com", "bad@example.com"],
                 Some("U0SELF"),
                 true,
-            )),
+            ),
         )
         .await
-        .unwrap()
-        .0;
+        .unwrap();
         let calls = fake.calls.lock().unwrap();
         assert_eq!(calls.len(), 4);
         assert_eq!(calls[3].1["recipient_email"], "bad@example.com");
@@ -788,6 +1043,7 @@ mod tests {
             read["recipients"],
             json!(["owner@example.com", "guest@example.com"])
         );
+        assert!(read["suggestion"].is_null());
         assert_eq!(read["autoSend"], true);
         assert!(read["shared"].is_null());
         write(
@@ -801,14 +1057,9 @@ mod tests {
         .unwrap();
         let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
         assert_eq!(read["recipients"], json!(["owner@example.com"]));
-        let held = approve(
-            State(s.clone()),
-            Path(m.id),
-            Json(approval(&["owner@example.com"], None, false)),
-        )
-        .await
-        .unwrap()
-        .0;
+        let held = send(&s, &m, approval(&["owner@example.com"], None, false))
+            .await
+            .unwrap();
         assert!(held["approvedAt"].is_i64());
         assert!(held["emails"][0]["sentAt"].is_null());
         assert!(fake.calls.lock().unwrap().is_empty());
@@ -817,48 +1068,307 @@ mod tests {
             approval(&[], Some("C1;rm"), true),
             approval(&[], None, true),
         ] {
-            assert!(
-                approve(State(s.clone()), Path(m.id), Json(bad))
-                    .await
-                    .is_err()
-            );
+            assert!(send(&s, &m, bad).await.is_err());
         }
         assert!(fake.calls.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn attendees_are_preselected_only_for_one_close_matching_event() {
+        // Recording ran [1_500_000, 3_500_000].
+        let (end, duration) = (3_500_000, 2_000_000);
+        let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
+        let (picked, suggested) = attendees(&[close], end, duration);
+        assert_eq!(picked, vec!["guest@example.com"]);
+        assert!(suggested.is_none());
+        // One overlapping event, but it runs an hour past the recording.
+        let long = event(1_500_000, 7_200_000, &["late@example.com"]);
+        let (picked, suggested) = attendees(&[long], end, duration);
+        assert!(picked.is_empty());
+        assert_eq!(
+            suggested,
+            Some(("Sync".into(), vec!["late@example.com".into()]))
+        );
+        // Two overlapping events: suggest the larger overlap, select nobody.
+        let a = event(1_000_000, 4_000_000, &["a@example.com"]);
+        let b = event(3_000_000, 6_000_000, &["b@example.com"]);
+        let (picked, suggested) = attendees(&[b, a], end, duration);
+        assert!(picked.is_empty());
+        assert_eq!(suggested.unwrap().1, vec!["a@example.com".to_owned()]);
+        // Nothing overlapping: nothing at all.
+        let far = event(10_000_000, 11_000_000, &["far@example.com"]);
+        assert_eq!(attendees(&[far], end, duration), (vec![], None));
+    }
+
     #[tokio::test]
-    async fn a_send_cut_off_mid_flight_is_shown_as_unconfirmed_not_resent_silently() {
+    async fn two_overlapping_events_prefill_only_me_and_suggest_the_rest() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake {
+            events: vec![
+                event(
+                    1_000_000,
+                    4_000_000,
+                    &["owner@example.com", "a@example.com"],
+                ),
+                event(3_000_000, 6_000_000, &["b@example.com"]),
+            ],
+            ..Default::default()
+        });
+        let s = service_with(dir.path(), Share::new(fake));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.created_at = 3_500_000;
+        m.duration_ms = 2_000_000;
+        s.save(&m).unwrap();
+        let read = state(State(s), Path(m.id)).await.unwrap().0;
+        assert_eq!(read["recipients"], json!(["owner@example.com"]));
+        assert_eq!(
+            read["suggestion"],
+            json!({"title":"Sync","emails":["a@example.com"]})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_cut_off_mid_flight_is_shown_as_unknown_not_resent_silently() {
+        for legacy in [None, Some(LEGACY_UNKNOWN)] {
+            let dir = tempdir().unwrap();
+            let fake = Arc::new(Fake::default());
+            let s = service_with(dir.path(), Share::new(fake.clone()));
+            let m = complete(&s);
+            let mut cut = Delivery::new("owner@example.com".into());
+            cut.started_at = Some(1);
+            cut.error = legacy.map(str::to_owned);
+            write(
+                &s.folder(m.id).join("share.json"),
+                &Shared {
+                    approved_at: Some(1),
+                    subject: "Review".into(),
+                    summary: "x".into(),
+                    emails: vec![cut],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+            assert!(matches!(
+                read["shared"]["emails"][0]["error"].as_str(),
+                Some(UNKNOWN | LEGACY_UNKNOWN)
+            ));
+            // A plain retry that names it skips it; the unrelated new recipient goes out.
+            let shared = send(
+                &s,
+                &m,
+                approval(&["owner@example.com", "new@example.com"], None, true),
+            )
+            .await
+            .unwrap();
+            assert!(shared["emails"][0]["sentAt"].is_null());
+            assert!(shared["emails"][1]["sentAt"].is_i64());
+            let calls = fake.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].1["recipient_email"], "new@example.com");
+            // The text was frozen by the possible delivery, not replaced by the retry's.
+            assert_eq!(shared["summary"], "x");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_send_becomes_unknown_and_goes_again_only_when_confirmed() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        fake.lost.lock().unwrap().push("lost@example.com".into());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let first = send(&s, &m, approval(&["lost@example.com"], None, true))
+            .await
+            .unwrap();
+        let lost = &first["emails"][0];
+        assert_eq!(lost["error"], UNKNOWN);
+        assert!(lost["startedAt"].is_i64() && lost["sentAt"].is_null());
+        let key = lost["key"].as_str().unwrap().to_owned();
+        assert_eq!(key.len(), 32);
+        assert_eq!(
+            key,
+            idempotency_key(
+                m.id,
+                "gmail",
+                "LOST@example.com",
+                "Review",
+                &approval(&[], None, true).summary
+            )
+        );
+        // "Retry the unsent ones" may name it; it still does not go out.
+        fake.lost.lock().unwrap().clear();
+        let retry = send(&s, &m, approval(&["lost@example.com"], None, true))
+            .await
+            .unwrap();
+        assert_eq!(retry["emails"][0]["error"], UNKNOWN);
+        assert_eq!(fake.calls.lock().unwrap().len(), 1);
+        // Only the explicit "send again, may duplicate" goes out, with the same key.
+        let mut confirmed = approval(&["lost@example.com"], None, true);
+        confirmed.resend_unknown = true;
+        let resent = send(&s, &m, confirmed).await.unwrap();
+        assert!(resent["emails"][0]["sentAt"].is_i64());
+        assert_eq!(resent["emails"][0]["key"], key.as_str());
+        assert_eq!(fake.calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn slack_posts_only_to_my_dm_or_a_channel_i_am_confirmed_in() {
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         let s = service_with(dir.path(), Share::new(fake.clone()));
-        let mut m = fixture(&s);
-        m.phase = Phase::Complete;
-        s.save(&m).unwrap();
-        let mut cut = Delivery::new("owner@example.com".into());
-        cut.started_at = Some(1);
-        write(
-            &s.folder(m.id).join("share.json"),
-            &Shared {
-                approved_at: Some(1),
-                subject: "Review".into(),
-                summary: "x".into(),
-                emails: vec![cut],
-                slack: None,
-            },
+        let m = complete(&s);
+        for refused in ["C0LEFT", "C0NOFLAG", "U0OTHER", "C0GONE"] {
+            let out = send(&s, &m, approval(&[], Some(refused), true))
+                .await
+                .unwrap();
+            assert_eq!(out["slack"]["to"], refused);
+            assert_eq!(
+                out["slack"]["error"],
+                "This Slack destination is not allowed"
+            );
+            assert!(out["slack"]["startedAt"].is_null());
+        }
+        assert!(fake.calls.lock().unwrap().is_empty());
+        let out = send(&s, &m, approval(&[], Some("C0TEAM"), true))
+            .await
+            .unwrap();
+        assert!(out["slack"]["sentAt"].is_i64());
+        assert_eq!(fake.calls.lock().unwrap()[0].1["channel"], "C0TEAM");
+
+        // The picker lists only confirmed memberships.
+        let listed = slack(State(s.clone())).await.unwrap().0;
+        assert_eq!(listed["me"], "U0SELF");
+        assert_eq!(listed["channels"], json!([{"id":"C0TEAM","name":"team"}]));
+        // Settings refuse a channel the account is not in, and drop a stale saved one.
+        let set = |c: &str| Settings {
+            auto_send: true,
+            recipients: Rule::Me,
+            slack_channel: Some(c.into()),
+        };
+        assert!(
+            set_settings(State(s.clone()), Json(set("C0LEFT")))
+                .await
+                .is_err()
+        );
+        assert!(
+            set_settings(State(s.clone()), Json(set("C0TEAM")))
+                .await
+                .is_ok()
+        );
+        write(&settings_path(&s), &set("C0GONE")).unwrap();
+        let other = complete(&s);
+        let read = state(State(s.clone()), Path(other.id)).await.unwrap().0;
+        assert!(read["slackChannel"].is_null());
+        assert!(load_settings(&s).unwrap().slack_channel.is_none());
+        write(&settings_path(&s), &set("C0TEAM")).unwrap();
+        let read = state(State(s.clone()), Path(other.id)).await.unwrap().0;
+        assert_eq!(read["slackChannel"], "C0TEAM");
+        write(&settings_path(&s), &set("C0NOFLAG")).unwrap();
+        let saved = get_settings(State(s.clone())).await.unwrap().0;
+        assert!(saved["slackChannel"].is_null());
+    }
+
+    #[test]
+    fn signed_in_owners_never_read_the_shared_connections_file() {
+        let home = tempdir().unwrap();
+        let state = tempdir().unwrap();
+        let shared = home.path().join(".arca/connections.json");
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(
+            &shared,
+            r#"{"composioApiKey":"k","connectedAccounts":{"GMAIL":"ca_1"}}"#,
         )
         .unwrap();
-        // The unrelated new recipient goes out; the cut-off one waits for its own retry.
-        let shared = approve(
-            State(s.clone()),
-            Path(m.id),
-            Json(approval(&["new@example.com"], None, true)),
+        let at = |path: Option<PathBuf>| Composio {
+            path: std::sync::OnceLock::from(path),
+            base: COMPOSIO.into(),
+            http: reqwest::Client::new(),
+        };
+        let local = connections_path("local", state.path(), Some(home.path().into()));
+        assert_eq!(local.as_deref(), Some(shared.as_path()));
+        assert!(at(local).connected("GMAIL"));
+        let signed_in = connections_path("user-1", state.path(), Some(home.path().into()));
+        assert_eq!(
+            signed_in.as_deref(),
+            Some(state.path().join("connections.json").as_path())
+        );
+        assert!(!at(signed_in).connected("GMAIL"));
+        assert_eq!(connections_path("local", state.path(), None), None);
+        // Never bound: not connected.
+        let unbound = Composio {
+            path: Default::default(),
+            base: COMPOSIO.into(),
+            http: reqwest::Client::new(),
+        };
+        assert!(!unbound.connected("GMAIL"));
+    }
+
+    #[tokio::test]
+    async fn composio_errors_are_short_and_say_whether_the_send_may_have_happened() {
+        use axum::{http::StatusCode, routing::post};
+        let app = Router::new().route(
+            "/tools/execute/{slug}",
+            post(|Path(slug): Path<String>| async move {
+                let secret = "SECRET upstream detail with a token";
+                match slug.as_str() {
+                    "BAD" => (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error":{"message":secret}})),
+                    ),
+                    "DOWN" => (StatusCode::BAD_GATEWAY, Json(json!({"message":secret}))),
+                    "NOPE" => (
+                        StatusCode::OK,
+                        Json(json!({"successful":false,"error":secret})),
+                    ),
+                    _ => (
+                        StatusCode::OK,
+                        Json(json!({"successful":true,"data":{"id":"m1"}})),
+                    ),
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        fs::write(
+            &path,
+            r#"{"composioApiKey":"k","connectedAccounts":{"GMAIL":"ca_1"}}"#,
         )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(shared["emails"][0]["error"], INTERRUPTED);
-        assert!(shared["emails"][1]["sentAt"].is_i64());
-        assert_eq!(fake.calls.lock().unwrap().len(), 1);
+        .unwrap();
+        let c = Composio {
+            path: std::sync::OnceLock::from(Some(path)),
+            base: format!("http://{addr}"),
+            http: reqwest::Client::new(),
+        };
+        let bad = c.tool("GMAIL", "BAD", json!({})).await.err().unwrap();
+        assert_eq!(bad.message, "Composio refused the request (HTTP 400)");
+        assert!(!bad.maybe_sent);
+        let down = c.tool("GMAIL", "DOWN", json!({})).await.err().unwrap();
+        assert_eq!(down.message, "Composio refused the request (HTTP 502)");
+        assert!(down.maybe_sent);
+        let nope = c.tool("GMAIL", "NOPE", json!({})).await.err().unwrap();
+        assert_eq!(nope.message, "GMAIL refused the message (HTTP 200)");
+        assert!(!nope.maybe_sent);
+        let missing = c.tool("SLACK", "OK", json!({})).await.err().unwrap();
+        assert!(!missing.maybe_sent);
+        assert_eq!(
+            c.tool("GMAIL", "OK", json!({})).await.ok().unwrap()["id"],
+            "m1"
+        );
+        // A refused connection never left the Mac.
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gone = closed.local_addr().unwrap();
+        drop(closed);
+        let c = Composio {
+            base: format!("http://{gone}"),
+            ..c
+        };
+        let refused = c.tool("GMAIL", "OK", json!({})).await.err().unwrap();
+        assert!(!refused.maybe_sent);
     }
 
     #[test]
@@ -872,65 +1382,66 @@ mod tests {
             .build()
             .unwrap();
         assert!(
-            rt.block_on(approve(
-                State(s.clone()),
-                Path(m.id),
-                Json(approval(&["a@example.com"], None, true))
-            ))
-            .is_err()
+            rt.block_on(send(&s, &m, approval(&["a@example.com"], None, true)))
+                .is_err()
         );
     }
 
     #[tokio::test]
-    async fn relayed_shared_at_blocks_a_mac_send() {
+    async fn relayed_shared_at_from_another_device_blocks_a_mac_send() {
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         let s = service_with(dir.path(), Share::new(fake.clone()));
-        let mut m = fixture(&s);
-        m.phase = Phase::Complete;
-        s.save(&m).unwrap();
-        let path = s.folder(m.id).join("meeting.json");
-        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        value["relay"] = json!({"wire":{"sharedAt":"2026-12-04T01:02:03Z","sharedTo":"me@example.com"},"projection":{}});
-        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-        let result = approve(
-            State(s),
-            Path(m.id),
-            Json(approval(&["me@example.com"], None, true)),
-        )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(result["alreadySent"], true);
+        let m = complete(&s);
+        add_relay(
+            &s,
+            &m,
+            json!({"sharedAt":"2026-12-04T01:02:03Z","sharedTo":"me@example.com"}),
+        );
+        assert!(
+            send(&s, &m, approval(&["me@example.com"], None, true))
+                .await
+                .is_err()
+        );
         assert!(fake.calls.lock().unwrap().is_empty());
+        let read = state(State(s), Path(m.id)).await.unwrap().0;
+        assert_eq!(read["elsewhere"]["sharedTo"], "me@example.com");
     }
 
     #[tokio::test]
-    async fn local_send_emits_the_shared_wire_keys() {
+    async fn local_send_emits_the_shared_wire_keys_and_its_own_claim_allows_a_retry() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
-        let mut m = fixture(&s);
-        m.phase = Phase::Complete;
-        s.save(&m).unwrap();
-        let path = s.folder(m.id).join("meeting.json");
-        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        value["relay"] = json!({"wire":{},"projection":{}});
-        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-        let _ = approve(
-            State(s.clone()),
-            Path(m.id),
-            Json(approval(&["me@example.com"], Some("U0SELF"), true)),
+        let fake = Arc::new(Fake::default());
+        fake.fail.lock().unwrap().push("bad@example.com".into());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        add_relay(&s, &m, json!({}));
+        let _ = send(
+            &s,
+            &m,
+            approval(&["me@example.com", "bad@example.com"], Some("U0SELF"), true),
         )
         .await
         .unwrap();
         let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
         let wire = sync::wire(&saved).unwrap();
-        assert!(wire["sharedAt"].as_str().is_some());
+        let claim = wire["sharedAt"].as_str().unwrap().to_owned();
         assert_eq!(wire["sharedTo"], "me@example.com");
         assert_eq!(wire["sharedSlackChannel"], "U0SELF");
         assert_eq!(
             wire["sharedReceipts"],
-            "gmail:me@example.com=msg-1; slack:U0SELF=msg-2"
+            "gmail:me@example.com=msg-1; slack:U0SELF=msg-3"
         );
+        // This Mac's own claim does not block retrying the failed recipient.
+        fake.fail.lock().unwrap().clear();
+        let card = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+        assert!(card["elsewhere"].is_null());
+        let again = send(&s, &m, approval(&["bad@example.com"], None, true))
+            .await
+            .unwrap();
+        assert!(again["emails"][1]["sentAt"].is_i64());
+        assert_eq!(fake.calls.lock().unwrap().len(), 4);
+        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
+        assert_eq!(sync::wire(&saved).unwrap()["sharedAt"], claim.as_str());
     }
 }

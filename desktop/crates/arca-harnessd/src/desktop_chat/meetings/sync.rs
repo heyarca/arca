@@ -63,17 +63,6 @@ pub(super) fn shared_at(m: &Meeting) -> Option<&str> {
     m.relay.as_ref()?.wire["sharedAt"].as_str()
 }
 
-pub(super) fn share_state(m: &Meeting) -> Value {
-    let wire = m.relay.as_ref().map(|r| &r.wire);
-    json!({
-        "alreadySent": wire.is_some_and(|w| w["sharedAt"].is_string()),
-        "sharedAt": wire.and_then(|w| w.get("sharedAt")),
-        "sharedTo": wire.and_then(|w| w.get("sharedTo")),
-        "sharedSlackChannel": wire.and_then(|w| w.get("sharedSlackChannel")),
-        "sharedReceipts": wire.and_then(|w| w.get("sharedReceipts")),
-    })
-}
-
 pub(super) fn wire(m: &Meeting) -> Option<&Value> {
     m.relay.as_ref().map(|r| &r.wire)
 }

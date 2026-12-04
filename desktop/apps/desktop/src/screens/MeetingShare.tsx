@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { LocalMeeting, MeetingSharing, ShareDelivery, ShareSettings, ShareState, SlackTargets } from "../data/localMeetings";
-import type { StringKey, Translate } from "../strings/catalog";
+import type { LocalMeeting, MeetingSharing, ShareApproval, ShareDelivery, ShareSettings, ShareState, SlackTargets } from "../data/localMeetings";
+import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
 import "../styles/meeting-share.css";
@@ -16,7 +16,40 @@ export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Trans
   return parts.filter(Boolean).join("\n\n");
 }
 
+// This card's newer words. en.json and ko.json are being edited by several slices at once, so these
+// live here like connectCopy.ts; `satisfies` keeps both languages complete. Fold in when quiet.
+const en = {
+  needsCheck: "Needs checking",
+  resend: "Send again (may duplicate)",
+  resendWarning: "These may already have arrived. Sending again can make a duplicate.",
+  resendConfirm: "Send again anyway",
+  cancel: "Cancel",
+  suggested: "Invited to {title} on your calendar",
+  addSuggested: "Add {email}",
+  elsewhere: "Already sent from another device.",
+};
+const ko: typeof en = {
+  needsCheck: "확인 필요",
+  resend: "다시 보내기 (중복될 수 있어요)",
+  resendWarning: "이미 도착했을 수도 있어요. 다시 보내면 같은 내용이 두 번 갈 수 있어요.",
+  resendConfirm: "그래도 다시 보내기",
+  cancel: "취소",
+  suggested: "캘린더 일정 {title} 참석자",
+  addSuggested: "{email} 추가",
+  elsewhere: "다른 기기에서 이미 보냈어요.",
+};
+const copy = { en, ko } satisfies Record<Language, typeof en>;
+
+/** The daemon's extra fields: a suggested event's attendees and a send claimed by another device. */
+type CardState = ShareState & {
+  suggestion?: { title: string; emails: string[] } | null;
+  elsewhere?: { sharedAt: string; sharedTo: string | null } | null;
+};
+type Approval = ShareApproval & { resendUnknown?: true };
+
 const pending = (d: ShareDelivery) => d.startedAt !== null && d.sentAt === null && d.error === null;
+/** It may have gone out (cut off, timed out): never sent again without an explicit confirm. */
+const unknown = (d: ShareDelivery) => d.error === "unknown" || d.error === "interrupted";
 const emailPattern = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/;
 
 function SlackPicker({ targets, value, onChange, label, none }: {
@@ -37,8 +70,9 @@ function SlackPicker({ targets, value, onChange, label, none }: {
 
 export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meeting: LocalMeeting }) {
   const { t, lang } = useLanguage();
+  const words = copy[lang];
   const notes = meeting.notes;
-  const [state, setState] = useState<ShareState>();
+  const [state, setState] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [summary, setSummary] = useState(() => (notes ? shareSummary(notes, t) : ""));
   const [recipients, setRecipients] = useState<string[]>([]);
@@ -47,9 +81,10 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
   const [targets, setTargets] = useState<SlackTargets>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const read = useCallback(async () => {
     try {
-      const next = await api.state(meeting.id);
+      const next: CardState = await api.state(meeting.id);
       setState(next);
       setLoadFailed(false);
       return next;
@@ -75,6 +110,15 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
   }, [sending, busy, read, state]);
   if (!notes) return null;
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
+  if (state.elsewhere && !shared) {
+    return (
+      <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
+        <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
+        <p role="status" className="meeting-share-done">{words.elsewhere}</p>
+        {state.elsewhere.sharedTo && <p className="meeting-share-hint">{state.elsewhere.sharedTo}</p>}
+      </section>
+    );
+  }
   if (!state.gmail && !state.slack && !shared) {
     return <section className="swiftLib-card meeting-share"><p className="meeting-share-hint">{t("meetingShareConnect")}</p></section>;
   }
@@ -85,20 +129,32 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
     setRecipients((list) => [...list, ...valid.filter((p) => !list.some((r) => r.toLowerCase() === p.toLowerCase()))]);
     setDraft(parts.filter((p) => !emailPattern.test(p)).join(" "));
   }
-  async function approve(list: string[], channel: string | null, send: boolean) {
+  async function approve(list: string[], channel: string | null, send: boolean, resendUnknown = false) {
     if (!notes) return;
-    setBusy(true); setFailed(false);
+    setBusy(true); setFailed(false); setConfirming(false);
+    const body: Approval = {
+      subject: shared?.subject || notes.title || t("meetingUntitled"),
+      summary: shared?.summary || summary, recipients: list, slackChannel: channel, send,
+      ...(resendUnknown ? { resendUnknown: true as const } : {}),
+    };
     try {
-      const next = await api.approve(meeting.id, {
-        subject: shared?.subject || notes.title || t("meetingUntitled"),
-        summary: shared?.summary || summary, recipients: list, slackChannel: channel, send,
-      });
+      const next = await api.approve(meeting.id, body);
       setState((previous) => previous && { ...previous, shared: next });
-    } catch { setFailed(true); } finally { setBusy(false); }
+    } catch {
+      setFailed(true);
+      // The daemon may have sent some before failing: show what it recorded.
+      await read();
+    } finally { setBusy(false); }
+  }
+  function resend(list: ShareDelivery[], resendUnknown: boolean) {
+    if (!shared) return;
+    const channel = shared.slack && list.includes(shared.slack) ? shared.slack.to : null;
+    void approve(list.filter((d) => d !== shared.slack).map((d) => d.to), channel, true, resendUnknown);
   }
 
   const sent = deliveries.filter((d) => d.sentAt !== null);
-  const broken = deliveries.filter((d) => d.error !== null);
+  const unconfirmed = deliveries.filter(unknown);
+  const broken = deliveries.filter((d) => d.error !== null && !unknown(d));
   const unsent = deliveries.filter((d) => d.sentAt === null && d.startedAt === null && d.error === null);
   const time = (ms: number) => new Intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(ms));
   const label = (d: ShareDelivery) => d === shared?.slack
@@ -119,19 +175,32 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
         {!sending && unsent.length > 0 && sent.length === 0 && broken.length === 0 && <p>{t("meetingShareApproved")}</p>}
         <ul className="meeting-share-list">
           {deliveries.map((d) => (
-            <li key={(d === shared.slack ? "slack:" : "") + d.to} data-state={d.sentAt ? "sent" : d.error ? "failed" : "waiting"}>
+            <li key={(d === shared.slack ? "slack:" : "") + d.to}
+              data-state={d.sentAt ? "sent" : unknown(d) ? "unknown" : d.error ? "failed" : "waiting"}>
               <span>{label(d)}</span>
-              <small>{d.sentAt ? time(d.sentAt) : d.error === "interrupted" ? t("meetingShareUnconfirmed")
+              <small>{d.sentAt ? time(d.sentAt) : unknown(d) ? words.needsCheck
                 : d.error ? t("meetingShareFailed").replace("{reason}", d.error) : pending(d) ? t("meetingShareSending") : ""}</small>
             </li>
           ))}
         </ul>
         {!sending && (broken.length > 0 || unsent.length > 0) && (
-          <button type="button" className="button" disabled={busy} onClick={() => {
-            const retry = [...broken, ...unsent];
-            const channel = shared.slack && retry.includes(shared.slack) ? shared.slack.to : null;
-            void approve(retry.filter((d) => d !== shared.slack).map((d) => d.to), channel, true);
-          }}>{t(broken.length ? "meetingShareRetry" : "meetingShareSendNow")}</button>
+          <button type="button" className="button" disabled={busy} onClick={() => resend([...broken, ...unsent], false)}>
+            {t(broken.length ? "meetingShareRetry" : "meetingShareSendNow")}
+          </button>
+        )}
+        {!sending && unconfirmed.length > 0 && (
+          <div className="meeting-share-unknown">
+            <p>{t("meetingShareUnconfirmed")}</p>
+            {confirming ? (
+              <div role="group" aria-label={words.resend}>
+                <p role="alert">{words.resendWarning}</p>
+                <button type="button" className="button" disabled={busy} onClick={() => resend(unconfirmed, true)}>{words.resendConfirm}</button>
+                <button type="button" className="button" onClick={() => setConfirming(false)}>{words.cancel}</button>
+              </div>
+            ) : (
+              <button type="button" className="button" disabled={busy} onClick={() => setConfirming(true)}>{words.resend}</button>
+            )}
+          </div>
         )}
         {failed && <p role="alert">{t("meetingShareError")}</p>}
       </section>
@@ -139,6 +208,8 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
   }
 
   const ready = (state.gmail && recipients.length > 0) || (state.slack && slack !== null);
+  const suggestion = state.suggestion;
+  const suggested = suggestion?.emails.filter((e) => !recipients.some((r) => r.toLowerCase() === e.toLowerCase())) ?? [];
   return (
     <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
       <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
@@ -159,6 +230,18 @@ export function MeetingShareCard({ api, meeting }: { api: MeetingSharing; meetin
           <input type="email" value={draft} placeholder={t("meetingShareAdd")} aria-label={t("meetingShareAdd")}
             onChange={(e) => setDraft(e.currentTarget.value)} onBlur={() => draft && add(draft)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(draft); } }} />
+          {suggestion && suggested.length > 0 && (
+            <div className="meeting-share-suggested">
+              <span id="meeting-share-suggested">{words.suggested.replace("{title}", suggestion.title)}</span>
+              <ul className="meeting-share-chips" aria-labelledby="meeting-share-suggested">
+                {suggested.map((e) => (
+                  <li key={e}>
+                    <button type="button" aria-label={words.addSuggested.replace("{email}", e)} onClick={() => setRecipients((list) => [...list, e])}><Icon name="plus" />{e}</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")}</p>}
       {state.slack ? (targets
