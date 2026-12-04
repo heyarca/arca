@@ -43,6 +43,8 @@ const icons = {
   info: <g><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></g>,
   bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7Z" />,
   split: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M12 4v16" /></g>,
+  laptop: <g><rect x="4.5" y="5" width="15" height="10.5" rx="1.5" /><path d="M2.5 19h19" /></g>,
+  branch: <g><circle cx="6.5" cy="5.5" r="2" /><circle cx="6.5" cy="18.5" r="2" /><circle cx="17.5" cy="7.5" r="2" /><path d="M6.5 7.5v9M17.5 9.5c0 4.5-5 4-9.6 7.6" /></g>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

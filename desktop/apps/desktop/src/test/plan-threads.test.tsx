@@ -52,7 +52,7 @@ describe("thread management", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadPin }));
     await waitFor(() => expect(manageChatThread).toHaveBeenCalledWith("c", { action: "pin" }));
     await waitFor(() => expect(titles(list)[0]).toBe("Design review"));
-    expect(within(list.getByRole("region", { name: labels.pinnedThread })).getByText("Design review")).toBeTruthy();
+    expect(list.getByRole("button", { name: "Design review" }).querySelector(".card-head .icon")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
     expect(await screen.findByText("Body of Design review")).toBeTruthy();
     fireEvent.contextMenu(list.getByRole("button", { name: "Design review" }));

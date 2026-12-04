@@ -2039,5 +2039,17 @@
   "noteChatInserted": "Added to the note",
   "noteChatFailed": "Arca couldn't answer. Try again.",
   "noteChatThinking": "Thinking…",
-  "noteChatHint": "Arca reads this note. Nothing goes into it until you press Insert."
+  "noteChatHint": "Arca reads this note. Nothing goes into it until you press Insert.",
+  "noProject": "No project",
+  "threadsRunning": "{n} running",
+  "projectChips": "Projects",
+  "projectFilterAll": "All",
+  "pillWaiting": "Waiting",
+  "pillWorking": "Working",
+  "pillStarting": "Starting",
+  "pillFailed": "Failed",
+  "pillPlan": "Plan",
+  "pillDone": "Done",
+  "threadDiff": "{add} lines added, {del} removed",
+  "threadProjectRunning": "{project}, {n} running"
 }

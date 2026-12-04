@@ -40,7 +40,7 @@ describe("sidebar status and read state", () => {
       row(4, "Old news", { latestRun: done, lastVisitedAt: "2026-12-03T11:00:00Z" }),
     ]);
     const list = await sidebar();
-    const pill = (name: string) => within(list.getByRole("button", { name })).queryByText(/Needs approval|Failed|Finished|Running/)?.textContent ?? null;
+    const pill = (name: string) => list.getByRole("button", { name }).querySelector(".thread-status")?.textContent ?? null;
     expect(await list.findByRole("button", { name: "Needs a yes" })).toBeTruthy();
     expect(pill("Needs a yes")).toBe(labels.threadStatusApproval);
     expect(pill("Broken run")).toBe(labels.threadStatusFailed);
@@ -140,24 +140,32 @@ describe("settle, snooze and undo", () => {
 });
 
 describe("projects", () => {
-  it("collapses a project group and drops its chats from the jump order", async () => {
-    setup([row(1, "In orchard")]);
+  it("filters with a project chip, and ⌘1 jumps to the first card of that project", async () => {
+    setup([row(1, "In orchard", { updatedAt: "2026-12-02T09:00:00Z" }), row(2, "Elsewhere", { projectId: "q" })], {
+      listProjects: async () => [...projects, { id: "q", title: "Harbor", workspaceRoot: "/harbor" }],
+    });
     const list = await sidebar();
-    await list.findByRole("button", { name: "In orchard" });
-    fireEvent.click(list.getByRole("button", { name: labels.projectCollapse.replace("{project}", "Orchard") }));
-    expect(list.queryByRole("button", { name: "In orchard" })).toBeNull();
-    expect(list.getByRole("button", { name: labels.projectExpand.replace("{project}", "Orchard") }).getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(list.getByRole("button", { name: labels.projectExpand.replace("{project}", "Orchard") }));
-    expect(await list.findByRole("button", { name: "In orchard" })).toBeTruthy();
+    await list.findByRole("button", { name: "Elsewhere" });
+    const chips = within(list.getByRole("toolbar", { name: labels.projectChips }));
+    // Most recently worked-in project first.
+    expect(chips.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([labels.projectFilterAll, "Harbor", "Orchard"]);
+    fireEvent.click(chips.getByRole("button", { name: "Orchard" }));
+    expect(chips.getByRole("button", { name: "Orchard" }).getAttribute("aria-pressed")).toBe("true");
+    expect(list.queryByRole("button", { name: "Elsewhere" })).toBeNull();
+    fireEvent.keyDown(window, { key: "1", metaKey: true });
+    expect(await screen.findByText("Body In orchard")).toBeTruthy();
+    fireEvent.click(chips.getByRole("button", { name: labels.projectFilterAll }));
+    expect(await list.findByRole("button", { name: "Elsewhere" })).toBeTruthy();
   });
 
   it("pins a project and changes its icon from the project menu", async () => {
     const edits: unknown[] = [];
     setup([], { editProject: async (id, change) => { edits.push({ id, ...change }); } });
     const list = await sidebar();
-    fireEvent.click(await list.findByRole("button", { name: labels.projectActions.replace("{project}", "Orchard") }));
+    // A chip's own menu (right-click), the same as the project row's.
+    fireEvent.contextMenu(await list.findByRole("button", { name: "Orchard" }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectPin }));
-    fireEvent.click(list.getByRole("button", { name: labels.projectActions.replace("{project}", "Orchard") }));
+    fireEvent.contextMenu(list.getByRole("button", { name: "Orchard" }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectIconChange }));
     fireEvent.change(list.getByRole("textbox", { name: labels.projectIconField }), { target: { value: "🚀" } });
     fireEvent.click(list.getByRole("button", { name: labels.projectIconApply }));
@@ -174,7 +182,7 @@ describe("projects", () => {
     });
     const list = await sidebar();
     await list.findByRole("button", { name: "Elsewhere" });
-    fireEvent.click(list.getByRole("button", { name: labels.projectActions.replace("{project}", "Orchard") }));
+    fireEvent.contextMenu(list.getByRole("button", { name: "Orchard" }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectFilterOnly }));
     expect(list.queryByRole("button", { name: "Elsewhere" })).toBeNull();
     fireEvent.click(list.getByRole("button", { name: labels.projectFilterClear }));
@@ -218,9 +226,11 @@ describe("shortcuts and the palette", () => {
   it("starts a chat without a project with ⌥⌘N", async () => {
     setup([row(1, "In orchard")]);
     const list = await sidebar();
-    fireEvent.click(await list.findByRole("button", { name: labels.newChatInProject.replace("{project}", "Orchard") }));
+    fireEvent.click(await list.findByRole("button", { name: "Orchard" }));
+    fireEvent.click(list.getByRole("button", { name: labels.newChatInProject.replace("{project}", "Orchard") }));
+    await waitFor(() => expect(list.getByRole("button", { name: "Orchard" }).hasAttribute("data-current")).toBe(true));
     fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true, altKey: true });
-    await waitFor(() => expect(list.getByRole("region", { name: labels.projectScratch }).querySelector("[data-current]")).not.toBeNull());
+    await waitFor(() => expect(list.getByRole("button", { name: "Orchard" }).hasAttribute("data-current")).toBe(false));
   });
 
   it("searches message text from ⌘K, shows project and branch, and filters commands with >", async () => {
@@ -243,7 +253,7 @@ describe("shortcuts and the palette", () => {
     const edits: unknown[] = [];
     setup([], { editProject: async (id, change) => { edits.push({ id, ...change }); } });
     await sidebar();
-    await waitFor(() => screen.getByRole("button", { name: labels.projectActions.replace("{project}", "Orchard") }));
+    await waitFor(() => screen.getByRole("button", { name: "Orchard" }));
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     fireEvent.change(screen.getByRole("combobox", { name: labels.cpTitle }), { target: { value: ">pin" } });
     fireEvent.click(screen.getByRole("option", { name: labels.cpPinProject.replace("{project}", "Orchard") }));

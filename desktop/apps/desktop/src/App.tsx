@@ -209,8 +209,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   }, [place, chat.selectedId]);
   // The Actions place (to-dos and asks) is the "insights" place, named Actions in the nav.
   useEffect(() => notch?.onOpenActions?.(() => { setPlace("insights"); setSheet(null); }), [notch]);
-  const pinnedProjects = useMemo(() => new Set(chat.projects.filter((p) => p.pinned).map(({ id }) => id)), [chat.projects]);
-  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { collapsed: sidebarPrefs.collapsedProjects, pinnedProjects, only: sidebarPrefs.onlyProject });
+  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();
   const goVisited = useCallback((step: -1 | 1) => {
     const trail = visited.current;

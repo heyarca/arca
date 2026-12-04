@@ -8,6 +8,7 @@ import type { ChatMessage, ChatProvider, ChatSelection, ChatThread, DesktopData 
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 // The fix-before-beta findings on the first chat in 60 seconds (PR #149 review).
 const labels = catalogs.en;
@@ -78,24 +79,24 @@ describe("first message before an AI is connected", () => {
     const createChatThread = vi.fn<(s?: ChatSelection) => Promise<ChatThread>>(async () => ({ id: "t1", title: "", createdAt: at, updatedAt: at, messages: [] }) as ChatThread);
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage: reply(), createChatThread, listChatProviders: async () => rows,
       listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a" }, { id: "b", title: "Beta", workspaceRoot: "/b" }, { id: "c", title: "Gamma", workspaceRoot: "/c" }] })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     await screen.findByRole("region", { name: labels.firstRunTitle });
     type("fix alpha");
     expect(await card().findByText("fix alpha")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Beta" }));
+    await newChatInProject("Beta");
     expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
     type("fix beta");
     expect(await card().findByText("fix beta")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     expect(await card().findByText("fix alpha")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Gamma" }));
+    await newChatInProject("Gamma");
     expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
     rows = [ai("codex", "ready")];
     await act(async () => window.dispatchEvent(new Event("focus")));
     await screen.findByRole("button", { name: labels.firstChipPlan });
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(createChatThread).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     await waitFor(() => expect(createChatThread).toHaveBeenCalledTimes(1));
     expect(createChatThread.mock.calls[0]![0]).toMatchObject({ projectId: "a", title: "fix alpha" });
   });
