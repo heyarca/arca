@@ -15,7 +15,7 @@
     "package:dir": "pnpm build && electron-builder --dir",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "test": "vitest run"
+    "test": "node --test scripts/installed-app-check.mjs && vitest run"
   },
   "dependencies": {
     "@arca/markdown": "workspace:*",

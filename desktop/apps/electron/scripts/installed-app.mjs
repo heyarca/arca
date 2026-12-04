@@ -3,6 +3,9 @@
 // `start` relaunches the app in the background (`open -g`) with a loopback DevTools port; the other
 // commands talk to its window over the Chrome DevTools Protocol, so no click, key or screenshot
 // brings Arca forward. `stop` quits it and relaunches it in the background without the port.
+// Use the same --app and --port for every command. Start requires a free port; stop requires a
+// matching target. These checks are not authentication against another local process, and the port
+// can be claimed between the availability check and launch. Use only on a trusted machine.
 //
 //   node scripts/installed-app.mjs start [--app ~/Applications/Arca.app] [--port 9333]
 //   node scripts/installed-app.mjs eval '<expression>'      prints the JSON result
@@ -15,10 +18,12 @@ import { execFile } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const BUNDLE = "com.thezone.arca.desktop.electron";
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
 const appPath = option("app", `${homedir()}/Applications/Arca.app`);
@@ -32,8 +37,9 @@ async function running() {
 }
 
 async function quit() {
+  if (!await running()) return;
   // Quitting through Apple Events does not bring the app forward.
-  await run("/usr/bin/osascript", ["-e", `tell application id "${BUNDLE}" to quit`]).catch(() => {});
+  await run("/usr/bin/osascript", ["-e", `tell application ${JSON.stringify(resolve(appPath))} to quit`]);
   for (let i = 0; i < 60 && await running(); i++) await sleep(500);
   if (await running()) throw new Error("Arca did not quit");
 }
@@ -42,14 +48,56 @@ async function launch(extra) {
   await run("/usr/bin/open", ["-g", "-a", appPath, ...(extra.length ? ["--args", ...extra] : [])]);
 }
 
+export function findTarget(list, installedApp, debugPort) {
+  const expected = pathToFileURL(join(resolve(installedApp), "Contents/Resources/app.asar/dist/renderer/index.html")).href;
+  if (!Array.isArray(list)) return undefined;
+  for (const target of list) {
+    if (target?.type !== "page" || target.url !== expected) continue;
+    try {
+      const url = new URL(target.webSocketDebuggerUrl);
+      if (url.protocol === "ws:" && url.hostname === "127.0.0.1" && url.port === String(debugPort)
+          && !url.username && !url.password && !url.search && !url.hash
+          && /^\/devtools\/page\/[A-Za-z0-9-]+$/.test(url.pathname)) return url.href;
+    } catch { /* Ignore malformed targets. */ }
+  }
+}
+
+async function assertAvailable() {
+  await new Promise((resolvePromise, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => server.close((error) => error ? reject(error) : resolvePromise()));
+  });
+}
+
 async function page() {
   for (let i = 0; i < 120; i++) {
-    const list = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => null);
-    const target = list?.find((t) => t.type === "page" && t.url.includes("/renderer/index.html"));
-    if (target) return target.webSocketDebuggerUrl;
+    const list = await fetch(`http://127.0.0.1:${port}/json/list`, { redirect: "error" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+    const target = findTarget(list, appPath, port);
+    if (target) return target;
     await sleep(500);
   }
   throw new Error(`no Arca window on DevTools port ${port}; run start first`);
+}
+
+export async function startApp(ops, debugPort) {
+  await ops.assertAvailable();
+  await ops.quit();
+  await ops.assertAvailable();
+  await ops.launch([`--remote-debugging-port=${debugPort}`, "--remote-allow-origins=http://127.0.0.1",
+    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]);
+  try {
+    await ops.page();
+  } catch (error) {
+    throw new Error(`Arca was launched, but its DevTools target was not verified: ${error.message}. The app may still have debugging enabled. Quit the selected app manually and relaunch it without debugging arguments.`);
+  }
+}
+
+export async function stopApp(ops) {
+  await ops.page();
+  await ops.quit();
+  await ops.assertAvailable();
+  await ops.launch([]);
 }
 
 async function connect() {
@@ -89,18 +137,14 @@ const KEYS = {
 };
 
 async function main() {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("invalid DevTools port");
   if (command === "start") {
-    await quit();
-    await launch([`--remote-debugging-port=${port}`, "--remote-allow-origins=http://127.0.0.1",
-      // A window behind other apps keeps painting, so screenshots stay current.
-      "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]);
-    await page();
+    await startApp({ assertAvailable, quit, launch, page }, port);
     console.log(`Arca is running in the background with DevTools on 127.0.0.1:${port}`);
     return;
   }
   if (command === "stop") {
-    await quit();
-    await launch([]);
+    await stopApp({ page, quit, launch, assertAvailable });
     console.log("Arca relaunched in the background without a DevTools port");
     return;
   }
@@ -130,4 +174,6 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error.message); process.exit(1); });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+}
