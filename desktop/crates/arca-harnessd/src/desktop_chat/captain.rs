@@ -294,7 +294,11 @@ pub(super) async fn with_context(
 
 async fn project_names(s: &App) -> Result<Vec<String>> {
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    let scratch = s.rpc().await?.unary("projects.ensureScratch", &json!({})).await?;
+    let scratch = s
+        .rpc()
+        .await?
+        .unary("projects.ensureScratch", &json!({}))
+        .await?;
     Ok(projects::rows(&shell, &scratch["projectId"])
         .iter()
         .filter_map(|p| p["title"].as_str().map(|t| format!("\"{t}\"")))
@@ -422,7 +426,12 @@ pub(super) fn label_notes(view: &mut Value) {
         .into_iter()
         .flatten()
         .filter(|n| n["delivery"] == "steered")
-        .map(|n| (n["messageId"].clone(), json!({"fromTitle":n["fromTitle"],"kind":n["kind"]})))
+        .map(|n| {
+            (
+                n["messageId"].clone(),
+                json!({"fromTitle":n["fromTitle"],"kind":n["kind"]}),
+            )
+        })
         .collect();
     for m in view["messages"].as_array_mut().into_iter().flatten() {
         if let Some((_, label)) = steered.iter().find(|(id, _)| *id == m["id"]) {
@@ -722,6 +731,8 @@ pub(super) async fn start_split(
         let id = random_id();
         rpc.unary("orchestration.launchThread", &json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":t.title,
             "modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":strategy,"creationSource":"web"})).await?;
+        // The worktree is bound just after launch; the part starts only once it is.
+        overlap::bound_worktree(&s, &id, s.detail(&id).await?).await?;
         t.provider = model["instanceId"].as_str().map(str::to_owned);
         t.model = model["model"].as_str().map(str::to_owned);
         t.thread_id = Some(id);

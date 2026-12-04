@@ -22,6 +22,8 @@ pub(super) struct Active {
     pub project_title: Option<String>,
     /// The canonical folder it works in.
     pub folder: String,
+    /// The project's own folder (the same as `folder` unless the thread has a worktree).
+    pub root: String,
     pub own_worktree: bool,
     pub branch: Option<String>,
     /// "working", "blocked" (waits on the person or another thread) or "idle" (recently active).
@@ -117,6 +119,7 @@ pub(super) fn active(
                 project: project.to_owned(),
                 project_title: project_title.map(str::to_owned),
                 folder: canonical(worktree.unwrap_or(root)),
+                root: canonical(root),
                 own_worktree: worktree.is_some(),
                 branch: t["branch"].as_str().map(str::to_owned),
                 status,
@@ -205,6 +208,38 @@ pub(super) fn dirty(folder: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Files a worktree changed against the project folder's branch: committed since their merge base,
+/// plus uncommitted. Unreadable reads as none.
+pub(super) fn worktree_changes(folder: &str, root: &str) -> Vec<String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let mut out = dirty(folder);
+    let base = projects::worktree_branch(root)
+        .and_then(|b| git(&["merge-base", "HEAD", &format!("refs/heads/{b}")]));
+    if let Some(base) = base
+        .map(|b| b.trim().to_owned())
+        .filter(|b| b.len() >= 7 && b.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        out.extend(
+            git(&["diff", "--name-only", &base, "HEAD"])
+                .into_iter()
+                .flat_map(|o| o.lines().map(str::to_owned).collect::<Vec<_>>()),
+        );
+    }
+    out.sort();
+    out.dedup();
+    out.truncate(200);
+    out
 }
 
 /// The pairs that collide. A shared folder counts once one of the two is working or waiting; a
@@ -304,21 +339,17 @@ pub(super) async fn compute(s: &App) -> Result<Value> {
     let value = tokio::task::spawn_blocking(move || {
         let ids: Vec<&str> = threads.iter().map(|t| t.id.as_str()).collect();
         let mut files = recent_files(&db, &ids, &since);
-        let mut dirt: HashMap<String, Vec<String>> = HashMap::new();
         for t in &mut threads {
+            // A worktree holds exactly its own work: what it changed against the project's branch.
+            // Edits a moved thread made in the project folder earlier no longer count.
+            if t.own_worktree {
+                t.files.extend(worktree_changes(&t.folder, &t.root));
+                continue;
+            }
             for path in files.remove(&t.id).unwrap_or_default() {
                 if let Some(rel) = relative(&t.folder, &path) {
                     t.files.insert(rel);
                 }
-            }
-            // A worktree's uncommitted files are its own thread's.
-            if t.own_worktree {
-                t.files.extend(
-                    dirt.entry(t.folder.clone())
-                        .or_insert_with(|| dirty(&t.folder))
-                        .iter()
-                        .cloned(),
-                );
             }
         }
         let found = overlaps(&threads, &|folder| dirty(folder));
@@ -328,6 +359,18 @@ pub(super) async fn compute(s: &App) -> Result<Value> {
     .map_err(|_| Failure("could not read the thread map"))?;
     *CACHE.lock().unwrap() = Some((std::time::Instant::now(), value.clone()));
     Ok(value)
+}
+
+/// The thread's projection once its new worktree is bound (checked every 250 ms, at most 30 s).
+pub(super) async fn bound_worktree(s: &App, id: &str, mut projection: Value) -> Result<Value> {
+    for _ in 0..120 {
+        if projection["thread"]["worktreePath"].is_string() {
+            return Ok(projection);
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        projection = s.detail(id).await?;
+    }
+    Err(Failure("the new worktree was not ready in time"))
 }
 
 /// Whether an active thread works in this project's own folder (not a worktree of it) and the
@@ -477,6 +520,7 @@ mod tests {
             project: "p".into(),
             project_title: None,
             folder: folder.into(),
+            root: "/repo".into(),
             own_worktree: own,
             branch: None,
             status,
@@ -695,5 +739,48 @@ mod tests {
         std::fs::write(tmp.path().join("a b.txt"), "x").unwrap();
         assert_eq!(dirty(repo), vec!["a b.txt".to_owned()]);
         assert!(dirty(tmp.path().join("missing").to_str().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_worktree_counts_what_it_changed_against_the_project_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let wt = tmp.path().join("wt");
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+                    .arg(dir)
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success(),
+                "{args:?}"
+            )
+        };
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("old.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "first"]);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+        );
+        let (w, r) = (wt.to_str().unwrap(), repo.to_str().unwrap());
+        assert!(worktree_changes(w, r).is_empty());
+        std::fs::write(wt.join("done.txt"), "x").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-q", "-m", "work"]);
+        std::fs::write(wt.join("wip.txt"), "x").unwrap();
+        // The project branch moving on does not count as the worktree's work.
+        std::fs::write(repo.join("main-only.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "main moves"]);
+        assert_eq!(
+            worktree_changes(w, r),
+            vec!["done.txt".to_owned(), "wip.txt".to_owned()]
+        );
     }
 }

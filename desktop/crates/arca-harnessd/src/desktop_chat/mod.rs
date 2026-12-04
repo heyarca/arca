@@ -1046,8 +1046,14 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     .await?;
     let id = random_id();
     let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
+    // A new worktree is made and bound after launch returns; a message sent before that would start
+    // in no folder and be cut off when the engine binds it. Reply once the thread has its worktree.
+    let mut projection = v["projection"].clone();
+    if strategy["type"] == "worktree" {
+        projection = overlap::bound_worktree(&s, &id, projection).await?;
+    }
     let _rows = list(State(s)).await?;
-    let mut view = thread(&v["projection"]["thread"], &v["projection"]);
+    let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {
         view["autoWorktree"] = json!(true);
     }
