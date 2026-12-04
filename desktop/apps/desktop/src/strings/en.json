@@ -884,6 +884,7 @@
   "worldAgentSkillsLinkName": "Link {name}",
   "worldAgentSkillsLinking": "Linking…",
   "worldAgentSkillsLinkingName": "Linking {name}…",
+  "worldAgentSkillsLinkedName": "{name} linked",
   "worldAgentSkillsLinked": "Linked",
   "worldAgentSkillsConflict": "Conflict",
   "worldAgentSkillsConflictDetail": "Something else is already at the Claude Code path. Arca leaves it as it is.",

@@ -60,6 +60,31 @@ describe("desktop shell navigation", () => {
     expect(link).not.toHaveBeenCalled();
   });
 
+  it("opens and focuses Agent Skills from Scratch without waiting for a project", async () => {
+    const preview = vi.fn();
+    const send = vi.fn();
+    const scratch = thread("scratch-thread", "Scratch notes", { projectId: "unlisted-project" });
+    render(<App data={fixtureData({
+      listProjects: async () => [],
+      listChatThreads: async () => [scratch],
+      readChatThread: async () => scratch,
+      sendChatMessage: send,
+      agentSkillLinks: { preview, link: vi.fn() },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Scratch notes" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    const heading = await screen.findByRole("heading", { name: labels.worldAgentSkills });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(screen.getByText(labels.worldAgentSkillsNoProjects)).toBeTruthy();
+    expect(preview).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("pins the main control thread first, reads optional engine fields, and jumps with ⌘1…⌘9", async () => {
     render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { AgentSkills } from "../components/AgentSkills";
 import type { AgentSkillLinks, DesktopData } from "../data/contract";
 import { useChat } from "../data/useChat";
 import { World } from "../screens/World";
@@ -50,6 +51,7 @@ describe("World Agent Skills", () => {
     expect(preview).toHaveBeenCalledExactlyOnceWith("ink");
     expect(link).not.toHaveBeenCalled();
 
+    button.focus();
     fireEvent.click(button);
     fireEvent.click(button);
     expect(link).toHaveBeenCalledExactlyOnceWith("ink", "format");
@@ -57,6 +59,22 @@ describe("World Agent Skills", () => {
     await act(async () => finishLink({ skills: [skill("format", "linked"), skill("proofread", "conflict")] }));
     expect(section().queryByRole("button", { name: "Link format" })).toBeNull();
     expect(select.disabled).toBe(false);
+    expect(document.activeElement).toBe(section().getByRole("heading", { name: "format" }));
+    expect(section().getByText("format linked").closest('[aria-live="polite"]')).not.toBeNull();
+  });
+
+  it("shows the selected workspace and distinguishes projects with duplicate titles", async () => {
+    const similar = [projects[0]!, { ...projects[1]!, title: "Paper" }];
+    const preview = vi.fn(async () => ({ skills: [] }));
+    render(<AgentSkills api={{ preview, link: vi.fn() }} projects={similar} />);
+    const select = await picker();
+    expect(within(select).getByRole("option", { name: /Paper.*\/fixture\/paper/ })).toBeTruthy();
+    expect(within(select).getByRole("option", { name: /Paper.*\/fixture\/ink/ })).toBeTruthy();
+    fireEvent.change(select, { target: { value: "ink" } });
+    const pathId = select.getAttribute("aria-describedby");
+    expect(document.getElementById(pathId ?? "")?.textContent).toBe("/fixture/ink");
+    expect(await section().findByText(t.worldAgentSkillsEmpty)).toBeTruthy();
+    expect(preview).toHaveBeenCalledExactlyOnceWith("ink");
   });
 
   it("leaves project selection blank on a normal visit and ignores an old project's preview", async () => {
@@ -105,8 +123,7 @@ describe("World Agent Skills", () => {
     try {
       let finish!: (result: AgentSkillLinks) => void;
       const preview = vi.fn(() => new Promise<AgentSkillLinks>((resolve) => { finish = resolve; }));
-      const data = fixtureData({ agentSkillLinks: { preview, link: vi.fn() }, listProjects: async () => projects });
-      render(<TestWorld data={data} focusAgentSkills initialSkillProjectId="ink" />);
+      render(<AgentSkills api={{ preview, link: vi.fn() }} projects={projects} focus initialProjectId="ink" />);
       await waitFor(() => expect(preview).toHaveBeenCalledWith("ink"));
       expect(scroll).not.toHaveBeenCalled();
       await act(async () => finish({ skills: [skill("format")] }));
@@ -117,6 +134,17 @@ describe("World Agent Skills", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+
+  it("does not move focus away from a control used while the preview loads", async () => {
+    let finish!: (result: AgentSkillLinks) => void;
+    const preview = vi.fn(() => new Promise<AgentSkillLinks>((resolve) => { finish = resolve; }));
+    render(<AgentSkills api={{ preview, link: vi.fn() }} projects={projects} focus initialProjectId="ink" />);
+    const select = await picker();
+    select.focus();
+    await waitFor(() => expect(preview).toHaveBeenCalledWith("ink"));
+    await act(async () => finish({ skills: [] }));
+    expect(document.activeElement).toBe(select);
   });
 
   it("focuses the panel when requested without showing actions on an unsupported host", async () => {

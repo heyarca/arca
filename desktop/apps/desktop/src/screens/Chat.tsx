@@ -396,7 +396,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       terminal: () => setTerminal((was) => !was),
       diff: thread && data.threadDiff ? () => press("diff") : undefined,
       commit: thread && data.runGit ? () => press("commit") : undefined,
-      "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(projectId ?? undefined) : undefined,
+      "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(project?.id) : undefined,
     },
   };
   return (<>

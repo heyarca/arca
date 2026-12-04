@@ -884,6 +884,7 @@
   "worldAgentSkillsLinkName": "{name} 연결",
   "worldAgentSkillsLinking": "연결 중…",
   "worldAgentSkillsLinkingName": "{name} 연결 중…",
+  "worldAgentSkillsLinkedName": "{name} 연결됨",
   "worldAgentSkillsLinked": "연결됨",
   "worldAgentSkillsConflict": "충돌",
   "worldAgentSkillsConflictDetail": "Claude Code 경로에 이미 다른 항목이 있어요. Arca는 이 항목을 바꾸지 않아요.",
