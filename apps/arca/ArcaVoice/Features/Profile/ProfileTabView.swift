@@ -18,7 +18,8 @@ private var profileDesktopGlass: Bool {
 }
 
 struct ProfileTabView: View {
-    var onOpenActions: (() -> Void)? = nil
+    /// World's skill cards hand a prompt to the main chat.
+    var onAskArca: ((String) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("ownerName") private var ownerName = ""
     @State private var profile = ArcaProfileClient.Profile()
@@ -33,6 +34,7 @@ struct ProfileTabView: View {
     @State private var peopleCount: Int?
     @State private var connect = ConnectCardModel.app()
     @State private var connectEditor: ConnectEditorRequest?
+    @State private var insightSession: RecordingSession?
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -52,10 +54,6 @@ struct ProfileTabView: View {
                     ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
                 }
             } content: {
-                if let onOpenActions {
-                    Button(L("액션", "Actions"), action: onOpenActions)
-                        .accessibilityIdentifier("tab-actions")
-                }
                 if !profile.headline.isEmpty || !profile.company.isEmpty {
                     Text([profile.headline, profile.company].filter { !$0.isEmpty }.joined(separator: " · "))
                         .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
@@ -89,6 +87,30 @@ struct ProfileTabView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(iOS)
+                ArcaListCard {
+                    ProfileCardTitle(title: L("둘러보기", "Explore"), symbol: "sparkles")
+                        .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
+                    NavigationLink {
+                        DayLogView { insightSession = $0 }
+                            .navigationTitle(L("인사이트", "Insights"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        ProfileSettingsRow(title: L("인사이트", "Insights"), value: L("하루 기록", "Your days"))
+                    }
+                    .accessibilityIdentifier("profile.insights")
+                    NavigationLink {
+                        SkillsView { prompt in onAskArca?(prompt) }
+                            .navigationTitle(L("월드", "World"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        ProfileSettingsRow(title: L("월드", "World"), value: L("스킬", "Skills"), separator: false)
+                    }
+                    .accessibilityIdentifier("profile.world")
+                    Color.clear.frame(height: 6)
+                }
+                .buttonStyle(.plain)
+                #endif
                 ArcaListCard {
                     ProfileCardTitle(title: L("설정", "Settings"), symbol: "gearshape")
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
@@ -142,6 +164,7 @@ struct ProfileTabView: View {
             }
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
+            .navigationDestination(item: $insightSession) { SessionDetailView(session: $0) }
             .navigationDestination(item: $connectEditor) { request in
                 ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile))
                     .onDisappear { Task { await connect.load() } }
@@ -1398,7 +1421,7 @@ enum ProfileCraftPreviews {
                 let renderer = ImageRenderer(content: view
                     .environment(\.profileSnapshot, true)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        ArcaFloatingTabBar(selection: .constant(.connect)).padding(.bottom, 21)
+                        ArcaFloatingTabBar(selection: .constant(.profile)).padding(.bottom, 21)
                             .frame(maxWidth: .infinity).background(ArcaTheme.bg)
                     }
                     .padding(.top, 60).background(ArcaTheme.bg)
