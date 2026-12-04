@@ -19,19 +19,22 @@
 .arca-pet[data-mood="listening"] .arca-pet-art { transform: translateY(-2%) scale(1.02); }
 .arca-pet[data-mood="thinking"] .arca-pet-art { transform: rotate(-5deg); }
 .arca-pet-ear { display: none; }
+/* Soft round masks only: a straight clip edge shows as a flat cut once the ear tilts.
+   The base keeps the head (ellipse) and drops just the ears; each ear is a soft disc. */
 .arca-pet[data-articulated] .arca-pet-body[style*="transform"] .arca-pet-base {
-  clip-path: polygon(0 24%, 33% 24%, 38% 0, 62% 0, 64% 19%, 100% 19%, 100% 100%, 0 100%);
+  mask-image: radial-gradient(41% 30% at 50% 47%, #000 96%, transparent),
+    radial-gradient(15% 15% at 23% 13%, transparent 93%, #000),
+    radial-gradient(15% 15% at 76% 10%, transparent 93%, #000);
+  mask-composite: add, intersect;
 }
 .arca-pet[data-articulated] .arca-pet-body[style*="transform"] .arca-pet-ear { display: block; }
 .arca-pet-ear--left {
-  clip-path: polygon(0 0, 38% 0, 33% 36%, 0 39%);
-  mask-image: linear-gradient(#000 27%, transparent 38%);
-  transform-origin: 24% 32%;
+  mask-image: radial-gradient(19% 19% at 23% 13%, #000 79%, transparent);
+  transform-origin: 23% 22%;
 }
 .arca-pet-ear--right {
-  clip-path: polygon(61% 0, 100% 0, 100% 33%, 64% 30%);
-  mask-image: linear-gradient(#000 22%, transparent 33%);
-  transform-origin: 76% 27%;
+  mask-image: radial-gradient(19% 19% at 76% 10%, #000 79%, transparent);
+  transform-origin: 75% 22%;
 }
 .arca-pet-look {
   transform: translate(var(--pet-look-x, 0%), var(--pet-look-y, 0%));
