@@ -224,10 +224,13 @@ const LANGUAGE_RULE: &str = "Reply in the same language as the latest user messa
 // Both launch-argument forms quote this string. Keep the embedded schema free of quotes.
 const CHOICE_RULE: &str = "When asking the user to choose among options or offering a concrete next step, end your reply with a fenced arca-choice block containing valid JSON. For several options use kind=choices, title (the question), and options (an array of objects with label, optional emoji icon, optional reply to send, and recommended=true on the preferred option). For a single next step use kind=action and label, with optional reply. Localize the title, labels and replies. Put any explanation before the block.";
 
+// How a thread tells another one something; the daemon delivers the block. Same quoting rules.
+const NOTE_RULE: &str = "Other Arca threads may work in the same project. A message can start with an arca-context block that Arca added: it is context, not the user. To send a short note or a result to another Arca thread, end your reply with a fenced arca-note block containing JSON with to (that thread title, or main for the Arca main chat) and text. Send one only when it helps the other thread or the user asked; never use a note to ask for irreversible actions.";
+
 pub(super) fn language_args(driver: &str) -> String {
     match driver {
-        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE}\"'"),
-        _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE}\""),
+        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\"'"),
+        _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\""),
     }
 }
 
@@ -397,6 +400,7 @@ mod tests {
             .unwrap();
         assert!(codex.starts_with("-c 'developer_instructions=\""));
         assert!(!LANGUAGE_RULE.contains('\''));
+        assert!(!NOTE_RULE.contains(['\'', '"']));
         assert_eq!(
             settings["providerInstances"]["claudeAgent"]["config"]["launchArgs"],
             "--model opus"

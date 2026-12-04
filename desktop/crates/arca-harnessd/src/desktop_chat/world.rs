@@ -190,7 +190,7 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
             }
             let last_line = t["latestVisibleMessage"]["text"]
                 .as_str()
-                .map(|text| clip(text, 120))
+                .map(|text| clip(super::captain::strip_context(text), 120))
                 .unwrap_or_default();
             let title = Some(clip(t["title"].as_str().unwrap_or(""), 80))
                 .filter(|title| {

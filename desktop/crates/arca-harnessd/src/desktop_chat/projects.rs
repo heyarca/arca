@@ -49,7 +49,7 @@ fn archived_rows(shell: &Value, scratch: &Value) -> Vec<Value> {
     rows
 }
 
-fn worktree_branch(root: &str) -> Option<String> {
+pub(super) fn worktree_branch(root: &str) -> Option<String> {
     std::process::Command::new("git")
         .args(["-C", root, "rev-parse", "--abbrev-ref", "HEAD"])
         .output()

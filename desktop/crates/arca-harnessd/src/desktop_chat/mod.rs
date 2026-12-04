@@ -4,6 +4,7 @@ mod approvals;
 mod asks;
 mod brain;
 mod briefing;
+mod captain;
 mod chat_sync;
 mod checkpoints;
 mod composer;
@@ -14,6 +15,7 @@ mod idle;
 mod meetings;
 mod memory_import;
 mod ops;
+mod overlap;
 mod picker;
 mod projects;
 mod questions;
@@ -265,6 +267,9 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/subagents/{child}/stop",
             post(runs::stop_subagent),
         )
+        .route("/v3/chat/threads/{id}/notes", post(captain::post_note))
+        .route("/v3/chat/threads/{id}/move-to-worktree", post(overlap::move_to_worktree))
+        .route("/v3/chat/captain/runs", post(captain::start_split))
         .route(
             "/v3/chat/attachments",
             post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(
@@ -395,6 +400,11 @@ fn chat_router(app: App) -> Router {
         ))
         .route("/v3/chat/activity-days", get(activity_days))
         .route("/v3/chat/world", get(world::list))
+        .route("/v3/chat/map", get(overlap::map))
+        .route(
+            "/v3/chat/captain/settings",
+            get(captain::settings).post(captain::update_settings),
+        )
         .route("/v3/brain/people", get(people))
         .route("/v3/brain/promises", get(promise_counts).post(todos::add))
         .route("/v3/brain/promises/{id}/state", post(todos::set_state))
@@ -600,7 +610,7 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
             }) {
                 if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
                     row["title"] = json!(
-                        text.split_whitespace()
+                        captain::strip_context(text).split_whitespace()
                             .collect::<Vec<_>>()
                             .join(" ")
                             .chars()
@@ -700,7 +710,8 @@ fn thread(t: &Value, p: &Value) -> Value {
     json!({"activeRunId":active.and_then(|r|r["id"].as_str()),"activeRunStartedAt":active.and_then(|r|r["startedAt"].as_str().or_else(|| r["requestedAt"].as_str())),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    let text = m["text"].as_str().map_or(m["text"].clone(), |t| json!(captain::strip_context(t)));
+    let mut row = json!({"id":m["id"],"role":m["role"],"markdown":text,"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
     // Arca's own follow-up on unfinished asks: a user-role message nobody typed.
     if m["role"] == "user" && m["createdBy"] == "system" && m["creationSource"] == "server" {
         row["sender"] = json!("arca");
@@ -859,6 +870,8 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     runs::annotate(&mut view, &p);
     view["reactions"] = reaction_state(receipts);
     view["plan"] = threads::active_plan(&p);
+    view["notes"] = captain::notes_view(&s, &id);
+    captain::label_notes(&mut view);
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()
@@ -964,6 +977,9 @@ pub(super) struct Selection {
     /// Starts a new provider session without the thread's earlier context (`/clear`).
     #[serde(default, rename = "freshContext")]
     fresh_context: bool,
+    /// Sent from Arca's main chat: the turn gets the thread map and may propose a split.
+    #[serde(default)]
+    captain: bool,
 }
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
@@ -1012,11 +1028,18 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
+    // A folder another thread already works in gets this chat its own worktree (Settings can turn it off).
+    let auto_worktree = sel.workspace.as_deref() != Some("worktree")
+        && sel.worktree_path.is_none()
+        && match sel.project.as_deref() {
+            Some(project) => captain::worktree_when_busy(&s) && overlap::folder_busy(&s, project).await,
+            None => false,
+        };
     let (project, strategy) = projects::workspace(
         &s,
         &rpc,
         sel.project.as_deref(),
-        sel.workspace.as_deref() == Some("worktree"),
+        sel.workspace.as_deref() == Some("worktree") || auto_worktree,
         sel.base_ref.as_deref(),
         sel.worktree_path.as_deref(),
     )
@@ -1024,7 +1047,11 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     let id = random_id();
     let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
     let _rows = list(State(s)).await?;
-    Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
+    let mut view = thread(&v["projection"]["thread"], &v["projection"]);
+    if auto_worktree {
+        view["autoWorktree"] = json!(true);
+    }
+    Ok(Json(view))
 }
 
 fn gesture_hash(body: &Value) -> String {

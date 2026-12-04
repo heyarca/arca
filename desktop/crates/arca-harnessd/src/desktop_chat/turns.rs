@@ -257,6 +257,8 @@ pub(super) async fn send(
                 } else {
                     Some(text)
                 };
+                // `arca-note` blocks at the end of the reply go to the threads they name.
+                super::captain::from_reply(&s, &id, &answer).await;
                 if let Some(text) = text {
                     super::brain::after_turn(s.clone(), id.clone(), mid, text, answer);
                 }
@@ -360,7 +362,9 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         ),
         mode => (mode, false),
     };
-    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
+    // Notes from other threads (and, in the main chat, the thread map) ride in front of the text.
+    let (text, carried) = super::captain::with_context(s, id, &input.text, requested.captain).await;
+    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
         command["createdBy"] = json!("system");
         command["creationSource"] = json!("server");
@@ -379,6 +383,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         command["titleSeed"] = json!(seed);
     }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
+    super::captain::mark_delivered(s, &carried, &mid);
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
