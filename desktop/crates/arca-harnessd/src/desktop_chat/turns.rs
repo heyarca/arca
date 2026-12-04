@@ -20,6 +20,9 @@ pub(super) struct Send {
     /// Arca itself sends this message (an unfinished-ask follow-up), never a client.
     #[serde(skip)]
     from_arca: bool,
+    /// A phone that shows approval cards: its runs keep approvals pending for the person.
+    #[serde(default, rename = "phoneApproves")]
+    phone_approves: bool,
 }
 
 // T3 packages/contracts/src/chatAttachment.ts limits.
@@ -201,9 +204,9 @@ pub(super) async fn send(
     phone: Option<axum::Extension<super::idle::FromPhone>>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
-    // The phone shows questions but not approval cards, so a run started from it declines approvals
-    // (as before cards existed) instead of waiting on a Mac nobody may be at.
-    let decline_approvals = phone.is_some();
+    // Older phones show questions but not approval cards, so a run they start declines approvals
+    // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
+    let decline_approvals = phone.is_some() && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -622,6 +625,7 @@ pub(super) async fn start(
             message_id: uuid::Uuid::new_v4().to_string(),
             attachments: Vec::new(),
             from_arca: false,
+            phone_approves: false,
         },
     )
     .await
@@ -645,6 +649,7 @@ pub(super) async fn start_from_arca(
             message_id,
             attachments: Vec::new(),
             from_arca: true,
+            phone_approves: false,
         },
     )
     .await

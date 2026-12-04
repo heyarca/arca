@@ -128,7 +128,7 @@ export class Account {
       if (scheduled === null || scheduled > now + 100) await this.ctx.storage.setAlarm(now + 100);
       ws.send(JSON.stringify({ type: "queued", event: msg.event }));
     } else if (peer.isHost) {
-      if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads", "questions", "answered", "thumbnail", "libraryResult"].includes(msg.type)) return ws.close(1003, "Invalid response");
+      if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads", "questions", "answered", "thumbnail", "libraryResult", "accepted", "created", "approvals", "approved"].includes(msg.type)) return ws.close(1003, "Invalid response");
       if (msg.type === "thumbnail" && new TextEncoder().encode(raw).length > thumbnailLimit) return ws.close(1009, "Thumbnail too large");
       const phone = this.peers("channel:" + msg.channel)[0];
       if (phone?.deserializeAttachment().host === peer.host) phone.send(raw);
@@ -142,14 +142,20 @@ export class Account {
         host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, collection: msg.collection, body: msg.body }));
         return;
       }
-      if (!id(msg.request) || !["list", "open", "send", "thumbnail", "answer"].includes(msg.type) || (msg.type !== "list" && !id(msg.thread)) ||
+      const threadless = ["list", "create", "approvals"].includes(msg.type);
+      if (!id(msg.request) || !["list", "open", "send", "thumbnail", "answer", "create", "approvals", "approve"].includes(msg.type) || (!threadless && !id(msg.thread)) ||
+          (msg.type === "create" && msg.title !== undefined && (typeof msg.title !== "string" || msg.title.length > 200)) ||
+          (msg.type === "approve" && (!eventId(msg.approval) || typeof msg.decision !== "string" || !/^[A-Za-z]{1,40}$/.test(msg.decision) ||
+            (msg.child !== undefined && !id(msg.child)))) ||
           (msg.type === "thumbnail" && (typeof msg.file !== "string" || !/^[\w-]{1,128}$/.test(msg.file))) ||
           (msg.type === "answer" && (!eventId(msg.question) || !msg.answers || typeof msg.answers !== "object" || Array.isArray(msg.answers))) ||
           (msg.type === "send" && (typeof msg.text !== "string" || !msg.text.trim() || msg.text.length > 32000))) return ws.close(1003, "Invalid request");
       const host = this.peers("host:" + peer.host)[0];
       if (!host) return ws.close(1001, "Mac offline");
       host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, thread: msg.thread, text: msg.text, details: msg.details === true || undefined,
-        ...(msg.type === "thumbnail" && { file: msg.file }), ...(msg.type === "answer" && { question: msg.question, answers: msg.answers }) }));
+        approvalCards: (msg.type === "send" && msg.approvalCards === true) || undefined,
+        ...(msg.type === "thumbnail" && { file: msg.file }), ...(msg.type === "answer" && { question: msg.question, answers: msg.answers }),
+        ...(msg.type === "create" && { title: msg.title }), ...(msg.type === "approve" && { approval: msg.approval, decision: msg.decision, child: msg.child }) }));
     }
   }
   webSocketClose(ws, code) {
