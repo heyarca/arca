@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AgentSkills } from "../components/AgentSkills";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { Sample } from "../components/Sample";
@@ -70,8 +71,9 @@ function useCountUp(target: number) {
   return shown;
 }
 
-export function World({ data, chat, harness, seed = "local", onTry }: {
+export function World({ data, chat, harness, seed = "local", onTry, focusAgentSkills, initialSkillProjectId }: {
   data: DesktopData; chat: ReturnType<typeof useChat>; harness?: HarnessData; seed?: string; onTry: (prompt: string) => void;
+  focusAgentSkills?: boolean; initialSkillProjectId?: string;
 }) {
   const { lang, t } = useLanguage();
   const [skills, setSkills] = useState<SkillEntry[] | null>(null);
@@ -198,6 +200,7 @@ export function World({ data, chat, harness, seed = "local", onTry }: {
       </section>
       <section className="world-section" aria-label={t("worldSkills")}>
         <h2>{t("worldSkills")}</h2>
+        <AgentSkills api={data.agentSkillLinks} projects={chat.projects} initialProjectId={initialSkillProjectId} focus={focusAgentSkills} />
         <p className="connect-note">{t("worldSkillsDetail")}</p>
         {skills === null ? <div className="workspace-skeleton" aria-hidden="true" />
           : skills.length === 0 ? <p className="quest-note">{t("worldSkillsEmpty")}</p>
