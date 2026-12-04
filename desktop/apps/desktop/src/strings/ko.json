@@ -2039,5 +2039,17 @@
   "noteChatInserted": "메모에 넣었어요",
   "noteChatFailed": "답을 받지 못했어요. 다시 해 볼까요?",
   "noteChatThinking": "생각하는 중…",
-  "noteChatHint": "Arca가 이 메모를 읽어요. 넣기를 누르기 전에는 메모가 바뀌지 않아요."
+  "noteChatHint": "Arca가 이 메모를 읽어요. 넣기를 누르기 전에는 메모가 바뀌지 않아요.",
+  "noProject": "프로젝트 없음",
+  "threadsRunning": "{n}개 실행 중",
+  "projectChips": "프로젝트",
+  "projectFilterAll": "전체",
+  "pillWaiting": "대기",
+  "pillWorking": "작업 중",
+  "pillStarting": "시작 중",
+  "pillFailed": "실패",
+  "pillPlan": "계획",
+  "pillDone": "완료",
+  "threadDiff": "{add}줄 추가, {del}줄 삭제",
+  "threadProjectRunning": "{project}, {n}개 실행 중"
 }

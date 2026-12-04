@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ChatThread } from "../data/contract";
-import { groupThreads, keyBetween, planReorder, sectionOrder } from "../data/threadSections";
+import { cardTier, chipOrder, groupThreads, keyBetween, planReorder, sectionOrder, sortCards } from "../data/threadSections";
 import { canSnooze, hasUnseenCompletion, hasUnseenFailure, isSnoozed, needsAttention, threadStatus } from "../data/threadStatus";
 
 const at = "2026-12-03T09:00:00Z";
@@ -41,34 +41,38 @@ it("snoozes until the wake time and wakes early when the thread asks for the per
   expect(canSnooze(row("a", { status: "running" }))).toBe(true);
 });
 
-it("sorts threads into Pinned, Working, project groups, Snoozed and Settled, and hides child threads from the jump order", () => {
+it("lays threads out as one card list: waiting on the person, working, pinned, then newest, with Snoozed and Settled apart", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
   const groups = groupThreads([
-    row("pinned", { pinned: true }),
-    row("work", { status: "running", projectId: "p" }),
+    row("pinned", { pinned: true, updatedAt: "2026-12-01T08:00:00Z" }),
+    row("work", { status: "running", projectId: "p", updatedAt: "2026-12-02T08:00:00Z" }),
+    row("ask", { pendingRuntimeRequest: { kind: "command_approval" }, projectId: "q", updatedAt: "2026-12-01T09:00:00Z" }),
     row("plain", { projectId: "p", updatedAt: "2026-12-03T08:00:00Z" }),
     row("later", { projectId: "p", updatedAt: "2026-12-03T10:00:00Z" }),
     row("snoozed", { projectId: "p", snoozedUntil: "2026-12-04T00:00:00Z", snoozedAt: at }),
     row("settled", { projectId: "p", settledOverride: "settled", settledAt: at }),
     row("child", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: "subagent", rootThreadId: "later" } }),
     row("side", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: null, rootThreadId: "later", sideChat: true } }),
-    row("loose"),
-  ], ["p"], now);
-  expect(groups.pinned.map(({ id }) => id)).toEqual(["pinned"]);
-  expect(groups.working.map(({ id }) => id)).toEqual(["work"]);
-  expect(groups.projects.get("p")!.map(({ id }) => id)).toEqual(["later", "plain"]);
+    row("loose", { updatedAt: "2026-12-03T09:00:00Z" }),
+    row("main", { title: "메인 관제" }),
+  ], now);
+  expect(groups.system.map(({ id }) => id)).toEqual(["main"]);
+  expect(groups.cards.map(({ id }) => id)).toEqual(["ask", "work", "pinned", "later", "loose", "plain"]);
   expect(groups.snoozed.map(({ id }) => id)).toEqual(["snoozed"]);
   expect(groups.settled.map(({ id }) => id)).toEqual(["settled"]);
-  expect(sectionOrder(groups)).toEqual(["pinned", "work", "later", "plain", "loose"]);
+  expect(sectionOrder(groups)).toEqual(["main", "ask", "work", "pinned", "later", "loose", "plain"]);
 });
 
-it("orders pinned and active rows by the engine's order keys, keyed rows first", () => {
-  const groups = groupThreads([
-    row("a", { projectId: "p", activeOrderKey: "b" }), row("b", { projectId: "p", activeOrderKey: "a" }), row("c", { projectId: "p" }),
-    row("x", { pinned: true, pinOrderKey: "2" }), row("y", { pinned: true, pinOrderKey: "1" }),
-  ], ["p"]);
-  expect(groups.projects.get("p")!.map(({ id }) => id)).toEqual(["b", "a", "c"]);
-  expect(groups.pinned.map(({ id }) => id)).toEqual(["y", "x"]);
+it("orders pinned cards by the engine's pin keys, keyed rows first", () => {
+  const cards = sortCards([row("x", { pinned: true, pinOrderKey: "2" }), row("y", { pinned: true, pinOrderKey: "1" }), row("z", { pinned: true }), row("w")]);
+  expect(cards.map(({ id }) => id)).toEqual(["y", "x", "z", "w"]);
+  expect(cardTier(row("a", { status: "running", pinned: true }))).toBe(1);
+});
+
+it("orders project chips pinned first, then by the newest thread in each", () => {
+  const projects = [{ id: "a" }, { id: "b" }, { id: "c", pinned: true }, { id: "d" }];
+  const threads = [row("1", { projectId: "a", updatedAt: "2026-12-01T00:00:00Z" }), row("2", { projectId: "b", updatedAt: "2026-12-03T00:00:00Z" })];
+  expect(chipOrder(projects, threads).map(({ id }) => id)).toEqual(["c", "b", "a", "d"]);
 });
 
 it("makes a key strictly between two others", () => {

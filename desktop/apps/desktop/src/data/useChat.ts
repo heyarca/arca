@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
 import { dropFiles } from "./sidebarDrafts";
 import { setSidebarPrefs } from "./sidebarPrefs";
+import { findProjectLogo } from "./threadCards";
 import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
@@ -512,6 +513,8 @@ export function useChat(data: DesktopData) {
     removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
     moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
     revealProject: data.revealProject,
+    /** A logo image found in the project folder (favicon, app icon, logo), as a loadable URL; null when there is none. */
+    projectLogo: data.listFiles && data.markdownImageUrl ? (project: ChatProject) => projectLogo(data, project) : undefined,
     target,
     /** "Main chat" before there is one: a plain new chat whose first message becomes the main chat. */
     startMain: () => {
@@ -546,6 +549,22 @@ export function useChat(data: DesktopData) {
     /// A running turn accepts follow-ups; a failed turn accepts a new send.
     busy: running || (pending !== null && !pending.failed),
   };
+}
+
+// One lookup per project folder for the app's lifetime; a failed lookup reads as "no logo".
+const logos = new WeakMap<DesktopData, Map<string, Promise<string | null>>>();
+function projectLogo(data: DesktopData, project: ChatProject) {
+  let cache = logos.get(data);
+  if (!cache) logos.set(data, cache = new Map());
+  const key = `${project.id}\u0000${project.workspaceRoot}`;
+  let found = cache.get(key);
+  if (!found) {
+    const scope = `project:${project.id}`;
+    found = findProjectLogo((dir) => data.listFiles!(scope, dir))
+      .then((path) => path ? data.markdownImageUrl!(path, "", scope) : null, () => null);
+    cache.set(key, found);
+  }
+  return found;
 }
 
 // Turn states used by arca-harnessd desktop_chat::turns::in_progress.

@@ -1,9 +1,9 @@
-// How the sidebar lays threads out (T3's Pinned / Active / Working / Snoozed / Settled, with Arca's
-// project groups as the Active part). Pure functions over the engine's shell fields, so the list,
+// How the sidebar lays threads out: one flat list of thread cards (T3's card list) between the main
+// chat and the Snoozed / Settled shelves. Pure functions over the engine's shell fields, so the list,
 // the ⌘1-9 jump order and the palette all agree on one order.
 import type { ChatThread } from "./contract";
 import { mainThreadId } from "./sidebarPrefs";
-import { isListed, isSettled, isSnoozed, isWorking } from "./threadStatus";
+import { isListed, isSettled, isSnoozed, isWorking, threadStatus } from "./threadStatus";
 
 const MAIN_TITLES = ["메인 관제", "main control", "main control tower"];
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -44,43 +44,49 @@ export function visibleThreads(threads: ChatThread[]) {
   return [...unique.values()];
 }
 
-export type ProjectOrder = { id: string; pinned?: boolean };
+/** Card tier: the person is needed (0), an agent works (1), pinned (2), everything else (3). */
+export function cardTier(thread: ChatThread) {
+  const status = threadStatus(thread);
+  if (status === "approval" || status === "input") return 0;
+  if (status === "working" || status === "connecting") return 1;
+  return thread.pinned ? 2 : 3;
+}
 
-export function groupThreads(threads: ChatThread[], projectIds: string[], now = Date.now(), pinnedProjects: ReadonlySet<string> = new Set()) {
-  const projects = new Map<string, ChatThread[]>(projectIds.map((id) => [id, []]));
-  const scratch: ChatThread[] = [];
-  const pinned: ChatThread[] = [];
-  const working: ChatThread[] = [];
+/** The flat card order: waiting on the person, then working, then pinned (pin order), then newest first. */
+export function sortCards(rows: ChatThread[]) {
+  const pinOrder = byKey((thread) => thread.pinOrderKey);
+  return [...rows].sort((a, b) => cardTier(a) - cardTier(b) || (cardTier(a) === 2 ? pinOrder(a, b) : newest(a, b)));
+}
+
+/** The sidebar's parts: the main/system chats on top, one flat list of cards, and the Snoozed and Settled shelves. */
+export function groupThreads(threads: ChatThread[], now = Date.now()) {
   const system: ChatThread[] = [];
   const snoozed: ChatThread[] = [];
   const settled: ChatThread[] = [];
+  const active: ChatThread[] = [];
   for (const thread of visibleThreads(threads.filter((row) => !row.archived))) {
     if (isSystem(thread)) system.push(thread);
     else if (isSettled(thread)) settled.push(thread);
     else if (isSnoozed(thread, now)) snoozed.push(thread);
-    else if (thread.pinned) pinned.push(thread);
-    else if (isWorking(thread)) working.push(thread);
-    else (projects.get(thread.projectId ?? "") ?? scratch).push(thread);
+    else active.push(thread);
   }
-  pinned.sort(byKey((thread) => thread.pinOrderKey));
-  for (const rows of projects.values()) rows.sort(byKey((thread) => thread.activeOrderKey));
-  scratch.sort(byKey((thread) => thread.activeOrderKey));
   snoozed.sort((a, b) => Date.parse(a.snoozedUntil ?? "") - Date.parse(b.snoozedUntil ?? ""));
   settled.sort((a, b) => (Date.parse(b.settledAt ?? "") || timestamp(b)) - (Date.parse(a.settledAt ?? "") || timestamp(a)));
-  const projectTime = (id: string) => {
-    let latest = 0;
-    for (const row of projects.get(id) ?? []) latest = Math.max(latest, timestamp(row));
-    return latest;
-  };
-  const projectOrder = [...projects.keys()].sort((a, b) =>
-    Number(pinnedProjects.has(b)) - Number(pinnedProjects.has(a)) || projectTime(b) - projectTime(a));
-  return { projects, projectOrder, scratch, pinned, working, system, snoozed, settled };
+  return { system, cards: sortCards(active), snoozed, settled };
 }
 
 /** Thread ids in the order the sidebar shows them (⌘1-9, ⇧⌘[ / ⇧⌘]): Snoozed and Settled are shelves, not in it. */
 export function sectionOrder(groups: ReturnType<typeof groupThreads>) {
-  const { projects, projectOrder, scratch, pinned, working, system } = groups;
-  return [...system, ...pinned, ...working, ...projectOrder.flatMap((id) => projects.get(id) ?? []), ...scratch].map(({ id }) => id);
+  return [...groups.system, ...groups.cards].map(({ id }) => id);
+}
+
+/** The project chips: pinned projects first, then the project worked in most recently. */
+export function chipOrder<P extends { id: string; pinned?: boolean }>(projects: P[], threads: ChatThread[]) {
+  const latest = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.projectId) latest.set(thread.projectId, Math.max(latest.get(thread.projectId) ?? 0, timestamp(thread)));
+  }
+  return [...projects].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (latest.get(b.id) ?? 0) - (latest.get(a.id) ?? 0));
 }
 
 // Order keys sort as plain strings (the engine compares them that way). `keyBetween` makes a key that

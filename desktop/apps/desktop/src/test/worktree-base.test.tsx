@@ -4,6 +4,7 @@ import { App } from "../App";
 import type { ChatSelection, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
 const at = "2026-12-01T09:00:00Z";
@@ -38,8 +39,8 @@ describe("new worktree base branch", () => {
   it("starts from the current branch unless another local branch is picked, and filters long lists", async () => {
     const { created, data } = setup();
     render(<App data={data} />);
-    // Open the project's new chat from the sidebar group.
-    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    // Open the project's new chat from its chip's row.
+    await newChatInProject("demo-repo");
     await chooseWorktree();
     const chip = await screen.findByRole("button", { name: labels.baseBranchPick });
     expect(chip.textContent).toBe("main");
@@ -57,7 +58,7 @@ describe("new worktree base branch", () => {
   it("sends no baseRef for the default branch and drops a pick when switching back to the folder", async () => {
     const { created, data } = setup();
     render(<App data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    await newChatInProject("demo-repo");
     await chooseWorktree();
     fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
     fireEvent.click(within(screen.getByRole("list", { name: labels.gitBranchList })).getByRole("button", { name: "hotfix" }));
@@ -75,7 +76,7 @@ describe("new worktree base branch", () => {
     localStorage.setItem("appLanguage", "ko");
     const { data } = setup();
     render(<App data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: catalogs.ko.newChatInProject.replace("{project}", "demo-repo") }));
+    await newChatInProject("demo-repo", "ko");
     const radio = await screen.findByRole("radio", { name: catalogs.ko.runInWorktree });
     await waitFor(() => expect((radio as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(radio);
@@ -121,7 +122,7 @@ describe("existing worktrees", () => {
     const { created, data } = setup();
     const withTrees = { ...data, projectBranches: async () => ({ current: "main", branches: ["main"], worktrees }), cleanupWorktrees } as DesktopData;
     render(<App data={withTrees} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    await newChatInProject("demo-repo");
     await chooseWorktree();
     fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
     const existing = within(screen.getByRole("list", { name: labels.worktreeExisting }));
@@ -138,7 +139,7 @@ describe("existing worktrees", () => {
     const cleanupWorktrees = vi.fn(async () => ({ removed: ["/wt/a"], kept: ["/wt/dirty"] }));
     const { data } = setup();
     render(<App data={{ ...data, projectBranches: async () => ({ current: "main", branches: ["main"], worktrees: [{ branch: "a", path: "/wt/a", inUse: false }] }), cleanupWorktrees } as DesktopData} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.newChatInProject.replace("{project}", "demo-repo") }));
+    await newChatInProject("demo-repo");
     await chooseWorktree();
     fireEvent.click(await screen.findByRole("button", { name: labels.baseBranchPick }));
     fireEvent.click(screen.getByRole("button", { name: labels.worktreeCleanup }));

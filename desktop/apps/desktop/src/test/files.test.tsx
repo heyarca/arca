@@ -6,6 +6,7 @@ import { FilePanel, parseDelimited, splitLine } from "../components/FilePanel";
 import type { DesktopData, WorkspaceFile } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
 const text = (path: string, body: string): WorkspaceFile => ({ path: "/w/" + path, relativePath: path, kind: "text", text: body, truncated: false, size: body.length, mtimeMs: 1 });
@@ -79,7 +80,7 @@ it("opens Go to file with ⌘P in a project chat", async () => {
     listFiles: async () => ({ entries: [], truncated: false }), findFiles: async () => ({ entries: [], truncated: false }),
   });
   render(<App data={data} />);
-  fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
+  await newChatInProject("Alpha");
   fireEvent.keyDown(window, { key: "p", metaKey: true });
   const panel = await screen.findByRole("complementary", { name: labels.fileBrowser });
   expect(within(panel).getByRole("searchbox", { name: labels.fileFindPlaceholder })).toBe(document.activeElement);
