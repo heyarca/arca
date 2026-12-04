@@ -49,9 +49,9 @@ All opt-in with `details: true`; older phones/Macs ignore unknown keys.
 | --- | --- | --- |
 | `list` (details) | `threads` rows gain `status`, `tier`, `pinned`, `main`, `provider`, `model`, `branch`, `diff`, `waitingSince`; rows come in card order, hidden rows dropped | `GET /v3/chat/threads` |
 | `open` (details) | `snapshot` gains `pendingApprovals` | `GET /v3/chat/threads/{id}` |
-| `send` | new `accepted` frame once the Mac stored the message, then `reply`/`done` | `POST …/messages` |
+| `send {approvalCards:true}` | new `accepted` frame once the Mac stored the message, then `reply`/`done`. With `approvalCards` the run keeps approvals pending for the phone instead of declining them | `POST …/messages` (`phoneApproves`) |
 | `approve {thread, approval, decision, child?}` | `approved` or `error` | `POST …/approvals/{request}` |
-| `create {title?}` | `created {thread:{id,title}}` | `POST /v3/chat/threads` |
+| `create {title?}` | `created {threadId, title}` | `POST /v3/chat/threads` |
 | `approvals` | `approvals {approvals:[…threadId, threadTitle]}` across waiting threads (≤12 threads) | list + detail |
 
 Worker (`desktop/relay/worker.mjs`) forwards the new types with the same id checks; `decision` is a short
