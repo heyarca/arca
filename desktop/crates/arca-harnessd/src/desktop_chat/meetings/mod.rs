@@ -557,7 +557,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn service(path: &FsPath) -> MeetingsApp {
-        service_with(path, share::Share::composio())
+        service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
     pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
         let memory = Arc::new(

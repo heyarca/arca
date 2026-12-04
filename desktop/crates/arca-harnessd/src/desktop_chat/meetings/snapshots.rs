@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn snapshots_attach_to_the_meeting_folder_and_delete_with_it() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let id = Uuid::new_v4();
         save(&s, id, 1_000, JPEG, "  Q3 roadmap  ").unwrap();
         save(&s, id, 31_000, JPEG, "").unwrap();
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn only_bounded_jpegs_are_kept() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let id = Uuid::new_v4();
         assert!(save(&s, id, 0, b"\x89PNG\r\n", "").is_err());
         assert!(save(&s, id, 0, &[], "").is_err());
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn the_prompt_text_stops_at_its_budget() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let id = Uuid::new_v4();
         for n in 0..10 {
             save(&s, id, n * 30_000, JPEG, &"x".repeat(1500)).unwrap();
@@ -240,7 +240,7 @@ mod tests {
     #[tokio::test]
     async fn an_upload_needs_a_running_recording() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let body = Upload {
             jpeg: STANDARD.encode(JPEG),
             text: "hi".into(),

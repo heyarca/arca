@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn the_prompt_carries_the_summary_but_never_the_transcript() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let m = fixture(&s);
         let text = prompt(m.notes.as_ref().unwrap());
         assert!(text.contains("Release this week."));
@@ -363,7 +363,7 @@ mod tests {
     #[tokio::test]
     async fn draws_once_caches_the_spec_and_redraws_only_on_request() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         s.set_model_call(move |_| {
@@ -395,7 +395,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_draw_stores_nothing_to_show_and_waits_before_trying_again() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         s.set_model_call(move |_| {
@@ -418,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn never_draws_while_a_chat_run_is_streaming() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), share::Share::composio());
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         s.set_model_call(move |_| {
