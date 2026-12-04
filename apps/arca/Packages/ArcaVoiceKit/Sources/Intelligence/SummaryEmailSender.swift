@@ -57,7 +57,14 @@ public struct ComposioEmailSender: Sendable {
     }
 
     public func send(to recipient: String, subject: String, htmlBody: String) async throws {
+        try Self.requirePlainAddress(recipient)
         try await sendHandler(recipient, subject, htmlBody)
+    }
+
+    /// Every send boundary takes exactly one plain address. A CR/LF, a display
+    /// name or a comma list is refused before any request is made.
+    static func requirePlainAddress(_ recipient: String) throws {
+        guard MeetingShare.isPlainAddress(recipient) else { throw EmailError.invalidRecipient(recipient) }
     }
 
     /// A local file to attach. Composio's Gmail tools take files as
@@ -86,6 +93,7 @@ public struct ComposioEmailSender: Sendable {
     /// attachment.
     public func send(to recipient: String, subject: String, htmlBody: String,
                      threadId: String?, attachment: Attachment?) async throws {
+        try Self.requirePlainAddress(recipient)
         guard !apiKey.isEmpty else {
             // Handler-injected (test) instance has no transport for these —
             // failing loudly beats a test that asserts a send whose attachment
@@ -248,6 +256,7 @@ public struct ComposioEmailSender: Sendable {
                                        notes: MeetingNotes, date: Date) async throws -> String? {
         let subject = "📝 \(notes.title.isEmpty ? sessionTitle : notes.title)"
         let html = Self.html(sessionTitle: sessionTitle, notes: notes, date: date)
+        try Self.requirePlainAddress(recipient)
         guard !apiKey.isEmpty else {
             try await sendHandler(recipient, subject, html)
             return nil
@@ -354,11 +363,14 @@ public struct ComposioEmailSender: Sendable {
     public enum EmailError: Error, LocalizedError {
         case http(Int, String)
         case tool(String)
+        case invalidRecipient(String)
 
         public var errorDescription: String? {
             switch self {
             case .http(let status, let body): return "Couldn't send the email (HTTP \(status)). \(body)"
             case .tool(let message): return "Couldn't send the email. \(message)"
+            case .invalidRecipient(let raw):
+                return L("메일 주소가 올바르지 않아요: \(raw.debugDescription)", "Not a valid email address: \(raw.debugDescription)")
             }
         }
     }

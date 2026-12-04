@@ -39,6 +39,8 @@ public struct SessionWire: Codable, Sendable {
     public var sharedAt: Date?
     public var sharedTo: String?
     public var sharedSlackChannel: String?
+    /// Per-target state and receipts (`MeetingShareLedger` JSON).
+    public var sharedReceipts: String?
 
     /// Recording and processing rows stay local, even if they have words.
     public static func forFinishedSession(_ session: RecordingSession) -> Self? {
@@ -75,6 +77,7 @@ public struct SessionWire: Codable, Sendable {
         sharedAt = session.note?.sharedAt
         sharedTo = session.note?.sharedTo
         sharedSlackChannel = session.note?.sharedSlackChannel
+        sharedReceipts = session.note?.sharedReceipts
     }
 
     /// Applies wire content onto a local record. Audio is never relayed — only
@@ -113,12 +116,11 @@ public struct SessionWire: Codable, Sendable {
     /// Returns whether anything changed.
     @discardableResult
     public func adoptShare(into session: RecordingSession) -> Bool {
-        guard let sharedAt else { return false }
+        guard sharedAt != nil else { return false }
         let note = session.note ?? SessionNote()
-        guard note.sharedAt == nil || (note.sharedTo == nil && sharedTo != nil) else { return false }
-        note.sharedAt = sharedAt
-        note.sharedTo = sharedTo
-        note.sharedSlackChannel = sharedSlackChannel
+        guard MeetingShareLedger.adopt(sharedAt: sharedAt, sharedTo: sharedTo,
+                                       sharedSlackChannel: sharedSlackChannel,
+                                       sharedReceipts: sharedReceipts, into: note) else { return false }
         session.note = note
         return true
     }

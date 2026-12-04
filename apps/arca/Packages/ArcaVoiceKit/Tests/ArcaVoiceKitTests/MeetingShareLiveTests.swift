@@ -23,7 +23,8 @@ import Testing
 
         let note = SessionNote()
         let outcome = await MeetingShare.approveAndSend(
-            note: note, recipients: [Self.ownInbox], slackChannel: slackAccount == nil ? nil : slackSelf,
+            note: note, key: MeetingShare.idempotencyKey(uid: "live-test", title: notes.title, notes: notes),
+            recipients: [Self.ownInbox], slackChannel: slackAccount == nil ? nil : slackSelf,
             email: { to in
                 precondition(to == Self.ownInbox, "live test may only mail the owner")
                 return try await sender.sendSummaryWithReceipt(to: to, sessionTitle: notes.title, notes: notes, date: .now)
@@ -33,14 +34,15 @@ import Testing
                 return try await Self.slackPost(key: key, user: user, account: account, channel: channel,
                                                 text: MeetingShare.slackText(title: notes.title, notes: notes))
             } },
+            relay: nil,
             persist: {})
-        print("LIVE-SEND receipts: \(note.sharedReceipts ?? "none") failed: \(outcome.failed)")
-        #expect(outcome.failed.isEmpty)
+        print("LIVE-SEND receipts: \(note.sharedReceipts ?? "none") failed: \(outcome.failed) unknown: \(outcome.unknown)")
+        #expect(outcome.failed.isEmpty && outcome.unknown.isEmpty)
         #expect(note.sharedAt != nil)
 
         let again = await MeetingShare.approveAndSend(
-            note: note, recipients: [Self.ownInbox], slackChannel: nil,
-            email: { _ in Issue.record("sent twice"); return nil }, slack: nil, persist: {})
+            note: note, key: "live-test", recipients: [Self.ownInbox], slackChannel: nil,
+            email: { _ in Issue.record("sent twice"); return nil }, slack: nil, relay: nil, persist: {})
         #expect(again.alreadySent)
     }
 
