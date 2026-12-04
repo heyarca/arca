@@ -62,7 +62,17 @@ export type ThreadLineage = { parentThreadId: string | null; relationshipToParen
 export type ThreadRun = { id?: string; status: string; requestedAt?: string | null; startedAt?: string | null; completedAt?: string | null };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
+export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
+  /** "arca": Arca sent this itself (the follow-up on unfinished asks), not the person. */
+  sender?: "arca" };
+/** One thing the person asked in a chat message, tracked outside the model until it is kept, put off or dropped. */
+export type ChatAsk = {
+  id: string; threadId: string; messageId: string; action: string; doneWhen: string; quote: string;
+  state: "open" | "kept" | "deferred" | "dropped";
+  evidence: string | null; reason: string | null; missing: string | null;
+  dueLocalDate: string | null; createdAt: number; overdue: boolean;
+};
+export type AskAction = { action: "done" | "drop" } | { action: "edit"; text: string };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
   activeRunId?: string | null;
@@ -127,6 +137,8 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   blockedOnThreadWait?: boolean;
   /** Secret cards the agent is waiting on (thread detail only). */
   pendingSecrets?: import("./admin").PendingSecret[];
+  /** What the person asked in this chat, in the order they asked it (thread detail only). */
+  asks?: ChatAsk[];
 };
 
 /// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
@@ -302,7 +314,9 @@ export type ChatProvider = {
 
 /** A person the local brain knows (meeting notes add them). */
 export type BrainPerson = { id: string; name: string; openPromises: number };
-export type PromiseCounts = { open: number; done: number; broken: number; snoozed: number };
+export type PromiseCounts = { open: number; done: number; broken: number; snoozed: number;
+  /** Asks the person gave Arca in chat: kept, and still open past their due date. */
+  asks?: { kept: number; missed: number } };
 /** One built-in skill (arca-skills catalog), bilingual. */
 export type SkillEntry = {
   id: string; nameKo: string; nameEn: string; blurbKo: string; blurbEn: string;
@@ -540,6 +554,10 @@ export interface DesktopData {
   brainPeople?(): Promise<BrainPerson[]>;
   /** GET /v3/brain/promises: promise counts by state. */
   promiseCounts?(): Promise<PromiseCounts>;
+  /** POST /v3/chat/threads/{id}/asks/{askId}: mark done, drop or edit one ask; the thread's asks after it. */
+  actOnAsk?(threadId: string, askId: string, action: AskAction): Promise<{ asks: ChatAsk[] }>;
+  /** GET /v3/chat/asks: Arca's open asks across every chat, a due date first. */
+  listOpenAsks?(): Promise<ChatAsk[]>;
   /** GET /v3/skills: the built-in skill catalog. */
   skillCatalog?(): Promise<SkillEntry[]>;
   /** The macOS share menu (Messages, Mail, AirDrop…) for a piece of text. */

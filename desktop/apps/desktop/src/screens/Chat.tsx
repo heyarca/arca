@@ -2,6 +2,7 @@ import { imeActive, useRegisterCommands } from "../data/commandPalette";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
+import { AskChecklist } from "../components/AskChecklist";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
 import { DROP_FILES_EVENT, noteDraft } from "../data/sidebarDrafts";
@@ -468,7 +469,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
   };
   const forkFrom = useCallback((run: string) => forkRef.current(run), []);
   // What this chat was asked, oldest first, for ↑ recall. Messages of other senders and plan runs are skipped.
-  const promptHistory = useMemo(() => stored.flatMap(m => m.role === "user" && !m.briefing && m.markdown.trim() && !m.markdown.startsWith(PLAN_PROMPT) ? [m.markdown] : [])
+  const promptHistory = useMemo(() => stored.flatMap(m => m.role === "user" && !m.briefing && !m.sender && m.markdown.trim() && !m.markdown.startsWith(PLAN_PROMPT) ? [m.markdown] : [])
     .filter((text, i, all) => text !== all[i - 1]), [stored]);
   const queuedRuns = stored.flatMap((m) => m.delivery === "queued" && m.runId ? [m.runId] : []);
   // `/diff` and `/commit` press the thread card's own button, so they follow its enabled state.
@@ -628,6 +629,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           }}>{t("stashRestore")}</button>
           <button type="button" aria-label={t("stashDelete")} onClick={() => setStashed(stash.remove(item.id))}>{t("stashDeleteShort")}</button>
         </li>)}</ul>}
+        {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.asks?.length && data.actOnAsk ? <AskChecklist key={chat.selectedId} asks={chat.detail.asks}
+          act={async (askId, action) => { const id = chat.selectedId!; await data.actOnAsk!(id, askId, action); await chat.refresh(id).catch(() => {}); }} /> : null}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
           onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
@@ -697,7 +700,8 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
           onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
-        {!briefingThread && message.role === "user" && (!message.delivery || message.delivery === "sending" && !message.attachments?.length) && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
+        {message.sender === "arca" && <small className="queue-controls">{t("askFollowUpSent")}</small>}
+        {!briefingThread && message.role === "user" && !message.sender && (!message.delivery || message.delivery === "sending" && !message.attachments?.length) && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
         {workingSince && <WorkingRow since={workingSince} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
         {checkpoint}
