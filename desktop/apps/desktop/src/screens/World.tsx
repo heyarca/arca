@@ -3,11 +3,10 @@ import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { Sample } from "../components/Sample";
 import { WorldFloor } from "../components/WorldFloor";
-import { WorldScene } from "../components/WorldScene";
 import type { DesktopData, PromiseCounts } from "../data/contract";
 import type { HarnessData, RunListItem } from "../data/harness";
 import { useLocalToday, localDateOffset, type MeetingRow } from "../data/localMeetings";
-import { progress, REPAIRS, type ProgressSource, type RepairId } from "../data/progress";
+import { levelOf, progress, REPAIRS, type ProgressSource, type RepairId } from "../data/progress";
 import { samples } from "../data/samples";
 import { useSource } from "../data/useSource";
 import { useWorldAgents } from "../data/useWorldAgents";
@@ -19,10 +18,10 @@ import "../styles/insights.css";
 import "../styles/connect.css";
 import "../styles/world.css";
 
-// World: the city my Arca runs. Each project is a department with the agents working in it (from the
-// daemon's threads and sub-agents), then my Arca's level and what it earned. The Arca grows from real
+// World: the office my Arca runs. One shared floor with a desk zone per project and the agents working
+// in it (from the daemon's threads and sub-agents), then my Arca's level and what it earned. The Arca grows from real
 // counts on this Mac (chats, active days, recordings, finished runs, kept promises); a source this host
-// cannot read is left out, never shown as zero. Each level repairs a piece of the world. Explore, at the
+// cannot read is left out, never shown as zero. Each level repairs a piece of the world (its list below). Explore, at the
 // bottom, is other Arcas' skill books: made-up samples bundled here (no sign-in, no network), tagged.
 const SOURCE_KEYS: Record<ProgressSource, StringKey> = {
   chats: "worldSourceChats", days: "worldSourceDays", recordings: "worldSourceRecordings", runs: "worldSourceRuns", promises: "worldSourcePromises",
@@ -69,8 +68,8 @@ function useCountUp(target: number) {
   return shown;
 }
 
-export function World({ data, chat, harness, seed = "local", onTry, onOpen }: {
-  data: DesktopData; chat: ReturnType<typeof useChat>; harness?: HarnessData; seed?: string; onTry: (prompt: string) => void;
+export function World({ data, chat, harness, onTry, onOpen }: {
+  data: DesktopData; chat: ReturnType<typeof useChat>; harness?: HarnessData; onTry: (prompt: string) => void;
   /** Opens an agent's thread (a click on its little Arca). */
   onOpen?: (threadId: string) => void;
 }) {
@@ -124,31 +123,33 @@ export function World({ data, chat, harness, seed = "local", onTry, onOpen }: {
     runs: runs ? runs.filter(({ run }) => run.state === "succeeded").length : null,
     promises: promises ? promises.done : null,
   });
-  const level = useCountUp(grown.level);
+  // What is on screen comes from one counted XP total, so the level, the meter and "XP to level N+1"
+  // always agree, mid count-up included.
   const xp = useCountUp(grown.xp);
+  const shown = levelOf(xp);
   const nextRepair = REPAIRS.find((repair) => repair.level > grown.level);
   const example = samples(lang);
   const floorRows = Array.isArray(departments) ? departments.filter((department) => department.agents.length > 0) : [];
   const hasFloor = floorRows.length > 0;
+  const seen = (key: StringKey) => fill(key, { xp: number(shown.toNext), level: shown.level + 1 });
   return (
     <div className="insights world">
       <header className="insights-header"><h1>{t("world")}</h1></header>
       <section className="world-home" aria-label={t("worldMyArca")}>
-        <WorldScene level={grown.level} seed={seed} label={fill("worldSceneLabel", { level: grown.level })} onPaused={setScenePaused}>
-          {hasFloor ? <WorldFloor departments={floorRows} onOpen={onOpen} overlaps={threadMap?.overlaps} /> : undefined}
-        </WorldScene>
+        <WorldFloor departments={floorRows} onOpen={onOpen} overlaps={threadMap?.overlaps} onPaused={setScenePaused}
+          label={fill("worldSceneLabel", { level: grown.level })} />
         {!hasFloor && departments !== undefined && <p className="world-empty-hint">{t("worldEmptyHint")}</p>}
         {ready && <div className="world-level">
           <div className="world-level-main">
             <p className="world-level-head">
               <span className="world-level-name">{t("worldMyArca")}</span>
-              <span className="world-level-value" aria-label={fill("worldLevel", { level: grown.level })}>{fill("worldLevel", { level: number(level) })}</span>
+              <span className="world-level-value" aria-label={fill("worldLevel", { level: grown.level })}>{fill("worldLevel", { level: number(shown.level) })}</span>
               <span className="world-level-xp">{fill("worldXp", { xp: number(xp) })}</span>
             </p>
             <span className="world-meter" role="progressbar" aria-label={fill("worldXpToNext", { xp: number(grown.toNext), level: grown.level + 1 })}
               aria-valuemin={0} aria-valuemax={grown.levelSpan} aria-valuenow={grown.intoLevel}>
-              <span style={{ width: `${Math.round(grown.intoLevel / grown.levelSpan * 100)}%` }} /></span>
-            <p className="world-level-next">{fill("worldXpToNext", { xp: number(grown.toNext), level: grown.level + 1 })}
+              <span style={{ width: `${Math.round(shown.intoLevel / shown.levelSpan * 100)}%` }} /></span>
+            <p className="world-level-next">{seen("worldXpToNext")}
               {t("actionsUi.separator")}{nextRepair ? fill("worldNextRepair", { repair: t(REPAIR_KEYS[nextRepair.id]) }) : t("worldAllRepaired")}</p>
           </div>
           <div className="world-streak" role="group" aria-label={t("worldStreak")}>

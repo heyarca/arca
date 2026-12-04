@@ -1,19 +1,21 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, RefObject } from "react";
 import type { ThreadOverlap, WorldAgent, WorldDepartment } from "../data/contract";
-import { cellOf, columnsFor, lots, modelShort, placeAgents, yardRows } from "../data/worldAgents";
-import type { Lot, Place } from "../data/worldAgents";
+import { lots, modelShort } from "../data/worldAgents";
+import type { Lot } from "../data/worldAgents";
+import { hopFor, officeLayout, spotOf } from "../data/worldOffice";
+import type { Office, Seat, Zone } from "../data/worldOffice";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { ArcaPet } from "./ArcaPet";
 import { MiniArca, WorldTints } from "./MiniArca";
-import { random } from "./WorldScene";
 import "../styles/world-floor.css";
 
-// World's floor: one lot per project, each with a building, its desks and a bench. Agents are little
-// Arcas that stand where their status puts them and walk (one transform) when it changes. The floor
-// holds only {department, agent, position, state}; what an agent said last comes from the daemon's
-// row and is shown in the hover card, so nothing here re-renders per frame.
+// World's floor: one shared, minimal office. Each project is a desk zone; my Arca, a "needs you" spot
+// and a coffee corner are shared. Agents are little Arcas that sit where their status puts them and hop
+// (one transform, a few squash-and-stretch hops) when it changes. The floor holds only {zone, agent,
+// position, state}; what an agent said last comes from the daemon's row and is shown in the hover card,
+// so nothing here re-renders per frame. Ambient life is CSS transforms only and still under reduced motion.
 
 const ROLE_KEYS: Record<WorldAgent["role"], StringKey> = {
   builder: "worldRoleBuilder", reviewer: "worldRoleReviewer", content: "worldRoleContent", researcher: "worldRoleResearcher", ops: "worldRoleOps",
@@ -21,6 +23,13 @@ const ROLE_KEYS: Record<WorldAgent["role"], StringKey> = {
 const STATE_KEYS: Record<WorldAgent["status"], StringKey> = {
   working: "worldStateWorking", approval: "worldStateApproval", failed: "worldStateFailed", done: "worldStateDone", idle: "worldStateIdle",
 };
+const TALLY: { status: WorldAgent["status"]; key: StringKey }[] = [
+  { status: "working", key: "worldStateWorking" }, { status: "approval", key: "worldStateApproval" },
+  { status: "failed", key: "worldStateFailed" }, { status: "done", key: "worldStateDone" },
+];
+
+const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const distance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** How long an agent has been at it: "Just started", "12 min in", "1 h 5 min in". */
 function elapsed(agent: WorldAgent, now: number, t: (key: StringKey) => string) {
@@ -32,46 +41,89 @@ function elapsed(agent: WorldAgent, now: number, t: (key: StringKey) => string) 
   return t("worldHours").replace("{hours}", String(Math.floor(minutes / 60))).replace("{minutes}", String(minutes % 60));
 }
 
-/** The building behind a lot: a broken tower from the lot's id, with a window lit per working agent. */
-const Facade = memo(function Facade({ seed, lit }: { seed: string; lit: number }) {
-  const shape = useMemo(() => {
-    const next = random(seed);
-    const w = 200, h = 74;
-    const left = 14 + next() * 20, right = w - 14 - next() * 20;
-    const topL = 8 + next() * 16, topR = 8 + next() * 30, notch = 0.3 + next() * 0.4;
-    const points = [[left, h], [left, topL], [left + (right - left) * notch, topL - 3], [left + (right - left) * (notch + 0.12), topR + 6], [right, topR], [right, h]];
-    const windows: { x: number; y: number }[] = [];
-    for (let y = 26; y < h - 14; y += 14) for (let x = left + 12; x < right - 10; x += 16) if (next() > 0.2) windows.push({ x, y });
-    return { points: points.map(([a, b]) => `${a!.toFixed(1)},${b!.toFixed(1)}`).join(" "), windows, door: left + 8 };
-  }, [seed]);
-  return <svg className="lot-facade" viewBox="0 0 200 74" preserveAspectRatio="xMidYMax meet" aria-hidden="true" focusable="false">
-    <polygon points={shape.points} fill="var(--w-far)" />
-    <g fill="var(--w-light)">{shape.windows.map((w, i) => <rect key={i} x={w.x} y={w.y} width="5" height="7" rx="1" opacity={i < lit ? 0.95 : 0.1} />)}</g>
-    <rect x={shape.door} y="56" width="12" height="18" rx="5" fill="var(--w-mid)" />
-  </svg>;
-});
-
-function useYard(agents: readonly WorldAgent[], columns: number) {
-  const before = useRef<Record<string, Place>>({});
-  const known = useRef<Set<string> | null>(null);
-  const placed = useMemo(() => placeAgents(agents, before.current), [agents]);
-  const [walking, setWalking] = useState<ReadonlySet<string>>(new Set());
-  // Agents already on the floor when it opens do not walk in; later ones do, from the door.
-  const fresh = known.current ? agents.filter((a) => !known.current!.has(a.id)).map((a) => a.id) : [];
-  useLayoutEffect(() => {
-    const moved = Object.keys(placed).filter((id) => before.current[id] && (before.current[id].zone !== placed[id]!.zone || before.current[id].index !== placed[id]!.index));
-    before.current = placed;
-    known.current = new Set([...(known.current ?? []), ...agents.map((a) => a.id)]);
-    if (!moved.length && !fresh.length) return;
-    setWalking(new Set([...moved, ...fresh]));
-    const timer = window.setTimeout(() => setWalking(new Set()), 900);
-    return () => window.clearTimeout(timer);
-  }, [placed]);
-  return { placed, walking, fresh: new Set(fresh), rows: yardRows(placed, columns) };
+/** Paused while the page is hidden or the floor is scrolled away. */
+export function usePaused(target: RefObject<Element | null>) {
+  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const update = () => setHidden(document.visibilityState === "hidden");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  useEffect(() => {
+    const node = target.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setAway(!entry?.isIntersecting));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [target]);
+  return hidden || away;
 }
 
-function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, onTip, clash }: {
-  agent: WorldAgent; place: Place; deskRows: number; columns: number; walking: boolean; entering: boolean;
+/** The floor's width in px (960 where nothing can be measured). */
+function useWidth(target: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(960);
+  useLayoutEffect(() => {
+    const node = target.current;
+    if (!node) return;
+    const read = () => { const next = Math.round(node.clientWidth); if (next > 0) setWidth((was) => Math.abs(was - next) < 4 ? was : next); };
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [target]);
+  return width;
+}
+
+type Hop = { ms: number; hops: number };
+
+/**
+ * Who hops, and when. An agent that changes spot (its desk to "needs you" and back) or arrives after the
+ * floor opened hops there; my Arca hops to the desk of anyone who starts working, then back. Nothing
+ * hops under reduced motion, and agents already on the floor when it opens do not.
+ */
+function useHops(agents: readonly WorldAgent[], office: Office) {
+  const before = useRef<Map<string, { spot: string; status: WorldAgent["status"]; x: number; y: number }> | null>(null);
+  const timers = useRef(new Set<number>());
+  const [hopping, setHopping] = useState<Record<string, Hop>>({});
+  const [captain, setCaptain] = useState<{ x: number; y: number; hop: Hop } | null>(null);
+  const [captainHop, setCaptainHop] = useState<Hop | null>(null);
+  const fresh = before.current && before.current.size > 0 ? agents.filter((a) => !before.current!.has(a.id)).map((a) => a.id) : [];
+  const later = (ms: number, run: () => void) => { const id = window.setTimeout(() => { timers.current.delete(id); run(); }, ms); timers.current.add(id); };
+  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = new Map(agents.map((a) => [a.id, { spot: spotOf(a.status), status: a.status, x: office.seats[a.id]?.x ?? 0, y: office.seats[a.id]?.y ?? 0 }]));
+    // The first agents to appear (the floor opening) are already there; they do not hop in.
+    if (!was || was.size === 0 || still()) return;
+    const moved: Record<string, Hop> = {};
+    let dispatch: Seat | undefined;
+    for (const agent of agents) {
+      const seat = office.seats[agent.id], old = was.get(agent.id);
+      if (!seat) continue;
+      if (!old) moved[agent.id] = hopFor(distance(office.captain, seat));
+      else if (old.spot !== spotOf(agent.status)) moved[agent.id] = hopFor(distance(seat, old));
+      if (agent.status === "working" && old?.status !== "working") dispatch ??= seat;
+    }
+    for (const [id, hop] of Object.entries(moved)) {
+      setHopping((now) => ({ ...now, [id]: hop }));
+      later(hop.ms + 150, () => setHopping((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== id))));
+    }
+    if (dispatch) {
+      const to = { x: Math.max(8, dispatch.x - office.cell * 0.6), y: dispatch.y + 6 };
+      const out = hopFor(distance(office.captain, to));
+      setCaptain({ ...to, hop: out });
+      setCaptainHop(out);
+      later(out.ms + 1100, () => { setCaptain(null); setCaptainHop(out); later(out.ms + 150, () => setCaptainHop(null)); });
+      later(out.ms + 150, () => setCaptainHop(null));
+    }
+  }, [agents, office]);
+  return { hopping, fresh: new Set(fresh), captain, captainHop };
+}
+
+function Agent({ agent, seat, from, hop, entering, open, tip, onTip, clash }: {
+  agent: WorldAgent; seat: Seat; from: { x: number; y: number }; hop?: Hop; entering: boolean;
   open?: (id: string) => void; tip: boolean; onTip: (id: string | null) => void;
   /** The other agent it collides with (same folder or file), by title. */
   clash?: string;
@@ -83,14 +135,14 @@ function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, 
     const id = requestAnimationFrame(() => requestAnimationFrame(() => setArrived(true)));
     return () => cancelAnimationFrame(id);
   }, [arrived]);
-  const cell = arrived ? cellOf(place, deskRows, columns) : { col: -1.4, row: 0 };
+  const at = arrived ? seat : from;
   const label = `${agent.title}, ${t(ROLE_KEYS[agent.role])}, ${t(STATE_KEYS[agent.status])}${agent.model ? `, ${modelShort(agent.model)}` : ""}${clash ? `, ${t("worldOverlapWith").replace("{title}", clash)}` : ""}`;
-  const now = tip ? Date.now() : 0;
-  const time = tip ? elapsed(agent, now, t) : null;
-  return <button type="button" className="agent" data-sub={agent.parentId ? "" : undefined} data-walking={walking || !arrived || undefined}
-    style={{ "--c": cell.col, "--r": cell.row } as CSSProperties} aria-label={label}
+  const time = tip ? elapsed(agent, Date.now(), t) : null;
+  const style = { "--x": at.x, "--y": at.y, ...(hop ? { "--hop-ms": `${hop.ms}ms`, "--hops": hop.hops } : {}) } as CSSProperties;
+  const roam = seat.visit ? { "--dx": seat.visit.dx, "--dy": seat.visit.dy, "--dur": `${seat.visit.dur}s`, "--delay": `${seat.visit.delay}s` } as CSSProperties : undefined;
+  return <button type="button" className="agent" data-sub={agent.parentId ? "" : undefined} data-hopping={hop ? "" : undefined} style={style} aria-label={label}
     onClick={() => open?.(agent.id)} onPointerEnter={() => onTip(agent.id)} onPointerLeave={() => onTip(null)} onFocus={() => onTip(agent.id)} onBlur={() => onTip(null)}>
-    <MiniArca agent={agent} />
+    <span className="agent-roam" data-visit={seat.visit ? "" : undefined} style={roam}><MiniArca agent={agent} /></span>
     {agent.status === "approval" || agent.status === "failed" ? <span className="beacon" data-kind={agent.status} /> : null}
     {tip && <span className="agent-tip" role="tooltip">
       <strong>{agent.title || t("worldUntitled")}</strong>
@@ -101,69 +153,84 @@ function Agent({ agent, place, deskRows, columns, walking, entering, open, tip, 
   </button>;
 }
 
-function LotView({ lot, open, overlaps = [] }: { lot: Lot; open?: (id: string) => void; overlaps?: readonly ThreadOverlap[] }) {
+function ZoneView({ zone }: { zone: Zone }) {
   const { t } = useLanguage();
-  const columns = columnsFor(lot.agents.length);
-  const { placed, walking, fresh, rows } = useYard(lot.agents, columns);
-  const [tip, setTip] = useState<string | null>(null);
-  const { deskRows, loungeRows, deskSlots } = rows;
-  const busy = new Set(lot.agents.filter((a) => a.status === "working").map((a) => placed[a.id]!.index));
-  const style = { "--cols": columns, "--rows": deskRows + loungeRows } as CSSProperties;
-  // Two agents that collide (one folder, or the same file) get a dashed line between them.
-  const here = new Map(lot.agents.map((a) => [a.id, a]));
-  const pairs = overlaps.filter(({ threads: [a, b] }) => here.has(a) && here.has(b) && placed[a] && placed[b]);
-  const clashOf = new Map(pairs.flatMap(({ threads: [a, b] }) => [[a, here.get(b)!.title], [b, here.get(a)!.title]] as const));
-  return <section className="lot" aria-label={lot.title ?? t("projectScratch")} style={style} data-waiting={lot.waiting > 0 || undefined}>
-    <header className="lot-sign">
-      <span className="lot-name">{lot.title ?? t("projectScratch")}</span>
-      {lot.working > 0 && <span className="lot-count" data-kind="working">{lot.working}</span>}
-      {lot.waiting > 0 && <span className="lot-count" data-kind="approval">{lot.waiting}</span>}
+  const lot = zone.lot;
+  const title = zone.kind === "project" ? lot!.title ?? t("worldNoProject")
+    : zone.kind === "captain" ? t("worldMyArca") : zone.kind === "needs" ? t("worldStateApproval") : t("worldLounge");
+  return <section className="zone" data-kind={zone.kind} data-waiting={lot && lot.waiting > 0 || undefined} aria-label={title}
+    style={{ left: zone.x, top: zone.y, width: zone.w, height: zone.h }}>
+    <header className="zone-sign">
+      <span className="zone-name">{title}</span>
+      {lot && lot.working > 0 && <span className="lot-count" data-kind="working">{lot.working}</span>}
+      {lot && lot.waiting > 0 && <span className="lot-count" data-kind="approval">{lot.waiting}</span>}
     </header>
-    <Facade seed={lot.id} lit={lot.working * 3} />
-    <div className="yard">
-      {Array.from({ length: deskSlots }, (_, i) => <span key={i} className="desk" data-on={busy.has(i) || undefined}
-        style={{ "--c": i % columns, "--r": Math.floor(i / columns) } as CSSProperties} />)}
-      {Array.from({ length: loungeRows }, (_, i) => <span key={`b${i}`} className="bench" style={{ "--r": deskRows + i } as CSSProperties} />)}
-      {lot.agents.map((agent) => <Agent key={agent.id} agent={agent} place={placed[agent.id]!} deskRows={deskRows} columns={columns}
-        walking={walking.has(agent.id)} entering={fresh.has(agent.id)} open={open} tip={tip === agent.id} onTip={setTip} clash={clashOf.get(agent.id)} />)}
-      {pairs.length > 0 && <svg className="overlap-lines" viewBox={`0 0 ${columns} ${deskRows + loungeRows}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        {pairs.map(({ threads: [a, b] }) => {
-          const from = cellOf(placed[a]!, deskRows, columns), to = cellOf(placed[b]!, deskRows, columns);
-          return <line key={a + b} data-overlap={`${a}:${b}`} x1={from.col + 0.5} y1={from.row + 0.3} x2={to.col + 0.5} y2={to.row + 0.3} />;
-        })}
-      </svg>}
-    </div>
-    {lot.hidden > 0 && <p className="lot-more">{t("worldMoreAgents").replace("{count}", String(lot.hidden))}</p>}
+    {lot && lot.hidden > 0 && <p className="lot-more">{t("worldMoreAgents").replace("{count}", String(lot.hidden))}</p>}
   </section>;
 }
 
-const TALLY: { status: WorldAgent["status"]; key: StringKey }[] = [
-  { status: "working", key: "worldStateWorking" }, { status: "approval", key: "worldStateApproval" },
-  { status: "failed", key: "worldStateFailed" }, { status: "done", key: "worldStateDone" },
-];
-
-/** The floor over the city: a header with the boss and the tally, the approvals waiting, then the lots. */
-export function WorldFloor({ departments, onOpen, sample, overlaps }: { departments: readonly WorldDepartment[]; onOpen?: (id: string) => void; sample?: boolean;
+/** The floor: a header with the tally and the approvals waiting, then the office itself. */
+export function WorldFloor({ departments, onOpen, sample, overlaps, label, onPaused }: {
+  departments: readonly WorldDepartment[]; onOpen?: (id: string) => void; sample?: boolean;
   /** Pairs of threads that collide (`GET /v3/chat/map`); drawn as a dashed line between the two agents. */
-  overlaps?: readonly ThreadOverlap[] }) {
+  overlaps?: readonly ThreadOverlap[];
+  /** The floor's accessible name. */
+  label?: string;
+  /** Reports when the floor is hidden or scrolled away, so the caller can stop reading. */
+  onPaused?: (paused: boolean) => void;
+}) {
   const { t } = useLanguage();
+  const root = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const paused = usePaused(root);
+  useEffect(() => onPaused?.(paused), [paused, onPaused]);
+  const width = useWidth(stage);
+  // Departments keep the place they first took, so a busy one does not make the others shuffle.
+  const order = useRef<string[]>([]);
   const floor = useMemo(() => lots(departments), [departments]);
-  const everyone = floor.lots.flatMap((lot) => lot.agents);
-  const count = (status: WorldAgent["status"]) => floor.lots.reduce((sum, lot) => sum + lot.agents.filter((a) => a.status === status).length, 0);
+  const placed = useMemo((): Lot[] => {
+    for (const lot of floor.lots) if (!order.current.includes(lot.id)) order.current.push(lot.id);
+    return [...floor.lots].sort((a, b) => order.current.indexOf(a.id) - order.current.indexOf(b.id));
+  }, [floor]);
+  const office = useMemo(() => officeLayout(placed, width), [placed, width]);
+  const everyone = useMemo(() => placed.flatMap((lot) => lot.agents), [placed]);
+  const { hopping, fresh, captain, captainHop } = useHops(everyone, office);
+  const [tip, setTip] = useState<string | null>(null);
+  const count = (status: WorldAgent["status"]) => everyone.filter((a) => a.status === status).length;
   const waiting = everyone.filter((a) => a.status === "approval");
-  return <div className="world-floor" data-sample={sample ? "" : undefined}>
+  // Two agents that collide (one folder, or the same file) get a dashed line between them.
+  const byId = new Map(everyone.map((a) => [a.id, a]));
+  const pairs = (overlaps ?? []).filter(({ threads: [a, b] }) => office.seats[a] && office.seats[b]);
+  const clashOf = new Map(pairs.flatMap(({ threads: [a, b] }) => [[a, byId.get(b)!.title], [b, byId.get(a)!.title]] as const));
+  const open = sample ? undefined : onOpen;
+  const spot = captain ?? office.captain;
+  const cap = { "--x": spot.x, "--y": spot.y, ...(captainHop ? { "--hop-ms": `${captainHop.ms}ms`, "--hops": captainHop.hops } : {}) } as CSSProperties;
+  const stageStyle = { height: office.height, "--cell": `${office.cell}px`, "--row": `${office.row}px`, "--body": `${office.body}px` } as CSSProperties;
+  return <div ref={root} className="world-floor" data-sample={sample ? "" : undefined} data-paused={paused || undefined}>
     <WorldTints />
-    <div className="floor-head">
-      <ArcaPet size="card" mood={waiting.length ? "listening" : "idle"} />
+    {!sample && <div className="floor-head">
       <div className="floor-tally" role="group" aria-label={t("worldFloor")}>
         {TALLY.map(({ status, key }) => count(status) > 0 && <span key={status} className="floor-chip" data-kind={status}><i />{t(key)} <b>{count(status)}</b></span>)}
         {everyone.length > 0 && TALLY.every(({ status }) => count(status) === 0) && <span className="floor-chip" data-kind="idle"><i />{t("worldStateIdle")} <b>{everyone.length}</b></span>}
       </div>
-    </div>
+    </div>}
     {waiting.length > 0 && !sample && <div className="floor-banner" role="status">
       {waiting.slice(0, 3).map((agent) => <button key={agent.id} type="button" onClick={() => onOpen?.(agent.id)}><i />{t("worldNeedsYou")}<strong>{agent.title}</strong></button>)}
     </div>}
-    <div className="lots">{floor.lots.map((lot) => <LotView key={lot.id} lot={lot} open={sample ? undefined : onOpen} overlaps={overlaps} />)}</div>
+    <div ref={stage} className="office" role={label ? "group" : undefined} aria-label={label} data-narrow={office.narrow || undefined} style={stageStyle}>
+      {office.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
+      {office.desks.map((desk, i) => <span key={i} className="desk" data-on={desk.on || undefined}
+        style={{ "--x": desk.x + 4, "--y": desk.y + (office.narrow ? 46 : 58) } as CSSProperties} />)}
+      <span className="captain" data-hopping={captainHop ? "" : undefined} style={cap}><span className="captain-body"><ArcaPet size="card" mood={waiting.length ? "listening" : "idle"} /></span></span>
+      {everyone.map((agent) => <Agent key={agent.id} agent={agent} seat={office.seats[agent.id]!} from={office.captain} hop={hopping[agent.id]}
+        entering={fresh.has(agent.id)} open={open} tip={tip === agent.id} onTip={setTip} clash={clashOf.get(agent.id)} />)}
+      {pairs.length > 0 && <svg className="overlap-lines" viewBox={`0 0 ${office.width} ${office.height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        {pairs.map(({ threads: [a, b] }) => {
+          const from = office.seats[a]!, to = office.seats[b]!;
+          return <line key={a + b} data-overlap={`${a}:${b}`} x1={from.x + office.cell / 2} y1={from.y + office.body / 2} x2={to.x + office.cell / 2} y2={to.y + office.body / 2} />;
+        })}
+      </svg>}
+    </div>
     {floor.hiddenLots > 0 && <p className="lot-more">{t("worldMoreLots").replace("{count}", String(floor.hiddenLots))}</p>}
   </div>;
 }

@@ -1261,6 +1261,8 @@
   "worldEmptyHint": "대화를 시작하면 일하는 에이전트가 여기에 나타나요.",
   "worldFloorSample": "일하는 에이전트",
   "worldFloorSampleHint": "에이전트가 일을 시작하면 이렇게 보여요.",
+  "worldNoProject": "프로젝트 없음",
+  "worldLounge": "커피 코너",
   "worldSkillBook": "스킬북",
   "modelBillingSubscription": "구독",
   "modelBillingMetered": "API 키/게이트웨이 (사용량 과금)",

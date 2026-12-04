@@ -1,5 +1,6 @@
 // Proof fixture for World's agent floor: a busy scene (every role and pose, two departments, a sub-agent)
-// or the empty one. ?lang=ko|en &theme=light|dark &scene=busy|empty &w=<css px> (a narrow column). Screenshots go to docs/world.
+// or the empty one. ?lang=ko|en &theme=light|dark &scene=busy|empty &w=<css px> (a narrow column) &flip=<ms>
+// (after that long, one working agent starts waiting for me and another starts working, so the hops can be seen). Screenshots go to docs/world.
 import { createRoot } from "react-dom/client";
 import { World } from "../src/screens/World";
 import type { ChatThread, WorldAgent, WorldDepartment } from "../src/data/contract";
@@ -37,15 +38,18 @@ const busy: WorldDepartment[] = [
   ] },
 ];
 const thread = (id: string): ChatThread => ({ id, title: id, createdAt: ago(60 * 24 * 3), updatedAt: ago(3), messages: [{ id: id + "m", role: "user", markdown: "hi", createdAt: ago(60 * 24 * 3) }] });
+const flipAt = Date.now() + Number(params.get("flip") ?? Infinity);
+const flipped = () => Date.now() >= flipAt;
+const flip = (departments: WorldDepartment[]) => departments.map((d) => ({ ...d, agents: d.agents.map((x) => x.id === "1" ? { ...x, status: "approval" as const } : x.id === "5" ? { ...x, status: "working" as const } : x) }));
 // Not fixtureData: that module pulls in vitest, which a browser page cannot load. World reads only these.
 const data = {
   listChatThreads: async () => ["a", "b", "c", "d"].map(thread),
-  worldAgents: async () => params.get("scene") === "empty" ? [] : busy,
+  worldAgents: async () => params.get("scene") === "empty" ? [] : flipped() ? flip(busy) : busy,
   promiseCounts: async () => ({ open: 1, done: 9, broken: 0, snoozed: 0 }),
 } as unknown as DesktopData;
 localStorage.setItem("appLanguage", lang);
 const width = params.get("w");
 if (width) document.getElementById("root")!.style.maxWidth = `${width}px`;
 document.documentElement.dataset.appearance = params.get("theme") ?? "light";
-function View() { return <LanguageProvider><World data={data} chat={useChat(data)} onTry={() => {}} onOpen={() => {}} seed="proof" /></LanguageProvider>; }
+function View() { return <LanguageProvider><World data={data} chat={useChat(data)} onTry={() => {}} onOpen={() => {}} /></LanguageProvider>; }
 createRoot(document.getElementById("root")!).render(<View />);
