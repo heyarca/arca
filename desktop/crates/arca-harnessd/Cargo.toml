@@ -9,6 +9,7 @@ relay-e2e = ["arca-relay-link/loopback-test"]
 
 [dependencies]
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
 sha2 = "0.10"
 arca-audio = { path = "../arca-audio" }

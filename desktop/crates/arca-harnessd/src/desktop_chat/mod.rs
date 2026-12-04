@@ -12,6 +12,7 @@ mod picker;
 mod projects;
 mod questions;
 mod setup;
+mod skill_links;
 mod talk;
 mod terminal;
 mod threads;
@@ -261,6 +262,10 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
+        .route(
+            "/v3/chat/skill-links",
+            get(skill_links::list).post(skill_links::link),
+        )
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))

@@ -1,6 +1,19 @@
 //! Projects: real folders the chat can work in, through the engine's own project records.
 use super::*;
 
+/// Current workspace for an explicitly selected, active T3 project.
+pub(super) async fn visible_workspace(s: &App, id: &str) -> Result<String> {
+    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    shell["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == id && p["archivedAt"].is_null())
+        .and_then(|p| p["workspaceRoot"].as_str())
+        .map(str::to_owned)
+        .ok_or(Failure("unknown project"))
+}
+
 /// Projects the person added, newest first. The scratch project behind plain chats is not one.
 pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
     let scratch = s
