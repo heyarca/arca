@@ -96,7 +96,7 @@ final class NotchPanel {
         if model.expanded {
             // While a message is being typed the panel stays, wherever the pointer goes.
             if inside || model.typing { closeTimer?.invalidate(); closeTimer = nil } else { scheduleClose() }
-        } else if inside, !model.dropping {
+        } else if inside, !model.dropping, model.meetingPrompt == nil {
             if openTimer == nil {
                 openTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated { self?.setExpanded(true) }

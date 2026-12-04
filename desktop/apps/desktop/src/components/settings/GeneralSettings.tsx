@@ -34,6 +34,7 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
   const settings = useLoad<EngineSettings>(admin ? () => admin.settings() : undefined);
   const login = useLoad<boolean>(system ? () => system.loginItem() : undefined);
   const notch = useLoad<boolean>(system?.notch ? () => system.notch!.enabled() : undefined);
+  const askMeetings = useLoad<boolean>(system?.notch?.meetingPrompt ? () => system.notch!.meetingPrompt!() : undefined);
   const updates = useLoad<UpdateStatus>(system ? () => system.updates.status() : undefined);
   const captain = data.captainSettings;
   const worktrees = useLoad<{ worktreeWhenBusy: boolean }>(captain ? () => captain.read() : undefined);
@@ -64,6 +65,8 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
         onSave={async next => { login.setValue(await system.setLoginItem(next)); }} />
       {system.notch && <Switch label={t("saNotch")} note={t("saNotchNote")} value={notch.value}
         onSave={async next => { notch.setValue(await system.notch!.setEnabled(next)); }} />}
+      {system.notch?.setMeetingPrompt && notch.value !== false && <Switch label={t("saNotchMeetings")} note={t("saNotchMeetingsNote")}
+        value={askMeetings.value} onSave={async next => { askMeetings.setValue(await system.notch!.setMeetingPrompt!(next)); }} />}
       {up && <>
         <div className="sa-row"><span>{t("saVersion")}<small>{up.version}{up.checkedAt ? ` · ${t("saCheckedAt").replace("{time}", dateAndTime(new Date(up.checkedAt).toISOString(), lang))}` : ""}</small></span>
           <button type="button" className="button" disabled={checking || !up.feed} onClick={async () => {

@@ -39,7 +39,7 @@ export function MessageAttachments({ items, src }: { items: ChatAttachment[]; sr
   </>;
 }
 
-function ImagePreview({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
+export function ImagePreview({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
   const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);

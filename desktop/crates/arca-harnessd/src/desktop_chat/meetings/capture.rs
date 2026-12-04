@@ -8,6 +8,15 @@ pub(super) struct Active {
     id: Uuid,
     recording: Recording,
 }
+impl Active {
+    /// The meeting this recording becomes, and how far into it the recording is now.
+    pub(super) fn position(&self) -> (Uuid, u64) {
+        (
+            self.id,
+            self.recording.snapshot().elapsed.as_millis() as u64,
+        )
+    }
+}
 fn recorder(system: bool) -> Recording {
     Recording::new(
         Box::<CpalMicrophone>::default(),

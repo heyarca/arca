@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld(
       notch: {
         enabled: () => ipcRenderer.invoke("arca:notch"),
         setEnabled: on => ipcRenderer.invoke("arca:notch", on),
+        meetingPrompt: () => ipcRenderer.invoke("arca:notch-meeting-prompt"),
+        setMeetingPrompt: on => ipcRenderer.invoke("arca:notch-meeting-prompt", on),
         setCharacter: hex => { void ipcRenderer.invoke("arca:notch-character", hex); },
         onOpenMeeting: listener => {
           const forward = (_event: IpcRendererEvent, id: unknown) => { if (typeof id === "string") listener(id); };

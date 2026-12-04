@@ -89,6 +89,9 @@ export type SystemData = {
 export type NotchData = {
   enabled(): Promise<boolean>;
   setEnabled(on: boolean): Promise<boolean>;
+  /** "Ask when a meeting starts": the notch's "Should Arca listen?" when a call begins. Absent on older shells. */
+  meetingPrompt?(): Promise<boolean>;
+  setMeetingPrompt?(on: boolean): Promise<boolean>;
   /** The saved character color as #rrggbb, or null for the original art: the notch draws the same Arca. */
   setCharacter?(hex: string | null): void;
   onOpenMeeting(listener: (meetingId: string) => void): () => void;

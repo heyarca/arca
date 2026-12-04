@@ -143,6 +143,8 @@ function openChatThread(thread: string): void {
 }
 
 const notchFile = () => join(app.getPath("userData"), "notch");
+// "Ask when a meeting starts" (the notch's "Should Arca listen?"): on unless turned off, like the notch.
+const meetingPromptFile = () => join(app.getPath("userData"), "notch-meeting-prompt");
 function notchLanguage(): "ko" | "en" { return (alertLanguage ?? app.getLocale()).startsWith("ko") ? "ko" : "en"; }
 
 /** Starts or stops the notch helper to match the setting and the daemon. */
@@ -158,7 +160,7 @@ function syncNotch(): void {
   const found = resolveNotch({ isPackaged: app.isPackaged, resourcesPath: app.isPackaged ? process.resourcesPath : null, env: process.env, appPath: app.getAppPath() });
   if (!found) { log("no notch helper; Arca stays out of the notch"); return; }
   const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(), color: notchColor,
-    onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
+    askMeetings: notchEnabled(meetingPromptFile()), onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
   control.child.once("exit", (code, signal) => {
     if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
   });
@@ -266,6 +268,14 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (typeof value !== "boolean") throw new Error("invalid preference");
     saveNotchEnabled(notchFile(), value);
     syncNotch();
+    return value;
+  });
+  ipcMain.handle("arca:notch-meeting-prompt", (event, value?: unknown) => {
+    trusted(event);
+    if (value === undefined) return notchEnabled(meetingPromptFile());
+    if (typeof value !== "boolean") throw new Error("invalid preference");
+    saveNotchEnabled(meetingPromptFile(), value);
+    notch?.setAskMeetings(value);
     return value;
   });
   ipcMain.handle("arca:notch-character", (event, value: unknown) => {
