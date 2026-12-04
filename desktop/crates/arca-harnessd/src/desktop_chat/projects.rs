@@ -17,12 +17,16 @@ impl From<Failure> for VisibleWorkspaceError {
 impl IntoResponse for VisibleWorkspaceError {
     fn into_response(self) -> Response {
         match self {
-            Self::NotFound => {
-                (StatusCode::NOT_FOUND, Json(json!({"code":"notFound"}))).into_response()
-            }
-            Self::RootUnavailable => {
-                (StatusCode::CONFLICT, Json(json!({"code":"unavailable"}))).into_response()
-            }
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"code":"notFound","message":"project not found"})),
+            )
+                .into_response(),
+            Self::RootUnavailable => (
+                StatusCode::CONFLICT,
+                Json(json!({"code":"unavailable","message":"project folder unavailable"})),
+            )
+                .into_response(),
             Self::Unavailable(failure) => failure.into_response(),
         }
     }
@@ -382,7 +386,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 serde_json::from_slice::<Value>(&body).unwrap(),
-                json!({"code":"notFound"})
+                json!({"code":"notFound","message":"project not found"})
             );
         }
     }

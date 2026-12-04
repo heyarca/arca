@@ -93,7 +93,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({"code":"unavailable"})
+            json!({"code":"unavailable","message":"project folder unavailable"})
         );
     }
 }
