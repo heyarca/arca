@@ -1,28 +1,70 @@
 //! Projects: real folders the chat can work in, through the engine's own project records.
 use super::*;
 
-/// Current workspace for an explicitly selected, active T3 project.
-pub(super) async fn visible_workspace(s: &App, id: &str) -> Result<String> {
+#[derive(Debug)]
+pub(super) enum VisibleWorkspaceError {
+    NotFound,
+    RootUnavailable,
+    Unavailable(Failure),
+}
+
+impl From<Failure> for VisibleWorkspaceError {
+    fn from(failure: Failure) -> Self {
+        Self::Unavailable(failure)
+    }
+}
+
+impl IntoResponse for VisibleWorkspaceError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NotFound => {
+                (StatusCode::NOT_FOUND, Json(json!({"code":"notFound"}))).into_response()
+            }
+            Self::RootUnavailable => {
+                (StatusCode::CONFLICT, Json(json!({"code":"unavailable"}))).into_response()
+            }
+            Self::Unavailable(failure) => failure.into_response(),
+        }
+    }
+}
+
+/// Current workspace for a project that the desktop project picker can show.
+pub(super) async fn visible_workspace(
+    s: &App,
+    id: &str,
+) -> std::result::Result<String, VisibleWorkspaceError> {
+    let scratch = scratch_id(&s.rpc().await?).await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+    selected_workspace(&shell, &scratch, id).map(str::to_owned)
+}
+
+fn selected_workspace<'a>(
+    shell: &'a Value,
+    scratch: &str,
+    id: &str,
+) -> std::result::Result<&'a str, VisibleWorkspaceError> {
     shell["projects"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|p| p["id"] == id && p["archivedAt"].is_null())
+        .find(|p| p["id"] == id && selectable_project(p, scratch))
         .and_then(|p| p["workspaceRoot"].as_str())
+        .ok_or(VisibleWorkspaceError::NotFound)
+}
+
+async fn scratch_id(rpc: &T3Client) -> Result<String> {
+    let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    scratch["projectId"]
+        .as_str()
         .map(str::to_owned)
-        .ok_or(Failure("unknown project"))
+        .ok_or(Failure("invalid scratch project"))
 }
 
 /// Projects the person added, newest first. The scratch project behind plain chats is not one.
 pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
-    let scratch = s
-        .rpc()
-        .await?
-        .unary("projects.ensureScratch", &json!({}))
-        .await?;
+    let scratch = scratch_id(&s.rpc().await?).await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    Ok(Json(json!(rows(&shell, &scratch["projectId"]))))
+    Ok(Json(json!(rows(&shell, &scratch))))
 }
 
 fn project_row(p: &Value) -> Value {
@@ -44,12 +86,16 @@ fn worktree_branch(root: &str) -> Option<String> {
         .filter(|b| !b.is_empty() && b != "HEAD")
 }
 
-fn rows(shell: &Value, scratch: &Value) -> Vec<Value> {
+fn selectable_project(project: &Value, scratch: &str) -> bool {
+    project["id"].as_str().is_some_and(|id| id != scratch) && project["archivedAt"].is_null()
+}
+
+fn rows(shell: &Value, scratch: &str) -> Vec<Value> {
     let mut rows = shell["projects"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|p| p["id"] != *scratch && p["archivedAt"].is_null())
+        .filter(|p| selectable_project(p, scratch))
         .map(project_row)
         .collect::<Vec<_>>();
     rows.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
@@ -69,9 +115,9 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
     }
     let root = path.canonicalize()?.to_string_lossy().into_owned();
     let rpc = s.rpc().await?;
-    let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    let scratch = scratch_id(&rpc).await?;
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    if let Some(found) = rows(&shell, &scratch["projectId"])
+    if let Some(found) = rows(&shell, &scratch)
         .into_iter()
         .find(|p| p["workspaceRoot"] == root)
     {
@@ -315,6 +361,32 @@ pub(super) async fn open_editor(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn skill_links_refuse_scratch_archived_and_unknown_project_ids() {
+        let shell = json!({"projects":[
+            {"id":"normal","workspaceRoot":"/normal","archivedAt":null},
+            {"id":"scratch","workspaceRoot":"/scratch","archivedAt":null},
+            {"id":"archived","workspaceRoot":"/archived","archivedAt":"2000-01-01"},
+        ]});
+        assert_eq!(
+            selected_workspace(&shell, "scratch", "normal").unwrap(),
+            "/normal"
+        );
+        for id in ["scratch", "archived", "unknown", "/normal"] {
+            let response = selected_workspace(&shell, "scratch", id)
+                .unwrap_err()
+                .into_response();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{id}");
+            let body = axum::body::to_bytes(response.into_body(), 256)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"code":"notFound"})
+            );
+        }
+    }
+
     #[test]
     fn a_base_branch_must_be_one_the_engine_listed_as_local() {
         let refs = json!({"refs":[
@@ -389,7 +461,7 @@ mod tests {
             {"id":"s","title":"Scratch","workspaceRoot":"/s","archivedAt":null,"createdAt":"2026-12-01T00:00:00Z"},
             {"id":"r","title":"repo","workspaceRoot":"/r","archivedAt":null,"createdAt":"2026-12-01T01:00:00Z"},
             {"id":"x","title":"old","workspaceRoot":"/x","archivedAt":"2026-12-01T02:00:00Z","createdAt":"2026-11-01T00:00:00Z"}]});
-        let r = rows(&shell, &json!("s"));
+        let r = rows(&shell, "s");
         assert_eq!(r.len(), 1);
         assert_eq!(r[0]["id"], "r");
     }

@@ -25,7 +25,15 @@ async fn root(s: &App, q: &Scope) -> Result<Option<PathBuf>> {
         let p = s.detail(id).await?;
         projects::folder(s, &p).await?
     } else if let Some(id) = &q.project {
-        projects::visible_workspace(s, id).await?
+        let shell = s.engine().await?.read("/api/orchestration/shell").await?;
+        shell["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == **id && p["archivedAt"].is_null())
+            .and_then(|p| p["workspaceRoot"].as_str())
+            .ok_or(Failure("unknown project"))?
+            .to_owned()
     } else {
         return Ok(None);
     };

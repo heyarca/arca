@@ -12,6 +12,7 @@ use std::{
 
 const SOURCE: &str = ".agents/skills";
 const TARGET: &str = ".claude/skills";
+const MAX_SKILLS: usize = 500;
 const OPEN_DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -53,7 +54,7 @@ fn directory(parent: &OwnedFd, name: &str, create: bool) -> Result<Directory> {
     let open = || fs::openat(parent, name, OPEN_DIR, Mode::empty());
     let opened = match open() {
         Err(Errno::NOENT) if create => {
-            match fs::mkdirat(parent, name, Mode::from_raw_mode(0o777)) {
+            match fs::mkdirat(parent, name, Mode::from_raw_mode(0o755)) {
                 Ok(()) | Err(Errno::EXIST) => (),
                 Err(e) => return Err(e),
             }
@@ -96,16 +97,15 @@ pub(super) struct Workspace {
 
 impl Workspace {
     pub(super) fn open(path: PathBuf) -> Result<Self> {
-        // Only the T3 record may name a symlinked workspace. Once resolved, pin its
-        // physical directory and never follow symlinks when opening catalog directories.
-        if !path.is_absolute() {
+        // Arca records canonical project roots. Never resolve a replacement symlink.
+        // Containment assumes another writer does not move the opened directories or
+        // the project's ancestors during this request.
+        let mut parts = path.components();
+        if parts.next() != Some(Component::RootDir) {
             return Err(Errno::INVAL);
         }
-        let path = path
-            .canonicalize()
-            .map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
         let mut root = fs::open("/", OPEN_DIR, Mode::empty())?;
-        for component in path.components().skip(1) {
+        for component in parts {
             let Component::Normal(name) = component else {
                 return Err(Errno::INVAL);
             };
@@ -114,12 +114,19 @@ impl Workspace {
         Ok(Self { root, path })
     }
 
+    fn source_root(&self) -> Result<Option<OwnedFd>> {
+        let Directory::Open(agents) = directory(&self.root, ".agents", false)? else {
+            return Ok(None);
+        };
+        Ok(match directory(&agents, "skills", false)? {
+            Directory::Open(skills) => Some(skills),
+            Directory::Missing | Directory::Blocked => None,
+        })
+    }
+
     fn source_names(&self) -> Result<Vec<String>> {
         let mut names = Vec::new();
-        let Directory::Open(agents) = directory(&self.root, ".agents", false)? else {
-            return Ok(names);
-        };
-        let Directory::Open(skills) = directory(&agents, "skills", false)? else {
+        let Some(skills) = self.source_root()? else {
             return Ok(names);
         };
         for entry in Dir::read_from(&skills)? {
@@ -127,22 +134,35 @@ impl Workspace {
             let Ok(name) = entry.file_name().to_str() else {
                 continue;
             };
-            if !valid_name(name) {
-                continue;
-            }
-            let Directory::Open(skill) = directory(&skills, name, false)? else {
-                continue;
-            };
-            match fs::statat(&skill, "SKILL.md", AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
-                    names.push(name.to_owned());
+            if valid_name(name) && is_skill(&skills, name).unwrap_or(false) {
+                names.push(name.to_owned());
+                if names.len() == MAX_SKILLS {
+                    break;
                 }
-                Ok(_) | Err(Errno::NOENT) => (),
-                Err(e) => return Err(e),
             }
         }
         names.sort_unstable();
         Ok(names)
+    }
+
+    fn has_source(&self, name: &str) -> Result<bool> {
+        if !valid_name(name) {
+            return Ok(false);
+        }
+        let Some(skills) = self.source_root()? else {
+            return Ok(false);
+        };
+        if !is_skill(&skills, name)? {
+            return Ok(false);
+        }
+        // Case-insensitive volumes can open a differently spelled name. Check the
+        // directory entry spelling without opening or validating unrelated skills.
+        for entry in Dir::read_from(&skills)? {
+            if entry?.file_name().to_bytes() == name.as_bytes() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn targets(&self, create: bool) -> Result<Targets> {
@@ -165,60 +185,108 @@ impl Workspace {
         })
     }
 
+    fn status(&self, targets: &Targets, name: &str) -> Result<Status> {
+        Ok(match targets {
+            Targets::Missing => Status::Ready,
+            Targets::Shared => Status::Linked,
+            Targets::Conflict => Status::Conflict,
+            Targets::Directory(dir) => match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Err(Errno::NOENT) => Status::Ready,
+                Ok(stat) => {
+                    let source = Path::new(SOURCE).join(name);
+                    let relative = Path::new("../..").join(&source);
+                    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink
+                        && matches_link(dir, name, &relative, &self.path.join(&source))?
+                    {
+                        Status::Linked
+                    } else {
+                        Status::Conflict
+                    }
+                }
+                Err(e) => return Err(e),
+            },
+        })
+    }
+
     pub(super) fn list(&self) -> Result<Catalog> {
         let names = self.source_names()?;
         let mut skills = Vec::with_capacity(names.len());
-        if names.is_empty() {
-            return Ok(Catalog { skills });
-        }
-        let targets = self.targets(false)?;
-        for name in names {
-            let source = format!("{SOURCE}/{name}");
-            let target = format!("{TARGET}/{name}");
-            let status = match &targets {
-                Targets::Missing => Status::Ready,
-                Targets::Shared => Status::Linked,
-                Targets::Conflict => Status::Conflict,
-                Targets::Directory(dir) => {
-                    match fs::statat(dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-                        Err(Errno::NOENT) => Status::Ready,
-                        Ok(stat) => {
-                            let relative = Path::new("../..").join(&source);
-                            if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink
-                                && matches_link(dir, &name, &relative, &self.path.join(&source))?
-                            {
-                                Status::Linked
-                            } else {
-                                Status::Conflict
-                            }
-                        }
-                        Err(e) => return Err(e),
-                    }
+        if !names.is_empty() {
+            let targets = self.targets(false)?;
+            for name in names {
+                if let Ok(status) = self.status(&targets, &name) {
+                    skills.push(Skill::new(name, status));
                 }
-            };
-            skills.push(Skill {
-                name,
-                source,
-                target,
-                status,
-            });
+            }
         }
         Ok(Catalog { skills })
     }
 
     pub(super) fn link(&self, name: &str) -> Result<Option<Catalog>> {
-        if !valid_name(name) || !self.source_names()?.iter().any(|source| source == name) {
+        self.link_with_refresh(name, || self.list())
+    }
+
+    fn link_with_refresh(
+        &self,
+        name: &str,
+        refresh: impl FnOnce() -> Result<Catalog>,
+    ) -> Result<Option<Catalog>> {
+        if !self.has_source(name)? {
             return Ok(None);
         }
-        if let Targets::Directory(dir) = self.targets(true)? {
+        let targets = self.targets(true)?;
+        let status = if let Targets::Directory(dir) = &targets {
             let relative = Path::new("../..").join(SOURCE).join(name);
             // symlinkat will not replace any kind of existing directory entry.
-            match fs::symlinkat(&relative, &dir, name) {
-                Ok(()) | Err(Errno::EXIST) => (),
+            match fs::symlinkat(&relative, dir, name) {
+                Ok(()) => Status::Linked,
+                Err(Errno::EXIST) => self.status(&targets, name)?,
                 Err(e) => return Err(e),
             }
+        } else {
+            self.status(&targets, name)?
+        };
+        let selected = Skill::new(name.to_owned(), status);
+        Ok(Some(Catalog::after_link(selected, refresh())))
+    }
+}
+
+fn is_skill(parent: &OwnedFd, name: &str) -> Result<bool> {
+    let Directory::Open(skill) = directory(parent, name, false)? else {
+        return Ok(false);
+    };
+    match fs::statat(&skill, "SKILL.md", AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => Ok(FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile),
+        Err(Errno::NOENT) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+impl Skill {
+    fn new(name: String, status: Status) -> Self {
+        Self {
+            source: format!("{SOURCE}/{name}"),
+            target: format!("{TARGET}/{name}"),
+            name,
+            status,
         }
-        self.list().map(Some)
+    }
+}
+
+impl Catalog {
+    fn after_link(selected: Skill, refreshed: Result<Self>) -> Self {
+        // Never report a write failure just because reading the rest of the catalog failed.
+        let mut catalog = refreshed.unwrap_or(Self { skills: Vec::new() });
+        if let Err(index) = catalog
+            .skills
+            .binary_search_by(|row| row.name.cmp(&selected.name))
+        {
+            catalog.skills.truncate(MAX_SKILLS - 1);
+            catalog
+                .skills
+                .insert(index.min(catalog.skills.len()), selected);
+        }
+        catalog
     }
 }
 
@@ -408,26 +476,99 @@ mod tests {
     }
 
     #[test]
-    fn a_symlinked_workspace_path_resolves_to_the_real_project() {
-        let (temp, root) = project();
-        let source = add_skill(&root, "review");
-        let parent_alias = temp.path().join("parent-alias");
+    fn refuses_a_symlinked_workspace_component() {
+        let (_temp, root) = project();
+        let parent_alias = root.join("parent-alias");
         symlink(root.parent().unwrap(), &parent_alias).unwrap();
-        let workspace = Workspace::open(parent_alias.join("project")).unwrap();
-        assert_eq!(
-            statuses(&workspace.list().unwrap()),
-            [("review", &Status::Ready)]
+        assert!(Workspace::open(parent_alias.join("project")).is_err());
+        let root_alias = root.join("root-alias");
+        symlink(&root, &root_alias).unwrap();
+        assert!(Workspace::open(root_alias).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_skill_does_not_hide_or_block_other_skills() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, root) = project();
+        let blocked = add_skill(&root, "blocked");
+        add_skill(&root, "review");
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let can_read = fs::read_dir(&blocked).is_ok();
+        let workspace = Workspace::open(root.clone()).unwrap();
+        let preview = workspace.list();
+        let result = workspace.link("review");
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+        if !can_read {
+            assert_eq!(statuses(&preview.unwrap()), [("review", &Status::Ready)]);
+            assert_eq!(
+                statuses(&result.unwrap().unwrap()),
+                [("review", &Status::Linked)]
+            );
+        } else {
+            assert!(result.unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn the_catalog_is_bounded_and_post_includes_the_selected_skill() {
+        let (_temp, root) = project();
+        for i in 0..=MAX_SKILLS {
+            add_skill(&root, &format!("skill-{i:04}"));
+        }
+        let workspace = Workspace::open(root.clone()).unwrap();
+        let preview = workspace.list().unwrap();
+        assert_eq!(preview.skills.len(), MAX_SKILLS);
+        let omitted = (0..=MAX_SKILLS)
+            .map(|i| format!("skill-{i:04}"))
+            .find(|name| !preview.skills.iter().any(|skill| skill.name == *name))
+            .unwrap();
+        let result = workspace.link(&omitted).unwrap().unwrap();
+        assert_eq!(result.skills.len(), MAX_SKILLS);
+        assert!(
+            result
+                .skills
+                .iter()
+                .any(|skill| skill.name == omitted && skill.status == Status::Linked)
         );
-        assert_eq!(
-            statuses(&workspace.link("review").unwrap().unwrap()),
-            [("review", &Status::Linked)]
-        );
-        let target = root.join(TARGET).join("review");
-        assert_eq!(
-            fs::read_link(&target).unwrap(),
-            Path::new("../../.agents/skills/review")
-        );
-        assert_eq!(target.canonicalize().unwrap(), source);
+    }
+
+    #[test]
+    fn link_success_survives_a_failed_refresh() {
+        let (_temp, root) = project();
+        add_skill(&root, "review");
+        let workspace = Workspace::open(root.clone()).unwrap();
+        let result = workspace
+            .link_with_refresh("review", || Err(Errno::ACCESS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(statuses(&result), [("review", &Status::Linked)]);
+        assert!(root.join(TARGET).join("review").is_symlink());
+    }
+
+    #[test]
+    fn claude_directories_do_not_gain_write_permissions_for_group_or_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, root) = project();
+        add_skill(&root, "review");
+        let workspace = Workspace::open(root.clone()).unwrap();
+        workspace.link("review").unwrap().unwrap();
+        let claude = root.join(".claude");
+        let skills = root.join(TARGET);
+        for directory in [&claude, &skills] {
+            assert_eq!(
+                fs::metadata(directory).unwrap().permissions().mode() & 0o022,
+                0
+            );
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        add_skill(&root, "build");
+        workspace.link("build").unwrap().unwrap();
+        for directory in [&claude, &skills] {
+            assert_eq!(
+                fs::metadata(directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
     }
 
     #[test]
