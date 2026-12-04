@@ -37,6 +37,8 @@ struct Skill {
 #[derive(Debug, Serialize)]
 pub(super) struct Catalog {
     skills: Vec<Skill>,
+    partial: bool,
+    truncated: bool,
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -124,25 +126,33 @@ impl Workspace {
         })
     }
 
-    fn source_names(&self) -> Result<Vec<String>> {
+    fn source_names(&self) -> Result<(Vec<String>, bool, bool)> {
         let mut names = Vec::new();
+        let mut partial = false;
+        let mut truncated = false;
         let Some(skills) = self.source_root()? else {
-            return Ok(names);
+            return Ok((names, partial, truncated));
         };
         for entry in Dir::read_from(&skills)? {
             let entry = entry?;
             let Ok(name) = entry.file_name().to_str() else {
                 continue;
             };
-            if valid_name(name) && is_skill(&skills, name).unwrap_or(false) {
-                names.push(name.to_owned());
-                if names.len() == MAX_SKILLS {
+            if !valid_name(name) {
+                continue;
+            }
+            match is_skill(&skills, name) {
+                Ok(true) if names.len() == MAX_SKILLS => {
+                    truncated = true;
                     break;
                 }
+                Ok(true) => names.push(name.to_owned()),
+                Ok(false) => (),
+                Err(_) => partial = true,
             }
         }
         names.sort_unstable();
-        Ok(names)
+        Ok((names, partial, truncated))
     }
 
     fn has_source(&self, name: &str) -> Result<bool> {
@@ -209,17 +219,22 @@ impl Workspace {
     }
 
     pub(super) fn list(&self) -> Result<Catalog> {
-        let names = self.source_names()?;
+        let (names, mut partial, truncated) = self.source_names()?;
         let mut skills = Vec::with_capacity(names.len());
         if !names.is_empty() {
             let targets = self.targets(false)?;
             for name in names {
-                if let Ok(status) = self.status(&targets, &name) {
-                    skills.push(Skill::new(name, status));
+                match self.status(&targets, &name) {
+                    Ok(status) => skills.push(Skill::new(name, status)),
+                    Err(_) => partial = true,
                 }
             }
         }
-        Ok(Catalog { skills })
+        Ok(Catalog {
+            skills,
+            partial,
+            truncated,
+        })
     }
 
     pub(super) fn link(&self, name: &str) -> Result<Option<Catalog>> {
@@ -276,15 +291,25 @@ impl Skill {
 impl Catalog {
     fn after_link(selected: Skill, refreshed: Result<Self>) -> Self {
         // Never report a write failure just because reading the rest of the catalog failed.
-        let mut catalog = refreshed.unwrap_or(Self { skills: Vec::new() });
-        if let Err(index) = catalog
+        let mut catalog = refreshed.unwrap_or(Self {
+            skills: Vec::new(),
+            partial: true,
+            truncated: false,
+        });
+        match catalog
             .skills
             .binary_search_by(|row| row.name.cmp(&selected.name))
         {
-            catalog.skills.truncate(MAX_SKILLS - 1);
-            catalog
-                .skills
-                .insert(index.min(catalog.skills.len()), selected);
+            Ok(_) => (),
+            Err(index) => {
+                if catalog.skills.len() == MAX_SKILLS {
+                    catalog.skills.truncate(MAX_SKILLS - 1);
+                    catalog.truncated = true;
+                }
+                catalog
+                    .skills
+                    .insert(index.min(catalog.skills.len()), selected);
+            }
         }
         catalog
     }
@@ -512,12 +537,18 @@ mod tests {
     #[test]
     fn the_catalog_is_bounded_and_post_includes_the_selected_skill() {
         let (_temp, root) = project();
-        for i in 0..=MAX_SKILLS {
+        for i in 0..MAX_SKILLS {
             add_skill(&root, &format!("skill-{i:04}"));
         }
         let workspace = Workspace::open(root.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(workspace.list().unwrap()).unwrap()["truncated"],
+            false
+        );
+        add_skill(&root, &format!("skill-{MAX_SKILLS:04}"));
         let preview = workspace.list().unwrap();
         assert_eq!(preview.skills.len(), MAX_SKILLS);
+        assert_eq!(serde_json::to_value(&preview).unwrap()["truncated"], true);
         let omitted = (0..=MAX_SKILLS)
             .map(|i| format!("skill-{i:04}"))
             .find(|name| !preview.skills.iter().any(|skill| skill.name == *name))
@@ -533,6 +564,18 @@ mod tests {
     }
 
     #[test]
+    fn refreshed_status_wins_for_selected_row() {
+        let selected = Skill::new("review".into(), Status::Linked);
+        let refreshed = Catalog {
+            skills: vec![Skill::new("review".into(), Status::Conflict)],
+            partial: false,
+            truncated: false,
+        };
+        let catalog = Catalog::after_link(selected, Ok(refreshed));
+        assert_eq!(statuses(&catalog), [("review", &Status::Conflict)]);
+    }
+
+    #[test]
     fn link_success_survives_a_failed_refresh() {
         let (_temp, root) = project();
         add_skill(&root, "review");
@@ -542,6 +585,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(statuses(&result), [("review", &Status::Linked)]);
+        assert_eq!(serde_json::to_value(&result).unwrap()["partial"], true);
         assert!(root.join(TARGET).join("review").is_symlink());
     }
 

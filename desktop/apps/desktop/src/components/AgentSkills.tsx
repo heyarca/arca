@@ -60,7 +60,14 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
         button.closest(".world-agent-skill-head")?.querySelector("h4")?.focus({ preventScroll: true });
       }
       if (status === "linked") setLinkedName(name);
-      setPreview({ projectId, result });
+      setPreview((previous) => {
+        if (!result.partial || previous?.projectId !== projectId || previous.result === "error") {
+          return { projectId, result };
+        }
+        const rows = new Map(previous.result.skills.map((skill) => [skill.name, skill]));
+        for (const skill of result.skills) rows.set(skill.name, skill);
+        return { projectId, result: { ...result, truncated: result.truncated || previous.result.truncated, skills: [...rows.values()] } };
+      });
     } catch {
       setLinkError(name);
     } finally {
@@ -103,7 +110,10 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
                 setPreview(null);
                 setAttempt((value) => value + 1);
               }}>{t("tryAgain")}</button>
-            </div> : result.skills.length === 0 ? <p className="connect-note" role="status">{t("worldAgentSkillsEmpty")}</p>
+            </div> : <>
+              {result.partial && <p className="connect-note" role="status">{t("worldAgentSkillsPartial")}</p>}
+              {result.truncated && <p className="connect-note" role="status">{t("worldAgentSkillsTruncated")}</p>}
+              {result.skills.length === 0 ? (!result.partial && !result.truncated && <p className="connect-note" role="status">{t("worldAgentSkillsEmpty")}</p>)
               : <ul className="world-agent-skills-list">{result.skills.map(({ name, source, target, status }) => (
                 <li className="world-agent-skill" key={name}>
                   <div className="world-agent-skill-head">
@@ -120,7 +130,7 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
                   {status === "conflict" && <p className="connect-note">{t("worldAgentSkillsConflictDetail")}</p>}
                   {linkError === name && <p className="connect-note" role="alert">{t("worldAgentSkillsLinkFailed")}</p>}
                 </li>
-              ))}</ul>)}
+              ))}</ul>}</>)}
     </section>
   );
 }

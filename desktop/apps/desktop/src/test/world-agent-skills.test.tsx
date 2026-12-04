@@ -63,6 +63,30 @@ describe("World Agent Skills", () => {
     expect(section().getByText("format linked").closest('[aria-live="polite"]')).not.toBeNull();
   });
 
+  it("preserves other rows when a link refresh is partial", async () => {
+    const preview = vi.fn(async () => ({ skills: [skill("format"), skill("lint")] }));
+    const link = vi.fn(async () => ({ skills: [skill("format", "linked")], partial: true, truncated: false }));
+    render(<AgentSkills api={{ preview, link }} projects={projects} initialProjectId="ink" />);
+    fireEvent.click(await section().findByRole("button", { name: "Link format" }));
+    expect(await section().findByText("format linked")).toBeTruthy();
+    expect(section().getByText("lint")).toBeTruthy();
+    expect(section().getByText(/could not refresh all skills/i)).toBeTruthy();
+  });
+
+  it("reports truncation separately from partial refresh", async () => {
+    const preview = vi.fn(async () => ({ skills: [skill("format")], partial: false, truncated: true }));
+    render(<AgentSkills api={{ preview, link: vi.fn() }} projects={projects} initialProjectId="ink" />);
+    expect(await section().findByText(t.worldAgentSkillsTruncated)).toBeTruthy();
+    expect(section().queryByText(t.worldAgentSkillsPartial)).toBeNull();
+  });
+
+  it("does not claim an incomplete empty catalog has no skills", async () => {
+    const preview = vi.fn(async () => ({ skills: [], partial: true, truncated: false }));
+    render(<AgentSkills api={{ preview, link: vi.fn() }} projects={projects} initialProjectId="ink" />);
+    expect(await section().findByText(t.worldAgentSkillsPartial)).toBeTruthy();
+    expect(section().queryByText(t.worldAgentSkillsEmpty)).toBeNull();
+  });
+
   it("shows the selected workspace and distinguishes projects with duplicate titles", async () => {
     const similar = [projects[0]!, { ...projects[1]!, title: "Paper" }];
     const preview = vi.fn(async () => ({ skills: [] }));

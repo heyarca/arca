@@ -225,6 +225,8 @@ export type SkillEntry = {
 
 /** Project skills detected in .agents/skills and their Claude Code link status. */
 export type AgentSkillLinks = {
+  partial?: boolean;
+  truncated?: boolean;
   skills: { name: string; source: string; target: string; status: "ready" | "linked" | "conflict" }[];
 };
 
