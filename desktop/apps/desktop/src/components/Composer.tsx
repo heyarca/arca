@@ -41,8 +41,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   const [picked, setMentions] = useState<{ path: string; workspace: string }[]>([]);
   const workspace = menu ? workspaceOf(menu.scope) : "";
   const mentions = picked.filter((m) => m.workspace === workspace).map((m) => m.path);
-  const suggestions = useComposerMenu(menu, trigger, trigger?.standalone === true && attachments.length === 0);
   const triggerKey = trigger ? `${trigger.kind}:${trigger.start}:${trigger.query}` : null;
+  const suggestions = useComposerMenu(menu, triggerKey === dismissed ? null : trigger, trigger?.standalone === true && attachments.length === 0);
   const open = Boolean(menu && trigger && triggerKey !== dismissed && (suggestions.items.length || suggestions.status));
   const current = Math.min(active, Math.max(0, suggestions.items.length - 1));
 

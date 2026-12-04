@@ -32,7 +32,7 @@ const KEYS: [StringKey, StringKey][] = [["composerMenuKeyMove", "composerMenuMov
 const MAX_COMMANDS = 60;
 /** The folder a scope searches: its thread, else its project. Results and picked files carry it. */
 export const workspaceOf = (scope: ComposerScope) => JSON.stringify([scope.threadId ?? null, scope.threadId ? null : scope.projectId ?? null]);
-type Catalog = { commands: ComposerCommands; arca: SkillEntry[] };
+type Catalog = { commands: ComposerCommands | "error"; arca: SkillEntry[] };
 
 /** What the open menu lists. Files come from the engine's workspace search; commands load once per folder and provider. */
 export function useComposerMenu(source: ComposerMenuSource | undefined, trigger: (ComposerTrigger & { atStart: boolean }) | null, canNavigate: boolean) {
@@ -41,7 +41,7 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   const workspace = source ? workspaceOf(source.scope) : "";
   // Matches from another folder are never offered here.
   const files = found?.workspace !== workspace ? null : "error" in found ? "error" as const : found;
-  const [catalog, setCatalog] = useState<{ key: string; value: Catalog | "error" } | null>(null);
+  const [catalog, setCatalog] = useState<{ key: string; value: Catalog } | null>(null);
   const scopeKey = source ? JSON.stringify([source.scope.threadId ?? null, source.scope.projectId ?? null, source.scope.provider ?? null]) : "";
   const hasFolder = Boolean(source?.scope.threadId || source?.scope.projectId);
   const pathQuery = trigger?.kind === "path" && source?.data.composerFiles && hasFolder ? trigger.query : null;
@@ -60,14 +60,14 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   }, [pathQuery, scopeKey]);
   const slash = trigger?.kind === "slash";
   useEffect(() => {
-    if (!slash || !source || catalog?.key === scopeKey) return;
+    if (!slash || !source || (catalog?.key === scopeKey && catalog.value.commands !== "error")) return;
     const abort = new AbortController();
     const key = scopeKey;
+    setCatalog(null);
     Promise.all([
-      source.data.composerCommands ? source.data.composerCommands(source.scope, abort.signal) : { commands: [], skills: [] },
+      source.data.composerCommands ? source.data.composerCommands(source.scope, abort.signal).catch(() => "error" as const) : { commands: [], skills: [] },
       source.data.skillCatalog ? source.data.skillCatalog().catch(() => []) : [],
-    ]).then(([commands, arca]) => { if (!abort.signal.aborted) setCatalog({ key, value: { commands, arca } }); },
-      () => { if (!abort.signal.aborted) setCatalog({ key, value: "error" }); });
+    ]).then(([commands, arca]) => { if (!abort.signal.aborted) setCatalog({ key, value: { commands, arca } }); });
     return () => abort.abort();
     // The scope object is new each render; scopeKey says when it changed.
   }, [slash, scopeKey]);
@@ -83,8 +83,8 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   }
   const builtins = BUILTIN_ORDER.filter((id) => source.builtins?.[id]);
   const loaded = catalog?.key === scopeKey ? catalog.value : null;
-  const commands = loaded && loaded !== "error" ? loaded.commands : { commands: [], skills: [] };
-  const arca = loaded && loaded !== "error" ? loaded.arca : [];
+  const commands = loaded && loaded.commands !== "error" ? loaded.commands : { commands: [], skills: [] };
+  const arca = loaded ? loaded.arca : [];
   const q = trigger.query;
   const skill = skillQuery(q);
   const skills = rank(commands.skills, skill.query, (s) => [s.name, s.label]).map((s): ComposerMenuItem => ({ kind: "skill", key: "skill:" + s.name, ...s }));
@@ -102,7 +102,8 @@ export function useComposerMenu(source: ComposerMenuSource | undefined, trigger:
   ];
   // Skills asked for by name are all listed; the mixed list stops at MAX_COMMANDS and says so.
   const items = skill.only ? all : all.slice(0, MAX_COMMANDS);
-  const status: StringKey | null = items.length ? null : loaded === null ? "composerMenuLoading" : "composerMenuNoCommands";
+  const status: StringKey | null = loaded?.commands === "error" ? "composerMenuError"
+    : items.length ? null : loaded === null ? "composerMenuLoading" : "composerMenuNoCommands";
   return { items, status, truncated: all.length > items.length };
 }
 

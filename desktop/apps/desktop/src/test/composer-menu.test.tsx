@@ -46,6 +46,40 @@ function source(overrides: Partial<ComposerMenuSource["data"]> = {}, builtins: C
 }
 
 describe("composer @ and / menus", () => {
+  it("distinguishes a pending provider catalog from an empty one", async () => {
+    let resolveCatalog!: (value: { commands: []; skills: [] }) => void;
+    const composerCommands = vi.fn(() => new Promise<{ commands: []; skills: [] }>((resolve) => { resolveCatalog = resolve; }));
+    render(<Composer onSend={vi.fn()} menu={source({ composerCommands }).menu} />);
+    type("/skill");
+    expect(screen.getByRole("status").textContent).toBe(labels.composerMenuLoading);
+    await act(async () => resolveCatalog({ commands: [], skills: [] }));
+    expect(screen.getByRole("status").textContent).toBe(labels.composerMenuNoCommands);
+  });
+
+  it("reports a provider failure and retries only after reopening, then caches success", async () => {
+    const composerCommands = vi.fn()
+      .mockRejectedValueOnce(new Error("provider unavailable"))
+      .mockResolvedValue({ commands: [], skills: [{ name: "deploy", label: "Deploy" }] });
+    const { menu } = source({ composerCommands }, { terminal: vi.fn() });
+    render(<Composer onSend={vi.fn()} menu={menu} />);
+    type("/");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(labels.composerMenuError));
+    expect(options()).toContain("/terminalTerminal");
+    expect(options()).toContain("Brain");
+    type("/skill");
+    expect(screen.getByRole("status").textContent).toBe(labels.composerMenuError);
+    expect(composerCommands).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByTestId("composer-menu")).toBeNull();
+    type("/skill:d");
+    await waitFor(() => expect(options()).toContain("skill:deployDeploy"));
+    expect(composerCommands).toHaveBeenCalledTimes(2);
+    type("");
+    type("/skill");
+    expect(options()).toContain("skill:deployDeploy");
+    expect(composerCommands).toHaveBeenCalledTimes(2);
+  });
+
   it("finds the trigger word at the caret and leaves paths alone", () => {
     expect(detectTrigger("look at @src/a", 14)).toEqual({ kind: "path", query: "src/a", start: 8, end: 14 });
     expect(detectTrigger("/rev", 4)).toEqual({ kind: "slash", query: "rev", start: 0, end: 4 });
