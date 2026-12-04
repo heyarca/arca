@@ -120,6 +120,31 @@ describe("composer @ and / menus", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("runs an Arca command typed out in full instead of sending it as text", async () => {
+    const send = vi.fn();
+    const terminal = vi.fn();
+    const { menu } = source({}, { terminal });
+    render(<Composer onSend={send} menu={menu} />);
+    // The menu closes after the space, so Enter submits the field.
+    type("/terminal ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(terminal).toHaveBeenCalledOnce();
+    expect(field().value).toBe("");
+    type("/terminal");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(terminal).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    // Prose that mentions a command, and a command this chat cannot run, still go out as text.
+    type("open /terminal later ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    type("/commit ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    type("/constructor ");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(send.mock.calls.map(([text]) => text)).toEqual(["open /terminal later ", "/commit ", "/constructor "]);
+    expect(terminal).toHaveBeenCalledTimes(2);
+  });
+
   it("in Korean, shows Korean commands and Arca skills", async () => {
     localStorage.setItem("appLanguage", "ko");
     const { menu } = source({}, { new: vi.fn() });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import type { ComposerAttachment } from "../data/attachments";
-import { detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
+import { BUILTIN_ORDER, detectTrigger, hasMention, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
@@ -117,6 +117,15 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     if (composing.current) field.blur();
     const raw = field.value;
     if (!raw.trim() && attachments.length === 0) return;
+    // An Arca command typed out in full (`/terminal`) runs instead of going to the chat as text.
+    const command = attachments.length === 0 ? BUILTIN_ORDER.find((id) => raw.trim() === "/" + id) : undefined;
+    const run = command && menu?.builtins?.[command];
+    if (run) {
+      write(field, "", 0);
+      setTrigger(null);
+      run();
+      return;
+    }
     const revision = editRevision.current;
     const text = serializeMentions(raw, mentions);
     const clear = (accepted: void | boolean) => {
