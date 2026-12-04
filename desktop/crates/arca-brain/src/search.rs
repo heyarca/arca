@@ -397,10 +397,42 @@ impl BrainStore {
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
-                Ok(SearchResults {
-                    entities,
-                    claims: Vec::new(),
-                })
+                let terms = query_terms(query);
+                let claims = if terms.iter().any(|term| term.chars().any(is_hangul)) {
+                    let conditions = terms
+                        .iter()
+                        .enumerate()
+                        .map(|(index, _)| format!("value_json LIKE ?{} ESCAPE '\\'", index + 1))
+                        .collect::<Vec<_>>()
+                        .join(" OR ");
+                    let mut values: Vec<Box<dyn rusqlite::ToSql>> = terms
+                        .iter()
+                        .map(|term| Box::new(like_contains(term)) as Box<dyn rusqlite::ToSql>)
+                        .collect();
+                    values.push(Box::new(SEARCH_LIMIT as i64));
+                    let sql = format!(
+                        "SELECT {CLAIM_COLUMNS} FROM claims
+                         WHERE ({conditions}) AND claims.recorded_to IS NULL
+                           AND NOT EXISTS (
+                             SELECT 1 FROM event_revocations er
+                             WHERE er.event_id = claims.source_event_id
+                           )
+                         ORDER BY claims.valid_from DESC, claims.id LIMIT ?{}",
+                        terms.len() + 1
+                    );
+                    tx.prepare(&sql)
+                        .map_err(BrainError::from)?
+                        .query_map(
+                            rusqlite::params_from_iter(values.iter().map(|v| v.as_ref())),
+                            claim_from_row,
+                        )
+                        .map_err(BrainError::from)?
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(BrainError::from)?
+                } else {
+                    Vec::new()
+                };
+                Ok(SearchResults { entities, claims })
             }
         })
     }

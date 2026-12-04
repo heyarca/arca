@@ -1752,6 +1752,12 @@ mod tests {
             m.search_json("evening").unwrap()["claims"][0]["value"],
             "Hana Kim prefers evening calls"
         );
+        let korean = highlight("remember", "cmd-ko", "민성은 저녁 회의를 선호한다");
+        done(m.gesture(&korean).unwrap());
+        assert_eq!(
+            m.search_json("저녁 회의에서").unwrap()["claims"][0]["value"],
+            "민성은 저녁 회의를 선호한다"
+        );
     }
 
     #[test]
