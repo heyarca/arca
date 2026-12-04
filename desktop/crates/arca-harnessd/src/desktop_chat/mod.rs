@@ -21,6 +21,7 @@ mod talk;
 mod terminal;
 mod threads;
 mod turns;
+mod world;
 use crate::{CallerAuthenticator, CallerSecret, Error};
 use arca_harness_api::{ServiceIdentity, UserId};
 use arca_t3::{T3Client, T3Error};
@@ -378,6 +379,7 @@ fn chat_router(app: App) -> Router {
             idle::request,
         ))
         .route("/v3/chat/activity-days", get(activity_days))
+        .route("/v3/chat/world", get(world::list))
         .route("/v3/brain/people", get(people))
         .route("/v3/brain/promises", get(promise_counts))
         .route("/v3/skills", get(skills))

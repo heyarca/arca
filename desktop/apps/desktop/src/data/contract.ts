@@ -60,6 +60,15 @@ export type ThreadAction = { action: "rename"; title: string } | { action: "pin"
 /** The engine's shell state of a thread, as the sidebar rows carry it (absent on phone chats and old caches). */
 export type ThreadLineage = { parentThreadId: string | null; relationshipToParent: "fork" | "subagent" | null; rootThreadId: string; sideChat?: boolean; workflowStep?: boolean };
 export type ThreadRun = { id?: string; status: string; requestedAt?: string | null; startedAt?: string | null; completedAt?: string | null };
+/** One little Arca on World's floor: a thread (or a sub-agent's child thread) and what it is doing. */
+export type WorldAgent = {
+  id: string; title: string; model: string | null; provider: string | null;
+  role: "builder" | "reviewer" | "content" | "researcher" | "ops";
+  status: "working" | "approval" | "failed" | "done" | "idle";
+  startedAt: string | null; parentId: string | null; lastLine: string;
+};
+/** A project as a department; `title` is null for chats that belong to no project. */
+export type WorldDepartment = { id: string; title: string | null; agents: WorldAgent[] };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta };
@@ -404,6 +413,8 @@ export interface DesktopData {
     clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
   chatActivityDays?(): Promise<string[]>;
+  /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
+  worldAgents?(): Promise<WorldDepartment[]>;
   listChatThreads(): Promise<ChatThread[]>;
   importT3Providers?(): Promise<{ imported: string[]; attention?: { name: string; reason: string }[] }>;
   providerAction?(id: string, action: ProviderAction, input?: object): Promise<SetupState>;
