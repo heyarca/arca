@@ -27,8 +27,8 @@ const SOURCE_KEYS: Record<ProgressSource, StringKey> = {
   chats: "worldSourceChats", days: "worldSourceDays", recordings: "worldSourceRecordings", runs: "worldSourceRuns", promises: "worldSourcePromises",
 };
 const REPAIR_KEYS: Record<RepairId, StringKey> = {
-  shelter: "worldRepairShelter", grass: "worldRepairGrass", lights: "worldRepairLights",
-  windmill: "worldRepairWindmill", garden: "worldRepairGarden", signal: "worldRepairSignal",
+  desk: "worldRepairDesk", plants: "worldRepairPlants", lights: "worldRepairLights",
+  coffee: "worldRepairCoffee", table: "worldRepairTable", board: "worldRepairBoard",
 };
 
 /** The local calendar day of a timestamp, as yyyy-mm-dd. */

@@ -136,6 +136,11 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(readInbound(#"{"type":"config","port":80,"bearer":"","art":"/a"}"#))
         XCTAssertNil(readInbound(#"{"type":"config","port":80,"bearer":"a b","art":"/a"}"#))
         XCTAssertNil(readInbound(#"{"type":"config","port":80,"bearer":"x","art":"relative"}"#))
+        XCTAssertEqual(readInbound(##"{"type":"config","port":1,"bearer":"x","art":"/a","color":"#F0923C"}"##),
+                       .config(LaunchConfig(port: 1, bearer: "x", art: "/a", korean: false, color: "#f0923c")))
+        XCTAssertEqual(readInbound(##"{"type":"character","color":"#4a8af7"}"##), .character(color: "#4a8af7"))
+        XCTAssertEqual(readInbound(##"{"type":"character","color":null}"##), .character(color: nil))
+        XCTAssertNil(readInbound(##"{"type":"character","color":"red"}"##))
         XCTAssertEqual(readInbound(#"{"type":"refresh"}"#), .refresh)
         XCTAssertEqual(readInbound(#"{"type":"language","value":"en"}"#), .language(korean: false))
         XCTAssertNil(readInbound(#"{"type":"language","value":"fr"}"#))
@@ -165,5 +170,17 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(Copy(korean: true).status(.working), "작업 중")
         XCTAssertEqual(Copy(korean: false).status(.approval), "Needs approval")
         XCTAssertEqual(Copy(korean: true).needs(2), "2개 확인")
+    }
+
+    /// Values taken from apps/desktop characterTables(hex) so the notch and the app tint alike.
+    func testCharacterTablesMatchTheApp() {
+        let orange = characterTables("#f0923c")!
+        XCTAssertEqual(orange.r.count, 16)
+        for (got, want) in [(orange.r[0], 0.0824), (orange.r[7], 0.9484), (orange.r[15], 0.9957),
+                            (orange.g[0], 0.0540), (orange.g[7], 0.6248), (orange.g[15], 0.9689),
+                            (orange.b[0], 0.0281), (orange.b[7], 0.3288), (orange.b[15], 0.9443)] {
+            XCTAssertEqual(got, want, accuracy: 0.0002)
+        }
+        XCTAssertNil(characterTables("nope"))
     }
 }

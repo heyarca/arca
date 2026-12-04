@@ -30,12 +30,14 @@ func send(_ message: Outbound) {
     private var poller: Poller?
     private var config: LaunchConfig?
     private var korean = false
+    private var color: String?
 
     func handle(_ message: Inbound) {
         switch message {
         case .config(let config) where self.config == nil:
             self.config = config
             korean = config.korean
+            color = config.color
             build()
             send(.ready)
         case .config:
@@ -45,6 +47,9 @@ func send(_ message: Outbound) {
         case .language(let korean):
             self.korean = korean
             panel?.model.copy = Copy(korean: korean)
+        case .character(let color):
+            self.color = color
+            panel?.model.color = color
         case .snapshot(let path, let expanded):
             guard let panel else { return }
             panel.setExpanded(expanded)
@@ -64,7 +69,8 @@ func send(_ message: Outbound) {
             send(message)
         }
         model.copy = Copy(korean: korean)
-        model.art = NSImage(contentsOfFile: (config.art as NSString).appendingPathComponent("arca-character-body.png"))
+        model.color = color
+        model.rawArt = NSImage(contentsOfFile: (config.art as NSString).appendingPathComponent("arca-character-body.png"))
         if let old = panel { model.snap = old.model.snap; model.recent = old.model.recent; old.close() }
         panel = nil
         let next = NotchPanel(model: model, screen: screen)

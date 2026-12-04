@@ -58,6 +58,12 @@ export function resolveNotch(options: NotchPathOptions): { binary: string; art: 
   return existsSync(binary) ? { binary, art: join(options.appPath, "../desktop/src/assets/character") } : null;
 }
 
+/** A character color from the window: #rrggbb or null (the original art). Anything else is dropped. */
+export function readNotchColor(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
 /** "Show Arca in the notch": on unless the person turned it off. */
 export function notchEnabled(file: string): boolean {
   try { return readFileSync(file, "utf8") !== "off"; }
@@ -74,6 +80,8 @@ export type NotchOptions = {
   target: { port: number };
   bearer: string;
   language: "ko" | "en";
+  /** The saved character color (#rrggbb); null keeps the art as drawn. */
+  color?: string | null;
   onMessage: (message: NotchMessage) => void;
   log: (line: string) => void;
 };
@@ -82,6 +90,7 @@ export type NotchControl = {
   /** A chat event arrived: the helper reads the daemon now instead of at its next tick. */
   refresh(): void;
   setLanguage(language: "ko" | "en"): void;
+  setCharacter(color: string | null): void;
   stop(graceMs?: number): Promise<void>;
   readonly child: ChildProcess;
 };
@@ -98,11 +107,12 @@ export function startNotch(options: NotchOptions): NotchControl {
     if (message) options.onMessage(message);
   });
   if (child.stderr) createInterface({ input: child.stderr }).on("line", (line) => options.log(`notch: ${line}`));
-  write({ type: "config", port: options.target.port, bearer: options.bearer, art: options.art, language: options.language });
+  write({ type: "config", port: options.target.port, bearer: options.bearer, art: options.art, language: options.language, ...(options.color ? { color: options.color } : {}) });
   return {
     child,
     refresh: () => write({ type: "refresh" }),
     setLanguage: (language) => write({ type: "language", value: language }),
+    setCharacter: (color) => write({ type: "character", color }),
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));

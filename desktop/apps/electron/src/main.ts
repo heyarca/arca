@@ -25,7 +25,7 @@ import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
 import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
-import { notchEnabled, readDroppedFiles, resolveNotch, saveNotchEnabled, startNotch, type NotchControl, type NotchMessage } from "./notch";
+import { notchEnabled, readDroppedFiles, readNotchColor, resolveNotch, saveNotchEnabled, startNotch, type NotchControl, type NotchMessage } from "./notch";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -64,6 +64,8 @@ let stopVoice = () => {};
 let updateControl: UpdateControl | null = null;
 // Arca in the notch: the helper runs while the bundled chat daemon does and the setting is on.
 let notch: NotchControl | null = null;
+/** The window's saved character color, kept so a helper started later draws it from the first frame. */
+let notchColor: string | null = null;
 let chatBackend: { target: { port: number }; bearer: string } | null = null;
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
@@ -152,7 +154,7 @@ function syncNotch(): void {
   if (notch || !chatBackend) return;
   const found = resolveNotch({ isPackaged: app.isPackaged, resourcesPath: app.isPackaged ? process.resourcesPath : null, env: process.env, appPath: app.getAppPath() });
   if (!found) { log("no notch helper; Arca stays out of the notch"); return; }
-  const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(),
+  const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(), color: notchColor,
     onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
   control.child.once("exit", (code, signal) => {
     if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
@@ -212,6 +214,13 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     saveNotchEnabled(notchFile(), value);
     syncNotch();
     return value;
+  });
+  ipcMain.handle("arca:notch-character", (event, value: unknown) => {
+    trusted(event);
+    const color = readNotchColor(value);
+    if (color === undefined) throw new Error("invalid color");
+    notchColor = color;
+    notch?.setCharacter(color);
   });
   // The sidebar's count of threads that need the person (approval, question, failure, unread result).
   ipcMain.handle("arca:attention", (event, count: unknown) => {

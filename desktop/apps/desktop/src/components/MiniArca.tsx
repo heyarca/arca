@@ -3,6 +3,7 @@ import characterBody from "../assets/character/arca-character-body.png";
 import type { WorldAgent } from "../data/contract";
 import { agentMark, modelPin, modelShort, tool } from "../data/worldAgents";
 import type { AgentRole } from "../data/worldAgents";
+import { useCharacterId } from "../design/appearance";
 import { swatchById } from "../design/chatColor";
 import { characterTables, DEFAULT_CHARACTER_ID } from "../design/characterColor";
 import { ProviderLogo } from "./ModelPicker";
@@ -13,17 +14,21 @@ import "../styles/world-floor.css";
 // with its face redrawn as SVG so it can look happy, worried or neutral, and its gear and pose as
 // an SVG overlay. Static: every motion is a CSS animation on a part, so a quiet floor costs nothing.
 
-/** The color a role's Arca takes. Builders keep the original orange. */
+/** The color a role's Arca takes. Builders are "my Arca": they wear the saved character color (default: the original orange). */
 export const ROLE_COLOR: Record<AgentRole, string> = { builder: DEFAULT_CHARACTER_ID, reviewer: "slate", content: "pink", researcher: "pine", ops: "blue" };
 const SKIN: Record<AgentRole, string> = { builder: "#ee5a1c", reviewer: "#8ba5b6", content: "#ed77ac", researcher: "#418e7a", ops: "#4a8af7" };
 export const tintId = (color: string) => `world-tint-${color}`;
+/** The swatch a role really wears: the builder follows the saved character color, the rest keep their own. */
+const colorFor = (role: AgentRole, mine: string) => (role === "builder" ? mine : ROLE_COLOR[role]);
 
 const LUMINANCE = ".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0";
 
 /** The recolor filters, once per floor: the role colors as gradient maps over the body's own shading. */
 export function WorldTints() {
+  const mine = useCharacterId();
+  const colors = [...new Set(Object.keys(ROLE_COLOR).map((role) => colorFor(role as AgentRole, mine)))];
   return <svg className="world-tints" width="0" height="0" aria-hidden="true" focusable="false"><defs>
-    {Object.values(ROLE_COLOR).filter((color) => color !== DEFAULT_CHARACTER_ID).map((color) => {
+    {colors.filter((color) => color !== DEFAULT_CHARACTER_ID).map((color) => {
       const tables = characterTables(swatchById(color).hex);
       return <filter key={color} id={tintId(color)} colorInterpolationFilters="sRGB">
         <feColorMatrix type="matrix" values={LUMINANCE} />
@@ -57,10 +62,10 @@ function Face({ mood }: { mood: "neutral" | "happy" | "worried" }) {
 
 export const MiniArca = memo(function MiniArca({ agent }: { agent: Pick<WorldAgent, "id" | "role" | "status" | "model" | "provider"> }) {
   const { role, status } = agent;
-  const color = ROLE_COLOR[role];
+  const color = colorFor(role, useCharacterId());
   const mark = agentMark(agent);
   const mood = status === "done" ? "happy" : status === "failed" ? "worried" : "neutral";
-  return <span className="mini" data-role={role} data-status={status} style={{ "--mini-skin": SKIN[role] } as React.CSSProperties}>
+  return <span className="mini" data-role={role} data-status={status} style={{ "--mini-skin": role === "builder" && color !== DEFAULT_CHARACTER_ID ? swatchById(color).hex : SKIN[role] } as React.CSSProperties}>
     <span className="mini-shadow" />
     <span className="mini-lift"><span className="mini-body">
       <img className="mini-art" src={characterBody} alt="" draggable={false} style={color === DEFAULT_CHARACTER_ID ? undefined : { filter: `url(#${tintId(color)})` }} />

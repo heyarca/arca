@@ -114,9 +114,9 @@ function many(count: number, kind: ParticleKind, spec: { dur: [number, number]; 
 /** What drifts above the composer: a few, small and slow. Never more than MAX_PARTICLES. */
 export function particlesFor(season: Season): Particle[] {
   switch (season) {
-    case "winter": return many(14, "flake", { dur: [15, 26], size: [2, 4], dx: [-18, 18], o: [0.45, 0.8] });
-    case "spring": return many(5, "petal", { dur: [20, 30], size: [6, 9], dx: [-40, 40], o: [0.5, 0.75], tones: 2 });
-    case "autumn": return many(8, "leaf", { dur: [18, 28], size: [10, 14], dx: [-30, 30], o: [0.6, 0.85], tones: 4 });
+    case "winter": return many(8, "flake", { dur: [15, 26], size: [2, 4], dx: [-18, 18], o: [0.45, 0.8] });
+    case "spring": return many(4, "petal", { dur: [20, 30], size: [6, 9], dx: [-40, 40], o: [0.5, 0.75], tones: 2 });
+    case "autumn": return many(5, "leaf", { dur: [18, 28], size: [10, 14], dx: [-30, 30], o: [0.6, 0.85], tones: 4 });
     case "summer": return [
       { kind: "gull", x: 0, dur: 70, delay: -18, size: 12, dx: 0, o: 0.7, tone: 0 },
       { kind: "glint", x: 22, dur: 7, delay: -2, size: 5, dx: 0, o: 0.9, tone: 0 },
