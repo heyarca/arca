@@ -985,6 +985,25 @@ fn search_documents_and_revocation() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].event_id, meeting.id);
 
+    // Natural-language questions are split into independently searchable
+    // terms. A document containing either term must be recalled.
+    let either = s
+        .search_documents("when does the revised proposal start")
+        .unwrap();
+    assert_eq!(either.len(), 2);
+
+    // Korean particles are removed before the term is searched.
+    s.add_search_doc(
+        &commit("sd-4"),
+        NewSearchDoc {
+            event_id: transcript.id.clone(),
+            span_key: "seg-0002".to_string(),
+            normalized_text: "민성이 회의에서 결정했다".to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.search_documents("민성이 회의에서").unwrap().len(), 1);
+
     // Short queries return nothing instead of guessing.
     assert!(s.search_documents("pi").unwrap().is_empty());
 

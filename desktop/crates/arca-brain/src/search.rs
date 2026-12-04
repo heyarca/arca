@@ -3,7 +3,7 @@
 //! queries fall back to prefix matching over display names and aliases, the
 //! way the memory engine reads one and two character Korean names.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, ToSql, params, params_from_iter};
 
 use crate::claims::{CLAIM_COLUMNS, claim_from_row};
 use crate::entities::{ENTITY_COLUMNS, entity_from_row};
@@ -16,16 +16,80 @@ use crate::model::{
 use crate::store::BrainStore;
 use crate::store::now_ms;
 
-/// Wrap the query as one FTS5 phrase so user text is never read as query
-/// syntax; with the trigram tokenizer a quoted phrase is a substring match.
-fn fts_phrase(query: &str) -> String {
-    format!("\"{}\"", query.replace('"', "\"\""))
+const ENGLISH_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "are", "be", "does", "for", "from", "how", "i", "in", "is", "it", "me", "of",
+    "on", "or", "the", "to", "was", "what", "when", "where", "who", "why", "will", "with", "you",
+];
+
+const KOREAN_PARTICLES: &[&str] = &[
+    "으로", "에서", "까지", "부터", "은", "는", "이", "가", "을", "를", "에", "의", "와", "과",
+    "도", "로",
+];
+
+/// Split natural-language input into independently searchable terms. The
+/// trigram index needs three characters to match, while keeping two-character
+/// Korean chunks here preserves the tokenizer contract for future indexes.
+pub(crate) fn query_terms(query: &str) -> Vec<String> {
+    query
+        .split(|c: char| !c.is_alphanumeric() && !is_hangul(c))
+        .filter_map(|word| {
+            let word = word.trim();
+            if word.is_empty() {
+                return None;
+            }
+            let lower = word.to_lowercase();
+            if lower.is_ascii() && ENGLISH_STOPWORDS.contains(&lower.as_str()) {
+                return None;
+            }
+            let mut normalized = word.to_string();
+            if word.chars().any(is_hangul) {
+                for particle in KOREAN_PARTICLES {
+                    if normalized.ends_with(particle)
+                        && normalized.chars().count() > particle.chars().count() + 1
+                    {
+                        let end = normalized.len() - particle.len();
+                        normalized.truncate(end);
+                        break;
+                    }
+                }
+            }
+            (normalized.chars().count() >= 2).then_some(normalized)
+        })
+        .collect()
+}
+
+fn is_hangul(c: char) -> bool {
+    matches!(c as u32, 0x1100..=0x11ff | 0x3130..=0x318f | 0xa960..=0xa97f | 0xac00..=0xd7af | 0xd7b0..=0xd7ff)
+}
+
+/// Quote one term so user text is never read as FTS5 query syntax.
+fn fts_phrase(term: &str) -> String {
+    format!("\"{}\"", term.replace('"', "\"\""))
+}
+
+fn fts_query(query: &str) -> Option<String> {
+    let terms = query_terms(query)
+        .into_iter()
+        .filter(|term| term.chars().count() >= FTS_MIN_QUERY_CHARS)
+        .map(|term| fts_phrase(&term))
+        .collect::<Vec<_>>();
+    (!terms.is_empty()).then(|| terms.join(" OR "))
 }
 
 /// Escape LIKE wildcards and build a prefix pattern.
 fn like_prefix(query: &str) -> String {
     format!(
         "{}%",
+        query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
+}
+
+fn like_contains(query: &str) -> String {
+    format!(
+        "%{}%",
         query
             .replace('\\', "\\\\")
             .replace('%', "\\%")
@@ -109,14 +173,23 @@ impl BrainStore {
     /// returned, per the doc's re-check rule. Queries shorter than the
     /// trigram minimum return nothing.
     pub fn search_documents(&self, query: &str) -> Result<Vec<SearchDocHit>, BrainError> {
-        let query = query.trim();
-        if query.chars().count() < FTS_MIN_QUERY_CHARS {
+        let terms = query_terms(query.trim());
+        if terms.is_empty()
+            || (terms
+                .iter()
+                .all(|term| term.chars().count() < FTS_MIN_QUERY_CHARS)
+                && !terms.iter().any(|term| term.chars().any(is_hangul)))
+        {
             return Ok(Vec::new());
         }
-        let phrase = fts_phrase(query);
         self.with_tx(|tx, _| {
-            let mut statement = tx
-                .prepare(
+            let fts_terms = terms
+                .iter()
+                .filter(|term| term.chars().count() >= FTS_MIN_QUERY_CHARS)
+                .map(|term| fts_phrase(term))
+                .collect::<Vec<_>>();
+            let (sql, values): (String, Vec<Box<dyn ToSql>>) = if !fts_terms.is_empty() {
+                (
                     "SELECT docs.id, docs.event_id, docs.span_key, docs.normalized_text \
                      FROM search_fts
                      JOIN search_docs docs ON docs.id = search_fts.rowid
@@ -125,18 +198,55 @@ impl BrainStore {
                          SELECT 1 FROM event_revocations er WHERE er.event_id = docs.event_id
                        )
                      ORDER BY bm25(search_fts), docs.id
-                     LIMIT ?2",
+                     LIMIT ?2"
+                        .to_string(),
+                    vec![
+                        Box::new(fts_terms.join(" OR ")),
+                        Box::new(SEARCH_LIMIT as i64),
+                    ],
                 )
-                .map_err(BrainError::from)?;
-            let rows = statement
-                .query_map(params![phrase, SEARCH_LIMIT as i64], |row| {
-                    Ok(SearchDocHit {
-                        id: row.get(0)?,
-                        event_id: row.get(1)?,
-                        span_key: row.get(2)?,
-                        normalized_text: row.get(3)?,
+            } else {
+                let conditions = terms
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| {
+                        format!("docs.normalized_text LIKE ?{} ESCAPE '\\'", index + 2)
                     })
-                })
+                    .collect::<Vec<_>>()
+                    .join(" OR ");
+                let mut values: Vec<Box<dyn ToSql>> = vec![Box::new(SEARCH_LIMIT as i64)];
+                values.extend(
+                    terms
+                        .iter()
+                        .map(|term| Box::new(like_contains(term)) as Box<dyn ToSql>),
+                );
+                (
+                    format!(
+                        "SELECT docs.id, docs.event_id, docs.span_key, docs.normalized_text \
+                         FROM search_docs docs
+                         WHERE ({conditions})
+                           AND NOT EXISTS (
+                             SELECT 1 FROM event_revocations er WHERE er.event_id = docs.event_id
+                           )
+                         ORDER BY docs.id
+                         LIMIT ?1"
+                    ),
+                    values,
+                )
+            };
+            let mut statement = tx.prepare(&sql).map_err(BrainError::from)?;
+            let rows = statement
+                .query_map(
+                    params_from_iter(values.iter().map(|value| value.as_ref())),
+                    |row| {
+                        Ok(SearchDocHit {
+                            id: row.get(0)?,
+                            event_id: row.get(1)?,
+                            span_key: row.get(2)?,
+                            normalized_text: row.get(3)?,
+                        })
+                    },
+                )
                 .map_err(BrainError::from)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(BrainError::from)?;
@@ -156,8 +266,7 @@ impl BrainStore {
             });
         }
         self.with_tx(|tx, _| {
-            if query.chars().count() >= FTS_MIN_QUERY_CHARS {
-                let phrase = fts_phrase(query);
+            if let Some(fts_query) = fts_query(query) {
                 let entities: Vec<Entity> = tx
                     .prepare(&format!(
                         "SELECT {ENTITY_COLUMNS} FROM entity_fts
@@ -167,7 +276,10 @@ impl BrainStore {
                          LIMIT ?2"
                     ))
                     .map_err(BrainError::from)?
-                    .query_map(params![phrase, SEARCH_LIMIT as i64], entity_from_row)
+                    .query_map(
+                        params![fts_query.clone(), SEARCH_LIMIT as i64],
+                        entity_from_row,
+                    )
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -185,7 +297,7 @@ impl BrainStore {
                          LIMIT ?2"
                     ))
                     .map_err(BrainError::from)?
-                    .query_map(params![phrase, SEARCH_LIMIT as i64], claim_from_row)
+                    .query_map(params![fts_query, SEARCH_LIMIT as i64], claim_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
