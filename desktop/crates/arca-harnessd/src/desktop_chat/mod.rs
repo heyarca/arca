@@ -944,7 +944,7 @@ async fn providers(
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {
-    #[serde(default, rename = "subscriptionOnly")]
+    #[serde(default = "subscription_default", rename = "subscriptionOnly")]
     subscription_only: bool,
     #[serde(default, rename = "talkTurn")]
     talk_turn: bool,
@@ -980,6 +980,10 @@ pub(super) struct Selection {
     /// Sent from Arca's main chat: the turn gets the thread map and may propose a split.
     #[serde(default)]
     captain: bool,
+}
+
+fn subscription_default() -> bool {
+    true
 }
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
@@ -1225,6 +1229,12 @@ async fn skills() -> Json<Value> {
 #[cfg(test)]
 mod work_tests {
     use super::*;
+
+    #[test]
+    fn chat_selection_defaults_to_subscription_only() {
+        let selection: Selection = serde_json::from_value(json!({})).unwrap();
+        assert!(selection.subscription_only);
+    }
 
     #[test]
     fn reopening_folds_stored_reaction_operations_in_order() {
