@@ -336,6 +336,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/{id}", get(detail))
         .route("/v3/meetings/{id}/retry", post(retry))
         .route("/v3/meetings/sharing", get(share::get_settings).post(share::set_settings))
+        .route("/v3/meetings/sharing/adopt", post(share::adopt))
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route("/v3/meetings/{id}/share", get(share::state).post(share::approve))
         .route("/v3/meetings/capture/{action}", post(capture::command))

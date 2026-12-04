@@ -33,6 +33,7 @@ export function localMeetings(client: DaemonClient): LocalMeetings {
       approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),
       settings: () => client.json("GET", base + "/sharing"),
       setSettings: (settings) => client.json("POST", base + "/sharing", settings),
+      adopt: () => client.json("POST", base + "/sharing/adopt", {}),
       slack: () => client.json("GET", base + "/sharing/slack"),
     },
   };

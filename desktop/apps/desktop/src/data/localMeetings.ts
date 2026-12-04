@@ -54,7 +54,7 @@ export interface LocalMeetings {
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null }
 export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
-export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
+export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null; adoptableConnections?: string[] }
 export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 export interface ShareApproval { subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean }
 /** Approve-and-send for finished notes. Nothing goes out without `approve`. */
@@ -63,6 +63,7 @@ export interface MeetingSharing {
   approve(id: string, approval: ShareApproval): Promise<SharedNotes>;
   settings(): Promise<ShareSettings>;
   setSettings(settings: ShareSettings): Promise<ShareSettings>;
+  adopt(): Promise<{ adopted: boolean; connectedToolkits: string[] }>;
   slack(): Promise<SlackTargets>;
 }
 
