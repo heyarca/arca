@@ -43,7 +43,8 @@ describe("desktop shell navigation", () => {
     expect(rows[0]!.textContent).toContain(labels.mainChat);
     expect(rows[1]!.textContent).toContain("arca-app");
     expect(rows[1]!.getAttribute("data-running")).toBe("true");
-    expect(rows[2]!.textContent).toContain(labels.product);
+    expect(rows[2]!.closest("section")?.getAttribute("aria-label")).toBe(labels.projectScratch);
+    expect(rows[2]!.textContent).not.toContain(labels.product);
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(within(await screen.findByRole("article")).getByText("Body of Release notes")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
