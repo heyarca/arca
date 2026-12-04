@@ -562,6 +562,7 @@ final class RelaySync {
                 let remote = try await relay.pull(SessionWire.self, path: path)
                 guard center.isCurrent(access) else { throw CancellationError() }
                 state.sha = remote.sha
+                state.remote = remote.value
                 return remote.value.map {
                     .init(sharedAt: $0.sharedAt, sharedTo: $0.sharedTo,
                           sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts)
@@ -569,7 +570,16 @@ final class RelaySync {
             },
             pushClaim: {
                 guard center.isCurrent(access) else { throw CancellationError() }
-                try await relay.push(SessionWire(state.session), path: path, sha: state.sha,
+                // Only the claim is ours to write: keep the other device's
+                // copy (it may be newer than ours) and add the share fields.
+                // The regular sync still decides the rest by its own rules.
+                let note = state.session.note
+                var wire = state.remote ?? SessionWire(state.session)
+                wire.sharedAt = note?.sharedAt
+                wire.sharedTo = note?.sharedTo
+                wire.sharedSlackChannel = note?.sharedSlackChannel
+                wire.sharedReceipts = note?.sharedReceipts
+                try await relay.push(wire, path: path, sha: state.sha,
                                      message: "share claim from \(Self.deviceName)")
             })
     }
@@ -579,5 +589,6 @@ final class RelaySync {
 @MainActor private final class ShareClaimState {
     let session: RecordingSession
     var sha: String?
+    var remote: SessionWire?
     init(session: RecordingSession) { self.session = session }
 }

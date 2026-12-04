@@ -37,4 +37,12 @@ import Testing
         #expect(card.contains("MeetingShare.approveAndSend("))
         #expect(card.contains("relay: RelaySync.shared.shareGate(for: session)"))
     }
+
+    @Test func relayClaimKeepsTheRemoteCopyAndAddsOnlyTheShareFields() throws {
+        let relay = try Self.source("App/RelaySync.swift")
+        let gate = try #require(relay.range(of: "func shareGate(for session")).lowerBound
+        let body = relay[gate...]
+        #expect(body.contains("var wire = state.remote ?? SessionWire(state.session)"))
+        #expect(body.contains("sha: state.sha"), "the claim must be a compare-and-swap on the sha just pulled")
+    }
 }
