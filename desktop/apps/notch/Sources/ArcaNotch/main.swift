@@ -30,6 +30,9 @@ func send(_ message: Outbound) {
     private var poller: Poller?
     private var config: LaunchConfig?
     private var korean = false
+    private var mainId: String?
+    private var talk: TalkOverlay?
+    private var art: NSImage?
 
     func handle(_ message: Inbound) {
         switch message {
@@ -45,7 +48,20 @@ func send(_ message: Outbound) {
         case .language(let korean):
             self.korean = korean
             panel?.model.copy = Copy(korean: korean)
-        case .snapshot(let path, let expanded):
+            talk?.model.copy = Copy(korean: korean)
+        case .main(let id):
+            mainId = id
+            poller?.mainId = id
+        case .talk(let phase):
+            talk?.phase(phase)
+        case .recordFailed:
+            panel?.model.flagRecordFailed()
+        case .snapshot(let path, _, true):
+            if talk == nil { toggleTalk() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                MainActor.assumeIsolated { if self?.talk?.snapshot(to: path) == true { send(.snapshotSaved(path)) } }
+            }
+        case .snapshot(let path, let expanded, false):
             guard let panel else { return }
             panel.setExpanded(expanded)
             poller?.nudge()
@@ -60,20 +76,48 @@ func send(_ message: Outbound) {
     private func build() {
         guard let config, let screen = notchScreen() else { return }
         let model = NotchModel(geometry: geometry(of: screen)) { [weak self] message in
-            if case .attach = message {} else { self?.panel?.collapse() }
+            switch message {
+            case .startTalk, .stopTalk:
+                self?.panel?.collapse()
+                self?.toggleTalk()
+                return
+            case .attach, .record: break
+            default: self?.panel?.collapse()
+            }
             send(message)
         }
         model.copy = Copy(korean: korean)
-        model.art = NSImage(contentsOfFile: (config.art as NSString).appendingPathComponent("arca-character-body.png"))
+        art = art ?? NSImage(contentsOfFile: (config.art as NSString).appendingPathComponent("arca-character-body.png"))
+        model.art = art
+        model.talking = talk != nil
         if let old = panel { model.snap = old.model.snap; model.recent = old.model.recent; old.close() }
         panel = nil
         let next = NotchPanel(model: model, screen: screen)
         let poller = Poller(daemon: Daemon(port: config.port, bearer: config.bearer), model: model)
         next.onExpand = { [weak poller] open in if open { poller?.nudge() } }
+        model.poller = poller
+        poller.mainId = mainId
         self.poller?.stop()
         self.poller = poller
         panel = next
         poller.start()
+    }
+
+    /// Opens the Talk overlay (the window starts its voice session) or sends it back into the notch.
+    func toggleTalk() {
+        if let talk { talk.dismiss(); return }
+        guard let screen = notchScreen() else { return }
+        let overlay = TalkOverlay(art: art, copy: Copy(korean: korean), screen: screen)
+        overlay.onClosed = { [weak self, weak overlay] in
+            guard let self, let overlay, self.talk === overlay else { return }
+            self.talk = nil
+            self.panel?.model.talking = false
+            send(.stopTalk)
+        }
+        talk = overlay
+        panel?.model.talking = true
+        overlay.show()
+        send(.startTalk)
     }
 
     func screensChanged() {

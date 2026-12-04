@@ -41,6 +41,8 @@ public struct ThreadRow: Decodable, Equatable, Sendable {
     public var archived: Bool?
     public var snoozedUntil: String?
     public var snoozedAt: String?
+    /// The newest visible message in one line (newer daemons only).
+    public var lastLine: String?
 }
 
 private let working: Set<String> = ["running", "working", "streaming", "busy", "waiting"]
@@ -187,9 +189,20 @@ public struct RunItem: Equatable, Sendable {
     public var status: ThreadStatus
 }
 
+/// The sidebar's main chat, as the notch shows it.
+public struct MainChat: Equatable, Sendable {
+    public var id: String
+    public var title: String?
+    public var lastLine: String?
+    /// nil while it rests.
+    public var status: ThreadStatus?
+}
+
 public struct NotchSnapshot: Equatable, Sendable {
     public var mood: Mood = .idle
+    /// Workers: what runs, waits or just finished, the main chat left out. At most `maxWorkers`.
     public var runs: [RunItem] = []
+    public var main: MainChat?
     public var needs = 0
     public var busy = 0
     public var done = 0
@@ -202,8 +215,13 @@ public struct NotchSnapshot: Equatable, Sendable {
 
 /// The whole notch state. Face: needs-you, then recording, then thinking, then a fresh result.
 /// `asking` holds what a running thread's detail said it waits for; it wins over the list's status.
-public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:], capture: Capture?, notes: MeetingRow?, share: ShareState?, now: Date) -> NotchSnapshot {
+public let maxWorkers = 5
+
+public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:], mainId: String? = nil, capture: Capture?, notes: MeetingRow?, share: ShareState?, now: Date) -> NotchSnapshot {
     var out = NotchSnapshot()
+    if let mainId, let row = threads.first(where: { $0.id == mainId }) {
+        out.main = MainChat(id: row.id, title: row.title, lastLine: row.lastLine, status: asking[row.id] ?? row.threadStatus)
+    }
     let rows = threads.filter { $0.listed && $0.archived != true && !$0.snoozed(now: now) }
         .compactMap { row in (asking[row.id] ?? row.threadStatus).map { (row, $0) } }
     func rank(_ s: ThreadStatus) -> Int { s.needsYou ? 0 : s.busy ? 1 : 2 }
@@ -214,7 +232,7 @@ public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:],
         if da != db { return (da ?? .distantPast) > (db ?? .distantPast) }
         return a.offset < b.offset
     }
-    out.runs = ordered.prefix(6).map { RunItem(id: $0.element.0.id, title: $0.element.0.title, status: $0.element.1) }
+    out.runs = ordered.filter { $0.element.0.id != mainId }.prefix(maxWorkers).map { RunItem(id: $0.element.0.id, title: $0.element.0.title, status: $0.element.1) }
     out.needs = rows.filter { $0.1.needsYou }.count
     out.busy = rows.filter { $0.1.busy }.count
     out.done = rows.filter { $0.1 == .completed }.count
@@ -225,4 +243,98 @@ public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:],
     }
     out.mood = out.needs > 0 ? .needsYou : out.capture != nil ? .listening : out.busy > 0 ? .thinking : out.done > 0 ? .celebrate : .idle
     return out
+}
+
+// MARK: To-dos: the Actions place's open asks and promises (apps/desktop/src/data/todos.ts), shortest list first.
+
+/// `GET /v3/chat/asks`: Arca's own tracked promises from chats.
+public struct AskRow: Decodable, Equatable, Sendable {
+    public var id: String
+    public var threadId: String
+    public var action: String
+    public var state: String
+    public var dueLocalDate: String?
+    /// Milliseconds since 1970.
+    public var createdAt: Double?
+    public var overdue: Bool?
+}
+
+/// `GET /v3/memory`, only the promises the person owes.
+public struct PromiseIndex: Decodable, Equatable, Sendable {
+    public struct Source: Decodable, Equatable, Sendable { public var threadId: String?; public var occurredAt: Double? }
+    public struct Promise: Decodable, Equatable, Sendable {
+        public var id: String
+        public var promisorId: String
+        public var action: String
+        public var status: String
+        public var dueAt: Double?
+        public var dueLocalDate: String?
+        public var source: Source?
+    }
+    public var ownerId: String
+    public var promises: [Promise]
+}
+
+public struct TodoItem: Equatable, Sendable {
+    public enum Kind: String, Equatable, Sendable { case ask, promise }
+    public var kind: Kind
+    public var id: String
+    /// The chat it came from; nil opens the Actions place instead.
+    public var threadId: String?
+    public var title: String
+    /// YYYY-MM-DD, local.
+    public var dueDay: String?
+    public var overdue: Bool
+    public var createdAt: Double
+    public var key: String { "\(kind.rawValue):\(id)" }
+}
+
+public let maxTodos = 5
+
+/// YYYY-MM-DD in the current time zone.
+public func localDay(_ date: Date, calendar: Calendar = .current) -> String {
+    let c = calendar.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+}
+
+/// Open asks and open promises, overdue first, then the nearest due day, then the newest.
+/// `done` holds keys already checked off here, so a row leaves before the next read.
+public func todos(asks: [AskRow], index: PromiseIndex?, done: Set<String> = [], now: Date) -> [TodoItem] {
+    let today = localDay(now)
+    var items: [TodoItem] = asks.filter { $0.state == "open" || $0.state == "deferred" }.map {
+        TodoItem(kind: .ask, id: $0.id, threadId: $0.threadId, title: $0.action, dueDay: $0.dueLocalDate,
+                 overdue: $0.overdue ?? false, createdAt: $0.createdAt ?? 0)
+    }
+    if let index {
+        for p in index.promises where p.promisorId == index.ownerId && p.status == "open" {
+            let due = p.dueLocalDate ?? p.dueAt.map { localDay(Date(timeIntervalSince1970: $0 / 1000)) }
+            // ponytail: the due day is compared in this Mac's zone, not the promise's own (todos.ts isOverdue).
+            let overdue = p.dueAt.map { $0 < now.timeIntervalSince1970 * 1000 } ?? due.map { $0 < today } ?? false
+            items.append(TodoItem(kind: .promise, id: p.id, threadId: p.source?.threadId, title: p.action, dueDay: due,
+                                  overdue: overdue, createdAt: p.source?.occurredAt ?? 0))
+        }
+    }
+    let sorted = items.filter { !done.contains($0.key) && !$0.title.isEmpty }.enumerated().sorted { a, b in
+        let (x, y) = (a.element, b.element)
+        if x.overdue != y.overdue { return x.overdue }
+        switch (x.dueDay, y.dueDay) {
+        case let (l?, r?) where l != r: return l < r
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: break
+        }
+        if x.createdAt != y.createdAt { return x.createdAt > y.createdAt }
+        return a.offset < b.offset
+    }
+    return sorted.prefix(maxTodos).map(\.element)
+}
+
+/// The body that sends one line to the main chat: `POST /v3/chat/threads/{id}/messages`, as the
+/// window's composer sends it (a main chat turn carries `captain`). A busy thread queues it.
+public func mainMessageBody(text: String, messageId: String, busy: Bool) -> Data? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.utf8.count <= 8 * 1024 else { return nil }
+    var object: [String: Any] = ["text": trimmed, "messageId": messageId, "selection": ["captain": true]]
+    if busy { object["dispatchMode"] = ["type": "queue_after_active"] }
+    return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
 }

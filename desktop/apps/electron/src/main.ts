@@ -25,7 +25,7 @@ import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
 import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
-import { notchEnabled, readDroppedFiles, resolveNotch, saveNotchEnabled, startNotch, type NotchControl, type NotchMessage } from "./notch";
+import { isNotchTalkPhase, notchEnabled, notchRecord, readDroppedFiles, resolveNotch, saveNotchEnabled, startNotch, THREAD_ID, type NotchControl, type NotchMessage } from "./notch";
 
 const READY_TIMEOUT_MS = 10_000;
 // The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
@@ -64,6 +64,8 @@ let stopVoice = () => {};
 let updateControl: UpdateControl | null = null;
 // Arca in the notch: the helper runs while the bundled chat daemon does and the setting is on.
 let notch: NotchControl | null = null;
+// The window's main chat, kept here so a helper that (re)starts learns it at once.
+let notchMain: string | null = null;
 let chatBackend: { target: { port: number }; bearer: string } | null = null;
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
@@ -158,9 +160,45 @@ function syncNotch(): void {
     if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
   });
   notch = control;
+  if (notchMain) control.setMain(notchMain);
+}
+
+/** Sends to the window once it has loaded; creates it (shown) when there is none. */
+function toWindow(channel: string, payload?: unknown): void {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  const window = mainWindow!;
+  const deliver = () => window.webContents.send(channel, payload);
+  if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
+}
+
+/** Record from the notch: the shell asks for the microphone (only it can show the prompt), then the daemon records. */
+async function notchRecording(action: "start" | "stop"): Promise<void> {
+  const backend = chatBackend;
+  if (!backend) return;
+  if (action === "start") {
+    const status = systemPreferences.getMediaAccessStatus("microphone");
+    const granted = status === "granted" || (status === "not-determined" && await systemPreferences.askForMediaAccess("microphone"));
+    if (!granted) { notch?.recordFailed(); return; }
+  }
+  const ok = await notchRecord(backend.target, backend.bearer, action);
+  if (!ok && action === "start") notch?.recordFailed();
+  notch?.refresh();
 }
 
 function onNotchMessage(message: NotchMessage): void {
+  if (message.type === "record") { void notchRecording(message.action); return; }
+  // Talk runs the window's voice session; the window may stay hidden behind the overlay.
+  if (message.type === "start-talk" || message.type === "stop-talk") {
+    if (message.type === "stop-talk" && (!mainWindow || mainWindow.isDestroyed())) return;
+    toWindow("arca:notch-talk", message.type === "start-talk");
+    return;
+  }
+  if (message.type === "open-actions") {
+    app.focus({ steal: true });
+    toWindow("arca:notch-open-actions");
+    focusMainWindow();
+    return;
+  }
   if (message.type === "toggle-window") {
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) { mainWindow.hide(); return; }
     if (!mainWindow || mainWindow.isDestroyed()) createWindow();
@@ -204,6 +242,19 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     writeFileSync(alertFile(), value ? "on" : "off", { mode: 0o600 });
     if (!value) alerts.clear();
     return value;
+  });
+  // The window tells the notch which chat is the main chat and what its voice session is doing.
+  ipcMain.handle("arca:notch-main", (event, id: unknown) => {
+    trusted(event);
+    if (id !== null && (typeof id !== "string" || !THREAD_ID.test(id))) throw new Error("invalid thread");
+    if (id === notchMain) return;
+    notchMain = id;
+    notch?.setMain(id);
+  });
+  ipcMain.handle("arca:notch-talk-phase", (event, phase: unknown) => {
+    trusted(event);
+    if (!isNotchTalkPhase(phase)) throw new Error("invalid phase");
+    notch?.setTalk(phase);
   });
   ipcMain.handle("arca:notch", (event, value?: unknown) => {
     trusted(event);

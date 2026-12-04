@@ -28,4 +28,39 @@ public struct Copy: Sendable {
     public var toggleWindow: String { t("Arca 창 열기·닫기", "Show or hide Arca") }
     public var recording: String { t("녹음 중", "Recording") }
     public func needs(_ n: Int) -> String { t("\(n)개 확인", "\(n) waiting") }
+
+    public var mainChat: String { t("메인 채팅", "Main chat") }
+    public var noMain: String { t("메인 채팅을 열어 시작해요", "Open Main chat to start") }
+    public var workers: String { t("작업", "Workers") }
+    public var todos: String { t("할 일", "To-dos") }
+    public var record: String { t("녹음", "Record") }
+    public var stopRecording: String { t("녹음 끝내기", "Stop recording") }
+    public var recordFailed: String { t("녹음을 시작하지 못했어요", "Couldn't start recording") }
+    public var talk: String { t("말하기", "Talk") }
+    public var messagePlaceholder: String { t("메인 채팅에 보내기", "Message main chat") }
+    public var send: String { t("보내기", "Send") }
+    public var sent: String { t("보냈어요", "Sent") }
+    public var sendFailed: String { t("보내지 못했어요", "Couldn't send") }
+    public var markDone: String { t("완료로 표시", "Mark done") }
+    public var undo: String { t("되돌리기", "Undo") }
+    public var overdue: String { t("지났어요", "Overdue") }
+    public var close: String { t("닫기", "Close") }
+    public func talkPhase(_ phase: TalkPhase?) -> String {
+        switch phase {
+        case nil, .idle?: return t("깨우는 중", "Waking up")
+        case .preparing?: return t("준비하는 중", "Getting ready")
+        case .listening?: return t("듣고 있어요", "Listening")
+        case .thinking?: return t("생각하는 중", "Thinking")
+        case .speaking?: return t("말하는 중", "Speaking")
+        case .error?: return t("지금은 말할 수 없어요", "Can't talk right now")
+        }
+    }
+    /// "12/5" or "Dec 5".
+    public func due(_ day: String) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return day }
+        if korean { return "\(parts[1])/\(parts[2])" }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return "\(months[max(0, min(11, parts[1] - 1))]) \(parts[2])"
+    }
 }

@@ -6,7 +6,22 @@ import NotchCore
 final class NotchModel: ObservableObject {
     @Published var snap = NotchSnapshot()
     @Published var recent: [MeetingRow] = []
-    @Published var index: MeetingIndex?
+    @Published var todos: [TodoItem] = []
+    /// To-dos shown checked while their write waits out the undo beat.
+    @Published var checking: Set<String> = []
+    /// The one-line message to the main chat.
+    @Published var draft = ""
+    @Published var sending = false
+    /// The last send's result, shown for a moment.
+    @Published var sent: Bool?
+    /// The message field has focus: the panel stays open and takes keys until it closes.
+    @Published var typing = false
+    @Published var recordFailed = false
+    /// The Talk overlay is open.
+    @Published var talking = false
+    /// Escape in the message field.
+    var onEscape: (() -> Void)?
+    weak var poller: Poller?
     @Published var expanded = false
     @Published var dropping = false
     @Published var copy = Copy(korean: true)
@@ -40,13 +55,36 @@ final class NotchModel: ObservableObject {
         if next != previous { snap = next }
     }
 
+    func submit() {
+        let text = draft
+        guard !sending, poller != nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        sending = true
+        Task { [weak self] in
+            let ok = await self?.poller?.sendToMain(text) ?? false
+            guard let self else { return }
+            self.sending = false
+            self.sent = ok
+            if ok, self.draft == text { self.draft = "" }
+            try? await Task.sleep(for: .seconds(2))
+            if self.sent == ok { self.sent = nil }
+        }
+    }
+
+    func flagRecordFailed() {
+        recordFailed = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            self?.recordFailed = false
+        }
+    }
+
     // MARK: Layout (points). The band hugs the notch; the open panel hangs below it.
 
     var leftFlank: CGFloat { 38 }
     var rightFlank: CGFloat { snap.capture != nil ? 86 : 38 }
     var bandHeight: CGFloat { geometry.hasNotch ? geometry.notchHeight : 26 }
     var bandWidth: CGFloat { geometry.notchWidth + leftFlank + rightFlank }
-    var openWidth: CGFloat { max(bandWidth, 380) }
+    var openWidth: CGFloat { max(bandWidth, 400) }
     /// The band, the open panel, or the drop well, whichever is showing.
     var shapeSize: CGSize {
         if dropping { return CGSize(width: max(bandWidth, 300), height: bandHeight + 64) }

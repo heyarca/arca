@@ -31,6 +31,8 @@ import { RecapToast } from "./components/actions/RecapToast";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { ChatCanvas } from "./screens/Chat";
+import { isMainThread } from "./data/threadSections";
+import { useNotchTalk } from "./components/talk/useNotchTalk";
 import type { DayViewData } from "./screens/local/Day";
 import type { MemoryViewData } from "./screens/local/Memory";
 import type { ConditionViewData } from "./screens/local/Condition";
@@ -165,6 +167,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setRecordingRequest((request) => request + 1);
   };
   const sidebarPrefs = useSidebarPrefs();
+  // The notch shows the main chat, opens Actions for a to-do without a chat, and talks to the main chat.
+  const threadList = Array.isArray(chat.threads) ? chat.threads : null;
+  const mainThread = useMemo(() => threadList ? threadList.find((thread) => thread.id === sidebarPrefs.mainThread && thread.archived !== true)
+    ?? threadList.find((thread) => thread.archived !== true && isMainThread(thread)) : undefined, [threadList, sidebarPrefs.mainThread]);
+  useNotchTalk(data, mainThread);
+  // The Actions place (to-dos and asks) is the "insights" place, named Actions in the nav.
+  useEffect(() => notch?.onOpenActions?.(() => { setPlace("insights"); setSheet(null); }), [notch]);
   const pinnedProjects = useMemo(() => new Set(chat.projects.filter((p) => p.pinned).map(({ id }) => id)), [chat.projects]);
   const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { collapsed: sidebarPrefs.collapsedProjects, pinnedProjects, only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();

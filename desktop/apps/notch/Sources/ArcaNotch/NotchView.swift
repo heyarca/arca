@@ -132,23 +132,16 @@ struct NotchView: View {
         }
     }
 
-    // MARK: Open panel
+    // MARK: Open panel: Record and Talk, the main chat, workers, to-dos.
 
     private var panel: some View {
         let copy = model.copy
         let snap = model.snap
-        let notes = Array(model.recent.prefix(3))
-        let promises = Array((model.index?.promises ?? []).prefix(3))
         return VStack(alignment: .leading, spacing: 12) {
-            if snap.runs.isEmpty && notes.isEmpty && promises.isEmpty && snap.capture == nil {
-                HStack(spacing: 10) {
-                    PetView(art: model.art, size: 30, mood: .idle)
-                    Text(copy.quiet).font(.system(size: 13, weight: .medium)).foregroundStyle(dim)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            actions
+            section(copy.mainChat) { mainChat }
             if !snap.runs.isEmpty {
-                section(copy.now) {
+                section(copy.workers) {
                     ForEach(snap.runs, id: \.id) { run in
                         Row(title: run.title?.isEmpty == false ? run.title! : copy.newChat,
                             detail: copy.status(run.status), dot: dotColor(run.status), ink: ink, dim: dim) {
@@ -157,24 +150,19 @@ struct NotchView: View {
                     }
                 }
             }
-            if !notes.isEmpty {
-                section(copy.notes) {
-                    ForEach(notes, id: \.id) { meeting in
-                        let ready = snap.notesReady?.id == meeting.id
-                        Row(title: meeting.title?.isEmpty == false ? meeting.title! : copy.untitledMeeting,
-                            detail: ready ? (snap.canSendNotes ? copy.approveToSend : copy.notesReady) : meeting.tldr ?? "",
-                            dot: ready ? ember : nil, accent: ready, ink: ink, dim: dim) {
-                            model.send(.openMeeting(meeting.id))
+            if !model.todos.isEmpty || snap.notesReady != nil {
+                section(copy.todos) {
+                    if let notes = snap.notesReady {
+                        Row(title: notes.title?.isEmpty == false ? notes.title! : copy.untitledMeeting,
+                            detail: snap.canSendNotes ? copy.approveToSend : copy.notesReady, dot: ember, accent: true, ink: ink, dim: dim) {
+                            model.send(.openMeeting(notes.id))
                         }
                     }
-                }
-            }
-            if !promises.isEmpty {
-                section(copy.promises) {
-                    ForEach(Array(promises.enumerated()), id: \.offset) { _, item in
-                        Row(title: item.promise.what, detail: [item.promise.who, item.promise.due].compactMap { $0 }.joined(separator: " · "),
-                            dot: nil, ink: ink, dim: dim) {
-                            model.send(.openMeeting(item.id))
+                    ForEach(model.todos, id: \.key) { item in
+                        TodoRow(item: item, checked: model.checking.contains(item.key), copy: copy, ink: ink, dim: dim) {
+                            model.poller?.toggleCheck(item)
+                        } open: {
+                            model.send(item.threadId.map { .openThread($0) } ?? .openActions)
                         }
                     }
                 }
@@ -185,6 +173,57 @@ struct NotchView: View {
         .padding(.bottom, 14)
         .frame(width: model.openWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var actions: some View {
+        let copy = model.copy
+        let capture = model.snap.capture
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Pill(ink: ink, active: capture != nil, label: capture != nil ? copy.stopRecording : copy.record) {
+                    model.send(.record(start: capture == nil))
+                } content: {
+                    if let capture {
+                        Circle().fill(ember).frame(width: 7, height: 7)
+                        Group {
+                            if let start = model.recordingStart {
+                                Text(timerInterval: start...Date.distantFuture, countsDown: false)
+                            } else {
+                                Text(Duration.seconds(capture.elapsedMs / 1000), format: .time(pattern: .minuteSecond))
+                            }
+                        }
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
+                    } else {
+                        Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
+                        Text(copy.record).font(.system(size: 12, weight: .semibold))
+                    }
+                }
+                Pill(ink: ink, active: model.talking, label: copy.talk) {
+                    model.send(model.talking ? .stopTalk : .startTalk)
+                } content: {
+                    Image(systemName: "waveform").font(.system(size: 11, weight: .semibold))
+                    Text(copy.talk).font(.system(size: 12, weight: .semibold))
+                }
+                Spacer(minLength: 0)
+            }
+            if model.recordFailed {
+                Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(ember).padding(.leading, 4)
+            }
+        }
+    }
+
+    @ViewBuilder private var mainChat: some View {
+        let copy = model.copy
+        if let main = model.snap.main {
+            let line = main.lastLine?.isEmpty == false ? main.lastLine! : main.title?.isEmpty == false ? main.title! : copy.mainChat
+            Row(title: line, detail: main.status.map(copy.status) ?? "", dot: main.status.map(dotColor), ink: ink, dim: dim) {
+                model.send(.openThread(main.id))
+            }
+            MessageField(model: model, ink: ink, dim: dim)
+        } else {
+            Row(title: copy.noMain, detail: "", dot: nil, ink: dim, dim: dim) { model.send(.toggleWindow) }
+        }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ rows: () -> Content) -> some View {
@@ -239,12 +278,14 @@ private struct Row: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
-                Text(detail)
-                    .font(.system(size: 12, weight: accent ? .semibold : .regular))
-                    .foregroundStyle(accent ? ember : dim)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 170, alignment: .trailing)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 12, weight: accent ? .semibold : .regular))
+                        .foregroundStyle(accent ? ember : dim)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 170, alignment: .trailing)
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
@@ -253,6 +294,127 @@ private struct Row: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+    }
+}
+
+/// A to-do: a check circle that marks it done, the rest of the row opens where it came from.
+private struct TodoRow: View {
+    let item: TodoItem
+    let checked: Bool
+    let copy: Copy
+    let ink: Color
+    let dim: Color
+    let check: () -> Void
+    let open: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: check) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(checked ? ember : dim)
+                    .frame(width: 16, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(checked ? copy.undo : copy.markDone)
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    Text(item.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(checked ? dim : ink)
+                        .strikethrough(checked, color: dim)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if let due = item.overdue ? copy.overdue : item.dueDay.map(copy.due) {
+                        Text(due)
+                            .font(.system(size: 12, weight: item.overdue ? .semibold : .regular))
+                            .foregroundStyle(item.overdue ? ember : dim)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 3)
+        .padding(.trailing, 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(ink.opacity(hover ? 0.09 : 0)))
+        .onHover { hover = $0 }
+    }
+}
+
+/// One line to the main chat. Return sends; Escape folds the panel.
+private struct MessageField: View {
+    @ObservedObject var model: NotchModel
+    let ink: Color
+    let dim: Color
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let ready = !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.sending
+        HStack(spacing: 6) {
+            TextField("", text: $model.draft, prompt: Text(model.copy.messagePlaceholder).foregroundStyle(dim))
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(ink)
+                .focused($focused)
+                .onSubmit { model.submit() }
+                .onExitCommand { focused = false; model.typing = false; model.onEscape?() }
+            if let sent = model.sent {
+                Text(sent ? model.copy.sent : model.copy.sendFailed)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(sent ? dim : ember)
+                    .transition(.opacity)
+            }
+            Button { model.submit() } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(ready ? Color.white : dim)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(ready ? ember : ink.opacity(0.1)))
+            }
+            .buttonStyle(PressStyle())
+            .disabled(!ready)
+            .accessibilityLabel(model.copy.send)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 9).fill(ink.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ink.opacity(focused ? 0.22 : 0), lineWidth: 1))
+        .padding(.horizontal, 2)
+        .padding(.top, 4)
+        .onChange(of: focused) { model.typing = focused }
+        .onChange(of: model.typing) { if !model.typing { focused = false } }
+    }
+}
+
+/// A small rounded button at the top of the panel.
+private struct Pill<Content: View>: View {
+    let ink: Color
+    let active: Bool
+    let label: String
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) { content() }
+                .foregroundStyle(ink)
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background(Capsule().fill(ink.opacity(active ? 0.16 : hover ? 0.12 : 0.08)))
+                .overlay(Capsule().strokeBorder(active ? ember.opacity(0.7) : .clear, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .onHover { hover = $0 }
+        .accessibilityLabel(label)
     }
 }
 

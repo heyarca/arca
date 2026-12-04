@@ -105,6 +105,18 @@ contextBridge.exposeInMainWorld(
           ipcRenderer.on("arca:notch-attach", forward);
           return () => ipcRenderer.removeListener("arca:notch-attach", forward);
         },
+        setMain: id => { void ipcRenderer.invoke("arca:notch-main", id).catch(() => {}); },
+        setTalkPhase: phase => { void ipcRenderer.invoke("arca:notch-talk-phase", phase).catch(() => {}); },
+        onTalk: listener => {
+          const forward = (_event: IpcRendererEvent, on: unknown) => { if (typeof on === "boolean") listener(on); };
+          ipcRenderer.on("arca:notch-talk", forward);
+          return () => ipcRenderer.removeListener("arca:notch-talk", forward);
+        },
+        onOpenActions: listener => {
+          const forward = () => listener();
+          ipcRenderer.on("arca:notch-open-actions", forward);
+          return () => ipcRenderer.removeListener("arca:notch-open-actions", forward);
+        },
       },
     },
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),

@@ -602,6 +602,18 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
                 row["empty"] = json!(count == 0 && t["latestRunId"].is_null());
             }
             row["system"] = json!(t["createdBy"] == "system");
+            // The newest visible message in one line (the notch's main chat row).
+            if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
+                row["lastLine"] = json!(
+                    captain::strip_context(text)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(160)
+                        .collect::<String>()
+                );
+            }
             if t["title"].as_str().is_none_or(|title| {
                 matches!(
                     title.trim().to_ascii_lowercase().as_str(),
@@ -1302,6 +1314,13 @@ mod work_tests {
         let rows = shell_rows(&shell, None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], "import:claudeAgent:abc-1");
+        assert!(rows[0]["lastLine"].is_null());
+        let shell = json!({"projects":[],"threads":[{"id":"a".repeat(64),"title":"Main",
+            "latestVisibleMessage":{"text":"  all   done\nwith the  thing ","role":"assistant"}}]});
+        assert_eq!(
+            shell_rows(&shell, None).unwrap()[0]["lastLine"],
+            "all done with the thing"
+        );
     }
 
     #[test]

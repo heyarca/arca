@@ -21,6 +21,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     process.stdout.write('{"type":"attach","paths":["relative.png"]}\n');
     process.stdout.write("not json\n");
     process.stdout.write('{"type":"toggle-window"}\n');
+    process.stdout.write('{"type":"record","action":"start"}\n');
+    process.stdout.write('{"type":"start-talk"}\n');
   }
   if (log) appendFileSync(log, line + "\n");
 });

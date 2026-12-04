@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { notchEnabled, readDroppedFiles, readNotchMessage, resolveNotch, saveNotchEnabled, startNotch, type NotchMessage } from "../src/notch";
+import { isNotchTalkPhase, notchEnabled, notchRecord, readDroppedFiles, readNotchMessage, resolveNotch, saveNotchEnabled, startNotch, type NotchMessage } from "../src/notch";
 
 const fixture = join(import.meta.dirname, "fixtures/fake-notch.mjs");
 const bearer = "f".repeat(64);
@@ -27,18 +27,27 @@ describe("the notch helper", () => {
     const messages: NotchMessage[] = [];
     const control = startNotch({ binary: fixture, art: dir, target: { port: 51234 }, bearer, language: "ko",
       onMessage: (message) => messages.push(message), log: () => {} });
-    await until(() => messages.length === 3);
+    await until(() => messages.length === 5);
     // Invalid ids, relative paths and junk lines never reach the shell.
-    expect(messages).toEqual([{ type: "ready" }, { type: "open-thread", id: "a".repeat(64) }, { type: "toggle-window" }]);
+    expect(messages).toEqual([{ type: "ready" }, { type: "open-thread", id: "a".repeat(64) }, { type: "toggle-window" },
+      { type: "record", action: "start" }, { type: "start-talk" }]);
     control.refresh();
     control.setLanguage("en");
+    control.setMain("b".repeat(64));
+    control.setMain(null);
+    control.setTalk("listening");
+    control.recordFailed();
     const seen = () => readFileSync(join(dir, "seen.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    await until(() => seen().length === 4);
-    const [launch, config, refresh, language] = seen();
+    await until(() => seen().length === 8);
+    const [launch, config, refresh, language, main, noMain, talk, failed] = seen();
     expect(launch).toEqual({ argv: [], leaked: false });
     expect(config).toEqual({ type: "config", port: 51234, bearer, art: dir, language: "ko" });
     expect(refresh).toEqual({ type: "refresh" });
     expect(language).toEqual({ type: "language", value: "en" });
+    expect(main).toEqual({ type: "main", id: "b".repeat(64) });
+    expect(noMain).toEqual({ type: "main", id: null });
+    expect(talk).toEqual({ type: "talk", phase: "listening" });
+    expect(failed).toEqual({ type: "record-failed" });
     await control.stop(2000);
     expect(control.child.exitCode).toBe(0);
     // Stopping twice is harmless.
@@ -53,6 +62,34 @@ describe("the notch helper", () => {
     expect(readNotchMessage('{"type":"attach","paths":[]}')).toBeNull();
     expect(readNotchMessage(JSON.stringify({ type: "attach", paths: Array.from({ length: 11 }, (_, i) => `/tmp/${i}`) }))).toBeNull();
     expect(readNotchMessage('{"type":"quit"}')).toBeNull();
+  });
+
+  it("accepts the hub's Record, Talk and Actions clicks and nothing near them", () => {
+    expect(readNotchMessage('{"type":"record","action":"start"}')).toEqual({ type: "record", action: "start" });
+    expect(readNotchMessage('{"type":"record","action":"stop"}')).toEqual({ type: "record", action: "stop" });
+    expect(readNotchMessage('{"type":"record","action":"pause"}')).toBeNull();
+    expect(readNotchMessage('{"type":"record"}')).toBeNull();
+    expect(readNotchMessage('{"type":"start-talk"}')).toEqual({ type: "start-talk" });
+    expect(readNotchMessage('{"type":"stop-talk","extra":1}')).toEqual({ type: "stop-talk" });
+    expect(readNotchMessage('{"type":"open-actions"}')).toEqual({ type: "open-actions" });
+    expect(isNotchTalkPhase("speaking")).toBe(true);
+    expect(isNotchTalkPhase("singing")).toBe(false);
+    expect(isNotchTalkPhase(3)).toBe(false);
+  });
+
+  it("starts and stops a recording on the daemon with the bearer, today's date and zone", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response("{}", { status: url.endsWith("/stop") ? 400 : 200 }); }) as unknown as typeof fetch;
+    expect(await notchRecord({ port: 4321 }, bearer, "start", fetcher)).toBe(true);
+    expect(await notchRecord({ port: 4321 }, bearer, "stop", fetcher)).toBe(false);
+    expect(calls.map((call) => call.url)).toEqual(["http://127.0.0.1:4321/v3/meetings/capture/start", "http://127.0.0.1:4321/v3/meetings/capture/stop"]);
+    expect(calls[0]!.init.method).toBe("POST");
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${bearer}`);
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(typeof body.timezone).toBe("string");
+    const offline = (async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch;
+    expect(await notchRecord({ port: 4321 }, bearer, "start", offline)).toBe(false);
   });
 
   it("is on by default and remembers being turned off", () => {
