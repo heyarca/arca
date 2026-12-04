@@ -20,6 +20,9 @@ pub(super) struct Send {
     /// Arca itself sends this message (an unfinished-ask follow-up), never a client.
     #[serde(skip)]
     from_arca: bool,
+    /// A phone that shows approval cards: its runs keep approvals pending for the person.
+    #[serde(default, rename = "phoneApproves")]
+    phone_approves: bool,
 }
 
 // T3 packages/contracts/src/chatAttachment.ts limits.
@@ -201,9 +204,10 @@ pub(super) async fn send(
     phone: Option<axum::Extension<super::idle::FromPhone>>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
-    // The phone shows questions but not approval cards, so a run started from it declines approvals
-    // (as before cards existed) instead of waiting on a Mac nobody may be at.
-    let decline_approvals = phone.is_some();
+    // Older phones show questions but not approval cards, so a run they start declines approvals
+    // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
+    let from_phone = phone.is_some();
+    let decline_approvals = from_phone && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -211,8 +215,9 @@ pub(super) async fn send(
     s.require_visible(&id)?;
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
-    // A follow-up retried with the id it was first sent under is already queued or steered.
-    if follow_up && stored(&s.detail(&id).await?, &input.message_id) {
+    // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
+    // it was first sent under is already stored: acknowledge it, never post it twice.
+    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
@@ -269,7 +274,7 @@ pub(super) async fn send(
                 // keep-awake and provider fibers between these calls, so starting extraction
                 // while the coding run is still streaming can interrupt that run and leave its
                 // projection stuck in `running`.
-                if !decline_approvals {
+                if !from_phone {
                     let captured = super::asks::capture(
                         &s,
                         &id,
@@ -622,6 +627,7 @@ pub(super) async fn start(
             message_id: uuid::Uuid::new_v4().to_string(),
             attachments: Vec::new(),
             from_arca: false,
+            phone_approves: false,
         },
     )
     .await
@@ -645,6 +651,7 @@ pub(super) async fn start_from_arca(
             message_id,
             attachments: Vec::new(),
             from_arca: true,
+            phone_approves: false,
         },
     )
     .await

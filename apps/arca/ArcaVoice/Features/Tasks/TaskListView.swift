@@ -68,7 +68,7 @@ struct TaskListView: View {
                 .overlay(alignment: .topLeading) {
                     if path.isEmpty {
                         Button { showToday = true } label: {
-                            Image("TodayPetDone").resizable().scaledToFit().frame(width: 34, height: 34)
+                            Image("ArcaCurrentCharacter").resizable().scaledToFit().frame(width: 34, height: 34)
                                 .frame(width: 44, height: 44).contentShape(Circle())
                         }
                         .buttonStyle(.plain)

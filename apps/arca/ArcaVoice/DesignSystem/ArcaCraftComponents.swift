@@ -435,7 +435,9 @@ struct ArcaFloatingTabBar: View {
                     } label: {
                         Group {
                             if tab == .chat {
-                                ArcaPetFrame(size: 30, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+                                // The Mac nav's chat glyph: the one Arca character.
+                                Image("ArcaCurrentCharacter").resizable().scaledToFit()
+                                    .frame(width: 30, height: 30)
                             } else if let asset = tab.asset {
                                 Image(asset).resizable().renderingMode(.template).scaledToFit()
                                     .frame(width: 24, height: 24)

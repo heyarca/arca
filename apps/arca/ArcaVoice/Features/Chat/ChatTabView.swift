@@ -10,6 +10,8 @@ import ArcaVoiceKit
 /// question, and three starter prompts.
 struct ChatTabView: View {
     @Binding var fallbackDraft: String?
+    var onWorld: () -> Void = {}
+    var onSettings: () -> Void = {}
     @Query(sort: \ChatLogEntry.createdAt, order: .forward) private var log: [ChatLogEntry]
     @State private var chat = ChatSession()
     @State private var voice = VoiceTalk()
@@ -19,7 +21,8 @@ struct ChatTabView: View {
         let entries = log
         // The persisted history stays live while the drawer is closed. Keep its
         // snapshot out of the view that updates as the drawer follows the finger.
-        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects, fallbackDraft: $fallbackDraft)
+        ChatTabContent(log: entries, chat: $chat, voice: voice, projects: projects, fallbackDraft: $fallbackDraft,
+                       onWorld: onWorld, onSettings: onSettings)
             .onChange(of: entries.map(ChatSidebarLogSnapshot.init), initial: true) { _, snapshot in
                 projects.refresh(fromSnapshot: snapshot)
             }
@@ -47,6 +50,9 @@ private struct ChatTabContent: View {
     let voice: VoiceTalk
     let projects: ChatProjectsStore
     @Binding var fallbackDraft: String?
+    let onWorld: () -> Void
+    let onSettings: () -> Void
+    @State private var link = PhoneMacLink.shared
     @Environment(\.modelContext) private var context
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusState private var inputFocused: Bool
@@ -59,12 +65,10 @@ private struct ChatTabContent: View {
     @State private var isAwayFromLatest = false
     @State private var isAtLatest = true
     @State private var pendingImage: Data?
-    @State private var checkingMac = false
-    @State private var lastMacHost: String?
     @State private var voiceReplySession: ChatSession?
     @State private var savedRecording: RecordingSession?
     private var recording: RecordingCoordinator { AppServices.shared.coordinator }
-    private var headerClearance: CGFloat { chat.isOnDeviceConversation ? 119 : 97 }
+    private var headerClearance: CGFloat { link.showsMac || chat.isOnDeviceConversation ? 119 : 97 }
     #if DEBUG && targetEnvironment(simulator)
     @State private var previewMutationApplied = false
     @State private var previewReplyExpanded = false
@@ -76,14 +80,18 @@ private struct ChatTabContent: View {
             let width = min(proxy.size.width * 0.84, 360)
             ZStack(alignment: .leading) {
                 if drawerProgress > 0 {
-                    ChatSidebarView(store: projects, ownerName: SidebarFixtureMode.isActive
+                    PhoneMacDrawer(link: link, ownerName: SidebarFixtureMode.isActive
                                         ? (UserDefaults.standard.string(forKey: "ownerName") ?? "Arca")
                                         : (AppServices.shared.ownerDisplayName.isEmpty
                                             ? AppServices.shared.ownerName : AppServices.shared.ownerDisplayName),
-                                    selectedID: chat.messages.isEmpty ? nil : chat.conversationId,
-                                    onNew: { closeDrawer(); startNewChat() },
-                                    onOpen: { id in closeDrawer(); openConversation(id) },
-                                    onDelete: nil)
+                                   phoneSelected: link.showsMac ? nil : chat.conversationId,
+                                   onOpenMac: { thread in closeDrawer(); openMac(thread) },
+                                   onNewMac: { closeDrawer(); startNewMacChat() },
+                                   onOpenPhone: { id in closeDrawer(); openPhone(id) },
+                                   onNewPhone: { closeDrawer(); startNewChat(onIPhone: true) },
+                                   onWorld: { closeDrawer(); onWorld() },
+                                   onSettings: { closeDrawer(); onSettings() },
+                                   store: projects)
                         .frame(width: width)
                         .frame(maxHeight: .infinity)
                         .background(ArcaTheme.bg)
@@ -129,7 +137,8 @@ private struct ChatTabContent: View {
                 startNewChat(onIPhone: true)
                 return
             }
-            sendOnIPhone(draft, image: nil)
+            // World's prompts go to the Arca you are talking to.
+            if link.showsMac { link.send(draft) } else { sendOnIPhone(draft, image: nil) }
         }
         .onChange(of: drawerGestureActive) { _, active in
             // Unlike onEnded, gesture state also resets when the system cancels.
@@ -204,8 +213,13 @@ private struct ChatTabContent: View {
     private var chatBody: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                messages.frame(maxWidth: horizontalSizeClass == .regular ? .infinity : 440)
-                if !chat.messages.isEmpty {
+                if link.showsMac {
+                    PhoneMacThreadView(link: link, headerClearance: headerClearance)
+                        .frame(maxWidth: horizontalSizeClass == .regular ? .infinity : 440)
+                } else {
+                    messages.frame(maxWidth: horizontalSizeClass == .regular ? .infinity : 440)
+                }
+                if !chat.messages.isEmpty || link.showsMac {
                     VStack(spacing: 0) {
                         ChatHeaderFade().frame(height: 176)
                         Spacer(minLength: 0)
@@ -338,6 +352,13 @@ private struct ChatTabContent: View {
         SidebarFixtureMode.isActive ? "Arca" : HatchedCompanion.load()?.name ?? "Arca"
     }
 
+    /// The open Mac thread's title under the header; none for the main chat.
+    private var macThreadTitle: String? {
+        if link.drafting { return L("새 대화", "New chat") }
+        guard let thread = link.openThread, thread.main != true, !PhoneLastSpot.isMacMainTitle(thread.title) else { return nil }
+        return thread.title
+    }
+
     private var header: some View {
         ArcaFloatingHeader(wingWidth: 126) {
             ArcaHeaderRoundButton(label: L("대화 목록", "Conversations")) {
@@ -348,10 +369,12 @@ private struct ChatTabContent: View {
             #endif
         } center: {
             ArcaHeaderIdentity(name: companionName) {
-                ChatHeaderPetAvatar(thinking: chat.isThinking, listening: voice.isListening)
+                ChatHeaderPetAvatar(thinking: chat.isThinking || link.streaming, listening: voice.isListening)
             }
             .overlay(alignment: .bottom) {
-                if chat.isOnDeviceConversation {
+                if link.showsMac {
+                    PhoneMacStatusChip(state: link.state, title: macThreadTitle).offset(y: 16)
+                } else if chat.isOnDeviceConversation {
                     PhoneChatSourceChip(onIPhone: true).offset(y: 16)
                 }
             }
@@ -359,8 +382,10 @@ private struct ChatTabContent: View {
         } trailing: {
             HStack(spacing: 8) {
                 NoticeBellButton(floating: true)
-                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: { startNewChat() })
-                    .accessibilityLabel(L("새 대화", "New chat"))
+                ArcaHeaderCapsuleButton(title: L("새 대화", "New"), action: {
+                    if link.isLinked { startNewMacChat() } else { startNewChat(onIPhone: true) }
+                })
+                .accessibilityLabel(L("새 대화", "New chat"))
             }
         }
         .padding(.horizontal, 16)
@@ -556,10 +581,10 @@ private struct ChatTabContent: View {
 
     private var composerArea: some View {
         VStack(spacing: 8) {
-            if chat.messages.isEmpty, !inputFocused {
+            if chat.messages.isEmpty, !inputFocused, !link.showsMac {
                 ActionButtonCard().padding(.horizontal, 16)
             }
-            if let suggestion = offeredSuggestion {
+            if !link.showsMac, let suggestion = offeredSuggestion {
                 // Messages sit 16 pt in, the composer 24: line the card up
                 // with the bubbles above it.
                 ChatProjectSuggestionBar(conversationId: chat.conversationId, suggestion: suggestion)
@@ -747,37 +772,25 @@ private struct ChatTabContent: View {
         sendDraft()
     }
 
+    /// A Mac thread takes the message (now, or from the outbox when the Mac is back); the phone's
+    /// own chat answers on the phone. Photos stay on the phone.
     private func sendDraft() {
-        guard !SidebarFixtureMode.isActive, !checkingMac, !chat.isThinking,
+        guard !SidebarFixtureMode.isActive, !chat.isThinking,
               ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
         let text = chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let image = pendingImage
         guard !text.isEmpty || image != nil else { return }
-        guard PhoneChatRoute.shouldLookUpMac(isOnDeviceConversation: chat.isOnDeviceConversation, hasImage: image != nil) else {
-            sendOnIPhone(text, image: image)
+        if link.showsMac, image == nil {
+            guard !link.streaming else { return }
+            chat.draftText = ""
+            link.send(text)
             return
         }
-        let origin = chat
-        let originalDraft = chat.draftText
-        checkingMac = true
-        Task { @MainActor in
-            defer { checkingMac = false }
-            let hosts = (try? await PhoneRelay.shared.hosts(timeout: 2)) ?? []
-            guard chat === origin, chat.draftText == originalDraft, pendingImage == image,
-                  ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
-            let connectedHost = lastMacHost.flatMap { hosts.contains($0) ? $0 : nil } ?? hosts.first
-            switch PhoneChatRoute(connectedHost: connectedHost, onlineHosts: hosts) {
-            case .mac(let host):
-                lastMacHost = host
-                chat.draftText = ""
-                PhoneRelay.shared.destination = RelayDestination(host: host, thread: nil, account: nil, initialDraft: text)
-            case .iPhone:
-                sendOnIPhone(text, image: image)
-            }
-        }
+        sendOnIPhone(text, image: image)
     }
 
     private func sendOnIPhone(_ text: String, image: Data?) {
+        if link.showsMac { openPhone(PhoneChatStorage.mainID) }
         if !chat.isOnDeviceConversation {
             let wasVoice = voiceReplySession === chat
             chat.endConversation()
@@ -810,11 +823,45 @@ private struct ChatTabContent: View {
     }
 
     private func startNewChat(onIPhone: Bool = false) {
+        if link.showsMac { link.open(nil) }
         stopConversationVoice()
         chat.endConversation()
         pendingImage = nil
         chat = onIPhone ? ChatSession(conversationId: PhoneChatStorage.makeID()) : ChatSession()
         inputFocused = true
+    }
+
+    // MARK: - Mac threads
+
+    private func openMac(_ thread: RelayThread) {
+        stopConversationVoice()
+        pendingImage = nil
+        link.open(thread)
+        PhoneLastSpot.update { $0.phoneChat = false }
+    }
+
+    private func startNewMacChat() {
+        stopConversationVoice()
+        pendingImage = nil
+        link.startNewThread()
+        PhoneLastSpot.update { $0.phoneChat = false }
+        inputFocused = true
+    }
+
+    /// The phone's own chat: leaves the Mac thread, then opens the phone conversation.
+    private func openPhone(_ id: String) {
+        if link.showsMac { link.open(nil) }
+        PhoneLastSpot.update { $0.phoneChat = true }
+        if id != chat.conversationId || chat.messages.isEmpty { forceOpenConversation(id) }
+    }
+
+    private func forceOpenConversation(_ id: String) {
+        stopConversationVoice()
+        chat.endConversation()
+        pendingImage = nil
+        let next = ChatSession(conversationId: id)
+        next.restore(from: log.filter { $0.conversationId == id })
+        chat = next
     }
 
     private func openConversation(_ id: String) {
