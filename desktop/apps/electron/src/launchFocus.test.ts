@@ -1,0 +1,37 @@
+import { describe, expect, it, vi } from "vitest";
+import { windowShower } from "./launchFocus";
+
+function fakeApp() {
+  const listeners = new Map<string, () => void>();
+  return { on: (event: string, listener: () => void) => listeners.set(event, listener), emit: (event: string) => listeners.get(event)?.() };
+}
+const fakeWindow = () => ({ show: vi.fn(), isDestroyed: () => false });
+
+describe("windowShower", () => {
+  it("keeps a background launch hidden until Arca becomes active, then shows the window once", () => {
+    const app = fakeApp();
+    const show = windowShower(app, "darwin");
+    const window = fakeWindow();
+    show(window);
+    expect(window.show).not.toHaveBeenCalled();
+    app.emit("did-become-active");
+    expect(window.show).toHaveBeenCalledOnce();
+    app.emit("did-become-active");
+    expect(window.show).toHaveBeenCalledOnce();
+  });
+
+  it("shows the window at once when Arca is already the active app", () => {
+    const app = fakeApp();
+    const show = windowShower(app, "darwin");
+    app.emit("did-become-active");
+    const window = fakeWindow();
+    show(window);
+    expect(window.show).toHaveBeenCalledOnce();
+  });
+
+  it("does not wait for macOS activity on other platforms", () => {
+    const window = fakeWindow();
+    windowShower(fakeApp(), "linux")(window);
+    expect(window.show).toHaveBeenCalledOnce();
+  });
+});

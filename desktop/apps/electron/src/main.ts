@@ -17,6 +17,7 @@ import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
 import { guardPreviewWindow } from "./devPreview";
+import { windowShower } from "./launchFocus";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -70,6 +71,7 @@ app.setAsDefaultProtocolClient(LINK_SCHEME);
 /** When the main window last lost focus; a finished sign-in may take focus back for this long. */
 let leftAt = 0;
 const FOCUS_STEAL_WINDOW_MS = 3 * 60 * 1000;
+const showWindow = windowShower(app, process.platform);
 
 function focusMainWindow(): void {
   const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
@@ -315,7 +317,7 @@ function createWindow(): BrowserWindow {
   markStartup("window");
   guardShellWindow(window);
   guardPreviewWindow(window);
-  window.once("ready-to-show", () => void window.show());
+  window.once("ready-to-show", () => showWindow(window));
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     void window.loadURL(devServerUrl);
