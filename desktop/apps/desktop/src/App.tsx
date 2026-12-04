@@ -53,6 +53,10 @@ const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) =>
 // panel; Profile and Settings live in the account sheet behind the bottom-left account row.
 const places = ["chat", "memory", "insights", "connect", "world"] as const;
 type Place = typeof places[number] | "library" | "actions";
+const LAST_SPOT_KEY = "arca:lastSpot";
+function readLastSpot(): { place?: string; thread?: string | null } | null {
+  try { const value = JSON.parse(localStorage.getItem(LAST_SPOT_KEY) ?? "null"); return value && typeof value === "object" ? value : null; } catch { return null; }
+}
 export type LocalViewData = { day?: DayViewData; memory?: MemoryViewData; condition?: ConditionViewData };
 
 export function App({ data = desktopData, harness, recording, localViews }: {
@@ -188,6 +192,21 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const mainThread = useMemo(() => threadList ? threadList.find((thread) => thread.id === sidebarPrefs.mainThread && thread.archived !== true)
     ?? threadList.find((thread) => thread.archived !== true && isMainThread(thread)) : undefined, [threadList, sidebarPrefs.mainThread]);
   useNotchTalk(data, mainThread);
+  // Launch: back where the person left off (screen and chat); the first launch opens the main chat.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !threadList) return;
+    restored.current = true;
+    const spot = readLastSpot();
+    const place = spot?.place && (places as readonly string[]).concat("library", "actions").includes(spot.place) ? spot.place as Place : "chat";
+    if (place !== "chat") { setPlace(place); return; }
+    const thread = threadList.find((row) => row.id === spot?.thread && row.archived !== true) ?? mainThread;
+    if (thread) void chat.openThread(thread.id);
+  }, [threadList, mainThread, chat]);
+  useEffect(() => {
+    if (!restored.current) return;
+    try { localStorage.setItem(LAST_SPOT_KEY, JSON.stringify({ place, thread: chat.selectedId })); } catch { /* not remembered; next launch opens the main chat */ }
+  }, [place, chat.selectedId]);
   // The Actions place (to-dos and asks) is the "insights" place, named Actions in the nav.
   useEffect(() => notch?.onOpenActions?.(() => { setPlace("insights"); setSheet(null); }), [notch]);
   const pinnedProjects = useMemo(() => new Set(chat.projects.filter((p) => p.pinned).map(({ id }) => id)), [chat.projects]);
