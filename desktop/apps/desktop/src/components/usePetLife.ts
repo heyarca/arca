@@ -2,21 +2,19 @@ import { useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent } from "react";
 import { createPetSpring, type PetSpring } from "./petSpring";
 import { subscribePetActivity, type PetActivity } from "./petActivity";
+import { detectStroke, isTapBurst, STROKE_WINDOW_MS, trimSamples, type StrokeSample } from "./petStroke";
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
-type Reaction = "pressed" | "bounce" | "happy" | "purr" | "giggle";
+type Reaction = "pressed" | "bounce" | "happy" | "purr" | "giggle" | "dizzy";
 type Point = { x: number; y: number };
 type Stroke = {
   pointerId: number;
   box: DOMRect;
   start: Point;
   last: Point;
-  anchor: Point;
-  heading: Point | null;
+  samples: StrokeSample[];
   lastMove: number;
-  turnAt: number;
-  turns: number;
   rubTime: number;
   fastTime: number;
   reacted: boolean;
@@ -24,8 +22,11 @@ type Stroke = {
 };
 
 const HOLD_MS = 450;
-const TURN_WINDOW_MS = 900;
 const HAPPY_MS = 900;
+const DIZZY_MS = 1_500;
+const HEART_GAP_MS = 380;
+const MAX_HEARTS = 6;
+
 const HOP_MS = 680;
 const randomDelay = (min: number, max: number) => min + Math.random() * (max - min);
 const unit = (value: number) => Math.max(-1, Math.min(1, value));
@@ -45,6 +46,12 @@ export function usePetLife({ live, idle, typing, fullSize }: {
   const holdTimer = useRef(0);
   const reactionTimer = useRef(0);
   const skipClick = useRef(false);
+  const hearts = useRef<HTMLSpanElement>(null);
+  const lastHeart = useRef(0);
+  const taps = useRef<number[]>([]);
+  const dizzyUntil = useRef(0);
+  const hover = useRef<{ samples: StrokeSample[]; last: Point; at: number }>({ samples: [], last: { x: 0, y: 0 }, at: 0 });
+  const hoverTimer = useRef(0);
 
   useEffect(() => {
     const element = root.current;
@@ -137,6 +144,7 @@ export function usePetLife({ live, idle, typing, fullSize }: {
         window.clearTimeout(reactionTimer.current);
         const pointerId = stroke.current?.pointerId;
         stroke.current = null;
+          hearts.current?.replaceChildren();
         if (pointerId !== undefined && pet.hasPointerCapture(pointerId)) pet.releasePointerCapture(pointerId);
         skipClick.current = false;
         delete pet.dataset.reaction;
@@ -188,6 +196,10 @@ export function usePetLife({ live, idle, typing, fullSize }: {
       spring.current = null;
       hop.current = null;
       stroke.current = null;
+      taps.current = [];
+      window.clearTimeout(hoverTimer.current);
+      hover.current.samples = [];
+      hearts.current?.replaceChildren();
       skipClick.current = false;
       delete pet.dataset.reaction;
     };
@@ -199,6 +211,28 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     window.clearTimeout(reactionTimer.current);
     if (pet.dataset.reaction !== next) pet.dataset.reaction = next;
     reactionTimer.current = window.setTimeout(() => { delete pet.dataset.reaction; }, duration);
+  }
+
+  /** A small heart or sparkle that drifts up from where the hand is and removes itself. */
+  function floatHeart(point: Point, box: DOMRect) {
+    const layer = hearts.current;
+    if (!layer || typeof layer.animate !== "function") return;
+    while (layer.childElementCount >= MAX_HEARTS) layer.firstElementChild?.remove();
+    const mark = document.createElement("span");
+    const sparkle = Math.random() < .35;
+    mark.textContent = sparkle ? "✦" : "♥";
+    mark.className = sparkle ? "arca-pet-heart arca-pet-heart--sparkle" : "arca-pet-heart";
+    const x = Math.max(.12, Math.min(.88, (point.x - box.left) / Math.max(1, box.width)));
+    mark.style.left = `${(x * 100).toFixed(1)}%`;
+    layer.append(mark);
+    const drift = (Math.random() - .5) * 26;
+    const rise = box.height * (.34 + Math.random() * .12);
+    const float = mark.animate([
+      { transform: "translate(-50%, 0) scale(.3)", opacity: 0 },
+      { transform: `translate(calc(-50% + ${drift * .3}px), ${-rise * .25}px) scale(1.1)`, opacity: 1, offset: .22 },
+      { transform: `translate(calc(-50% + ${drift}px), ${-rise}px) scale(.8)`, opacity: 0 },
+    ], { duration: 1_100, easing: "cubic-bezier(.2,.7,.3,1)" });
+    float.onfinish = () => mark.remove();
   }
 
   function recognize(pet: HTMLSpanElement, current: Stroke) {
@@ -214,13 +248,13 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     const point = { x: event.clientX, y: event.clientY };
     const pet = event.currentTarget;
     const current: Stroke = {
-      pointerId: event.pointerId, box: pet.getBoundingClientRect(), start: point, last: point, anchor: point,
-      heading: null, lastMove: performance.now(), turnAt: 0, turns: 0, rubTime: 0, fastTime: 0,
+      pointerId: event.pointerId, box: pet.getBoundingClientRect(), start: point, last: point,
+      samples: [{ ...point, t: performance.now() }], lastMove: performance.now(), rubTime: 0, fastTime: 0,
       reacted: false, celebrated: false,
     };
     skipClick.current = false;
     stroke.current = current;
-    react("pressed", HOLD_MS + 30);
+    if (performance.now() >= dizzyUntil.current) react("pressed", HOLD_MS + 30);
     holdTimer.current = window.setTimeout(() => {
       if (stroke.current !== current) return;
       recognize(pet, current);
@@ -228,8 +262,37 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     }, HOLD_MS);
   }
 
+  /** Rubbing the cursor back and forth over the head without pressing also pets it (three turns, so
+   *  just passing over never does). */
+  function hoverRub(event: PointerEvent<HTMLSpanElement>) {
+    const pet = event.currentTarget;
+    if (event.pointerType !== "mouse" || event.buttons !== 0 || pet.dataset.life === "paused") return;
+    const point = { x: event.clientX, y: event.clientY };
+    const state = hover.current;
+    const now = performance.now();
+    if (Math.hypot(point.x - state.last.x, point.y - state.last.y) < 1) return;
+    const box = pet.getBoundingClientRect();
+    const elapsed = now - state.at;
+    const dt = Math.max(12, elapsed);
+    const velocity = { x: (point.x - state.last.x) / dt, y: (point.y - state.last.y) / dt };
+    state.last = point;
+    state.at = now;
+    state.samples.push({ ...point, t: now });
+    const travel = Math.max(3, Math.min(11, box.width * .14));
+    const { stroking } = detectStroke(trimSamples(state.samples, now), { minTravel: travel, minTurns: 3 });
+    if (!stroking) return;
+    react("purr", HAPPY_MS);
+    if (!reduced.current) {
+      spring.current?.push(velocity, unit((point.x - box.left) * 2 / box.width - 1));
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => spring.current?.release(), 140);
+      if (now - lastHeart.current >= HEART_GAP_MS) { lastHeart.current = now; floatHeart(point, box); }
+    }
+  }
+
   function onPointerMove(event: PointerEvent<HTMLSpanElement>) {
     const current = stroke.current;
+    if (!current) hoverRub(event);
     if (!current || current.pointerId !== event.pointerId) return;
     const pet = event.currentTarget;
     const point = { x: event.clientX, y: event.clientY };
@@ -244,27 +307,20 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     if (Math.hypot(point.x - current.start.x, point.y - current.start.y) >= travel) {
       window.clearTimeout(holdTimer.current);
     }
-    if (elapsed > TURN_WINDOW_MS) {
-      current.turns = current.rubTime = current.fastTime = 0;
-      current.heading = null;
-      current.anchor = current.last;
-    }
-    const sample = { x: point.x - current.anchor.x, y: point.y - current.anchor.y };
-    if (Math.hypot(sample.x, sample.y) >= travel) {
-      if (current.heading && current.heading.x * sample.x + current.heading.y * sample.y < 0) {
-        current.turns = now - current.turnAt <= TURN_WINDOW_MS ? current.turns + 1 : 1;
-        current.turnAt = now;
-      }
-      current.heading = sample;
-      current.anchor = point;
-    }
+    if (elapsed > STROKE_WINDOW_MS) current.rubTime = current.fastTime = 0;
+    current.samples.push({ ...point, t: now });
+    const { stroking } = detectStroke(trimSamples(current.samples, now), { minTravel: travel });
     const dt = Math.max(12, elapsed);
     const velocity = { x: dx / dt, y: dy / dt };
     if (!reduced.current) {
       spring.current?.push(velocity, unit((point.x - current.box.left) * 2 / current.box.width - 1));
     }
-    if (current.turns < 2 || now - current.turnAt > TURN_WINDOW_MS) return;
+    if (!stroking) return;
     recognize(pet, current);
+    if (!reduced.current && now - lastHeart.current >= HEART_GAP_MS) {
+      lastHeart.current = now;
+      floatHeart(point, current.box);
+    }
     const step = Math.min(70, elapsed);
     const speed = Math.hypot(velocity.x, velocity.y) * 176 / Math.max(58, current.box.width);
     current.rubTime += step;
@@ -289,7 +345,15 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     stroke.current = null;
     window.clearTimeout(holdTimer.current);
     spring.current?.release();
-    if (event.type === "pointerup" && !current.reacted) react("bounce", 390);
+    if (event.type === "pointerup" && !current.reacted) {
+      const now = performance.now();
+      taps.current = [...taps.current.filter((time) => now - time < 2_500), now];
+      if (now < dizzyUntil.current || isTapBurst(taps.current)) {
+        taps.current = [];
+        dizzyUntil.current = now + DIZZY_MS;
+        react("dizzy", DIZZY_MS);
+      } else react("bounce", 390);
+    }
     else if (event.currentTarget.dataset.reaction === "pressed") delete event.currentTarget.dataset.reaction;
     if (event.type === "pointercancel") skipClick.current = false;
   }
@@ -301,8 +365,8 @@ export function usePetLife({ live, idle, typing, fullSize }: {
     event.preventDefault();
   }
 
-  return { root, face, body, leftEar, rightEar, gestures: live && !typing ? {
+  return { root, face, body, leftEar, rightEar, hearts, gestures: live && !typing ? {
     onPointerDown, onPointerMove, onPointerUp: endStroke, onPointerCancel: endStroke,
-    onPointerLeave: endStroke, onLostPointerCapture: endStroke, onClick,
+    onPointerLeave: (event: PointerEvent<HTMLSpanElement>) => { hover.current.samples = []; endStroke(event); }, onLostPointerCapture: endStroke, onClick,
   } : {} };
 }

@@ -79,9 +79,19 @@
 /* The character at the top of the chat is a button: press feedback, a focus ring, and a popover
    with the chat and character colors anchored under it. */
 .character-anchor { position: relative; display: grid; justify-items: center; }
-.character-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 28px; background: none; }
-.character-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.character-anchor[data-size="avatar"] .character-button { padding: 2px; border-radius: 20px; }
+.character-stage { position: relative; display: grid; place-items: center; padding: 6px; border-radius: 28px; touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: grab; }
+.character-stage:active { cursor: grabbing; }
+.character-anchor[data-size="avatar"] .character-stage { padding: 2px; border-radius: 20px; }
+/* The color sheet's handle: a small pencil by the character's side, shown on hover, on focus and on touch. */
+.character-edit { position: absolute; right: -2px; bottom: 10%; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface2); color: var(--dim); opacity: 0; scale: .8; pointer-events: none; transition: opacity .18s ease, scale .22s cubic-bezier(.34, 1.56, .64, 1), color .15s ease; }
+.character-edit .icon { width: 14px; height: 14px; }
+.character-stage:hover .character-edit, .character-edit:focus-visible, .character-edit[aria-expanded="true"] { opacity: 1; scale: 1; pointer-events: auto; }
+.character-edit:hover { color: var(--ink); }
+.character-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (hover: none) { .character-edit { opacity: .85; scale: 1; pointer-events: auto; } }
+.character-anchor[data-size="avatar"] .character-edit { width: 18px; height: 18px; right: -6px; bottom: 0; }
+.character-anchor[data-size="avatar"] .character-edit .icon { width: 10px; height: 10px; }
+@media (prefers-reduced-motion: reduce) { .character-edit { transition: opacity .01s; scale: 1; } }
 .character-popover { position: fixed; z-index: 20; overflow-y: auto; overscroll-behavior: contain; width: min(440px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 12px; padding: 14px 16px 16px; border-radius: 22px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 10%); text-align: start; }
 .character-popover-header { display: flex; align-items: center; gap: 8px; }
 .character-popover-header h2 { flex: 1; font: 600 16px/20px var(--font); letter-spacing: -.16px; }
