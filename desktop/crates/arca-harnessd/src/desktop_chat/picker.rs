@@ -45,7 +45,22 @@ pub(super) fn can_run(p: &Value) -> bool {
 }
 
 pub(super) fn subscription(p: &Value) -> bool {
-    subscription_with_gateway_header(p, std::env::var("ANTHROPIC_CUSTOM_HEADERS").ok().as_deref())
+    let headers = std::env::var("ANTHROPIC_CUSTOM_HEADERS").ok();
+    let settings = headers.is_none().then(read_claude_custom_headers).flatten();
+    subscription_with_gateway_header(
+        p,
+        headers
+            .as_deref()
+            .or(settings.as_deref()),
+    )
+}
+
+/// The Claude agent inherits this environment from its settings file. The harness daemon does
+/// not, so read only this one allow-list header from that file and never print its contents.
+fn read_claude_custom_headers() -> Option<String> {
+    let path = std::env::home_dir()?.join(".claude/settings.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().map(str::to_owned)
 }
 
 fn subscription_with_gateway_header(p: &Value, custom_headers: Option<&str>) -> bool {
@@ -122,9 +137,17 @@ fn loopback_endpoint(endpoint: &str) -> bool {
 }
 
 fn gateway_subscription_header(raw: &str) -> bool {
-    serde_json::from_str::<Value>(raw)
+    if serde_json::from_str::<Value>(raw)
         .ok()
         .is_some_and(|headers| headers["x-ai-gateway-subscription-only"].as_str() == Some("1"))
+    {
+        return true;
+    }
+    raw.lines().any(|line| {
+        let Some((name, value)) = line.split_once(':') else { return false };
+        name.trim().eq_ignore_ascii_case("x-ai-gateway-subscription-only")
+            && value.trim() == "1"
+    })
 }
 
 /// The catalog rows with `subscription` set, so the first-run UI never queues a turn for an API-key route.
@@ -237,6 +260,10 @@ mod tests {
         assert!(subscription_with_gateway_header(
             &p,
             Some(r#"{"x-ai-gateway-subscription-only":"1","authorization":"secret"}"#)
+        ));
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some("x-ai-gateway-token: redacted\nx-ai-gateway-subscription-only: 1")
         ));
     }
 
