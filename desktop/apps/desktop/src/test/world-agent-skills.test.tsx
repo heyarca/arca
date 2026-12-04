@@ -45,6 +45,7 @@ describe("World Agent Skills", () => {
     expect(section().getByText(".claude/skills/format")).toBeTruthy();
     expect(section().getByText(t.worldAgentSkillsLinked)).toBeTruthy();
     expect(section().getByText(t.worldAgentSkillsConflict)).toBeTruthy();
+    expect(section().getByText(t.worldAgentSkillsConflictDetail)).toBeTruthy();
     expect(section().getAllByRole("button")).toEqual([button]);
     expect(preview).toHaveBeenCalledExactlyOnceWith("ink");
     expect(link).not.toHaveBeenCalled();

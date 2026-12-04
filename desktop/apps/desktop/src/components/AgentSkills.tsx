@@ -94,6 +94,7 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
                     <dt>{t("worldAgentSkillsCodex")}</dt><dd><code><bdi>{source}</bdi></code></dd>
                     <dt>{t("worldAgentSkillsClaudeCode")}</dt><dd><code><bdi>{target}</bdi></code></dd>
                   </dl>
+                  {status === "conflict" && <p className="connect-note">{t("worldAgentSkillsConflictDetail")}</p>}
                   {linkError === name && <p className="connect-note" role="alert">{t("worldAgentSkillsLinkFailed")}</p>}
                 </li>
               ))}</ul>)}
