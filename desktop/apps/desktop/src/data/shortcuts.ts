@@ -14,6 +14,7 @@ export type ShortcutRow = { command: string; label: StringKey; keys: string; gro
 export const SHORTCUTS: readonly ShortcutRow[] = [
   { command: "commandPalette.toggle", label: "scPalette", keys: "mod+k", group: "navigate" },
   { command: "chat.new", label: "scNewChat", keys: "mod+n", group: "chat" },
+  { command: "note.new", label: "scNewNote", keys: "mod+i", group: "app" },
   { command: "thread.previous", label: "cpPreviousChat", keys: "mod+shift+[", group: "navigate" },
   { command: "thread.next", label: "cpNextChat", keys: "mod+shift+]", group: "navigate" },
   { command: "settings.open", label: "scSettings", keys: "mod+,", group: "app" },

@@ -1,0 +1,176 @@
+/* Notes (내 메모): the block editor, the slash menu, the sort chips, quick capture and the note chat.
+   Same tokens as Memory, so light and dark follow the app. One accent: the ✦ and new-row glow. */
+.memory-new-note { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 4px 12px; border: 1px solid var(--line2);
+  border-radius: 999px; background: var(--surface2); color: var(--ink); font: 600 13px/18px var(--font); cursor: pointer; }
+.memory-new-note:hover { background: var(--surface); }
+.memory-new-note .icon { width: 15px; height: 15px; }
+.memory-notes-bar { align-items: center; }
+
+.note-editor { position: relative; display: flex; flex-direction: column; min-height: 100%; }
+.note-editor-top { display: flex; justify-content: flex-end; min-height: 28px; padding: 10px 24px 0; }
+.note-save { font: 500 12px/16px var(--font); color: var(--mute); }
+.note-save[data-state="failed"] { color: var(--o1); }
+.note-canvas { position: relative; flex: 1; max-width: 760px; width: 100%; margin: 0 auto; padding: 8px 56px 120px; }
+.note-content { min-height: 100%; }
+
+/* The prose: Satoshi for Latin, Pretendard picks up Hangul through the font stack. */
+.note-prose, .note-prose:focus, .note-prose:focus-visible { outline: none; }
+.note-prose { min-height: 60vh; color: var(--ink); font: 400 16px/1.7 var(--font); word-break: keep-all; overflow-wrap: anywhere; caret-color: var(--accent); }
+.note-prose > * + * { margin-top: .55em; }
+.note-prose h1 { font: 700 30px/1.25 var(--font); letter-spacing: -.6px; margin-top: .3em; }
+.note-prose h2 { font: 700 23px/1.3 var(--font); letter-spacing: -.4px; margin-top: 1.1em; }
+.note-prose h3 { font: 600 19px/1.35 var(--font); margin-top: 1em; }
+.note-prose p.is-editor-empty:first-child::before, .note-prose .is-empty[data-placeholder]::before {
+  content: attr(data-placeholder); float: left; height: 0; color: var(--placeholder); pointer-events: none; }
+.note-prose a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.note-prose a[href^="arca://person/"] { padding: 0 4px; border-radius: 6px; background: var(--surface); text-decoration: none; font-weight: 600; }
+.note-prose code { padding: 1px 5px; border-radius: 5px; background: var(--surface); font: 500 .88em/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+.note-prose pre { padding: 14px 16px; border-radius: 12px; background: var(--surface); overflow-x: auto; }
+.note-prose pre code { padding: 0; background: none; font-size: 14px; line-height: 1.6; }
+.note-prose blockquote { margin: 0; padding: 2px 0 2px 16px; border-inline-start: 3px solid var(--line2); color: var(--dim); }
+.note-prose hr { border: 0; border-top: 1px solid var(--line2); margin: 1.2em 0; }
+.note-prose hr.ProseMirror-selectednode { border-top-color: var(--accent); }
+.note-prose ul, .note-prose ol { padding-inline-start: 1.4em; }
+.note-prose li > p { margin: 0; }
+.note-prose ul[data-type="taskList"] { list-style: none; padding-inline-start: 2px; }
+.note-prose ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 8px; }
+.note-prose ul[data-type="taskList"] li > label { flex: none; margin-top: 4px; }
+.note-prose ul[data-type="taskList"] li > label input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.note-prose ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.note-prose ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--mute); text-decoration: line-through; }
+.note-prose img { display: block; max-width: 100%; height: auto; border-radius: 10px; }
+.note-prose img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.note-prose .ProseMirror-selectednode:not(img):not(hr) { border-radius: 8px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.note-prose table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: .4em 0; overflow: hidden; }
+.note-prose th, .note-prose td { position: relative; padding: 7px 10px; border: 1px solid var(--line2); vertical-align: top; text-align: start; min-width: 60px; }
+.note-prose th { background: var(--surface); font-weight: 600; }
+.note-prose td > p, .note-prose th > p { margin: 0; }
+.note-prose .selectedCell::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+.note-prose .tableWrapper { overflow-x: auto; }
+.note-table-bar { position: sticky; bottom: 16px; display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; margin: 8px 0 0; padding: 4px; border-radius: 10px;
+  background: var(--surface2); box-shadow: var(--panel-shadow); border: 1px solid var(--line); }
+.note-table-bar button { padding: 4px 10px; border: 0; border-radius: 7px; background: none; color: var(--dim); font: 500 13px/18px var(--font); cursor: pointer; }
+.note-table-bar button:hover { background: var(--surface); color: var(--ink); }
+
+/* Toggle: <details><summary>. */
+.note-prose .note-toggle { display: flex; gap: 4px; }
+.note-prose .note-toggle > button { flex: none; width: 22px; height: 26px; padding: 0; border: 0; background: none; color: var(--mute); cursor: pointer; }
+.note-prose .note-toggle > button::before { content: "▸"; display: inline-block; transition: transform .16s ease; }
+.note-prose .note-toggle.is-open > button::before { transform: rotate(90deg); }
+.note-prose .note-toggle > div { flex: 1; min-width: 0; }
+.note-prose .note-toggle summary { list-style: none; font-weight: 600; }
+.note-prose .note-toggle summary::-webkit-details-marker { display: none; }
+.note-prose .note-toggle [data-type="detailsContent"] { margin-top: 4px; }
+.note-prose .note-toggle:not(.is-open) [data-type="detailsContent"] { display: none; }
+
+/* Callout: GitHub alerts. */
+.note-prose .note-callout { padding: 12px 16px; border-radius: 12px; background: var(--surface); border-inline-start: 3px solid var(--link); }
+.note-prose .note-callout[data-tone="tip"] { border-inline-start-color: var(--live); }
+.note-prose .note-callout[data-tone="important"], .note-prose .note-callout[data-tone="warning"], .note-prose .note-callout[data-tone="caution"] { border-inline-start-color: var(--accent); }
+.note-prose .note-callout > :first-child { margin-top: 0; }
+
+/* The drag handle beside the block under the pointer. */
+.note-block-handle { position: absolute; left: 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none;
+  color: var(--mute); font: 700 11px/22px var(--font); letter-spacing: -2px; cursor: grab; opacity: .7; }
+.note-block-handle:hover { background: var(--surface); opacity: 1; }
+.note-block-handle:active { cursor: grabbing; }
+.note-prose .ProseMirror-dropcursor, .ProseMirror-dropcursor { background: var(--accent) !important; }
+
+/* Slash and mention menus. */
+.note-menu { position: fixed; z-index: 40; display: grid; gap: 1px; width: 264px; max-height: 320px; overflow-y: auto; padding: 6px; border-radius: 12px;
+  background: var(--surface2); border: 1px solid var(--line2); box-shadow: 0 12px 36px rgb(16 17 19 / 18%); }
+.note-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink);
+  font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
+.note-menu-item[aria-selected="true"], .note-menu-item:hover { background: var(--surface); }
+.note-menu-glyph { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line2); background: var(--bg);
+  color: var(--dim); font: 600 12px/1 var(--font); }
+.note-menu-avatar { border-radius: 50%; background: var(--surface); }
+.note-menu-label { flex: 1; min-width: 0; }
+.note-menu kbd { color: var(--mute); font: 500 12px/1 ui-monospace, Menlo, monospace; }
+.note-menu-empty { padding: 8px; color: var(--mute); font: 400 13px/18px var(--font); }
+.note-link-ask { position: absolute; top: 56px; left: 50%; z-index: 41; transform: translateX(-50%); width: min(420px, 90%); padding: 6px; border-radius: 12px;
+  background: var(--surface2); border: 1px solid var(--line2); box-shadow: 0 12px 36px rgb(16 17 19 / 18%); }
+.note-link-ask input { width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--surface); color: var(--ink); font: 400 14px/20px var(--font); outline: none; }
+.note-notice { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg);
+  font: 500 13px/18px var(--font); white-space: nowrap; }
+
+/* ✦ How Arca sorted this note. */
+.note-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 760px; width: 100%; margin: 4px auto 0; padding: 0 56px;
+  color: var(--dim); font: 500 13px/18px var(--font); }
+.note-sort-spark { color: var(--accent); font-size: 13px; }
+.note-sort-spark::before { content: "✦"; }
+.note-sort-tag::before { content: "#"; }
+.note-sort-chip { padding: 2px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 500 13px/20px var(--font); }
+.note-sort-link { cursor: pointer; }
+.note-sort-link:hover { background: var(--surface3); }
+.note-sort-tag { color: var(--mute); }
+.note-sort-undo { margin-inline-start: 4px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
+.note-sort-pending { color: var(--mute); }
+
+/* The list. */
+.note-row { position: relative; }
+.note-row[data-fresh] { animation: note-fresh 1.6s ease-out; }
+.note-row[data-drop] { outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.note-row-kind { flex: none; color: var(--mute); font: 500 12px/16px var(--font); }
+.note-list-empty { padding: 20px 10px; color: var(--mute); font: 400 14px/20px var(--font); }
+@keyframes note-fresh { 0% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
+
+/* Quick capture: a big title, one line, the grey ✦ lines below. */
+.note-capture-page { max-width: 760px; }
+.note-capture { display: grid; gap: 14px; }
+.note-capture-title { font: 700 30px/1.25 var(--font); letter-spacing: -.6px; color: var(--ink); }
+.note-capture-input { width: 100%; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line2); background: transparent; color: var(--ink); font: 400 18px/28px var(--font); outline: none; }
+.note-capture-input:focus, .note-capture-input:focus-visible { outline: none; border-bottom-color: var(--accent); }
+.note-captured-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.note-captured { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 10px; border-radius: 10px; color: var(--mute); font: 400 15px/22px var(--font); }
+.note-captured[draggable="true"] { cursor: grab; }
+.note-captured[data-placing] { background: var(--surface); }
+.note-captured-text { color: var(--dim); }
+.note-captured-where { margin-inline-start: auto; color: var(--mute); font-size: 13px; }
+.note-pill { position: fixed; z-index: 60; max-width: 280px; padding: 4px 12px; border-radius: 999px; background: var(--accent); color: var(--onAccent);
+  font: 600 13px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+
+/* Arca on this note: a floating toggle and a compact panel. */
+.note-chat-toggle { position: fixed; right: 28px; bottom: 28px; z-index: 30; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 1px solid var(--line2);
+  border-radius: 50%; background: var(--surface2); color: var(--ink); box-shadow: 0 8px 24px rgb(16 17 19 / 16%); cursor: pointer; }
+.note-chat-toggle:hover { transform: translateY(-1px); }
+.note-chat-toggle:active { transform: scale(.96); }
+.note-chat { position: fixed; right: 28px; bottom: 88px; z-index: 30; display: flex; flex-direction: column; width: min(380px, calc(100vw - 56px)); height: min(520px, calc(100vh - 140px));
+  border-radius: 18px; background: var(--surface2); border: 1px solid var(--line2); box-shadow: 0 18px 48px rgb(16 17 19 / 22%); overflow: hidden; }
+.note-chat-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.note-chat-head h2 { font: 600 15px/20px var(--font); }
+.note-chat-list { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 10px; padding: 14px 16px; }
+.note-chat-hint { color: var(--mute); font: 400 13px/19px var(--font); }
+.note-chat-q { justify-self: end; max-width: 85%; padding: 8px 12px; border-radius: 14px; background: var(--userBubble); color: var(--userInk); font: 400 14px/20px var(--font); white-space: pre-wrap; }
+.note-chat-a { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
+.note-chat-actions { display: flex; gap: 6px; }
+.note-chat-actions button { padding: 4px 10px; border: 1px solid var(--line2); border-radius: 999px; background: none; color: var(--ink); font: 500 12px/16px var(--font); cursor: pointer; }
+.note-chat-actions button:hover { background: var(--surface); }
+.note-chat-thinking { color: var(--mute); font: 400 13px/18px var(--font); }
+.note-chat-error { color: var(--o1); font: 500 13px/18px var(--font); }
+.note-chat-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; }
+.note-chat-quick button { padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--dim); font: 500 12px/18px var(--font); cursor: pointer; }
+.note-chat-quick button:disabled { opacity: .5; cursor: default; }
+.note-chat-form { display: flex; gap: 6px; padding: 10px 12px 12px; }
+.note-chat-form input { flex: 1; min-width: 0; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--surface); color: var(--ink); font: 400 14px/20px var(--font); outline: none; }
+.note-chat-form button { display: grid; place-items: center; width: 36px; border: 0; border-radius: 10px; background: var(--primaryButton); color: var(--primaryGlyph); cursor: pointer; }
+.note-chat-form button:disabled { opacity: .4; cursor: default; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .note-chat { animation: note-chat-in .22s cubic-bezier(.2,.8,.2,1); transform-origin: bottom right; }
+  .note-chat-toggle { transition: transform .15s ease; }
+  .note-captured { animation: note-line-in .28s cubic-bezier(.2,.8,.2,1); }
+  @keyframes note-chat-in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+  @keyframes note-line-in { from { opacity: 0; transform: translateY(-6px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .note-row[data-fresh] { animation: none; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .note-prose .note-toggle > button::before { transition: none; }
+}
+@media (max-width: 760px) {
+  .note-canvas, .note-sort { padding-inline: 16px; }
+  .note-block-handle { display: none; }
+  .note-chat { right: 12px; bottom: 76px; width: calc(100vw - 24px); }
+  .note-chat-toggle { right: 16px; bottom: 16px; }
+}

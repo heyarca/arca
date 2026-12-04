@@ -78,6 +78,8 @@ export type MemoryEpisode = {
   occurredAt: number;
   threadId: string | null;
   meetingId?: string | null;
+  /** A note the person wrote in Memory (desktop_chat/notes.rs). */
+  noteId?: string | null;
   title: string | null;
   durationMs?: number | null;
   tldr?: string | null;

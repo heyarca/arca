@@ -1,5 +1,5 @@
 import { pollWhileVisible } from "../data/visiblePolling";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
@@ -16,6 +16,11 @@ import { prepareNoteMarkdown } from "../data/notes";
 import type { NoteRow, NotesData, NotesSnapshot } from "../data/notes";
 import { useMemoryIndex } from "../data/useMemoryIndex";
 import { useNotes } from "../data/useNotes";
+import { newNoteId } from "../data/myNotes";
+import type { MyNoteRow } from "../data/myNotes";
+import { useMyNotes } from "../data/useMyNotes";
+import { MyNotePage, MyNotesList, NoteCapturePage } from "../components/notes/MyNotes";
+import type { CaptureApi } from "../components/notes/QuickCapture";
 import { ImportedGroup } from "../components/MemoryImport";
 import type { ImportedDocument } from "../data/memoryImport";
 import { samples } from "../data/samples";
@@ -39,19 +44,22 @@ const NOTE_PAGE = 300;
 // list shows a tagged, inert sample of what it will hold (data/samples.ts);
 // the first real row replaces it.
 
-export type MemorySegment = "people" | "projects" | "writings" | "biography";
-type Selection = { kind: "entity" | "promise" | "decision" | "writing" | "note" | "biography"; id: string } | null;
+export type MemorySegment = "people" | "projects" | "writings" | "biography" | "notes";
+type Selection = { kind: "entity" | "promise" | "decision" | "writing" | "note" | "biography" | "mynote"; id: string } | null;
 
 const SEGMENTS: { id: MemorySegment; label: StringKey }[] = [
   { id: "people", label: "memoryPeople" },
   { id: "projects", label: "memoryProjects" },
   { id: "writings", label: "memoryWritings" },
   { id: "biography", label: "memoryBiography" },
+  { id: "notes", label: "memoryMine" },
 ];
 const EMPTY: Record<MemorySegment, StringKey> = {
-  people: "memoryEmptyPeople", projects: "memoryEmptyProjects", writings: "memoryEmptyWritings", biography: "memoryEmptyBiography",
+  people: "memoryEmptyPeople", projects: "memoryEmptyProjects", writings: "memoryEmptyWritings", biography: "memoryEmptyBiography", notes: "noteEmptyList",
 };
 const REFRESH_MS = 3000;
+/** Opens one of the person's own notes from an episode row (Biography, a person or project page). */
+const OpenMyNote = createContext<((id: string) => void) | null>(null);
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
@@ -68,8 +76,10 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary, chrome }: {
+export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; onOpenChat?: (threadId: string) => void;
+  /** A ⌘I request (a count; 0 is none): open a new blank note. */
+  newNote?: number; onNewNoteTaken?: () => void;
   /** Opens Library on one recording, or on the recording search for `null`. */
   onOpenLibrary?: (meetingId: string | null) => void;
   /** Library's list header (title, search, Recordings | Wiki): the wiki then sits in Library's own two columns. */
@@ -87,7 +97,33 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const notesApi = data.notes;
   const importApi = data.memoryImport;
   const { snap, connect, disconnect } = useNotes(notesApi);
+  const mineApi = data.myNotes;
+  const mine = useMyNotes(mineApi);
+  const [mineHits, setMineHits] = useState<MyNoteRow[]>([]);
+  const [freshId, setFreshId] = useState<string | null>(null);
+  const captureRef = useRef<CaptureApi | null>(null);
   const searching = query.trim() !== "";
+  const startNote = () => { setSegment("notes"); setQuery(""); setSelection({ kind: "mynote", id: newNoteId() }); };
+  const startRef = useRef(startNote);
+  startRef.current = startNote;
+  useEffect(() => {
+    if (!newNote || !mineApi) return;
+    startRef.current();
+    onNewNoteTaken?.();
+  }, [newNote, mineApi, onNewNoteTaken]);
+  useEffect(() => {
+    if (!freshId) return;
+    const timer = setTimeout(() => setFreshId(null), 1800);
+    return () => clearTimeout(timer);
+  }, [freshId]);
+  useEffect(() => {
+    if (!mineApi || !searching) { setMineHits([]); return; }
+    let current = true;
+    const timer = setTimeout(() => {
+      mineApi.search(query.trim()).then((rows) => { if (current) setMineHits(rows); }, () => { if (current) setMineHits([]); });
+    }, 150);
+    return () => { current = false; clearTimeout(timer); };
+  }, [mineApi, query, searching]);
   useEffect(() => {
     if (!memory || !searching) { setNotes([]); return; }
     let current = true;
@@ -115,15 +151,26 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const open = (next: Selection) => setSelection(next);
   const unavailable = !memory || (failed && !index);
   const brainEmpty = unavailable || !index || index.entries.length === 0;
-  const banner = snap && <NotesBanner snap={snap} brainEmpty={brainEmpty} onConnect={connect} onDisconnect={disconnect} />;
+  const onNew = mineApi ? startNote : undefined;
+  const banner = snap ? <NotesBanner snap={snap} brainEmpty={brainEmpty} onConnect={connect} onDisconnect={disconnect} onNew={onNew} />
+    : onNew ? <div className="memory-notes-bar"><NewNoteButton onNew={onNew} /></div> : null;
+  const people = (index?.entries ?? []).filter((e) => e.kind === "person").map((e) => ({ id: e.id, name: e.name }));
+  const minePage = (selected: Selection) => mineApi && selected?.kind === "mynote"
+    ? <MyNotePage key={selected.id} data={data} api={mineApi} id={selected.id} known={Boolean(mine.rows?.some((r) => r.id === selected.id))} people={people}
+      onRow={mine.upsert} onDeleted={mine.drop} onSorting={mine.setSorting} onOpenEntity={(id) => setSelection({ kind: "entity", id })} />
+    : mineApi && segment === "notes" && !searching && !selected ? <NoteCapturePage api={mineApi} rows={mine.rows ?? []} captureRef={captureRef}
+      onFiled={(row) => { mine.upsert(row); setFreshId(row.id); }} onDeleted={mine.drop} />
+      : null;
+  const mineList = segment === "notes" && !searching ? <MyNotesList rows={mineApi ? mine.rows : []} selectedId={selection?.kind === "mynote" ? selection.id : null}
+    freshId={freshId} captureRef={captureRef} onOpen={(id) => setSelection({ kind: "mynote", id })} /> : null;
   const noteRows = snap?.notes ?? [];
   const onSegment = (id: MemorySegment) => { setSegment(id); setQuery(""); setSelection(null); };
-  const list = unavailable && !notesApi ? <Empty text={t("memoryUnavailable")} /> : !(index ?? (unavailable ? EMPTY_INDEX : null)) ? null : searching
-    ? <SearchList index={index ?? EMPTY_INDEX} query={query} notes={notes} noteHits={noteHits} imported={imported} snap={snap} selection={selection} onOpen={open} />
+  const list = mineList ?? (unavailable && !notesApi ? <Empty text={t("memoryUnavailable")} /> : !(index ?? (unavailable ? EMPTY_INDEX : null)) ? null : searching
+    ? <SearchList index={index ?? EMPTY_INDEX} query={query} notes={notes} noteHits={noteHits} imported={imported} mine={mineHits} snap={snap} selection={selection} onOpen={open} />
     : segment === "biography" && (memory || notesApi) ? <BiographyList memory={memory} notes={noteRows.filter((n) => n.section === "biography")}
       selection={selection} onOpen={open} /> : <SegmentList memory={memory} index={index ?? EMPTY_INDEX} segment={segment}
-      noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />;
-  const page = selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
+      noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />);
+  const page = minePage(selection) ?? (selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
     title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
     : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
       snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
@@ -132,12 +179,13 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
     : segment === "biography" && !searching && (memory || notesApi) ? <BiographyRecap memory={memory} index={index}
         notes={noteRows.filter((n) => n.section === "biography")} snap={snap} dayKey={null}
         onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-        : <p className="memory-pick">{t("memoryPick")}</p>;
+        : <p className="memory-pick">{t("memoryPick")}</p>);
+  const openMyNote = mineApi ? (id: string) => { setSegment("notes"); setQuery(""); setSelection({ kind: "mynote", id }); } : null;
   if (chrome) {
-    return <div className="swiftLib memory-lib" data-detail={selection ? "open" : undefined}>
+    return <OpenMyNote.Provider value={openMyNote}><div className="swiftLib memory-lib" data-detail={selection ? "open" : undefined}>
       <aside className="swiftLib-list">
         {chrome}
-        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} />
+        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} mine={Boolean(mineApi)} />
         <nav className="memory-list" aria-label={searching ? t("memorySearch") : t(SEGMENTS.find((s) => s.id === segment)!.label)}>{list}</nav>
       </aside>
       <article className="swiftLib-detail memory-detail" aria-live="polite">
@@ -145,46 +193,46 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
         {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
         {page}
       </article>
-    </div>;
+    </div></OpenMyNote.Provider>;
   }
   if (segment === "biography" && !searching && !selection && (memory || notesApi)) {
-    return <div className="memory">
-      <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching}
+    return <OpenMyNote.Provider value={openMyNote}><div className="memory">
+      <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching} mine={Boolean(mineApi)}
         onSegment={(id) => { setSegment(id); setQuery(""); setSelection(null); }} onOpenLibrary={onOpenLibrary} real={noteRows.length > 0} />
       {banner}
       <Biography key={lang} memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")} snap={snap}
         onOpen={(next) => { setSelection(next); }} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-    </div>;
+    </div></OpenMyNote.Provider>;
   }
   return (
-    <div className="memory" data-detail={selection ? "open" : undefined}>
-      <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching}
+    <OpenMyNote.Provider value={openMyNote}><div className="memory" data-detail={selection ? "open" : undefined}>
+      <MemoryTop data={data} query={query} setQuery={setQuery} segment={segment} searching={searching} mine={Boolean(mineApi)}
         onSegment={(id) => { setSegment(id); setQuery(""); setSelection(null); }} onOpenLibrary={onOpenLibrary} real={noteRows.length > 0} />
       {banner}
       <div className="memory-panes">
         <nav className="memory-list" aria-label={searching ? t("memorySearch") : t(SEGMENTS.find((s) => s.id === segment)!.label)}>
-          {unavailable && !notesApi ? <Empty text={t("memoryUnavailable")} /> : !(index ?? (unavailable ? EMPTY_INDEX : null)) ? null : searching
-            ? <SearchList index={index ?? EMPTY_INDEX} query={query} notes={notes} noteHits={noteHits} imported={imported} snap={snap} selection={selection} onOpen={open} />
+          {mineList ?? (unavailable && !notesApi ? <Empty text={t("memoryUnavailable")} /> : !(index ?? (unavailable ? EMPTY_INDEX : null)) ? null : searching
+            ? <SearchList index={index ?? EMPTY_INDEX} query={query} notes={notes} noteHits={noteHits} imported={imported} mine={mineHits} snap={snap} selection={selection} onOpen={open} />
             : segment === "biography" ? null : <SegmentList memory={memory} index={index ?? EMPTY_INDEX} segment={segment}
-              noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />}
+              noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />)}
         </nav>
         <article className="memory-detail" aria-live="polite">
           {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
-          {selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
+          {minePage(selection) ?? (selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
             title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
             : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
               snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
             : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
             onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-            : <p className="memory-pick">{t("memoryPick")}</p>}
+            : <p className="memory-pick">{t("memoryPick")}</p>)}
         </article>
       </div>
-    </div>
+    </div></OpenMyNote.Provider>
   );
 }
 
-function MemoryTop({ data, query, setQuery, segment, searching, onSegment, onOpenLibrary, real }: {
-  data: DesktopData; /** Real notes exist: no sample card anywhere on this page. */ real?: boolean; query: string; setQuery: (q: string) => void; segment: MemorySegment; searching: boolean;
+function MemoryTop({ data, query, setQuery, segment, searching, onSegment, onOpenLibrary, real, mine }: {
+  data: DesktopData; /** Real notes exist: no sample card anywhere on this page. */ real?: boolean; query: string; setQuery: (q: string) => void; segment: MemorySegment; searching: boolean; mine?: boolean;
   onSegment: (id: MemorySegment) => void; onOpenLibrary?: (meetingId: string | null) => void;
 }) {
   const { t } = useLanguage();
@@ -192,13 +240,15 @@ function MemoryTop({ data, query, setQuery, segment, searching, onSegment, onOpe
       <header className="memory-top">
         <h1 className="visually-hidden">{t("memory")}</h1>
         <RecentRecordings data={data} onOpenLibrary={onOpenLibrary} real={real} />
-        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} />
+        <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} mine={mine} />
       </header>
   );
 }
 
-function MemoryControls({ query, setQuery, segment, searching, onSegment }: {
+function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }: {
   query: string; setQuery: (q: string) => void; segment: MemorySegment; searching: boolean; onSegment: (id: MemorySegment) => void;
+  /** This build keeps notes the person writes: the Notes tab shows. */
+  mine?: boolean;
 }) {
   const { t } = useLanguage();
   return <>
@@ -206,7 +256,7 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment }: {
       <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
         placeholder={t("memorySearch")} aria-label={t("memorySearch")} /></label>
     <div className="memory-segments" role="tablist" aria-label={t("memorySegments")} data-hidden={searching || undefined}>
-      {SEGMENTS.map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={!searching && segment === id}
+      {SEGMENTS.filter((s) => mine || s.id !== "notes").map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={!searching && segment === id}
         onClick={() => onSegment(id)}>{t(label)}</button>)}
     </div>
   </>;
@@ -361,21 +411,30 @@ function NoteGroup({ rows, snap, selection, onOpen, title }: {
 }
 
 /** Offers the detected Obsidian vault, or shows the connected one. Read-only, nothing leaves this Mac. */
-function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect }: {
-  snap: NotesSnapshot; brainEmpty: boolean; onConnect: (vaultId?: string) => void; onDisconnect: () => void;
+/** "New": a blank note in the right pane, cursor in it (⌘I does the same from anywhere). */
+function NewNoteButton({ onNew }: { onNew: () => void }) {
+  const { t } = useLanguage();
+  return <button type="button" className="memory-new-note" onClick={onNew} title={`${t("scNewNote")} ⌘I`}>
+    <Icon name="edit" /><span>{t("noteNew")}</span></button>;
+}
+
+function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect, onNew }: {
+  snap: NotesSnapshot; brainEmpty: boolean; onConnect: (vaultId?: string) => void; onDisconnect: () => void; onNew?: () => void;
 }) {
   const { t } = useLanguage();
   const { vault } = snap;
   if (vault) {
-    return <div className="memory-notes-bar" role="status">
-      <span>{fill(t("memoryObsidianConnected"), { name: vault.name, count: String(snap.notes.length) })}</span>
+    return <div className="memory-notes-bar">
+      <span role="status">{fill(t("memoryObsidianConnected"), { name: vault.name, count: String(snap.notes.length) })}</span>
       {snap.truncated && <span className="memory-row-detail">{t("memoryObsidianTruncated")}</span>}
       <button type="button" className="memory-inline-link" onClick={onDisconnect}>{t("memoryObsidianDisconnect")}</button>
+      {onNew && <NewNoteButton onNew={onNew} />}
     </div>;
   }
   const first = snap.detected[0];
-  if (!first && !brainEmpty) return null;
-  return <section className="memory-notes-connect" aria-label={t("memoryObsidianTitle")}>
+  const bar = onNew ? <div className="memory-notes-bar"><NewNoteButton onNew={onNew} /></div> : null;
+  if (!first && !brainEmpty) return bar;
+  return <>{bar}<section className="memory-notes-connect" aria-label={t("memoryObsidianTitle")}>
     <div className="memory-notes-text">
       <h2>{t("memoryObsidianTitle")}</h2>
       <p>{t("memoryObsidianHint")}</p>
@@ -385,7 +444,7 @@ function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect }: {
         onClick={() => onConnect(v.id)}>{fill(t("memoryObsidianConnect"), { name: v.name })}</button>)}
       <button type="button" className={first ? "memory-inline-link" : "memory-notes-primary"} onClick={() => onConnect()}>{t("memoryObsidianPick")}</button>
     </div>
-  </section>;
+  </section></>;
 }
 
 /** One note, read like a document with a raw toggle: the app's Markdown viewer fed by the local reader. */
@@ -451,15 +510,17 @@ function PromiseRows({ index, rows, selection, onOpen }: { index: MemoryIndex; r
   })}</>;
 }
 
-function SearchList({ index, query, notes, noteHits, imported = [], snap, selection, onOpen }: {
-  index: MemoryIndex; query: string; notes: MemoryClaim[]; noteHits: NoteRow[]; imported?: ImportedDocument[]; snap: NotesSnapshot | null; selection: Selection; onOpen: (s: Selection) => void;
+function SearchList({ index, query, notes, noteHits, imported = [], mine = [], snap, selection, onOpen }: {
+  index: MemoryIndex; query: string; notes: MemoryClaim[]; noteHits: NoteRow[]; imported?: ImportedDocument[]; mine?: MyNoteRow[]; snap: NotesSnapshot | null; selection: Selection; onOpen: (s: Selection) => void;
 }) {
   const { t, lang } = useLanguage();
   const groups = searchIndex(index, query, notes);
   const row = (e: SectionRow | MemoryIndex["entries"][number]) => ({ ...e, promiseCount: 0, overdue: false });
-  const total = groups.people.length + groups.projects.length + groups.others.length + groups.promises.length + groups.decisions.length + groups.notes.length + noteHits.length + imported.length;
+  const total = groups.people.length + groups.projects.length + groups.others.length + groups.promises.length + groups.decisions.length + groups.notes.length + noteHits.length + imported.length + mine.length;
   if (total === 0) return <Empty text={t("memoryNoMatches")} />;
   return <>
+    {mine.length > 0 && <Group title={t("memoryMine")}>{mine.map((n) => <Row key={n.id} selected={selection?.kind === "mynote" && selection.id === n.id}
+      onClick={() => onOpen({ kind: "mynote", id: n.id })} title={n.title || t("noteUntitled")} detail={n.preview || day(n.updatedAt, lang)} />)}</Group>}
     {groups.people.length > 0 && <Group title={t("memoryPeople")}><EntityRows rows={groups.people.map(row)} selection={selection} onOpen={onOpen} /></Group>}
     {groups.projects.length > 0 && <Group title={t("memoryProjects")}><EntityRows rows={groups.projects.map(row)} selection={selection} onOpen={onOpen} /></Group>}
     {groups.promises.length > 0 && <Group title={t("memoryPromises")}><PromiseRows index={index} rows={groups.promises} selection={selection} onOpen={onOpen} /></Group>}
@@ -672,13 +733,15 @@ function EpisodeButton({ episode, onOpenChat, onOpenLibrary }: {
   episode: MemoryDay["episodes"][number]; onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
 }) {
   const { t, lang } = useLanguage();
+  const openNote = useContext(OpenMyNote);
   const meeting = episode.meetingId;
   const thread = episode.threadId;
-  const open = meeting && onOpenLibrary ? () => onOpenLibrary(meeting) : thread && onOpenChat ? () => onOpenChat(thread) : undefined;
+  const note = episode.noteId;
+  const open = note && openNote ? () => openNote(note) : meeting && onOpenLibrary ? () => onOpenLibrary(meeting) : thread && onOpenChat ? () => onOpenChat(thread) : undefined;
   const time = new Intl.DateTimeFormat(locale[lang], { hour: "numeric", minute: "2-digit" }).format(new Date(episode.occurredAt));
   return <button type="button" className="memory-plain-row" disabled={!open} onClick={open}>
     <span>{episode.title || t(meeting ? "meetingUntitled" : "memoryOpenSource")}</span>
-    <span className="memory-row-detail">{[t(meeting ? "memoryMeeting" : "memoryChat"), time].join(" · ")}</span>
+    <span className="memory-row-detail">{[t(note ? "memoryMyNote" : meeting ? "memoryMeeting" : "memoryChat"), time].join(" · ")}</span>
   </button>;
 }
 

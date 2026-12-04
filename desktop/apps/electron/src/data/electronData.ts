@@ -49,6 +49,7 @@ import type {
   StopRunRequest,
 } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
+import type { MyNoteRow, MyNotesData } from "../../../desktop/src/data/myNotes";
 import type { ElectronSignIn } from "./electronSignIn";
 
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
@@ -290,6 +291,20 @@ function* terminalChunks(text: string) {
   if (end > start) yield text.slice(start);
 }
 
+// Notes written in Memory, over the private chat daemon (desktop_chat/notes.rs).
+function electronMyNotes(client: DaemonClient): MyNotesData {
+  const path = (id: string) => "/v3/notes/" + encodeURIComponent(id);
+  return {
+    list: async () => (await client.json<{ notes: MyNoteRow[] }>("GET", "/v3/notes")).notes,
+    search: async (query) => (await client.json<{ notes: MyNoteRow[] }>("GET", "/v3/notes/search?q=" + encodeURIComponent(query))).notes,
+    read: (id) => client.json("GET", path(id)),
+    save: (id, markdown) => client.json("POST", path(id), { markdown }),
+    settle: (id) => client.json("POST", path(id) + "/settle", {}),
+    remove: async (id) => { await client.json("POST", path(id) + "/delete", {}); },
+    undoSorting: (id) => client.json("POST", path(id) + "/sorting/undo", {}),
+  };
+}
+
 export function electronDesktopData(options: ElectronDesktopOptions): DesktopData {
   const { signIn, shell, clipboard } = options;
 
@@ -356,6 +371,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(shell.system ? { system: shell.system } : {}),
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
     ...(options.client ? { actions: electronActions(daemon) } : {}),
+    ...(options.client ? { myNotes: electronMyNotes(options.client) } : {}),
     worldAgents: async () => (await daemon().json<{ departments: import("../../../desktop/src/data/contract").WorldDepartment[] }>("GET", "/v3/chat/world")).departments,
     threadMap: () => daemon().json("GET", "/v3/chat/map"),
     sendThreadNote: (id, text, from) => daemon().json("POST", threadPath(id) + "/notes", { text, ...(from ? { from } : {}) }),

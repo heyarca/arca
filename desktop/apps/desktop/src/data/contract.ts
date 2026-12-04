@@ -594,6 +594,8 @@ export interface DesktopData {
   memoryGraph(): Promise<MemoryGraph>;
   /** Notes on this Mac (an Obsidian vault, Arca's memories file) for Memory; the Electron shell only. */
   notes?: import("./notes").NotesData;
+  /** Notes the person writes in Memory, kept in the local Brain (desktop_chat/notes.rs). */
+  myNotes?: import("./myNotes").MyNotesData;
   cloudProfile(): Promise<CloudProfile>;
   connectCards(): Promise<ConnectOwnerCard[]>;
   peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
