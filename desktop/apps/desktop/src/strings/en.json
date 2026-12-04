@@ -983,7 +983,7 @@
   "composerMenuError": "Couldn’t search files here.",
   "composerMenuLoading": "Loading commands…",
   "composerMenuNoCommands": "No matching commands",
-  "composerMenuMore": "More files match. Keep typing to narrow it down.",
+  "composerMenuMore": "More match. Keep typing to narrow it down.",
   "composerMenuKeyMove": "↑ ↓",
   "composerMenuMove": "Move",
   "composerMenuKeySelect": "↵",

@@ -983,7 +983,7 @@
   "composerMenuError": "여기서는 파일을 찾지 못했어요.",
   "composerMenuLoading": "명령을 불러오고 있어요…",
   "composerMenuNoCommands": "맞는 명령이 없어요",
-  "composerMenuMore": "맞는 파일이 더 있어요. 조금 더 입력해 보세요.",
+  "composerMenuMore": "맞는 항목이 더 있어요. 조금 더 입력해 보세요.",
   "composerMenuKeyMove": "↑ ↓",
   "composerMenuMove": "이동",
   "composerMenuKeySelect": "↵",
