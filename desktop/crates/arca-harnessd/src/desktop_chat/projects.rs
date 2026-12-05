@@ -101,7 +101,7 @@ fn archived_rows(shell: &Value, scratch: &Value) -> Vec<Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|p| p["id"] != *scratch && p["archivedAt"].is_string())
+        .filter(|p| p["id"].as_str().is_some_and(|id| Some(id) != scratch.as_str()) && p["archivedAt"].is_string())
         .map(|p| json!({"id":p["id"],"title":p["title"],"workspaceRoot":p["workspaceRoot"],"createdAt":p["createdAt"],"archived":true}))
         .collect::<Vec<_>>();
     rows.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
@@ -120,7 +120,10 @@ pub(super) fn worktree_branch(root: &str) -> Option<String> {
 }
 
 fn selectable_project(project: &Value, scratch: &Value) -> bool {
-    project["id"] != *scratch && project["archivedAt"].is_null()
+    project["id"]
+        .as_str()
+        .is_some_and(|id| Some(id) != scratch.as_str())
+        && project["archivedAt"].is_null()
 }
 
 pub(super) fn rows(shell: &Value, scratch: &Value) -> Vec<Value> {
@@ -148,15 +151,15 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
     }
     let root = path.canonicalize()?.to_string_lossy().into_owned();
     let rpc = s.rpc().await?;
-    let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    let scratch = json!(scratch_id(&rpc).await?);
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    if let Some(found) = rows(&shell, &scratch["projectId"])
+    if let Some(found) = rows(&shell, &scratch)
         .into_iter()
         .find(|p| p["workspaceRoot"] == root)
     {
         return Ok(Json(found));
     }
-    if let Some(found) = archived_rows(&shell, &scratch["projectId"])
+    if let Some(found) = archived_rows(&shell, &scratch)
         .into_iter()
         .find(|p| p["workspaceRoot"] == root)
     {
@@ -166,7 +169,7 @@ pub(super) async fn add(State(s): State<App>, Json(input): Json<Add>) -> Result<
         )
         .await?;
         let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-        return rows(&shell, &scratch["projectId"])
+        return rows(&shell, &scratch)
             .into_iter()
             .find(|p| p["id"] == found["id"])
             .map(|p| Ok(Json(p)))
@@ -243,11 +246,11 @@ pub(super) async fn edit(
     Json(input): Json<Edit>,
 ) -> Result<Json<Value>> {
     let rpc = s.rpc().await?;
-    let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
+    let scratch = json!(scratch_id(&rpc).await?);
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    let known = rows(&shell, &scratch["projectId"])
+    let known = rows(&shell, &scratch)
         .into_iter()
-        .chain(archived_rows(&shell, &scratch["projectId"]))
+        .chain(archived_rows(&shell, &scratch))
         .any(|p| p["id"] == id);
     if !known {
         return Err(Failure("unknown project"));
@@ -896,6 +899,20 @@ mod tests {
             Some("my-repo")
         );
         assert_eq!(clone_name("https://github.com/a/..").as_deref(), None);
+    }
+
+    #[test]
+    fn malformed_project_ids_are_not_selectable_or_restorable() {
+        let shell = json!({"projects":[
+            {"title":"missing","archivedAt":null},
+            {"id":17,"archivedAt":null},
+            {"archivedAt":"2026-01-01"},
+            {"id":17,"archivedAt":"2026-01-01"},
+            {"id":"live","archivedAt":null},
+            {"id":"old","archivedAt":"2026-01-01"}
+        ]});
+        assert_eq!(rows(&shell, &json!("scratch")).len(), 1);
+        assert_eq!(archived_rows(&shell, &json!("scratch")).len(), 1);
     }
 
     #[test]
