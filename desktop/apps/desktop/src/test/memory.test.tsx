@@ -190,34 +190,30 @@ describe("Memory spec 2026-12-01", () => {
     import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
   };
 
-  it("shows the latest three recordings with length and Ready, and See all opens Library", async () => {
+  it("opens recordings from Memory with their current states", async () => {
     render(<App data={{ ...memoryData({ index: index() }), localMeetings: meetings }} />);
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
-    const strip = await screen.findByRole("region", { name: labels.memoryRecentRecordings });
-    await within(strip).findByText("Pilot planning");
-    const rows = within(strip).getAllByRole("button").filter((b) => b.className === "memory-recording");
-    expect(rows).toHaveLength(3);
-    expect(rows[0]!.textContent).toContain("32");
-    expect(rows[0]!.textContent).toContain(labels.memoryReady);
-    expect(rows[1]!.textContent).toContain(labels.memoryProcessing);
-    expect(within(strip).queryByText("Old one")).toBeNull();
-    fireEvent.click(within(strip).getByRole("button", { name: labels.memorySeeAll }));
-    // See all lands on the Library search field, not the bare list.
-    expect(await screen.findByPlaceholderText(labels.libraryUiSearchLibrary)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: labels.recordings }));
+    expect((await screen.findByRole("button", { name: /Pilot planning/ })).textContent).toContain(labels.meetingComplete);
+    expect(screen.getByRole("button", { name: new RegExp(labels.meetingUntitled) }).textContent).toContain(labels.meetingTranscribing);
+    expect(screen.getByRole("button", { name: /Old one/ })).toBeTruthy();
   });
 
-  it("reports a failed recent list and distinguishes failed recordings", async () => {
-    const recent = vi.fn(async () => { throw new Error("unavailable"); });
-    const open = () => fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
-    const view = render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, recent } }} />);
-    open();
+  it("reports a failed recordings list and distinguishes failed recordings", async () => {
+    const open = async () => {
+      fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }));
+      fireEvent.click(await screen.findByRole("button", { name: labels.recordings }));
+    };
+    const list = vi.fn(async () => { throw new Error("unavailable"); });
+    const view = render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, list } }} />);
+    await open();
     expect((await screen.findByRole("alert")).textContent).toBe(labels.meetingLoadError);
-    expect(screen.queryByText(labels.memoryNoRecordings)).toBeNull();
+    expect(screen.queryByText(labels.meetingNoRecordings)).toBeNull();
     view.unmount();
     const row = (await meetings.list()).meetings[0]!;
-    render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, recent: async () => [{ ...row, phase: "failed" }] } }} />);
-    open();
-    expect(await screen.findByText(labels.meetingFailed)).toBeTruthy();
+    render(<App data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, list: async () => ({ meetings: [{ ...row, phase: "failed" as const }], promises: [] }) } }} />);
+    await open();
+    expect((await screen.findByRole("button", { name: /Pilot planning/ })).textContent).toContain(labels.meetingFailed);
   });
 
   it("lists only the user's own writings", async () => {
