@@ -3,27 +3,11 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { validateEngine } from "./engine-patch-set.mjs";
 
 export default async ({ appOutDir, packager, arch }) => {
   const source = process.env.ARCA_ENGINE_DIR || path.join(packager.projectDir, "resources", "engine");
-  await fs.access(path.join(source, "t3"), fs.constants.X_OK);
-  await fs.access(path.join(source, "binMain.mjs"));
-  const expectedPin = "8bbdd3366783449884645243a5b77666cb00844b";
-  if ((await fs.readFile(path.join(source, "REVISION"), "utf8")).trim() !== expectedPin) {
-    throw new Error("Stage the pinned engine with scripts/build-engine.sh before packaging.");
-  }
-  if ((await fs.readFile(path.join(source, "ARCA_GIT_CARD"), "utf8")).trim() !== "1") {
-    throw new Error("Rebuild the bundled engine for the chat Git card.");
-  }
-  if ((await fs.readFile(path.join(source, "ARCA_TOOLLESS"), "utf8")).trim() !== "2") {
-    throw new Error("Rebuild the bundled engine for subscription-only text turns.");
-  }
-  if ((await fs.readFile(path.join(source, "ARCA_CODEX_FOLLOW_THROUGH"), "utf8").catch(() => "")).trim() !== "1") {
-    throw new Error("Rebuild the bundled engine for Codex chat follow-through.");
-  }
-  if ((await fs.readFile(path.join(source, "ARCA_UNDO_TURN_START"), "utf8").catch(() => "")).trim() !== "1") {
-    throw new Error("Rebuild the bundled engine for turn-start snapshots.");
-  }
+  validateEngine(source);
   if (packager.platform.name !== "mac" || arch !== 3) {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }

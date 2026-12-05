@@ -11,8 +11,8 @@ pnpm -C "$workspace" install --frozen-lockfile
 
 if [[ -n "${ARCA_ENGINE_DIR:-}" ]]; then
   engine="$(cd "$ARCA_ENGINE_DIR" && pwd)"
-elif [[ -s resources/engine/binMain.mjs && -f resources/engine/ARCA_TOOLLESS && "$(cat resources/engine/ARCA_TOOLLESS)" == 2 &&
-        -f resources/engine/ARCA_CODEX_FOLLOW_THROUGH && "$(cat resources/engine/ARCA_CODEX_FOLLOW_THROUGH)" == 1 ]]; then
+  node scripts/engine-patch-set.mjs check "$engine"
+elif node scripts/engine-patch-set.mjs check resources/engine 2>/dev/null; then
   engine="$PWD/resources/engine"
 else
   # The upstream engine pins its own Node and pnpm versions.
