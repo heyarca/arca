@@ -146,7 +146,7 @@ impl super::brain::Memory {
                        "arca": p.promisor_id == self.arca}),
             ));
         }
-        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        rows.sort_by_key(|a| std::cmp::Reverse(a.0));
         Ok(rows.into_iter().take(MAX_KEPT).map(|(_, v)| v).collect())
     }
 }

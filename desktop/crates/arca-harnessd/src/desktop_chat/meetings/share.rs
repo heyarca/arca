@@ -262,8 +262,6 @@ struct Config {
     user_id: Option<String>,
     #[serde(default)]
     connected_accounts: HashMap<String, String>,
-    #[serde(default)]
-    auth_configs: Value,
 }
 struct Composio {
     /// Set once from the daemon owner; unset or None reads as "not connected".
@@ -1379,7 +1377,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(first["emails"][0]["sentAt"].is_i64(), true);
+        assert!(first["emails"][0]["sentAt"].is_i64());
         assert_eq!(first["emails"][0]["receipt"], "msg-1");
         assert_eq!(
             first["emails"][1]["error"],
@@ -1405,9 +1403,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let calls = fake.calls.lock().unwrap();
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[3].1["recipient_email"], "bad@example.com");
+        {
+            let calls = fake.calls.lock().unwrap();
+            assert_eq!(calls.len(), 4);
+            assert_eq!(calls[3].1["recipient_email"], "bad@example.com");
+        }
         assert!(again["emails"][1]["sentAt"].is_i64());
         assert!(again["emails"][1]["error"].is_null());
         // Persisted per meeting: the card reads the same state after a restart.
