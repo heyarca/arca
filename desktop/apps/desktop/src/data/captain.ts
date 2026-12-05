@@ -5,6 +5,7 @@ import { parse } from "@arca/markdown/core";
 import { useEffect, useState } from "react";
 import type { ChatProject, ChatProvider, DesktopData, ThreadMap, ThreadOverlap } from "./contract";
 import { pollWhileVisible } from "./visiblePolling";
+import { canSelectAutomatically } from "./modelFilter";
 
 export type SplitKind = "routine" | "hard" | "ui";
 export type SplitPart = { title: string; task: string; project: string; kind: SplitKind; after: number[] };
@@ -61,7 +62,7 @@ const WANT: Record<SplitKind, { driver: string; model: RegExp }[]> = {
   ui: [{ driver: "claudeAgent", model: /sonnet/i }, { driver: "claudeAgent", model: /opus/i }, { driver: "codex", model: /gpt/i }],
 };
 export function modelFor(kind: SplitKind, providers: readonly ChatProvider[]): { provider: string; model: string } | null {
-  const ready = providers.filter((p) => p.available && p.models.length > 0);
+  const ready = providers.filter((p) => p.available).map((p) => ({ ...p, models: p.models.filter((m) => canSelectAutomatically(m.name, p.subscription)) })).filter((p) => p.models.length > 0);
   for (const want of WANT[kind]) {
     for (const p of ready.filter((p) => (p.driver ?? p.id) === want.driver)) {
       const m = p.models.find((m) => want.model.test(m.id) || want.model.test(m.name));

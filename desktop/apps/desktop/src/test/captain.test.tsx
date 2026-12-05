@@ -47,6 +47,13 @@ describe("the split proposal and its routing", () => {
     expect(readSplit("no block here", true)).toBeNull();
   });
 
+  it("does not choose metered routes for split tasks", () => {
+    const mixed = provider("codex", "codex", ["gpt-sol · API", "gpt-sol · Subscription"]);
+    expect(modelFor("routine", [mixed])).toEqual({ provider: "codex", model: "gpt-sol · Subscription" });
+    expect(modelFor("routine", [{ ...mixed, subscription: false }])).toBeNull();
+    expect(modelFor("routine", [provider("other", "other", ["other · API"])] )).toBeNull();
+  });
+
   it("routes routine to GPT-6.2 Sol, hard to Opus and UI to Sonnet, and falls back to what is ready", () => {
     expect(modelFor("routine", providers)).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
     expect(modelFor("hard", providers)).toEqual({ provider: "claudeAgent", model: "claude-opus-5-5" });
