@@ -408,7 +408,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if fresh_context && immediate {
         command["freshContext"] = json!(true);
     }
-    if let Some(seed) = title_seed(&p, &input.text) {
+    if let Some(seed) = title_seed(p, &input.text) {
         command["titleSeed"] = json!(seed);
     }
     rpc.unary("orchestration.dispatchCommand", &command).await?;

@@ -158,7 +158,6 @@ pub(super) fn metered_model(model: &Value) -> bool {
 }
 
 /// Adds the engine-authenticated subscription status to each provider.
-
 pub(super) fn mark_subscriptions(rows: &Value) -> Value {
     let mut rows = rows.clone();
     for p in rows.as_array_mut().into_iter().flatten() {
