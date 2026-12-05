@@ -3,6 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { AskChecklist } from "../components/AskChecklist";
+import { ScheduleIndicator } from "../components/ScheduleIndicator";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
 import { DROP_FILES_EVENT, NEW_CHAT_FILES_EVENT, noteDraft, takeNewChatFiles } from "../data/sidebarDrafts";
@@ -603,7 +604,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
           <header className="chat-canvas-header">
             <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
-            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{characterName || t("product")}</span></div>
+            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{characterName || t("product")}</span><ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} /></div>
             <div className="chat-header-tools">{fileScope && <button type="button" className="icon-button subtle" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
               aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="note" /></button>}
               <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>

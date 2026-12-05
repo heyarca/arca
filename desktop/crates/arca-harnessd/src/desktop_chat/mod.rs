@@ -22,6 +22,7 @@ mod projects;
 mod questions;
 mod recaps;
 mod runs;
+mod schedules;
 mod setup;
 mod skill_links;
 mod talk;
@@ -602,6 +603,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         },
     };
     let mut rows = rows;
+    schedules::decorate(&s.state, &mut rows);
     for phone in chat_sync::sidebar(&s.state)? {
         if !rows.iter().any(|row| row["id"] == phone["id"])
             && let Some(id) = phone["id"].as_str()
@@ -911,6 +913,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     }
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    schedules::decorate(&s.state, std::slice::from_mut(&mut view));
     if !phone.is_empty() {
         let rows = view["messages"]
             .as_array_mut()
