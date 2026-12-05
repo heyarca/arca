@@ -250,7 +250,6 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/providers/{id}/instance",
             get(admin::instance).post(admin::update_instance),
         )
-
         .route("/v3/chat/providers/t3/import", post(setup::import_t3))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))

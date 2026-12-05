@@ -104,7 +104,6 @@ async fn set_enabled(rpc: &T3Client, id: &str, enabled: bool) -> Result<()> {
     Ok(())
 }
 
-
 /// Import saved connections through the engine so credentials enter its secret store.
 pub(super) async fn import_t3(State(s): State<App>) -> Result<Json<Value>> {
     static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

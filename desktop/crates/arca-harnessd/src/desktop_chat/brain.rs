@@ -774,7 +774,6 @@ TURN>>>"#,
         transcripts: &mut std::collections::HashMap<String, Option<Value>>,
     ) -> Value {
         let mut projects: Vec<Entity> = self
-
             .store
             .event_entities(&p.source_event_id)
             .unwrap_or_default()
@@ -888,7 +887,8 @@ TURN>>>"#,
             })
             .collect();
         // Chat asks Arca owes live in the chat checklist and Quests, not among people's promises.
-        let promises = self.promises_json(index.promises.iter().filter(|p| p.promisor_id != self.arca));
+        let promises =
+            self.promises_json(index.promises.iter().filter(|p| p.promisor_id != self.arca));
         Ok(json!({"ownerId": self.owner, "entries": entries,
                   "memoryCount": index.claim_count + promises.len() as i64,
                   "promises": promises,
