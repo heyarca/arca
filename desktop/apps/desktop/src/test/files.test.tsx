@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
+import { readFileSync } from "node:fs";
 import { FileBrowser } from "../components/FileBrowser";
 import { FilePanel, parseDelimited, splitLine } from "../components/FilePanel";
 import type { DesktopData, WorkspaceFile } from "../data/contract";
@@ -19,6 +20,9 @@ it("shows code with line numbers and colors, jumps to a line and opens it in the
   });
   const { container } = render(<FilePanel data={data} path="src/a.ts#L2" threadId="t" onClose={() => {}} onOpenFile={() => {}} />);
   expect(await screen.findByText("3")).toBeTruthy();
+  expect(container.querySelector(".file-code")).not.toBeNull();
+  const fileStyles = readFileSync("src/styles/markdown-panel.css", "utf8");
+  expect(fileStyles.match(/\.file-code\s*\{([^}]+)\}/)?.[1]).toMatch(/font:\s*var\(--code-size\)\/1\.65\s+var\(--mono\)/);
   expect(container.querySelector('[data-line="2"]')?.getAttribute("aria-current")).toBe("true");
   await waitFor(() => expect(container.querySelector(".hljs-keyword")?.textContent).toBe("const"));
   fireEvent.change(await screen.findByRole("combobox", { name: labels.fileEditor }), { target: { value: "vscode" } });

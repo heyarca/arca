@@ -59,7 +59,7 @@
 .file-open select { max-width: 120px; font: 12px/16px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .file-panel-body { padding: 0; }
 .file-panel-body > .md-note { padding: 12px 16px; margin: 0; }
-.file-code { margin: 0; padding: 8px 0; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; }
+.file-code { margin: 0; padding: 8px 0; font: var(--code-size)/1.65 var(--mono); overflow-x: auto; }
 .file-line { display: grid; grid-template-columns: 6ch max-content; min-width: max-content; white-space: pre; }
 .file-line small { user-select: none; text-align: right; padding-right: 10px; color: var(--mute); }
 .file-line code { padding-inline: 8px; background: none; font: inherit; }
