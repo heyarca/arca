@@ -150,16 +150,20 @@ impl FakeT3Server {
             .expect("fake server is running");
     }
 
-    /// Returns the next received `Request` envelope, skipping Ack frames.
-    async fn next_request(&self) -> Value {
+    async fn next_frame(&self) -> Value {
         let mut incoming = self.incoming.lock().await;
+        let text = incoming
+            .recv()
+            .await
+            .expect("client connection stayed open");
+        serde_json::from_str(&text).expect("client sends JSON")
+    }
+
+    /// Returns the next received `Request` envelope, skipping control frames.
+    async fn next_request(&self) -> Value {
         loop {
-            let text = incoming
-                .recv()
-                .await
-                .expect("client connection stayed open");
-            let value: Value = serde_json::from_str(&text).expect("client sends JSON");
-            if value.get("_tag").and_then(Value::as_str) == Some("Request") {
+            let value = self.next_frame().await;
+            if value["_tag"] == "Request" {
                 return value;
             }
         }
@@ -451,6 +455,69 @@ async fn dropping_a_stream_interrupts_its_subscription() {
 }
 
 #[tokio::test]
+async fn late_chunk_for_dropped_subscription_does_not_fail_other_requests() {
+    let (server, _captured) = start_fake_server().await;
+    let client = server.connect().await;
+    let dropped = client
+        .subscribe_thread(ThreadId::new("thread-dropped"), None, true)
+        .await
+        .expect("subscribe");
+    let dropped_request = server.next_request().await;
+    let dropped_id = dropped_request["id"].as_str().expect("request id");
+    let mut live = client
+        .subscribe_thread(ThreadId::new("thread-synthetic-1"), Some(7), false)
+        .await
+        .expect("subscribe");
+    let live_request = server.next_request().await;
+    let live_id = live_request["id"].as_str().expect("request id");
+    let unary = tokio::spawn({
+        let client = client.clone();
+        async move { client.dispatch_command(synthetic_dispatch()).await }
+    });
+    let unary_request = server.next_request().await;
+    let unary_id = unary_request["id"].as_str().expect("request id");
+
+    drop(dropped);
+    assert_eq!(
+        server.next_frame().await,
+        serde_json::json!({"_tag": "Interrupt", "requestId": dropped_id})
+    );
+    // Simulate a frame already in flight when the client interrupted the request.
+    server
+        .send_frame("chunk-synchronized.json", Some(dropped_id))
+        .await;
+    assert_eq!(
+        server.next_frame().await,
+        serde_json::json!({"_tag": "Ack", "requestId": dropped_id})
+    );
+    server
+        .send_frame("exit-stream-end.json", Some(dropped_id))
+        .await;
+    server
+        .send_frame("chunk-resume-after-7.json", Some(live_id))
+        .await;
+    server
+        .send_frame("exit-stream-end.json", Some(live_id))
+        .await;
+    server
+        .send_frame("exit-dispatch-receipt.json", Some(unary_id))
+        .await;
+
+    let item = live.next().await.expect("subscription event");
+    let receipt = unary.await.expect("unary task joins");
+    assert!(
+        item.is_ok() && receipt.is_ok(),
+        "unrelated subscription and unary must succeed: {item:?}; {receipt:?}"
+    );
+    assert_eq!(item.expect("event decodes").cursor(), Some(8));
+    assert_eq!(receipt.expect("dispatch succeeds").sequence, 42);
+    assert!(
+        live.next().await.is_none(),
+        "the live subscription received its exit"
+    );
+}
+
+#[tokio::test]
 async fn malformed_frame_yields_protocol_error_with_the_frame_tag() {
     let (server, _captured) = start_fake_server().await;
     let client = server.connect().await;
@@ -458,6 +525,16 @@ async fn malformed_frame_yields_protocol_error_with_the_frame_tag() {
         .subscribe_thread(ThreadId::new("thread-synthetic-1"), None, false)
         .await
         .expect("subscribe");
+    let _ = server.next_request().await;
+    let mut other = client
+        .subscribe_thread(ThreadId::new("thread-other"), None, false)
+        .await
+        .expect("subscribe");
+    let _ = server.next_request().await;
+    let unary = tokio::spawn({
+        let client = client.clone();
+        async move { client.dispatch_command(synthetic_dispatch()).await }
+    });
     let _ = server.next_request().await;
 
     server
@@ -476,6 +553,9 @@ async fn malformed_frame_yields_protocol_error_with_the_frame_tag() {
         stream.next().await.is_none(),
         "the stream ends after the error"
     );
+
+    assert_eq!(other.next().await, Some(Err(error.clone())));
+    assert_eq!(unary.await.expect("unary task joins").unwrap_err(), error);
 
     // The pinned JSON parser fails the whole connection on an undecodable
     // frame, so the client reports the pending subscriptions as failed and
