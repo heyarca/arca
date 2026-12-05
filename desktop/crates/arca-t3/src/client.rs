@@ -561,3 +561,24 @@ async fn fail_pending(shared: &Arc<ConnectionShared>, error: T3Error) {
         let _ = sender.send(ServerEvent::Failed(error.clone())).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_request_removes_pending_entry_without_a_server_frame() {
+        let pending = PendingRequests::default();
+        let request_id = "1".to_string();
+        let (sender, receiver) = mpsc::channel(1);
+        pending.lock().unwrap().insert(request_id.clone(), sender);
+        let events = RequestEvents {
+            request_id,
+            pending: pending.clone(),
+            receiver,
+        };
+
+        drop(events);
+        assert!(pending.lock().unwrap().is_empty());
+    }
+}

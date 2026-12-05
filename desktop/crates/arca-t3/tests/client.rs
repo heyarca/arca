@@ -456,6 +456,12 @@ async fn dropping_a_stream_interrupts_its_subscription() {
 
 #[tokio::test]
 async fn late_chunk_for_dropped_subscription_does_not_fail_other_requests() {
+    tokio::time::timeout(std::time::Duration::from_secs(5), late_chunk_scenario())
+        .await
+        .expect("late chunk scenario did not finish");
+}
+
+async fn late_chunk_scenario() {
     let (server, _captured) = start_fake_server().await;
     let client = server.connect().await;
     let dropped = client
