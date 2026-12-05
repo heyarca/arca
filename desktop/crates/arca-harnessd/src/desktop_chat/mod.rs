@@ -149,6 +149,9 @@ impl Service {
         Ok(projection)
     }
     async fn projection(&self, id: &str) -> Result<Value> {
+        Ok(self.thread_snapshot(id).await?["projection"].clone())
+    }
+    async fn thread_snapshot(&self, id: &str) -> Result<Value> {
         if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
@@ -157,11 +160,10 @@ impl Service {
             .await?
             .read(&format!("/api/orchestration/threads/{id}"))
             .await?;
-        let p = &v["projection"];
-        if p["thread"]["id"] != id {
+        if v["projection"]["thread"]["id"] != id {
             return Err(Failure("unknown chat thread"));
         }
-        Ok(p.clone())
+        Ok(v)
     }
 }
 pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {

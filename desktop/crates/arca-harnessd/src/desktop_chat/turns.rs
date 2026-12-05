@@ -319,8 +319,11 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     }
     check_attachments(&input.attachments)?;
     let _admission = checkpoints::admit(s, id)?;
-    let p = s.detail(id).await?;
-    checkpoints::require_settled(&p)?;
+    let snapshot = s.thread_snapshot(id).await?;
+    let p = &snapshot["projection"];
+    projects::require_worktree(&s.state, id, &p["thread"])?;
+    checkpoints::require_settled(p)?;
+
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
@@ -363,7 +366,13 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         super::threads::set_interaction(&rpc, id, &p["thread"]["interactionMode"], interaction)
             .await?;
     }
-    let mut stream = rpc.subscribe_thread(ThreadId::new(id), None, true).await?;
+    // We already read this snapshot to resolve the saved model and access mode.
+    // Resume after it; T3 replays intervening events or sends a fresh snapshot.
+    let cursor = snapshot["snapshotSequence"].as_u64();
+    let mut stream = rpc
+        .subscribe_thread(ThreadId::new(id), cursor, true)
+        .await?;
+
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(item) = stream.next().await {
             if matches!(item?, ThreadItem::Synchronized) {
@@ -924,6 +933,7 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
         return Ok(readonly_thread());
     }
     let p = s.detail(&id).await?;
+
     let rpc = s.rpc().await?;
     if let Some(run) = active_run(&p) {
         rpc.unary(
