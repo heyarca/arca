@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_acquire_refuses_until_the_holder_drops_it() {
+    fn a_second_acquire_refuses_until_the_holder_releases_it() {
         let dir = tempfile::tempdir().unwrap();
         let database = dir.path().join("harness.db");
         let first = DatabaseLock::acquire(&database).unwrap();
@@ -148,7 +148,9 @@ mod tests {
                 .contains("another harness holds the database lock"),
             "{error}"
         );
-        drop(first);
+        // Released as the daemon does it. Closing the handle alone is not prompt: a child
+        // that another test forks at that moment still holds a copy until it execs.
+        first.release();
         DatabaseLock::acquire(&database).unwrap();
     }
 }

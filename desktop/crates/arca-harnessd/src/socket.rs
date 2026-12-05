@@ -232,6 +232,16 @@ mod tests {
 
         let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
         drop(listener);
+        // Closing the listener is not prompt in this process: a child that another test forks
+        // at that moment still holds a copy until it execs. Wait until nothing answers.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::os::unix::net::UnixStream::connect(&socket_path).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the closed listener still answers"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert!(socket_path.exists());
         prepare_socket_path(&socket_path).unwrap();
         assert!(!socket_path.exists());
