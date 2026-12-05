@@ -580,9 +580,13 @@ mod tests {
             briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "local"),
             memory,
         });
+        // Where production keeps them (`<state>/meetings`), which is also
+        // where Memory reads a meeting back for its pages.
+        let dir = path.join("meetings");
+        fs::create_dir_all(&dir).unwrap();
         Arc::new(Meetings {
             chat,
-            dir: path.to_owned(),
+            dir,
             model_dir: path.join("models"),
             recent: Default::default(),
             unreadable: Default::default(),
@@ -991,5 +995,398 @@ mod tests {
         assert_eq!(rows[0].beneficiary_id, saved[0].beneficiary_id);
         // The retry adds no page: the owner, both Mina pages and Alex.
         assert_eq!(s.brain().list_people().unwrap().len(), 4);
+    }
+
+    /// A chat that already built the project Pilot; returns its page id.
+    fn pilot(s: &MeetingsApp) -> String {
+        let memory = &s.chat.memory;
+        let (event, body) = memory
+            .ingest_turn("t1", "m1", "Pilot is our launch project.", "Noted.", 1_000)
+            .unwrap();
+        let x =
+            super::super::brain::parse_extraction(r#"{"projects":[{"name":"Pilot","people":[]}]}"#)
+                .unwrap();
+        memory.apply(&event, &body, x).unwrap();
+        s.brain()
+            .memory_index()
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|e| e.entity.kind == arca_brain::EntityKind::Project)
+            .unwrap()
+            .entity
+            .id
+    }
+
+    /// Pilot, then one saved meeting whose only segment says `line`.
+    fn pilot_then_meeting(s: &MeetingsApp, line: &str) -> (Meeting, String) {
+        let pilot = pilot(s);
+        let mut m = fixture(s);
+        m.segments[0].text = line.into();
+        s.save(&m).unwrap();
+        notes::persist(s, &mut m).unwrap();
+        (m, pilot)
+    }
+
+    #[test]
+    fn a_meeting_shows_on_the_project_it_discusses_and_dates_its_people() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let (m, pilot) = pilot_then_meeting(&s, "Mina will send the Pilot report to Alex.");
+        let memory = &s.chat.memory;
+        let index = memory.index_json().unwrap();
+        let promise = &index["promises"].as_array().unwrap()[0];
+        assert_eq!(promise["projectIds"], json!([pilot.clone()]));
+        let event = s.brain().list_promises(None).unwrap()[0]
+            .source_event_id
+            .clone();
+        let project = memory.entity_json(&pilot).unwrap();
+        let events: Vec<_> = project["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["channel"] == "recording")
+            .map(|e| e["eventId"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            events,
+            vec![event.clone()],
+            "the meeting is on the Pilot page"
+        );
+        assert_eq!(
+            s.brain().get_event(&event).unwrap().source_ref["meetingId"],
+            json!(m.id.to_string())
+        );
+        for name in ["Mina", "Alex"] {
+            let row = index["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["name"] == name)
+                .unwrap();
+            assert_eq!(
+                row["lastAt"],
+                json!(m.created_at),
+                "{name} was last seen in the meeting"
+            );
+        }
+        // The owner is never linked to a meeting it was not shown to be part of.
+        let linked = s.brain().event_entities(&event).unwrap();
+        assert!(linked.iter().all(|e| e.id != memory.owner));
+        assert_eq!(linked.len(), 3, "Mina, Alex and Pilot");
+    }
+
+    #[test]
+    fn a_meeting_that_never_names_a_project_is_not_put_on_it_and_replays_cleanly() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let (mut m, pilot) =
+            pilot_then_meeting(&s, "Turn on autopilot and send the pilots a note.");
+        let index = s.chat.memory.index_json().unwrap();
+        assert_eq!(index["promises"][0]["projectIds"], json!([]));
+        let project = s.chat.memory.entity_json(&pilot).unwrap();
+        assert!(
+            project["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["channel"] != "recording")
+        );
+        let event = s.brain().list_promises(None).unwrap()[0]
+            .source_event_id
+            .clone();
+        let before = s.brain().event_entities(&event).unwrap().len();
+        // A retry whose receipt never reached meeting.json links nothing twice.
+        m.notes.as_mut().unwrap().promises[0].receipt = None;
+        notes::persist(&s, &mut m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        assert_eq!(s.brain().event_entities(&event).unwrap().len(), before);
+        assert_eq!(before, 2, "Mina and Alex only");
+    }
+
+    #[test]
+    fn a_korean_meeting_finds_the_project_before_a_particle() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let memory = &s.chat.memory;
+        let (event, body) = memory
+            .ingest_turn("t1", "m1", "파일럿 프로젝트를 시작했어.", "네.", 1_000)
+            .unwrap();
+        let x = super::super::brain::parse_extraction(
+            r#"{"projects":[{"name":"파일럿","people":[]}]}"#,
+        )
+        .unwrap();
+        memory.apply(&event, &body, x).unwrap();
+        let mut m = fixture(&s);
+        m.segments[0].text = "민아가 파일럿에서 쓸 견적서를 금요일까지 보낼게요.".into();
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let index = memory.index_json().unwrap();
+        assert_eq!(
+            index["promises"][0]["projectIds"].as_array().unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn korean_particles_after_a_name_count_and_longer_words_do_not() {
+        use super::super::brain::says;
+        for yes in [
+            "파일럿에서",
+            "파일럿에서도",
+            "파일럿을",
+            "파일럿, 그리고",
+            "파일럿",
+            "파일럿에서.",
+            "(파일럿에서)",
+        ] {
+            assert!(says(yes, "파일럿"), "{yes}");
+        }
+        for no in [
+            "파일럿프로젝트",
+            "파일럿이름",
+            "파일럿가방",
+            "파일럿가요",
+            "파일럿이요",
+            "파일럿이에요",
+            "파일럿이",
+            "파일럿가",
+            "파일럿에서2",
+            "파일럿에서ABC",
+            "파일럿2",
+            "자동파일럿",
+            "autopilot",
+            "pilots",
+        ] {
+            assert!(!says(no, "파일럿") && !says(no, "pilot"), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_one_character_name_counts_only_as_a_standalone_token() {
+        use super::super::brain::says;
+        for yes in ["X", "the X launch", "(X)", "X, then"] {
+            assert!(says(yes, "X"), "{yes}");
+        }
+        for yes in ["봄", "봄 프로젝트", "이번 봄, 정리"] {
+            assert!(says(yes, "봄"), "{yes}");
+        }
+        assert!(says("ship X today", "x"));
+        for no in [
+            "Xbox", "max", "X2", "2X", "봄이", "봄에", "보미", "새봄", "봄X",
+        ] {
+            assert!(!says(no, "X") && !says(no, "봄"), "{no}");
+        }
+        assert!(!says("anything", "  "));
+    }
+
+    #[test]
+    fn a_name_does_not_match_into_a_decomposed_or_joined_word() {
+        use super::super::brain::says;
+        // "e" + combining acute = the first letter of "éclair", not "e".
+        assert!(!says("e\u{301}clair", "e"));
+        assert!(!says("cafe\u{301}", "cafe"));
+        assert!(!says("x\u{301}", "x"));
+        // A mark before the name belongs to the previous word.
+        assert!(!says("e\u{301}pilot", "pilot"));
+        // Conjoining jamo continue a syllable ("파일럿" + final ㄴ jamo).
+        assert!(!says("파일럿\u{11ab}", "파일럿"));
+        assert!(!says("pilot\u{200d}x", "pilot"));
+        // A vowel sign in another script continues the word too.
+        assert!(!says("रामा", "राम"));
+        assert!(says("राम।", "राम") && says("राम जी", "राम"));
+        // Punctuation, including CJK and full-width, still ends a word.
+        for yes in [
+            "pilot。",
+            "「pilot」",
+            "pilot！",
+            "pilot…",
+            "“pilot”",
+            "pilot·x",
+        ] {
+            assert!(says(yes, "pilot"), "{yes}");
+        }
+        // Precomposed and standalone uses still count.
+        assert!(says("café opens", "café"));
+        assert!(says("the e class", "e"));
+        assert!(says("pilot, then", "pilot"));
+    }
+
+    #[test]
+    fn a_suffix_that_also_ends_a_longer_word_does_not_count() {
+        use super::super::brain::says;
+        // 아틀리 + 에 is 아틀리에 ("atelier"), not a particle.
+        for no in ["아틀리에", "아틀리에 가서", "아틀리의"] {
+            assert!(!says(no, "아틀리"), "{no}");
+        }
+        assert!(says("파일럿을", "파일럿") && !says("파일럿에", "파일럿"));
+        for no in ["고양이", "고양이랑", "고양이에요", "고양이가", "고양이나"] {
+            assert!(!says(no, "고양"), "{no}");
+        }
+        for no in [
+            "전문가",
+            "전문가가",
+            "사진가",
+            "전기로",
+            "전기로 교체",
+            "전기과",
+            "전기도",
+            "전기만",
+            "전기와",
+            "전기랑",
+        ] {
+            assert!(
+                !says(no, "전문") && !says(no, "사진") && !says(no, "전기"),
+                "{no}"
+            );
+        }
+        for no in ["전문의", "전문의 상담", "전문은", "고양에서", "고양을"] {
+            assert!(!says(no, "전문") && !says(no, "고양"), "{no}");
+        }
+        for yes in ["고양 지점", "전문 분야", "(전문)", "고양, 그리고"] {
+            assert!(says(yes, "고양") || says(yes, "전문"), "{yes}");
+        }
+    }
+
+    #[test]
+    fn two_segments_in_one_span_put_the_promise_on_no_project() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let pilot = pilot(&s);
+        let mut m = fixture(&s);
+        m.segments[0].text = "Mina will send the report to Alex.".into();
+        let (start_ms, end_ms) = (m.segments[0].start_ms, m.segments[0].end_ms);
+        m.segments.push(Segment {
+            start_ms,
+            end_ms,
+            channel: Some("system".into()),
+            text: "Pilot is going well.".into(),
+        });
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let index = s.chat.memory.index_json().unwrap();
+        assert_eq!(index["promises"][0]["projectIds"], json!([]));
+        // The meeting itself still said Pilot, so it is on the Pilot page.
+        let page = s.chat.memory.entity_json(&pilot).unwrap();
+        assert_eq!(
+            page["events"].as_array().unwrap().len(),
+            2,
+            "chat and meeting"
+        );
+    }
+
+    #[test]
+    fn another_channel_talking_over_the_promise_puts_it_on_no_project() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let pilot = pilot(&s);
+        let mut m = fixture(&s);
+        m.segments[0].text = "Pilot: Mina will send the report to Alex.".into();
+        let (start_ms, end_ms) = (m.segments[0].start_ms, m.segments[0].end_ms);
+        m.segments.push(Segment {
+            start_ms: start_ms - 100,
+            end_ms: end_ms + 100,
+            channel: Some("system".into()),
+            text: "Something else entirely.".into(),
+        });
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let index = s.chat.memory.index_json().unwrap();
+        assert_eq!(index["promises"][0]["projectIds"], json!([]));
+        let page = s.chat.memory.entity_json(&pilot).unwrap();
+        assert_eq!(
+            page["events"].as_array().unwrap().len(),
+            2,
+            "chat and meeting"
+        );
+    }
+
+    #[test]
+    fn a_retry_does_not_link_a_project_created_after_the_meeting_was_recorded() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.segments[0].text = "Mina will send the Pilot report to Alex.".into();
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let event = s.brain().list_promises(None).unwrap()[0]
+            .source_event_id
+            .clone();
+        let before = s.brain().event_entities(&event).unwrap().len();
+        let pilot = pilot(&s);
+        notes::persist(&s, &mut m).unwrap();
+        assert_eq!(s.brain().event_entities(&event).unwrap().len(), before);
+        let index = s.chat.memory.index_json().unwrap();
+        assert_eq!(index["promises"][0]["projectIds"], json!([]));
+        let page = s.chat.memory.entity_json(&pilot).unwrap();
+        assert_eq!(page["events"].as_array().unwrap().len(), 1, "chat only");
+    }
+
+    #[test]
+    fn a_korean_compound_word_is_not_the_project_it_starts_with() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let memory = &s.chat.memory;
+        let (event, body) = memory
+            .ingest_turn("t1", "m1", "파일럿 프로젝트를 시작했어.", "네.", 1_000)
+            .unwrap();
+        let x = super::super::brain::parse_extraction(
+            r#"{"projects":[{"name":"파일럿","people":[]}]}"#,
+        )
+        .unwrap();
+        memory.apply(&event, &body, x).unwrap();
+        let mut m = fixture(&s);
+        m.segments[0].text = "민아가 파일럿프로그램 견적을 금요일까지 보낼게요.".into();
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let index = memory.index_json().unwrap();
+        assert_eq!(index["promises"][0]["projectIds"], json!([]));
+        let event = s.brain().list_promises(None).unwrap()[0]
+            .source_event_id
+            .clone();
+        assert!(
+            s.brain()
+                .event_entities(&event)
+                .unwrap()
+                .iter()
+                .all(|e| e.kind != arca_brain::EntityKind::Project)
+        );
+    }
+
+    #[test]
+    fn only_the_promise_said_with_the_project_is_put_on_it() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let pilot = pilot(&s);
+        let mut m = fixture(&s);
+        m.segments[0].text = "Mina will send the Pilot report to Alex.".into();
+        m.segments.push(Segment {
+            start_ms: 5000,
+            end_ms: 7000,
+            channel: None,
+            text: "Alex will book the venue for the offsite.".into(),
+        });
+        m.notes.as_mut().unwrap().promises.push(Promise {
+            who: "Alex".into(),
+            what: "Book the venue".into(),
+            beneficiary: Some("Mina".into()),
+            due: None,
+            segment: 1,
+            receipt: None,
+        });
+        s.save(&m).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        let index = s.chat.memory.index_json().unwrap();
+        let ids = |action: &str| {
+            index["promises"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["action"] == action)
+                .unwrap()["projectIds"]
+                .clone()
+        };
+        assert_eq!(ids("Send report"), json!([pilot]));
+        assert_eq!(ids("Book the venue"), json!([]), "not said with Pilot");
     }
 }

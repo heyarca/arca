@@ -1,6 +1,7 @@
 use super::*;
 use arca_brain::{
-    Commit, DueSpec, EntityKind, EventChannel, EventTrust, NewEvent, NewPromise, SourceSpan,
+    Commit, DueSpec, EntityKind, EventChannel, EventRole, EventTrust, NewEvent, NewPromise,
+    SourceSpan,
 };
 use sha2::{Digest, Sha256};
 fn hash(text: &str) -> String {
@@ -16,6 +17,7 @@ fn normalized(name: &str) -> String {
         .join(" ")
         .to_lowercase()
 }
+use super::super::brain::said;
 fn date_ok(date: &str) -> bool {
     time::Date::parse(
         date,
@@ -190,18 +192,21 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
     // meeting.json (a crash between the Brain write and the meeting save).
-    let saved: std::collections::BTreeMap<String, String> = brain
+    let saved: std::collections::BTreeMap<String, (String, [String; 2])> = brain
         .list_promises(None)
         .map_err(err)?
         .into_iter()
-        .map(|p| (p.commitment_key, p.id))
+        .map(|p| (p.commitment_key, (p.id, [p.promisor_id, p.beneficiary_id])))
         .collect();
+    // The two sides of every promise this meeting saved, for its page links.
+    let mut sides: Vec<String> = Vec::new();
     for (i, p) in notes.promises.iter_mut().enumerate() {
         let key = format!("{id}/promise/{i}");
         // A retry keeps what an earlier save wrote rather than resolving the
         // names again against a directory that may have changed since.
-        if let Some(existing) = saved.get(&key) {
+        if let Some((existing, both)) = saved.get(&key) {
             p.receipt = Some(existing.clone());
+            sides.extend(both.iter().cloned());
             continue;
         }
         let source = &m.segments[p.segment];
@@ -253,6 +258,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 format!("{id}/participants"),
             )?,
         };
+        sides.extend([who.clone(), to.clone()]);
         let input = NewPromise {
             commitment_key: key.clone(),
             promisor_id: who,
@@ -280,6 +286,47 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 .value
                 .id,
         );
+    }
+    // Put the meeting on the pages it is about, so it shows in their history
+    // and dates their last interaction: the people its saved promises name,
+    // and each project Memory already has whose name is said in the
+    // transcript. Only the words spoken count, never the generated notes, and
+    // the owner and the participants placeholder are never linked. Links are
+    // keyed by meeting and page, so a retry writes nothing twice.
+    // Person pages only: never the participants placeholder or the owner.
+    let persons: std::collections::HashSet<&str> =
+        people.iter().map(|(_, _, id)| id.as_str()).collect();
+    let mut linked: Vec<String> = sides
+        .into_iter()
+        .filter(|id| persons.contains(id.as_str()))
+        .collect();
+    let spoken: Vec<String> = m.segments.iter().map(|s| s.text.to_lowercase()).collect();
+    let index = brain.memory_index().map_err(err)?;
+    linked.extend(
+        index
+            .entries
+            .iter()
+            .filter(|e| e.entity.kind == EntityKind::Project)
+            // Only projects Memory had when this meeting was first recorded,
+            // so a retry links exactly what the first save would have.
+            .filter(|e| e.entity.created_seq < event.recorded_seq)
+            .filter(|e| {
+                let name = e.entity.display_name.trim().to_lowercase();
+                spoken.iter().any(|text| said(text, &name))
+            })
+            .map(|e| e.entity.id.clone()),
+    );
+    linked.sort();
+    linked.dedup();
+    for entity in linked.iter().filter(|e| **e != owner) {
+        brain
+            .link_event_entity(
+                &commit(&format!("{id}/mentions/{entity}"), entity),
+                &event.id,
+                entity,
+                EventRole::Mentioned,
+            )
+            .map_err(err)?;
     }
     Ok(())
 }
