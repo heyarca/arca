@@ -1,4 +1,4 @@
-/* global console, process */
+/* global console, getComputedStyle */
 // Captures the recordings-split fixture in Chrome (light + dark): the divider mid-drag, a note
 // with its diagram, the PDF chip and the PDF preview. Start the fixture server first:
 //   npx vite --config e2e/polish-1204.vite.config.ts   (serves e2e/recordings-split.html)

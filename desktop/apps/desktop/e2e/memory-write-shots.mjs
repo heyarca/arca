@@ -1,4 +1,4 @@
-/* global console, process */
+/* global console */
 // Screenshots of the Memory → Notes fixture in Chromium, light and dark. Run with the fixture's
 // dev server up: `vite --config e2e/memory-write.vite.config.ts`, then `node e2e/memory-write-shots.mjs <out>`.
 import { chromium } from "playwright";
