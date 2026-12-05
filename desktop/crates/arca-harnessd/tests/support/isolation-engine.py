@@ -22,6 +22,7 @@ threads = {}
 launches = []
 ready = set()
 subscriptions = {}
+dispatched = set()
 
 
 def record(thread_id):
@@ -80,6 +81,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(None, 404)
                     return
                 self.output(launches[number])
+        elif url.path == "/fixture/dispatched":
+            with changed:
+                if not changed.wait_for(lambda: len(dispatched) == len(launches), timeout=30):
+                    self.output(None, 404)
+                    return
+                self.output(sorted(dispatched))
         else:
             self.output(None, 404)
 
@@ -181,7 +188,8 @@ class Handler(BaseHTTPRequestHandler):
                           {"slug": "fixture-model", "name": "Fixture", "isDefault": True}]}], "settings": {}})
         elif tag == "vcs.listRefs":
             assert payload["cwd"] == project["workspaceRoot"] and payload["refKind"] == "local", payload
-            succeed({"refs": [{"name": "reused", "isRemote": False, "worktreePath": existing}]})
+            succeed({"refs": [{"name": "reused", "isRemote": False, "worktreePath": existing},
+                              {"name": "main", "isRemote": False, "worktreePath": str(profile / "root-alias")}]})
         elif tag == "orchestration.launchThread":
             index = len(launches)
             launches.append(thread_id)
@@ -193,8 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 path = str(profile / f"checkout-{index}")
                 Path(path).mkdir()
             elif strategy["type"] == "existing_worktree":
-                assert strategy["worktreePath"] == existing, strategy
-                path = plan.get("projectedPath", existing)
+                assert strategy["worktreePath"] in (existing, str(profile / "root-alias")), strategy
+                path = plan.get("projectedPath", strategy["worktreePath"])
                 if path is not None:
                     path = str(profile / path)
             else:
@@ -229,7 +237,11 @@ class Handler(BaseHTTPRequestHandler):
                 if threads[thread_id][1].get("cleanupError"):
                     fail("fixture thread delete failed")
                     return
-                del threads[thread_id]
+                if not payload.get("onlyIfUnused") or thread_id not in dispatched:
+                    del threads[thread_id]
+            elif payload["type"] == "message.dispatch":
+                dispatched.add(thread_id)
+                changed.notify_all()
             succeed({"sequence": 2})
         else:
             fail("unexpected fixture RPC: " + tag)

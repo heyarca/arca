@@ -1,6 +1,7 @@
 //! Projects: real folders the chat can work in, through the engine's own project records.
 use super::*;
 use arca_t3::{ProjectId, WorkspaceStrategy};
+use std::os::unix::fs::MetadataExt;
 
 #[derive(Deserialize, Default)]
 pub(super) struct ListQuery {
@@ -433,13 +434,26 @@ pub(super) async fn workspace(
     if let Some(path) = existing {
         let refs = super::git::local_refs(rpc, root).await?;
         // Compared as real paths, so `/tmp/x` and the `/private/tmp/x` the engine lists match.
-        let want = std::path::Path::new(path).canonicalize().ok();
+        const CHOOSE_CHECKOUT: &str = "choose a worktree of this project";
+        let root_directory = PathBuf::from(root)
+            .canonicalize()
+            .map_err(|_| Failure(CHOOSE_CHECKOUT))?;
+        let want = PathBuf::from(path)
+            .canonicalize()
+            .map_err(|_| Failure(CHOOSE_CHECKOUT))?;
+        if want == root_directory || !want.is_dir() {
+            return Err(Failure(CHOOSE_CHECKOUT));
+        }
         let listed = worktrees(&refs, root);
         let found = listed
             .iter()
             .filter_map(|w| w["path"].as_str())
-            .find(|path| want.is_some() && std::path::Path::new(path).canonicalize().ok() == want)
-            .ok_or(Failure("choose a worktree of this project"))?;
+            .find(|path| {
+                PathBuf::from(path)
+                    .canonicalize()
+                    .is_ok_and(|listed| listed == want)
+            })
+            .ok_or(Failure(CHOOSE_CHECKOUT))?;
         return Ok((
             project,
             WorkspaceStrategy::ExistingWorktree {
@@ -506,19 +520,101 @@ fn record_worktree(state: &std::path::Path, id: &str, path: &str) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn require_worktree(state: &std::path::Path, id: &str, thread: &Value) -> Result<()> {
+const PENDING: &str = "worktree setup did not complete";
+const UNAVAILABLE: &str = "the isolated worktree is unavailable";
+// NUL cannot occur in a directory path, so existing path-only records remain unambiguous.
+const BINDING_PREFIX: char = '\0';
+
+#[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
+struct CheckoutIdentity {
+    canonical_path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+impl CheckoutIdentity {
+    fn read(path: &str) -> Option<Self> {
+        let canonical_path = std::path::Path::new(path).canonicalize().ok()?;
+        let metadata = canonical_path.metadata().ok()?;
+        metadata.is_dir().then(|| Self {
+            canonical_path,
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+}
+
+#[derive(serde::Serialize, Deserialize)]
+struct Binding {
+    path: String,
+    checkout: CheckoutIdentity,
+    group: Option<String>,
+}
+
+impl Binding {
+    fn read(record: &str) -> Result<Option<Self>> {
+        record
+            .strip_prefix(BINDING_PREFIX)
+            .map(|value| serde_json::from_str(value).map_err(|_| Failure(PENDING)))
+            .transpose()
+    }
+
+    fn require_path(&self, thread: &Value) -> Result<()> {
+        if thread["worktreePath"] != self.path
+            || CheckoutIdentity::read(&self.path).as_ref() != Some(&self.checkout)
+        {
+            return Err(Failure(UNAVAILABLE));
+        }
+        Ok(())
+    }
+}
+
+fn group_marker(state: &std::path::Path, group: &str) -> PathBuf {
+    state.join("isolated-threads").join("groups").join(group)
+}
+
+fn require_admitted(state: &std::path::Path, binding: &Binding) -> Result<()> {
+    if let Some(group) = &binding.group
+        && (!valid_thread_id(group) || !group_marker(state, group).is_file())
+    {
+        return Err(Failure(PENDING));
+    }
+    Ok(())
+}
+
+fn read_worktree_record(state: &std::path::Path, id: &str) -> Result<Option<String>> {
     if !valid_thread_id(id) {
         return Err(Failure("unknown chat thread"));
     }
     match std::fs::read_to_string(worktree_record(state, id)) {
-        Ok(path) if path.is_empty() => Err(Failure("worktree setup did not complete")),
-        Ok(path) if thread["worktreePath"] != path || !std::path::Path::new(&path).is_dir() => {
-            Err(Failure("the isolated worktree is unavailable"))
-        }
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(record) if record.is_empty() => Err(Failure(PENDING)),
+        Ok(record) => Ok(Some(record)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
+}
+
+pub(super) fn require_split_admitted(state: &std::path::Path, id: &str) -> Result<()> {
+    if let Some(record) = read_worktree_record(state, id)?
+        && let Some(binding) = Binding::read(&record)?
+    {
+        require_admitted(state, &binding)?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_worktree(state: &std::path::Path, id: &str, thread: &Value) -> Result<()> {
+    let Some(record) = read_worktree_record(state, id)? else {
+        return Ok(());
+    };
+    if let Some(binding) = Binding::read(&record)? {
+        require_admitted(state, &binding)?;
+        return binding.require_path(thread);
+    }
+    if thread["worktreePath"] != record || !std::path::Path::new(&record).is_dir() {
+        return Err(Failure(UNAVAILABLE));
+    }
+    Ok(())
 }
 
 pub(super) struct LaunchThread<'a> {
@@ -531,17 +627,12 @@ pub(super) struct LaunchThread<'a> {
     pub workspace: WorkspaceStrategy,
 }
 
-struct PendingLaunch {
-    id: String,
-    path: Option<String>,
-}
-
-/// Keep all isolated threads pending until every launch in the operation is ready.
 pub(super) struct ProtectedLaunches<'a> {
     app: &'a App,
     rpc: &'a T3Client,
     setup_timeout: Duration,
-    pending: Vec<PendingLaunch>,
+    pending: Vec<String>,
+    group: Option<String>,
 }
 
 impl<'a> ProtectedLaunches<'a> {
@@ -551,6 +642,15 @@ impl<'a> ProtectedLaunches<'a> {
             rpc,
             setup_timeout: Duration::from_secs(120),
             pending: Vec::new(),
+            group: None,
+        }
+    }
+
+    pub(super) fn for_split(app: &'a App, rpc: &'a T3Client) -> Self {
+        // A retry of the same card must not inherit an earlier attempt's marker.
+        Self {
+            group: Some(random_id()),
+            ..Self::new(app, rpc)
         }
     }
 
@@ -559,17 +659,17 @@ impl<'a> ProtectedLaunches<'a> {
         if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
-        let pending = match &launch.workspace {
-            WorkspaceStrategy::Root { .. } => None,
-            WorkspaceStrategy::Worktree { .. } | WorkspaceStrategy::ExistingWorktree { .. } => {
-                record_worktree(&self.app.state, id, "")?;
-                self.pending.push(PendingLaunch {
-                    id: id.to_owned(),
-                    path: None,
-                });
-                self.pending.last_mut()
+        let expected = match &launch.workspace {
+            WorkspaceStrategy::Root { .. } if self.group.is_some() => return Err(Failure(PENDING)),
+            WorkspaceStrategy::Root { .. } | WorkspaceStrategy::Worktree { .. } => None,
+            WorkspaceStrategy::ExistingWorktree { worktree_path, .. } => {
+                Some(CheckoutIdentity::read(worktree_path).ok_or(Failure(UNAVAILABLE))?)
             }
         };
+        if !matches!(launch.workspace, WorkspaceStrategy::Root { .. }) {
+            record_worktree(&self.app.state, id, "")?;
+            self.pending.push(id.to_owned());
+        }
         let launched = self
             .rpc
             .unary(
@@ -592,67 +692,94 @@ impl<'a> ProtectedLaunches<'a> {
             WorkspaceStrategy::Worktree { .. } => {
                 await_worktree(self.app, self.rpc, id, self.setup_timeout).await?
             }
-            WorkspaceStrategy::ExistingWorktree { worktree_path, .. } => {
+            WorkspaceStrategy::ExistingWorktree { .. } => {
                 let projection = &launched["projection"];
-                if projection["thread"]["id"] != id
-                    || !same_worktree(worktree_path, &projection["thread"]["worktreePath"])
-                {
+                if projection["thread"]["id"] != id {
                     return Err(Failure("worktree is not attached to the thread"));
                 }
                 projection.clone()
             }
         };
-        if let Some(pending) = pending {
-            pending.path = projection["thread"]["worktreePath"]
-                .as_str()
-                .map(str::to_owned);
+        let path = projection["thread"]["worktreePath"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .ok_or(Failure("worktree is not attached to the thread"))?;
+        if expected.is_some() || self.group.is_some() {
+            let checkout = CheckoutIdentity::read(path).ok_or(Failure(UNAVAILABLE))?;
+            if expected
+                .as_ref()
+                .is_some_and(|expected| *expected != checkout)
+            {
+                return Err(Failure("worktree is not attached to the thread"));
+            }
+            let binding = Binding {
+                path: path.to_owned(),
+                checkout,
+                group: self.group.clone(),
+            };
+            let value = serde_json::to_string(&binding)
+                .map_err(|_| Failure("cannot encode worktree binding"))?;
+            record_worktree(&self.app.state, id, &format!("{BINDING_PREFIX}{value}"))?;
+        } else {
+            record_worktree(&self.app.state, id, path)?;
         }
         Ok(projection)
     }
 
-    pub(super) async fn finish<T>(self, prepared: Result<T>) -> Result<T> {
-        let outcome = prepared.and_then(|value| {
-            for launch in &self.pending {
-                let path = launch
-                    .path
-                    .as_deref()
-                    .ok_or(Failure("worktree is not attached to the thread"))?;
-                record_worktree(&self.app.state, &launch.id, path)?;
+    pub(super) async fn revalidate_split(&self) -> Result<()> {
+        for id in &self.pending {
+            let projection = self.app.projection(id).await?;
+            let record = read_worktree_record(&self.app.state, id)?.ok_or(Failure(PENDING))?;
+            let binding = Binding::read(&record)?.ok_or(Failure(PENDING))?;
+            if binding.group.is_none() || binding.group != self.group {
+                return Err(Failure(PENDING));
             }
-            Ok(value)
-        });
+            binding.require_path(&projection["thread"])?;
+        }
+        Ok(())
+    }
+
+    /// A single rename admits every prepared member, after the caller saves the run.
+    pub(super) fn commit_split(&self) -> Result<()> {
+        let group = self.group.as_deref().ok_or(Failure(PENDING))?;
+        let path = group_marker(&self.app.state, group);
+        let directory = path.parent().expect("group marker directory");
+        std::fs::create_dir_all(directory)?;
+        std::fs::File::open(directory.parent().expect("isolation directory"))?.sync_all()?;
+        let directory_handle = std::fs::File::open(directory)?;
+        let temp = tempfile::NamedTempFile::new_in(directory)?;
+        temp.as_file().sync_all()?;
+        temp.persist(path).map_err(|e| e.error)?;
+        // The marker is already visible; a directory sync error cannot undo admission.
+        // Losing the marker on power loss leaves members refused, not prematurely admitted.
+        if let Err(error) = directory_handle.sync_all() {
+            eprintln!("Arca chat: could not sync split commitment: {error}");
+        }
+        Ok(())
+    }
+
+    pub(super) async fn finish<T>(self, outcome: Result<T>) -> Result<T> {
         if outcome.is_err() {
-            // On setup errors these are still empty. If publishing a path failed partway
-            // through the batch, restore every pending record before touching the engine.
-            for launch in &self.pending {
-                if !std::fs::read_to_string(worktree_record(&self.app.state, &launch.id))
+            for id in &self.pending {
+                if !std::fs::read_to_string(worktree_record(&self.app.state, id))
                     .is_ok_and(|path| path.is_empty())
-                    && let Err(error) = record_worktree(&self.app.state, &launch.id, "")
+                    && let Err(error) = record_worktree(&self.app.state, id, "")
                 {
                     eprintln!(
-                        "Arca chat: could not quarantine worktree launch {}: {}",
-                        launch.id, error.0
+                        "Arca chat: could not quarantine worktree launch {id}: {}",
+                        error.0
                     );
                 }
             }
             futures_util::future::join_all(
                 self.pending
                     .iter()
-                    .map(|launch| retire_unprepared(self.rpc, &launch.id)),
+                    .map(|id| retire_unprepared(self.rpc, id)),
             )
             .await;
         }
         outcome
     }
-}
-
-fn same_worktree(expected: &str, projected: &Value) -> bool {
-    let Some(projected) = projected.as_str().filter(|path| !path.is_empty()) else {
-        return false;
-    };
-    let expected = std::path::Path::new(expected).canonicalize();
-    let projected = std::path::Path::new(projected).canonicalize();
-    matches!((expected, projected), (Ok(expected), Ok(projected)) if expected == projected && projected.is_dir())
 }
 
 /// The engine accepts a launch before checkout and workspace setup finish. Hold the
@@ -698,7 +825,7 @@ async fn retire_unprepared(rpc: &T3Client, id: &str) {
         ("worktreeSetup.cancel", json!({"threadId":id})),
         (
             "orchestration.dispatchCommand",
-            json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
+            json!({"type":"thread.delete","commandId":random_id(),"threadId":id,"onlyIfUnused":true}),
         ),
     ] {
         if !matches!(

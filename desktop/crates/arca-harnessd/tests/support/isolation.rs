@@ -51,6 +51,7 @@ impl Fixture {
             &["worktree", "add", "-b", "reused", reused.to_str().unwrap()],
         );
         std::os::unix::fs::symlink(&reused, state.join("alias")).unwrap();
+        std::os::unix::fs::symlink(&repo, state.join("root-alias")).unwrap();
         std::fs::write(state.join("launch-plans.json"), plans.to_string()).unwrap();
         let engine =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/isolation-engine.py");
@@ -120,11 +121,17 @@ impl Fixture {
         })).send())
     }
 
-    fn events(&self, tag: &str) -> Vec<Value> {
+    fn requests(&self) -> Vec<Value> {
         std::fs::read_to_string(self.state.join("engine-requests.jsonl"))
             .unwrap()
             .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn events(&self, tag: &str) -> Vec<Value> {
+        self.requests()
+            .into_iter()
             .filter(|entry| entry["tag"] == tag)
             .collect()
     }
@@ -177,10 +184,9 @@ impl Fixture {
             .await
             .unwrap();
         assert_eq!(
-            folder.status(),
-            StatusCode::SERVICE_UNAVAILABLE,
-            "workspace route accepted a detached thread: {:?}",
-            folder.text().await
+            rejected(folder).await["message"],
+            reason,
+            "workspace admission"
         );
         let send = self
             .post(
@@ -191,9 +197,9 @@ impl Fixture {
             .await
             .unwrap();
         assert_eq!(
-            send.status(),
-            StatusCode::SERVICE_UNAVAILABLE,
-            "dispatch accepted an unbound thread"
+            rejected(send).await["message"],
+            reason,
+            "dispatch admission"
         );
         self.no_dispatch();
     }
@@ -359,6 +365,11 @@ async fn captain_quarantines_both_attempts_before_cleanup_when_second_setup_fail
         f.finish(0, "done").await;
         let second = waits_for_setup(&f, &mut pending, 1).await;
         assert!(!pending.is_finished());
+        assert!(f.record(&first).is_ok());
+        assert_eq!(f.record(&second).unwrap(), "");
+        f.hidden(&first, "worktree setup did not complete").await;
+        f.hidden(&second, "worktree setup did not complete").await;
+        f.no_run();
         f.no_dispatch();
         f.finish(1, "failed").await;
         assert_eq!(
@@ -383,15 +394,8 @@ async fn captain_retires_a_rejected_launch_that_created_a_projection() {
     let f = Fixture::new(json!([{"cleanupError":true}, {"launchError":true, "cleanupError":true}]))
         .await;
     let mut pending = f.start_split();
-    // On the baseline there is no setup subscription. Keep checking the rejection's cleanup.
-    tokio::select! {
-        _ = f.running(0) => f.finish(0, "done").await,
-        response = &mut pending => {
-            rejected(response.unwrap().unwrap()).await;
-            assert!(!f.events("worktreeSetup.cancel").is_empty(), "launch rejection left both engine projections without retirement");
-            return;
-        }
-    }
+    waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
     assert_eq!(
         rejected(pending.await.unwrap().unwrap()).await["message"],
         "fixture launch acknowledgement failed"
@@ -401,6 +405,12 @@ async fn captain_retires_a_rejected_launch_that_created_a_projection() {
     let first = launches[0]["payload"]["threadId"].as_str().unwrap();
     let second = launches[1]["payload"]["threadId"].as_str().unwrap();
     f.quarantined(&[first, second]);
+    for command in f.events("orchestration.dispatchCommand") {
+        assert_eq!(
+            command["payload"]["onlyIfUnused"], true,
+            "retirement delete must not affect a used thread"
+        );
+    }
     f.hidden(second, "worktree setup did not complete").await;
 }
 
@@ -417,7 +427,7 @@ async fn reuse_records_the_exact_projection_path_for_a_canonical_alias() {
         "",
         "reuse must be pending before launch"
     );
-    assert_eq!(f.record(id).unwrap(), alias.to_str().unwrap());
+    assert!(f.record(id).unwrap().contains(alias.to_str().unwrap()));
     assert!(f.events("subscribeWorktreeSetup").is_empty());
     assert_eq!(
         ok(f.get(&format!("{THREADS}/{id}/workspace"))).await["folder"],
@@ -465,6 +475,13 @@ async fn reuse_refuses_missing_and_wrong_launch_projections_without_removing_the
         assert_eq!(launches[i]["record"], "");
         let id = launches[i]["payload"]["threadId"].as_str().unwrap();
         assert_eq!(f.record(id).unwrap(), "");
+        assert_eq!(
+            f.events("worktreeSetup.cancel")[i]["payload"]["threadId"],
+            id
+        );
+        let commands = f.events("orchestration.dispatchCommand");
+        assert_eq!(commands[i]["payload"]["threadId"], id);
+        assert_eq!(commands[i]["payload"]["type"], "thread.delete");
         let reason = if i == 4 {
             "engine read refused"
         } else {
@@ -476,14 +493,20 @@ async fn reuse_refuses_missing_and_wrong_launch_projections_without_removing_the
             "cleanup removed a user's checkout"
         );
     }
-    assert_eq!(f.events("worktreeSetup.cancel").len(), 5);
-    assert_eq!(
-        f.events("orchestration.dispatchCommand")
-            .iter()
-            .filter(|event| event["payload"]["type"] == "thread.delete")
-            .count(),
-        5
-    );
+    for event in f.requests() {
+        match event["tag"].as_str().unwrap() {
+            "server.getConfig"
+            | "vcs.listRefs"
+            | "projects.ensureScratch"
+            | "orchestration.launchThread"
+            | "worktreeSetup.cancel"
+            | "subscribeTerminalMetadata" => {}
+            "orchestration.dispatchCommand" => {
+                assert_eq!(event["payload"]["type"], "thread.delete")
+            }
+            _ => panic!("unexpected RPC during reuse: {event}"),
+        }
+    }
 }
 
 #[tokio::test]
@@ -523,10 +546,9 @@ async fn create_new_worktree_waits_for_done_and_quarantines_setup_errors() {
                 f.events("worktreeSetup.cancel")[index - 1]["payload"]["threadId"],
                 id
             );
-            assert_eq!(
-                f.events("orchestration.dispatchCommand")[index - 1]["payload"]["type"],
-                "thread.delete"
-            );
+            let commands = f.events("orchestration.dispatchCommand");
+            assert_eq!(commands[index - 1]["payload"]["type"], "thread.delete");
+            assert_eq!(commands[index - 1]["payload"]["threadId"], id);
         }
     }
 }
@@ -550,4 +572,161 @@ async fn create_root_launch_needs_neither_setup_nor_an_isolation_record() {
     );
     assert_eq!(launches[1]["payload"]["projectId"], "scratch");
     assert!(f.events("subscribeWorktreeSetup").is_empty());
+}
+
+#[tokio::test]
+async fn reuse_refuses_a_retargeted_alias_even_when_the_projection_spelling_matches() {
+    let f = Fixture::new(json!([{"projectedPath":"alias"}])).await;
+    let created = ok(f.post(THREADS, f.launch_body("existing_worktree"))).await;
+    let id = created["id"].as_str().unwrap();
+    let alias = f.state.join("alias");
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(f.state.join("repo"), alias).unwrap();
+    f.hidden(id, "the isolated worktree is unavailable").await;
+}
+
+#[tokio::test]
+async fn reuse_refuses_a_different_directory_at_the_same_path() {
+    let f = Fixture::new(json!([{}])).await;
+    let created = ok(f.post(THREADS, f.launch_body("existing_worktree"))).await;
+    let id = created["id"].as_str().unwrap();
+    let reused = f.state.join("reused");
+    std::fs::rename(&reused, f.state.join("old-reused")).unwrap();
+    std::fs::create_dir(&reused).unwrap();
+    f.hidden(id, "the isolated worktree is unavailable").await;
+}
+
+#[tokio::test]
+async fn reuse_never_treats_an_alias_of_the_project_root_as_another_checkout() {
+    let f = Fixture::new(json!([{}])).await;
+    let mut body = f.launch_body("existing_worktree");
+    body["worktreePath"] = json!(f.state.join("root-alias"));
+    assert_eq!(
+        rejected(f.post(THREADS, body).send().await.unwrap()).await["message"],
+        "choose a worktree of this project"
+    );
+    assert!(f.events("orchestration.launchThread").is_empty());
+}
+
+#[tokio::test]
+async fn captain_never_admits_a_member_when_the_commit_marker_cannot_be_written() {
+    let f = Fixture::new(json!([{"cleanupError":true}, {"cleanupError":true}])).await;
+    let mut pending = f.start_split();
+    let first = waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    let second = waits_for_setup(&f, &mut pending, 1).await;
+    let first_record_at_barrier = f.record(&first).unwrap();
+    // The commit directory cannot be created; member records can still be written.
+    std::fs::write(f.state.join("isolated-threads/groups"), "obstructed").unwrap();
+    for id in [&first, &second] {
+        f.hidden(id, "worktree setup did not complete").await;
+    }
+    f.no_run();
+    f.finish(1, "done").await;
+    assert_eq!(
+        rejected(pending.await.unwrap().unwrap()).await["message"],
+        "engine I/O failed"
+    );
+    assert!(
+        !first_record_at_barrier.is_empty(),
+        "the first binding was staged before the failed commit"
+    );
+    f.no_run();
+    f.quarantined(&[&first, &second]);
+    for id in [&first, &second] {
+        f.hidden(id, "worktree setup did not complete").await;
+    }
+}
+
+#[tokio::test]
+async fn captain_never_admits_members_when_saving_the_run_fails() {
+    let f = Fixture::new(json!([{"cleanupError":true}, {"cleanupError":true}])).await;
+    let mut pending = f.start_split();
+    let first = waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    let second = waits_for_setup(&f, &mut pending, 1).await;
+    std::fs::create_dir(f.state.join("captain.json")).unwrap();
+    f.finish(1, "done").await;
+    assert_eq!(
+        rejected(pending.await.unwrap().unwrap()).await["message"],
+        "engine I/O failed"
+    );
+    f.no_run();
+    f.quarantined(&[&first, &second]);
+    for id in [&first, &second] {
+        f.hidden(id, "worktree setup did not complete").await;
+    }
+}
+
+#[tokio::test]
+async fn captain_revalidates_first_checkout_before_admitting_the_split() {
+    for detach in [false, true] {
+        let f = Fixture::new(json!([{"cleanupError":true}, {"cleanupError":true}])).await;
+        let mut pending = f.start_split();
+        let first = waits_for_setup(&f, &mut pending, 0).await;
+        f.finish(0, "done").await;
+        let second = waits_for_setup(&f, &mut pending, 1).await;
+        if detach {
+            f.set_path(&first, Value::Null).await;
+        } else {
+            std::fs::remove_dir(f.state.join("checkout-0")).unwrap();
+        }
+        f.finish(1, "done").await;
+        assert_eq!(
+            rejected(pending.await.unwrap().unwrap()).await["message"],
+            "the isolated worktree is unavailable"
+        );
+        f.no_run();
+        f.quarantined(&[&first, &second]);
+        for id in [&first, &second] {
+            f.hidden(id, "worktree setup did not complete").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn captain_saves_the_run_and_dispatches_every_prepared_part() {
+    let f = Fixture::new(json!([{}, {}])).await;
+    let mut pending = f.start_split();
+    let first = waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    let second = waits_for_setup(&f, &mut pending, 1).await;
+    f.no_run();
+    f.finish(1, "done").await;
+    let response = pending.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let run = response.json::<Value>().await.unwrap()["run"].clone();
+    let book: Value =
+        serde_json::from_slice(&std::fs::read(f.state.join("captain.json")).unwrap()).unwrap();
+    for (i, id) in [&first, &second].into_iter().enumerate() {
+        assert_eq!(run["tasks"][i]["threadId"], *id);
+        assert_eq!(book["runs"][0]["tasks"][i]["threadId"], *id);
+        assert_eq!(ok(f.get(&format!("{THREADS}/{id}"))).await["id"], *id);
+    }
+    let dispatched = ok(f.http.get(format!("{}/fixture/dispatched", f.engine))).await;
+    let mut expected = [first, second];
+    expected.sort();
+    assert_eq!(dispatched, json!(expected));
+}
+
+#[tokio::test]
+async fn captain_reports_the_saved_run_even_if_sidebar_refresh_fails() {
+    let f = Fixture::new(json!([{}, {}])).await;
+    let mut pending = f.start_split();
+    let first = waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    waits_for_setup(&f, &mut pending, 1).await;
+    std::fs::create_dir(f.state.join("thread-list.tmp")).unwrap();
+    f.finish(1, "done").await;
+    let response = pending.await.unwrap().unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "a sidebar error masked the committed split"
+    );
+    let run = response.json::<Value>().await.unwrap()["run"].clone();
+    assert_eq!(run["tasks"][0]["threadId"], first);
+    let book: Value =
+        serde_json::from_slice(&std::fs::read(f.state.join("captain.json")).unwrap()).unwrap();
+    assert_eq!(book["runs"][0]["id"], run["id"]);
 }

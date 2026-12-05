@@ -94,30 +94,70 @@ static FOLLOWING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 fn book_path(state: &std::path::Path) -> PathBuf {
     state.join("captain.json")
 }
-pub(super) fn load(state: &std::path::Path) -> Book {
-    std::fs::read(book_path(state))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+fn read_book(state: &std::path::Path) -> Result<Book> {
+    match std::fs::read(book_path(state)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Failure("invalid Captain book")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Book::default()),
+        Err(e) => Err(e.into()),
+    }
 }
-/// One read-modify-write of the book; the file is replaced whole, so a crash leaves the old one.
-pub(super) fn edit<T>(state: &std::path::Path, f: impl FnOnce(&mut Book) -> T) -> T {
-    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut book = load(state);
-    let out = f(&mut book);
+
+pub(super) fn load(state: &std::path::Path) -> Book {
+    read_book(state).unwrap_or_default()
+}
+
+fn trim_book(book: &mut Book) {
     // Keep the file small: the newest 400 notes and 40 runs.
     let n = book.notes.len().saturating_sub(400);
     book.notes.drain(..n);
     let n = book.runs.len().saturating_sub(40);
     book.runs.drain(..n);
-    let path = book_path(state);
-    let tmp = path.with_extension("tmp");
-    if let Ok(bytes) = serde_json::to_vec(&book)
-        && std::fs::write(&tmp, bytes).is_ok()
-    {
-        let _ = std::fs::rename(tmp, path);
+}
+
+fn save_book(state: &std::path::Path, book: &Book) -> Result<()> {
+    use std::io::Write;
+
+    let bytes = serde_json::to_vec(book).map_err(|_| Failure("cannot encode Captain book"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(state)?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(book_path(state)).map_err(|e| e.error)?;
+    std::fs::File::open(state)?.sync_all()?;
+    Ok(())
+}
+
+/// One read-modify-write of the book; the file is replaced whole, so a crash leaves the old one.
+pub(super) fn edit<T>(state: &std::path::Path, f: impl FnOnce(&mut Book) -> T) -> T {
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut book = load(state);
+    let out = f(&mut book);
+    trim_book(&mut book);
+    if let Err(error) = save_book(state, &book) {
+        eprintln!("Arca chat: could not save Captain book: {}", error.0);
     }
     out
+}
+
+fn approve_split(
+    state: &std::path::Path,
+    run: &Run,
+    launches: &projects::ProtectedLaunches<'_>,
+) -> Result<()> {
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let original = read_book(state)?;
+    if original.runs.iter().any(|previous| previous.id == run.id) {
+        return Err(Failure("split approval was already saved"));
+    }
+    let mut updated = original.clone();
+    updated.runs.push(run.clone());
+    trim_book(&mut updated);
+    let result = save_book(state, &updated).and_then(|()| launches.commit_split());
+    if result.is_err()
+        && let Err(error) = save_book(state, &original)
+    {
+        eprintln!("Arca chat: could not restore Captain book: {}", error.0);
+    }
+    result
 }
 
 pub(super) fn worktree_when_busy(s: &Service) -> bool {
@@ -678,7 +718,18 @@ pub(super) async fn start_split(
         return Ok(bad(message));
     }
     s.require_visible(&split.main)?;
-    if let Some(run) = load(&s.state).runs.into_iter().find(|r| r.id == split.id) {
+    if let Some(run) = read_book(&s.state)?
+        .runs
+        .into_iter()
+        .find(|r| r.id == split.id)
+    {
+        for id in run
+            .tasks
+            .iter()
+            .filter_map(|task| task.thread_id.as_deref())
+        {
+            projects::require_split_admitted(&s.state, id)?;
+        }
         return Ok(Json(json!({"run":run})).into_response());
     }
     let rpc = s.rpc().await?;
@@ -725,7 +776,7 @@ pub(super) async fn start_split(
         created_at: threads::iso_now(),
         tasks,
     };
-    let mut launches = projects::ProtectedLaunches::new(&s, &rpc);
+    let mut launches = projects::ProtectedLaunches::for_split(&s, &rpc);
     let prepared = async {
         for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
             let (project, strategy) =
@@ -746,20 +797,21 @@ pub(super) async fn start_split(
             t.model = model["model"].as_str().map(str::to_owned);
             t.thread_id = Some(id);
         }
-        Ok(())
+        launches.revalidate_split().await?;
+        approve_split(&s.state, &run, &launches)
     }
     .await;
     launches.finish(prepared).await?;
-    let saved = run.clone();
-    edit(&s.state, |b| b.runs.push(saved));
     for index in ready(&run) {
         begin(s.clone(), run.id.clone(), index);
     }
-    let _rows = list(State(s.clone())).await?;
-    Ok(
-        Json(json!({"run":load(&s.state).runs.into_iter().find(|r| r.id == run.id)}))
-            .into_response(),
-    )
+    if let Err(error) = list(State(s.clone())).await {
+        eprintln!(
+            "Arca chat: could not refresh chat list after split approval: {}",
+            error.0
+        );
+    }
+    Ok(Json(json!({"run":run})).into_response())
 }
 
 /// Starts one part and follows it to its end in the background.
