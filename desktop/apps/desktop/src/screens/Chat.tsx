@@ -9,7 +9,7 @@ import { DROP_FILES_EVENT, NEW_CHAT_FILES_EVENT, noteDraft, takeNewChatFiles } f
 import { prepareImages } from "../data/imageIntake";
 import { createDrafts, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
-import { billingOf, ModelPicker } from "../components/ModelPicker";
+import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
@@ -125,7 +125,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const threadRef = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   const [picker, setPicker] = useState(false);
-  const [selection, setSelection] = useState<ChatSelection | undefined>(undefined);
+  const [picked, setPicked] = useState<{ threadId: string | null; selection: ChatSelection | undefined }>();
+  const selection = picked?.threadId === chat.selectedId ? picked.selection : undefined;
+  const setSelection = useCallback((selection: ChatSelection | undefined) => {
+    setPicked({ threadId: chat.selectedId, selection });
+  }, [chat.selectedId]);
   const savedEffort = chat.detail?.options?.find(option => /effort|reasoning/i.test(option.id))?.value;
   const fallback = useMemo(() => chat.detail ? {
     provider: chat.detail.provider, model: chat.detail.model,
@@ -215,7 +219,42 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [files, setFiles] = useState<import("../components/FileBrowser").FileMode | null>(null);
   const [prPanel, setPrPanel] = useState<string | null>(null);
   const [diffPanel, setDiffPanel] = useState<{ thread: string; run: string | null } | null>(null);
-  const [restore, setRestore] = useState<{ thread: string; key: "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number } | null>(null);
+  const [restore, setRestore] = useState<
+    | { type: "pending" | "paused"; thread: string; run: string; request: string; revision: number; kept: boolean; prompt?: string }
+    | { type: "notice"; thread: string; key: "undoFailed" | "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError"; revision: number }
+    | null
+  >(null);
+  const { refresh, viewGeneration } = chat;
+  useEffect(() => {
+    if (restore?.type !== "pending" || restore.thread !== chat.selectedId || !data.revertStatus) return;
+    const { thread, run, request, revision } = restore;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const readStatus = data.revertStatus;
+    const check = async () => {
+      try {
+        const { status } = await readStatus(thread, run, request);
+        if (cancelled) return;
+        if (status === "pending") {
+          timer = setTimeout(() => void check(), 500);
+          return;
+        }
+        let key: "undoFailed" | "undoPartial" | "undoDone" | "undoKeepDone" | "undoRefreshError" = "undoFailed";
+        if (status === "restored" || status === "partial") {
+          key = restore.kept ? "undoKeepDone" : status === "restored" ? "undoDone" : "undoPartial";
+          if (restore.prompt) seedDraft([restore.prompt, draftStore.get(draftScope)].filter(Boolean).join("\n"));
+          try { await refresh(thread); } catch { key = "undoRefreshError"; }
+        }
+        if (!cancelled) {
+          setRestore({ type: "notice", thread, key, revision: revision + 1 });
+        }
+      } catch {
+        if (!cancelled) setRestore({ ...restore, type: "paused" });
+      }
+    };
+    void check();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [restore, data.revertStatus, chat.selectedId, refresh, viewGeneration, seedDraft, draftStore, draftScope]);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
   useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); setFreshNext(false); setFiles(null); setPrPanel(null); }, [owner, chat.selectedId, chat.target.projectId]);
@@ -356,15 +395,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     setReplied(true);
     try { localStorage.setItem(REPLIED, "1"); } catch { /* this session only */ }
   }, [hasReply, replied]);
-  // Suggestions and the waiting message prefer a subscription, else whatever AI this Mac uses.
+  // Suggestions and automatic draft delivery use subscriptions only.
   const chipSelection = subscriptionSelection(ai.providers, selection);
   const bindingOf = (item: QueuedMessage) => item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
+  const queuedSubscription = queued ? subscriptionSelection(ai.providers, selection, bindingOf(queued)) : undefined;
+  const manualQueuedSelection = queuedSubscription ?? (queued ? (selection?.allowMetered ? selection : chipSelection) : undefined);
   const queueSending = useRef<string | null>(null);
   const sendQueued = useCallback(async (item: QueuedMessage, explicit: boolean) => {
     if (queueSending.current) return;
-    const bound = bindingOf(item);
-    // On an explicit Send, any connected AI will do (the user may have connected another one in Settings).
-    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (explicit ? subscriptionSelection(ai.providers, selection) : undefined);
+    const chosen = explicit ? manualQueuedSelection : subscriptionSelection(ai.providers, selection, bindingOf(item));
     if (!chosen) return;
     queueSending.current = item.id;
     setFailedQueueId(null);
@@ -375,6 +414,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
         where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
         onCreated: (threadId) => {
           createdThread = threadId;
+          rememberMeteredChoice(threadId, chosen);
           setQueued({ ...item, threadId }, threadId);
           setQueued(current => current?.id === item.id ? null : current);
         },
@@ -382,12 +422,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       });
       if (!ok) setFailedQueueId(item.id);
     } finally { queueSending.current = null; }
-  }, [ai.providers, selection, chat, setQueued]);
+  }, [ai.providers, selection, manualQueuedSelection, chat, setQueued]);
   // Which AI the waiting message goes to, and how it is paid for, shown before it goes out.
   const queuedVia = (() => {
     if (!queued) return null;
     const bound = bindingOf(queued);
-    const chosen = subscriptionSelection(ai.providers, selection, bound) ?? (bound ? undefined : subscriptionSelection(ai.providers, selection));
+    const chosen = manualQueuedSelection;
     // Before the AI it waits for is signed in, the card names it; billing shows once the engine reports it.
     const provider = chosen ? ai.providers.find((p) => p.id === chosen.provider)
       : bound && ai.providers.find((p) => bound.provider ? p.id === bound.provider : (p.driver ?? p.id) === bound.driver);
@@ -449,7 +489,9 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     return new Promise<boolean>(resolve => {
       const releaseFiles = () => { for (const id of sent) reservedFiles.current.delete(id); };
       let accepted = false;
-      void chat.send(text, turnSelection(), undefined, { followUp, attachments: files, messageId,
+      const chosen = turnSelection();
+      void chat.send(text, chosen, undefined, { followUp, attachments: files, messageId,
+        onCreated: threadId => rememberMeteredChoice(threadId, chosen),
         onAccepted: () => {
           accepted = true;
           if (freshNext && !followUp) setFreshNext(false);
@@ -582,17 +624,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
-                  busy={chat.busy} isolated={Boolean(chat.detail.worktreePath)} onDone={(partial, kept) => {
-                    const result = kept ? "undoKeepDone" : partial ? "undoPartial" : "undoDone";
-                    // The prompt this turn answered goes back into the composer, ahead of anything typed since.
-                    const prompt = promptsByRun.current.get(runId);
-                    if (prompt) seedDraft([prompt, draftStore.get(draftScope)].filter(Boolean).join("\n"));
-                    const generation = chat.viewGeneration;
-                    void chat.refresh(thread.id).then(() => {
-                      if (chat.isCurrentView(generation)) setRestore(previous => ({ thread: thread.id, key: result, revision: (previous?.revision ?? 0) + 1 }));
-                    }, () => {
-                      if (chat.isCurrentView(generation)) setRestore({ thread: thread.id, key: "undoRefreshError", revision: 0 });
-                    });
+                  busy={chat.busy || (restore?.thread === thread.id && restore.type !== "notice")} isolated={Boolean(chat.detail.worktreePath)}
+                  onStarted={(request, kept) => {
+                    if (chat.isCurrentView(chat.viewGeneration)) setRestore(previous => ({
+                      type: "pending", thread: thread.id, run: runId, request, kept, prompt: promptsByRun.current.get(runId), revision: previous?.revision ?? 0,
+                    }));
                   }} />}
               </div> : undefined}
               work={work} workingSince={pendingReply ? workingSince : undefined} data={data}
@@ -615,7 +651,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           {!briefing && data.answerSecret && chat.detail?.id === thread.id && chat.detail.pendingSecrets?.map(card =>
             <SecretCard key={card.id} request={card} onOpenLink={url => data.openMarkdownLink(url)}
               onAnswer={async answer => { await data.answerSecret!(thread.id, card.id, answer); void chat.refresh(thread.id); }} />)}
-          {restore?.thread === thread.id && <p className="changed-note" role="status">{t(restore.key)}</p>}
           {!briefing && chat.detail && chat.detail.id === thread.id && <ChangedFiles key={thread.id + (restore?.revision ?? 0)}
             onShowPr={data.threadPullRequest ? () => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview(null); setPrPanel(thread.id); } : undefined}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
@@ -643,11 +678,16 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           <MemoryImportOffer data={data} />
         </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
       {!briefing && <div className="chat-composer-area">
+        {restore?.thread === chat.selectedId && restore.type === "notice" && <p className="chat-notice" role="status">{t(restore.key)}</p>}
+        {restore?.thread === chat.selectedId && restore.type === "pending" && <p className="chat-notice" role="status">{t("undoPending")}</p>}
+        {restore?.thread === chat.selectedId && restore.type === "paused" && <p className="chat-notice" role="status">{t("undoUnknown")}{" "}
+          <button onClick={() => setRestore({ ...restore, type: "pending" })}>{t("undoCheck")}</button></p>}
         {notice && <p className={`chat-notice${notice.ok ? "" : " chat-notice--failed"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
         {queued && <QueuedCard queued={queued} failed={queueFailed} replacement={replacement?.id === queued.id ? replacement.text : null} via={queuedVia}
-          canSend={ai.ready === true && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
+          canSend={Boolean(manualQueuedSelection) && !chat.busy} onSend={() => void sendQueued(queued, true)} onEdit={editQueued}
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
+        {ai.ready === true && ai.providers.length > 0 && !chipSelection && !selection?.allowMetered && <p className="chat-notice" role="status">{t("chatPickBilling")}</p>}
         {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
         {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}

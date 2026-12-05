@@ -1,5 +1,5 @@
 import { App } from "../App";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { CheckpointPanel } from "../components/CheckpointPanel";
 import { UndoTurn } from "../components/UndoTurn";
@@ -48,13 +48,12 @@ it("keeps large files collapsed and reads quoted paths, hunk counts and reposito
   expect(result.files[0]).toMatchObject({ path: "packages/lib/한.ts", additions: 1, deletions: 1 });
 });
 
-it("shows affected files before dispatch, cancels, disables during runs, and waits for the receipt", async () => {
+it("shows affected files before dispatch, cancels, disables during runs, and hands off the receipt", async () => {
   const preview = { checkpointId: "parent", latestRunId: "b", files: ["later.ts", "src/a.ts"], possiblyCleaned: ["cache/"] };
   const revertTurn = vi.fn(async () => ({ requestId: "request" }));
-  const done = vi.fn();
-  const data = fixtureData({ previewRevert: async () => preview, revertTurn,
-    revertStatus: vi.fn().mockResolvedValueOnce({ status: "pending" }).mockResolvedValue({ status: "restored" }) });
-  const view = (busy: boolean) => <UndoTurn thread="t" run="a" data={data} isolated busy={busy} onDone={done} />;
+  const started = vi.fn();
+  const data = fixtureData({ previewRevert: async () => preview, revertTurn });
+  const view = (busy: boolean) => <UndoTurn thread="t" run="a" data={data} isolated busy={busy} onStarted={started} />;
   const { rerender } = render(view(false));
   const open = () => fireEvent.click(screen.getByText(labels.undoTurn));
   open();
@@ -71,8 +70,7 @@ it("shows affected files before dispatch, cancels, disables during runs, and wai
   rerender(view(false)); open();
   fireEvent.click(within(await screen.findByRole("group")).getByText(labels.undoConfirm));
   await waitFor(() => expect(revertTurn).toHaveBeenCalledWith("t", "a", preview));
-  expect(done).not.toHaveBeenCalled();
-  await waitFor(() => expect(done).toHaveBeenCalledWith(false));
+  await waitFor(() => expect(started).toHaveBeenCalledWith("request", false));
 });
 
 it("refreshes the conversation, changed files and Git status after a confirmed rewind", async () => {
@@ -98,6 +96,31 @@ it("refreshes the conversation, changed files and Git status after a confirmed r
   expect(screen.getByText("Earlier answer")).toBeTruthy();
   expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
   await waitFor(() => expect(threadGit.mock.calls.length).toBeGreaterThan(previousReads));
+});
+
+it("shows the restore receipt when a server refresh removes the last assistant message first", async () => {
+  const before = { ...thread, title: "Last checkpoint", worktreePath: "/fixture/worktree",
+    messages: [{ id: "last", role: "assistant" as const, runId: "b", markdown: "Latest answer", createdAt: "2026-12-01T09:00:00Z" }] };
+  const after = { ...before, messages: [], checkpointTurns: [] };
+  let restored = false;
+  let notify: ((id: string) => void) | undefined;
+  const revertStatus = vi.fn(async () => ({ status: restored ? "restored" as const : "pending" as const }));
+  const data = fixtureData({
+    listChatThreads: async () => [before], readChatThread: async () => restored ? after : before,
+    chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {},
+      onQuestionsChanged: listener => { notify = listener; return () => {}; } },
+    previewRevert: async () => ({ checkpointId: "cp", latestRunId: "b", files: ["later.ts"] }),
+    revertTurn: async () => ({ requestId: "receipt" }), revertStatus,
+  });
+  render(<App data={data} />);
+  fireEvent.click(await screen.findByRole("button", { name: before.title }));
+  fireEvent.click(await screen.findByText(labels.undoTurn));
+  fireEvent.click(within(await screen.findByRole("group", { name: labels.undoConfirm })).getByText(labels.undoConfirm));
+  await waitFor(() => expect(revertStatus).toHaveBeenCalledWith(before.id, "b", "receipt"));
+  restored = true;
+  await act(() => notify?.(before.id));
+  expect(screen.queryByText("Latest answer")).toBeNull();
+  expect(await screen.findByText(labels.undoDone)).toBeTruthy();
 });
 
 it("shows no diff, undo or changed-files UI for a plain chat with no project folder", async () => {

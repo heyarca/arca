@@ -1,6 +1,6 @@
 import { pollWhileVisible } from "../data/visiblePolling";
 import { checkProviderModels } from "../data/checkProviderModels";
-import { baseName, currentModels, routeOf } from "../data/modelFilter";
+import { baseName, canSelectAutomatically, currentModels, routeOf } from "../data/modelFilter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER_MARKS } from "../assets/providerMarks";
 import type { ProviderMark } from "../assets/providerMarks";
@@ -19,7 +19,7 @@ type Option = { id: string; name: string; isDefault?: boolean };
 export type PickerModel = { id: string; name: string; isDefault?: boolean; reasoning: Option[]; speeds: Option[] };
 type PickerProvider = ChatProvider & { mark: ProviderMark | null; access: string[] };
 type ProviderModels = Omit<PickerProvider, "models"> & { models: PickerModel[] };
-export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string };
+export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string; allowMetered?: boolean };
 
 const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull", "auto": "aiAuto", "auto-accept-edits": "aiAutoEdits" };
 // Engine labels come in English, or as a gateway named the model ("GPT-6.2-Sol · 구독"); the words
@@ -35,10 +35,11 @@ export function modelLabel(name: string, t: (key: StringKey) => string) {
 /** How a turn on this provider is paid for: the user's subscription, or an API key or gateway billed
  * per use. Null when the host cannot tell. Arca connects to either on its own (Min 12/01), so it says which. */
 export function billingOf(provider: Pick<ChatProvider, "subscription" | "customClaudeServer">, modelName?: string): keyof typeof BILLING_KEYS | null {
-  const route = routeOf(modelName ?? "", provider.subscription);
+  const route = provider.subscription === false ? "metered" : routeOf(modelName ?? "", provider.subscription);
   if (route === "subscription") return route;
   if (provider.customClaudeServer) return "gateway";
   return route === "metered" ? "api" : null;
+
 }
 // Full access is the default and the picker no longer offers the modes; Settings → AI providers keeps them
 // as an advanced preference, read here so a chosen mode still rides along with each turn.
@@ -82,13 +83,21 @@ const pickDefault = (list: Option[], wanted: string | undefined) =>
 /** The choice to send with a turn: only what the engine advertised for that model. */
 export function selectionFor(providers: ProviderModels[], choice: ModelChoice | null, accessPreference?: string) {
   const ready = providers.filter(p => p.available && p.models.length);
-  const provider = ready.find(({ id }) => id === choice?.provider) ?? ready[0];
-  const model = provider?.models.find(({ id }) => id === choice?.model) ?? provider?.models.find(m => m.isDefault) ?? provider?.models[0];
+  const chosen = ready.find(p => p.id === choice?.provider);
+  const exact = chosen?.models.find(m => m.id === choice?.model);
+  const allowMetered = Boolean(chosen && exact && choice?.allowMetered && !canSelectAutomatically(exact.name, chosen.subscription));
+  const automatic = ready.map(p => ({ ...p, models: p.models.filter(m => canSelectAutomatically(m.name, p.subscription)) }))
+    .filter(p => p.models.length);
+  const provider = allowMetered ? chosen : automatic.find(p => p.id === chosen?.id)
+    ?? automatic.find(p => p.subscription === true) ?? automatic[0];
+  const model = provider?.models.find(m => provider.id === choice?.provider && m.id === choice.model)
+    ?? provider?.models.find(m => m.isDefault) ?? provider?.models[0];
   if (!provider || !model) return null;
+  const options = provider.id === choice?.provider && model.id === choice.model ? choice : null;
   // Full access unless Settings says otherwise; otherwise the engine's default, else the most permissive mode.
   const access = provider.access.includes(accessPreference ?? "") ? accessPreference
     : provider.defaultMode ?? (provider.access.includes("full-access") ? "full-access" : provider.access.at(-1));
-  return { provider, model, reasoning: pickDefault(model.reasoning, choice?.reasoning), speed: pickDefault(model.speeds, choice?.speed), access };
+  return { provider, model, reasoning: pickDefault(model.reasoning, options?.reasoning), speed: pickDefault(model.speeds, options?.speed), access, allowMetered };
 }
 
 function read<T>(key: string, fallback: T): T {
@@ -96,6 +105,14 @@ function read<T>(key: string, fallback: T): T {
 }
 function write(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* per-viewer convenience only */ }
+}
+
+export function rememberMeteredChoice(threadId: string, selection?: ChatSelection) {
+  if (!selection?.allowMetered || !selection.provider || !selection.model) return;
+  write(choiceKey(threadId), {
+    provider: selection.provider, model: selection.model,
+    reasoning: selection.reasoningLevel, speed: selection.speed, allowMetered: true,
+  } satisfies ModelChoice);
 }
 
 export function ProviderLogo({ mark, size = 16 }: { mark: ProviderMark | null; size?: number }) {
@@ -193,8 +210,8 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   const effective = resolved ? { reasoning: resolved.reasoning?.id, speed: resolved.speed?.id } : null;
   useEffect(() => {
     onSelection?.(resolved ? { provider: resolved.provider.id, model: resolved.model.id, reasoningLevel: resolved.reasoning?.id,
-      speed: resolved.speed?.id, accessMode: resolved.access } : undefined);
-  }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access]);
+      speed: resolved.speed?.id, accessMode: resolved.access, ...(resolved.allowMetered ? { allowMetered: true } : {}) } : undefined);
+  }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access, resolved?.allowMetered]);
   // ⌘⇧M opens the picker and ⌘⇧E steps the effort to the next level (T3). An IME or the terminal keeps its keys.
   const levels = resolved?.model.reasoning ?? [];
   const cycle = () => {
@@ -220,9 +237,13 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   }, []);
   // Another provider takes over a thread that another one started: its history is handed over, not shared.
   const handoff = Boolean(saved && resolved && saved.provider !== resolved.provider.id);
+
   function openProviderSettings() { onOpenChange(false); window.dispatchEvent(new Event("arca:provider-settings")); }
   function pick(next: Partial<ModelChoice> & { provider: string; model: string }) {
-    const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next };
+    const provider = usable.find(p => p.id === next.provider);
+    const model = provider?.models.find(m => m.id === next.model);
+    const allowMetered = provider && model && !canSelectAutomatically(model.name, provider.subscription);
+    const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next, allowMetered };
     setChoice(merged);
     write(choiceKey(threadId), merged);
   }
@@ -294,6 +315,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
                       <ProviderLogo mark={provider.mark} size={16} />
                       <span className="model-row-name">{baseName(model.name)}</span>
                       {(route === "api" || route === "gateway") && <span className="model-row-tag" title={usageTooltip}>{t(route === "api" ? "modelBillingMeteredShort" : BILLING_KEYS.gateway)}</span>}
+
                       {index < 9 && <kbd>{t("threadShortcut").replace("{n}", String(index + 1))}</kbd>}
                     </button>
                     <button type="button" className="model-row-star" aria-pressed={favourites.includes(key)}

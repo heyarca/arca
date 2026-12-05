@@ -471,6 +471,90 @@ fn worktrees(refs: &Value, root: &str) -> Vec<Value> {
         .collect()
 }
 
+// An empty record quarantines a launch even if either process restarts mid-setup.
+// A completed record binds workspace access to the path the engine confirmed.
+fn worktree_record(state: &std::path::Path, id: &str) -> PathBuf {
+    state.join("isolated-threads").join(id)
+}
+
+pub(super) fn record_worktree(state: &std::path::Path, id: &str, path: &str) -> Result<()> {
+    use std::io::Write;
+
+    let directory = state.join("isolated-threads");
+    std::fs::create_dir_all(&directory)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&directory)?;
+    temp.write_all(path.as_bytes())?;
+    temp.as_file().sync_all()?;
+    temp.persist(worktree_record(state, id))
+        .map_err(|e| e.error)?;
+    std::fs::File::open(&directory)?.sync_all()?;
+    std::fs::File::open(state)?.sync_all()?;
+    Ok(())
+}
+
+pub(super) fn require_worktree(state: &std::path::Path, id: &str, thread: &Value) -> Result<()> {
+    if !valid_thread_id(id) {
+        return Err(Failure("unknown chat thread"));
+    }
+    match std::fs::read_to_string(worktree_record(state, id)) {
+        Ok(path) if path.is_empty() => Err(Failure("worktree setup did not complete")),
+        Ok(path) if thread["worktreePath"] != path || !std::path::Path::new(&path).is_dir() => {
+            Err(Failure("the isolated worktree is unavailable"))
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The engine accepts a launch before checkout and workspace setup finish. Hold the
+/// first send until the engine reports success and the isolated path is bound.
+pub(super) async fn await_worktree(s: &App, rpc: &T3Client, id: &str) -> Result<Value> {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let mut stream = rpc
+            .stream("subscribeWorktreeSetup", &json!({"threadId":id}))
+            .await?;
+        while let Some(setup) = stream.next().await {
+            let setup = setup?;
+            match setup["phase"].as_str() {
+                Some("done") => {
+                    let projection = s.projection(id).await?;
+                    let path = setup["worktreePath"]
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .ok_or(Failure("worktree setup finished without a checkout"))?;
+                    if projection["thread"]["worktreePath"] != path
+                        || !std::path::Path::new(path).is_dir()
+                    {
+                        return Err(Failure("worktree is not attached to the thread"));
+                    }
+                    return Ok(projection);
+                }
+                Some("failed" | "cancelled") => return Err(Failure("worktree setup failed")),
+                _ => {}
+            }
+        }
+        Err(Failure("worktree setup stream closed"))
+    })
+    .await
+    .map_err(|_| Failure("worktree setup timed out"))?
+}
+
+pub(super) async fn retire_unprepared(rpc: &T3Client, id: &str) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        let _ = rpc
+            .unary("worktreeSetup.cancel", &json!({"threadId":id}))
+            .await;
+        let _ = rpc
+            .unary(
+                "orchestration.dispatchCommand",
+                &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
+            )
+            .await;
+    })
+    .await;
+}
+
 /// `want` only if the engine listed it as a local branch, so caller text never reaches git.
 fn listed_branch<'a>(refs: &'a Value, want: &str) -> Option<&'a str> {
     super::git::local_names(refs)
@@ -1564,5 +1648,31 @@ mod worktree_use_tests {
         let used = used_worktrees(&[&live, &archived]);
         assert!(used.contains(&canonical(wt.to_str().unwrap())), "{used:?}");
         assert_eq!(used_worktrees(&[&live]), Vec::<String>::new());
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_worktree_launch_stays_blocked_on_disk() {
+        let state = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let id = "a".repeat(64);
+        let path = checkout.path().to_str().unwrap();
+        let root = json!({"worktreePath":null});
+        let attached = json!({"worktreePath":path});
+
+        assert!(require_worktree(state.path(), &id, &root).is_ok());
+        record_worktree(state.path(), &id, "").unwrap();
+        assert!(require_worktree(state.path(), &id, &root).is_err());
+        assert!(require_worktree(state.path(), &id, &attached).is_err());
+
+        record_worktree(state.path(), &id, path).unwrap();
+        assert!(require_worktree(state.path(), &id, &root).is_err());
+        assert!(require_worktree(state.path(), &id, &attached).is_ok());
+        checkout.close().unwrap();
+        assert!(require_worktree(state.path(), &id, &attached).is_err());
     }
 }

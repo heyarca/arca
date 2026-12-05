@@ -5,17 +5,14 @@ import { useLanguage } from "../strings/language";
 
 // `preview: null` is a turn in a plain folder: only the conversation can rewind there.
 type Step = { type: "idle" | "loading" | "sending" } | { type: "confirm"; preview: RevertPreview | null }
-  | { type: "poll"; request: string; paused: boolean; keep: boolean } | { type: "notice"; key: StringKey };
+  | { type: "notice"; key: StringKey };
 
-export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
+export function UndoTurn({ data, thread, run, busy, isolated, onStarted }: {
   data: DesktopData; thread: string; run: string; busy: boolean; isolated: boolean;
-  /** `kept` is true when the files were left as they were (the prompt can go back to the composer). */
-  onDone: (partial: boolean, kept?: boolean) => void;
+  onStarted: (request: string, kept: boolean) => void;
 }) {
   const { t } = useLanguage();
   const [step, set] = useState<Step>({ type: "idle" });
-  const done = useRef(onDone);
-  done.current = onDone;
   const generation = useRef(0);
   useEffect(() => {
     if (busy) {
@@ -24,26 +21,6 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
     }
     return () => { generation.current++; };
   }, [busy]);
-  useEffect(() => {
-    if (step.type !== "poll" || step.paused || !data.revertStatus) return;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const { request, keep } = step;
-    const check = async () => {
-      try {
-        const result = await data.revertStatus!(thread, run, request);
-        if (!current) return;
-        if (result.status === "pending") timer = setTimeout(() => void check(), 500);
-        else if (result.status === "restored" || result.status === "partial") {
-          set({ type: "idle" });
-          if (keep) done.current(false, true);
-          else done.current(result.status === "partial");
-        } else set({ type: "notice", key: "undoFailed" });
-      } catch { if (current) set({ type: "poll", request, paused: true, keep }); }
-    };
-    void check();
-    return () => { current = false; clearTimeout(timer); };
-  }, [data, thread, run, step]);
   const preview = async () => {
     if (busy) return;
     if (!isolated) { if (data.keepTurn) set({ type: "confirm", preview: null }); return; }
@@ -62,7 +39,8 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
     set({ type: "sending" });
     try {
       const { requestId } = keep ? await data.keepTurn!(thread, run) : await data.revertTurn!(thread, run, checked!);
-      set({ type: "poll", request: requestId, paused: false, keep });
+      onStarted(requestId, keep);
+      set({ type: "idle" });
     } catch { set({ type: "notice", key: "undoFailed" }); }
   };
   const files = step.type === "confirm" ? step.preview : null;
@@ -79,8 +57,6 @@ export function UndoTurn({ data, thread, run, busy, isolated, onDone }: {
       {data.keepTurn && <><button className="changed-action" onClick={() => void confirm(true)}>{t("undoKeepConfirm")}</button>{" "}</>}
       {files && <button className="changed-action" onClick={() => void confirm(false)}>{t("undoConfirm")}</button>}
     </section>}
-    {(step.type === "sending" || (step.type === "poll" && !step.paused)) && <small role="status">{t("undoPending")}</small>}
-    {step.type === "poll" && step.paused && <p role="status">{t("undoUnknown")}{" "}
-      <button onClick={() => set({ ...step, paused: false })}>{t("undoCheck")}</button></p>}
+    {step.type === "sending" && <small role="status">{t("undoPending")}</small>}
   </div>;
 }

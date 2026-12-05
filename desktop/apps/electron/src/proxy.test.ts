@@ -100,3 +100,28 @@ it("delivers buffered terminal events before EOF when the daemon disconnects", a
   upstream.closeAllConnections();
   await expect(reader.read()).resolves.toMatchObject({ done: true });
 });
+
+it("closes an active event stream when quitting even if the upstream stays open", async () => {
+  upstream = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write("event: ready\\n\\n");
+  });
+  await once(upstream.listen(0, "127.0.0.1"), "listening");
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("missing upstream port");
+  const response = await fetch(await startProxy(address.port) + "/v3/events");
+  const reader = response.body!.getReader();
+  const first = await reader.read();
+  expect(new TextDecoder().decode(first.value)).toContain("event: ready");
+  try {
+    await Promise.race([
+      proxy!.close(),
+      new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error("Proxy still open after quit")), 750);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+});

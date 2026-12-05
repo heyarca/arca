@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IN_APP_LOGIN_DRIVERS, type ChatProvider, type ChatSelection, type DesktopData } from "../data/contract";
 import { friendlyProviderError, loginActive, useProviderLogin, type ProviderLogin } from "../data/providerLogin";
+import { canSelectAutomatically } from "../data/modelFilter";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -30,29 +31,25 @@ const PATIENCE_MS = 8000;
 const driverOf = (p: ChatProvider) => p.driver ?? p.id;
 /** A provider a turn can run on: signed in, with at least one model. */
 export const canChat = (p: ChatProvider) => p.available && p.models.length > 0;
-/** Signed in to a subscription, not an API key. A host that does not say counts as one. */
-export const canChatOnSubscription = (p: ChatProvider) => canChat(p) && p.subscription !== false;
-
-/** What a first-run turn runs on: whatever this Mac already chats with, like T3 (Min 12/01: an
- * existing subscription, API key or gateway connects by itself; the user pays for their own AI).
- * The picked model wins, then a subscription, then any working provider. `only` binds it to one
- * provider instance (or driver, before the engine listed it). */
+/** Starter prompts and automatic draft delivery can only use a subscription. */
 export function subscriptionSelection(providers: ChatProvider[], picked?: ChatSelection, only?: { provider?: string; driver?: string }): ChatSelection | undefined {
-  const pool = providers.filter(p => canChat(p) && (!only || (only.provider ? p.id === only.provider : driverOf(p) === only.driver)));
-  const chosen = pool.find(p => p.id === picked?.provider);
-  const provider = (chosen && canChatOnSubscription(chosen) ? chosen : undefined) ?? pool.find(canChatOnSubscription) ?? chosen ?? pool[0];
+  const pool = providers.filter(p => canChat(p) && (!only || (only.provider ? p.id === only.provider : driverOf(p) === only.driver)))
+    .map(p => ({ ...p, models: p.models.filter(m => canSelectAutomatically(m.name, p.subscription)) }))
+    .filter(p => p.models.length);
+  const provider = pool.find(p => p.id === picked?.provider)
+    ?? pool.find(p => p.subscription === true) ?? pool[0];
   if (!provider) return undefined;
-  const model = picked?.provider === provider.id ? provider.models.find(m => m.id === picked.model) : undefined;
-  if (model) return { ...picked };
-  const fallback = provider.models.find(m => m.isDefault) ?? provider.models[0]!;
-  return { provider: provider.id, model: fallback.id, accessMode: provider.defaultMode };
+  const preferred = picked?.provider === provider.id ? provider.models.find(m => m.id === picked.model) : undefined;
+  if (preferred) return { ...picked, allowMetered: undefined, subscriptionOnly: true };
+  const model = provider.models.find(m => m.isDefault) ?? provider.models[0]!;
+  return { provider: provider.id, model: model.id, accessMode: provider.defaultMode, subscriptionOnly: true };
 }
 
 export type SignInAttempt = { driver: string; provider?: string; name: StringKey; until: number };
 const matches = (p: ChatProvider, a: { driver: string; provider?: string }) => a.provider ? p.id === a.provider : driverOf(p) === a.driver;
 
 export type AiStatus = {
-  /** null until the engine first answers; true once a subscription model can chat. */
+  /** null until the engine first answers; true once a model can chat. */
   ready: boolean | null;
   providers: ChatProvider[];
   /** The last provider read failed. */

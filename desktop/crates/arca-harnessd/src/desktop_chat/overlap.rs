@@ -313,7 +313,7 @@ pub(super) async fn compute(s: &App) -> Result<Value> {
         let Some(engine) = guard.as_mut() else {
             return Ok(map_view(&[], &[]));
         };
-        if !engine.alive() {
+        if !s.engine_child.alive().await {
             return Ok(map_view(&[], &[]));
         }
         let shell = engine.read("/api/orchestration/shell").await?;

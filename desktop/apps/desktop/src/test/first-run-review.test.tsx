@@ -62,16 +62,27 @@ describe("first message before an AI is connected", () => {
     expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
   });
 
-  it("connects by itself to an AI the Mac already uses through an API key or gateway, like T3", async () => {
+  it("requires an explicit model selection before using a usage-billed provider", async () => {
     const sendChatMessage = reply();
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
       listChatProviders: async () => [ai("codex", "ready", { subscription: false })] })} />);
     const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
-    await waitFor(() => expect(chip.disabled).toBe(false));
-    expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
+    expect(chip.disabled).toBe(true);
     fireEvent.click(chip);
-    await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
-    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(await screen.findByText(labels.chatPickBilling)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`codex model.*${labels.modelBillingMeteredShort}`, "i") }));
+    await screen.findByText(labels.modelBillingMeteredShort);
+    type("send this");
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    const selected = { provider: "codex", model: "codex-m", allowMetered: true };
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject(selected);
+    await waitFor(() => expect(composer().value).toBe(""));
+    await screen.findByText(labels.modelBillingMeteredShort);
+    type("send a follow-up");
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(sendChatMessage).mock.calls[1]![3]).toMatchObject(selected);
   });
 
   it("goes out only in the project it was typed in, never in the folder open when the AI connects", async () => {
