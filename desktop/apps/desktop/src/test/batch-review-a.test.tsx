@@ -47,7 +47,7 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     expect(sendChatMessage).not.toHaveBeenCalled();
     expect(card().queryByRole("button", { name: labels.queuedSendNow })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
-    fireEvent.click(await screen.findByRole("button", { name: /GPT-6.2 Sol.*Metered/i }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`GPT-6.2 Sol.*${labels.modelBillingMeteredShort}`, "i") }));
     expect(await card().findByText(labels.queuedVia.replace("{name}", "ChatGPT").replace("{billing}", labels.modelBillingMetered))).toBeTruthy();
     expect(await screen.findByRole("button", { name: `${labels.modelPicker}: GPT-6.2 Sol · ChatGPT · ${labels.modelBillingMetered}` })).toBeTruthy();
     expect(sendChatMessage).not.toHaveBeenCalled();
@@ -64,6 +64,8 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     render(<App data={fixtureData({ listChatProviders: async () => [
       ai("ready", { id: "claude", driver: "claudeAgent", name: "Claude", customClaudeServer: true, subscription: false }),
     ] })} />);
+    fireEvent.click(await screen.findByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+    fireEvent.click(await screen.findByRole("button", { name: /GPT-6.2 Sol.*Gateway/i }));
     const picker = await screen.findByRole("button", { name: /Claude · Gateway/ });
     expect(picker.getAttribute("title")).toContain(labels.modelBillingUsageTooltip);
     fireEvent.click(picker);

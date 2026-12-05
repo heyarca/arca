@@ -72,7 +72,7 @@ describe("first message before an AI is connected", () => {
     expect(sendChatMessage).not.toHaveBeenCalled();
     expect(await screen.findByText(labels.chatPickBilling)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
-    fireEvent.click(await screen.findByRole("button", { name: /codex model.*Metered/i }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`codex model.*${labels.modelBillingMeteredShort}`, "i") }));
     await screen.findByText(labels.modelBillingMeteredShort);
     type("send this");
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));

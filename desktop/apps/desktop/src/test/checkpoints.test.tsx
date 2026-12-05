@@ -70,7 +70,7 @@ it("shows affected files before dispatch, cancels, disables during runs, and han
   rerender(view(false)); open();
   fireEvent.click(within(await screen.findByRole("group")).getByText(labels.undoConfirm));
   await waitFor(() => expect(revertTurn).toHaveBeenCalledWith("t", "a", preview));
-  await waitFor(() => expect(started).toHaveBeenCalledWith("request"));
+  await waitFor(() => expect(started).toHaveBeenCalledWith("request", false));
 });
 
 it("refreshes the conversation, changed files and Git status after a confirmed rewind", async () => {
