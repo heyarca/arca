@@ -15,6 +15,7 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
+import { canSelectAutomatically } from "../data/modelFilter";
 
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -101,7 +102,7 @@ function MeetingModelSetting({ read, save, providers }: {
   const [failed, setFailed] = useState(false);
   const selected = updated ?? settings.value;
   const options = (catalog.value ?? []).filter(p => p.available && p.subscription).flatMap(p =>
-    p.models.map(m => ({ label: p.name + " · " + m.name, choice: { provider: p.id, model: m.id } })));
+    p.models.filter(m => canSelectAutomatically(m.name, p.subscription)).map(m => ({ label: p.name + " · " + m.name, choice: { provider: p.id, model: m.id } })));
   const id = (item: MeetingModel) => JSON.stringify([item.provider, item.model]);
   return <label>{t("meetingModel")}
     <select disabled={busy || settings.value === undefined || !catalog.value} value={selected ? id(selected) : ""} onChange={async e => {
