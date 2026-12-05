@@ -395,6 +395,7 @@ export type ProviderLoginState = {
 export const IN_APP_LOGIN_DRIVERS: readonly string[] = ["codex", "claudeAgent"];
 
 export interface DesktopData {
+  appInfo?: { version: string; buildSha?: string; buildDate?: string };
   talk?: import("../components/talk/session").TalkServices;
   localMeetings?: import("./localMeetings").LocalMeetings;
   /** POST /v3/gestures on the local Brain; absent where the host has none. */

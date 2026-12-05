@@ -136,7 +136,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
-                    : <About />}
+                    : <About appInfo={data?.appInfo} />}
       </div>
     </div>
   );
@@ -193,11 +193,13 @@ function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null;
   </>;
 }
 
-function About() {
+function About({ appInfo }: { appInfo?: DesktopData["appInfo"] }) {
   const { t } = useLanguage();
   return (
     <section className="swift-profile-section">
-      <p className="settings-about-name">{t("product")}</p>
+      <p className="settings-about-name">
+        {appInfo ? [`${t("product")} ${appInfo.version}`, appInfo.buildSha, appInfo.buildDate].filter(Boolean).join(" · ") : t("product")}
+      </p>
       <details className="licenses">
         <summary>{t("fontLicenses")}</summary>
         <pre>{plusLicense}</pre><pre>{pretendardLicense}</pre>

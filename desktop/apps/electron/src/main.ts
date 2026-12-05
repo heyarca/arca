@@ -74,7 +74,16 @@ let chatBackend: { target: { port: number }; bearer: string } | null = null;
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
-const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
+declare const __ARCA_BUILD_SHA__: string;
+declare const __ARCA_BUILD_DATE__: string;
+
+const appInfo: ArcaAppInfo = {
+  version: app.getVersion(),
+  platform: process.platform,
+  ...(typeof __ARCA_BUILD_SHA__ === "string" && typeof __ARCA_BUILD_DATE__ === "string"
+    ? { buildSha: __ARCA_BUILD_SHA__, buildDate: __ARCA_BUILD_DATE__ }
+    : {}),
+};
 
 // One app instance per daemon port: a second shell would spawn a second
 // daemon that cannot bind the same endpoint.
