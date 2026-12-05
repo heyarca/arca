@@ -100,6 +100,7 @@ export type ChatAsk = {
 export type AskAction = { action: "done" | "drop" } | { action: "edit"; text: string };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
+  nextScheduledAt?: string | null;
   activeRunId?: string | null;
   activeRunStartedAt?: string | null;
   pendingQuestions?: PendingQuestion[];

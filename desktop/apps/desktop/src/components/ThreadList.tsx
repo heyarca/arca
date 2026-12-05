@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
+import { ScheduleIndicator } from "./ScheduleIndicator";
 import { useRegisterCommands } from "../data/commandPalette";
 import type { ChatProject, ChatThread, ThreadAction, ThreadSearchHit } from "../data/contract";
 import { useDraftThreads } from "../data/sidebarDrafts";
@@ -740,6 +741,7 @@ function CardBody({ chat, thread, project, projectName, title, status, now, lang
         <Icon name="laptop" /><span className="card-device">{device}</span>
         {where && <><Icon name="branch" /><span className="card-branch" title={thread.worktreePath ?? undefined}>{where}</span></>}
       </span>}
+      <ScheduleIndicator at={thread.nextScheduledAt} />
       {draft && <span className="thread-draft">{t("threadDraft")}</span>}
       {diff && <span className="card-diff" title={t("threadDiff").replace("{add}", String(diff.additions)).replace("{del}", String(diff.deletions))}>
         {diff.additions > 0 && <span data-add>{`+${compact(diff.additions)}`}</span>}{diff.deletions > 0 && <span data-del>{`−${compact(diff.deletions)}`}</span>}</span>}
