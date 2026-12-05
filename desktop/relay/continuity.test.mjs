@@ -155,7 +155,10 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   const desktop = await local("/v3/chat/threads/" + thread);
   assert.equal(desktop.projectId, "project-private");
   assert.equal(desktop.worktreePath, "/private/test-worktree");
-  assert.equal(desktop.activity[0].output, "private file contents");
+  assert.equal(desktop.activity[0].hasOutput, true);
+  assert.equal(desktop.activity[0].output, undefined, "the snapshot omits private command output");
+  const work = await local("/v3/chat/threads/" + thread + "/work/tool");
+  assert.equal(work.output, "private file contents");
   assert.equal(desktop.changes[0].path, "private-file");
   assert.equal(desktop.reactions.spoken, "like");
 

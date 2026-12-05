@@ -30,8 +30,8 @@ import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLo
 import { isNotchTalkPhase, notchEnabled, notchRecord, readDroppedFiles, readNotchColor, resolveNotch, saveNotchEnabled, startNotch, THREAD_ID, type NotchControl, type NotchMessage } from "./notch";
 
 const READY_TIMEOUT_MS = 10_000;
-// The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
-const SHUTDOWN_GRACE_MS = 5_000;
+// The bundled daemon allows five seconds each for the briefing and engine to exit.
+const BUNDLED_CHAT_SHUTDOWN_GRACE_MS = 11_000;
 
 // Support logs: ~/Library/Logs/Arca/{main,daemon,engine}.log. The engine's own file is written by the
 // daemon, which learns the folder from ARCA_LOG_DIR.
@@ -548,7 +548,10 @@ app.on("before-quit", (event) => {
   syncNotch();
   event.preventDefault();
   const stopped = (async () => {
-    await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
+    await Promise.all([
+      sidecar && shutdownSidecar(sidecar),
+      chatSidecar && shutdownSidecar(chatSidecar, BUNDLED_CHAT_SHUTDOWN_GRACE_MS),
+    ]);
     await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {

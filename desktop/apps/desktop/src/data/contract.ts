@@ -294,6 +294,8 @@ export type ChatSelection = {
   model?: string;
   title?: string;
   subscriptionOnly?: boolean;
+  /** User explicitly selected this provider and model with usage billing visible. */
+  allowMetered?: boolean;
   talkTurn?: boolean;
   reasoningLevel?: string;
   speed?: string;

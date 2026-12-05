@@ -30,7 +30,7 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     models: [{ id: "gpt", name: "GPT-6.2 Sol", isDefault: true, reasoningLevels: [], speedTiers: [] }], accessModes: ["full-access"], defaultMode: "full-access", ...extra,
   });
 
-  it("names the AI while it waits, then shows API key/gateway billing on the card and the chip", async () => {
+  it("keeps the queued message until an explicitly selected usage-billed route is sent", async () => {
     let rows = [ai("signIn")];
     const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(async () => { throw new Error("offline"); });
     render(<App data={fixtureData({ providerAction: async () => null, loginInTerminal: async () => {}, focusApp: async () => {}, sendChatMessage,
@@ -43,10 +43,21 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     expect(await card().findByText(labels.queuedViaName.replace("{name}", "ChatGPT"))).toBeTruthy();
     rows = [ai("ready", { subscription: false })];
     await act(async () => window.dispatchEvent(new Event("focus")));
-    await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
+    expect(await screen.findByText(labels.chatPickBilling)).toBeTruthy();
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(card().queryByRole("button", { name: labels.queuedSendNow })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+    fireEvent.click(await screen.findByRole("button", { name: /GPT-6.2 Sol.*Metered/i }));
     expect(await card().findByText(labels.queuedVia.replace("{name}", "ChatGPT").replace("{billing}", labels.modelBillingMetered))).toBeTruthy();
     expect(await screen.findByRole("button", { name: `${labels.modelPicker}: GPT-6.2 Sol · ChatGPT · ${labels.modelBillingMetered}` })).toBeTruthy();
-    expect(screen.getByText(labels.modelBillingMeteredShort)).toBeTruthy();
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    rows = [...rows, ai("ready", { id: "claude", driver: "claudeAgent", name: "Claude", subscription: true })];
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(card().getByText(labels.queuedVia.replace("{name}", "ChatGPT").replace("{billing}", labels.modelBillingMetered))).toBeTruthy();
+    fireEvent.click(card().getByRole("button", { name: labels.queuedSendNow }));
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(sendChatMessage.mock.calls[0]?.[3]).toMatchObject({ provider: "codex", model: "gpt", allowMetered: true });
   });
 
   it("identifies a Claude custom endpoint as Gateway and explains possible usage charges", async () => {

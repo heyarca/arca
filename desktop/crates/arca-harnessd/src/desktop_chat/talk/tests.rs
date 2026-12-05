@@ -14,6 +14,7 @@ fn service(path: &FsPath) -> App {
         voice_sessions: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
+        engine_child: Default::default(),
         idle: Default::default(),
         state: path.to_owned(),
         owner: "test".into(),

@@ -11,6 +11,10 @@ export function routeOf(name: string, providerSubscription?: boolean): Route | n
   if (API.test(name)) return "metered";
   return providerSubscription === true ? "subscription" : providerSubscription === false ? "metered" : null;
 }
+/** Eligibility for automatic selection. The harness verifies subscription auth at dispatch. */
+export const canSelectAutomatically = (name: string, providerSubscription?: boolean) =>
+  providerSubscription !== false && !API.test(name);
+
 /** The model's name without the route marker. */
 export const baseName = (name: string) => name.replace(SUBSCRIPTION, "").replace(API, "");
 

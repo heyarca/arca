@@ -40,7 +40,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use engine::{Engine, random_id};
+use engine::{Engine, EngineChild, random_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
@@ -109,6 +109,7 @@ struct Service {
     checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
+    engine_child: EngineChild,
     idle: idle::Activity,
     memory: Arc<brain::Memory>,
     briefing: briefing::BriefingApp,
@@ -127,8 +128,9 @@ impl Service {
     async fn engine(&self) -> Result<tokio::sync::MappedMutexGuard<'_, Engine>> {
         self.idle.touch();
         let mut g = self.engine.lock().await;
-        if !g.as_mut().is_some_and(Engine::alive) {
-            *g = Some(Engine::start(&self.binary, &self.state).await?);
+        if g.is_none() || !self.engine_child.alive().await {
+            *g = None;
+            *g = Some(Engine::start(&self.engine_child, &self.binary, &self.state).await?);
         }
         Ok(tokio::sync::MutexGuard::map(g, |e| e.as_mut().unwrap()))
     }
@@ -142,6 +144,11 @@ impl Service {
         Ok(())
     }
     async fn detail(&self, id: &str) -> Result<Value> {
+        let projection = self.projection(id).await?;
+        projects::require_worktree(&self.state, id, &projection["thread"])?;
+        Ok(projection)
+    }
+    async fn projection(&self, id: &str) -> Result<Value> {
         if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
@@ -192,6 +199,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
+        engine_child: Default::default(),
         idle: Default::default(),
         memory,
         voice_sessions: Mutex::default(),
@@ -207,7 +215,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
     let relay_chat = routes.clone().layer(axum::middleware::from_fn_with_state(
-        app,
+        app.clone(),
         idle::relay_request,
     ));
     let routes = routes.merge(arca_relay_link::routes(relay_chat, uid.0.clone()));
@@ -228,11 +236,28 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     println!("listening {}", listener.local_addr()?.port());
-    tokio::select! {r=axum::serve(listener,router).into_future()=>r?,_=crate::shutdown_signal()=>{},_=reaper=>{}}
+    let result = tokio::select! {
+        result = axum::serve(listener, router).into_future() => result,
+        _ = crate::shutdown_signal() => Ok(()),
+        _ = reaper => Ok(()),
+    };
+    app.engine_child.close();
     // Let an in-flight briefing finish and stop the next one from starting.
     let _ = briefing_shutdown.send(true);
-    let _ = tokio::time::timeout(Duration::from_secs(5), briefing_loop).await;
-    Ok(())
+    let mut briefing_loop = briefing_loop;
+    if tokio::time::timeout(Duration::from_secs(5), &mut briefing_loop)
+        .await
+        .is_err()
+    {
+        briefing_loop.abort();
+        let _ = briefing_loop.await;
+    }
+    // Reap T3 before the shell can reopen this profile. Dropping the runtime
+    // alone can leave the old process holding the profile's server lock.
+    if let Err(error) = app.engine_child.stop().await {
+        eprintln!("Arca engine shutdown: {}", error.0);
+    }
+    Ok(result?)
 }
 fn chat_router(app: App) -> Router {
     Router::new()
@@ -544,7 +569,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     {
         // Upgrade a desktop profile with pre-cache history once.
         s.idle.touch();
-        match Engine::start(&s.binary, &s.state).await {
+        match Engine::start(&s.engine_child, &s.binary, &s.state).await {
             Ok(engine) => *guard = Some(engine),
             Err(e) => {
                 return match briefing_row {
@@ -583,6 +608,15 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
             rows.push(phone);
         }
     }
+    rows.retain(|row| {
+        // Only Arca-generated IDs can have an isolation record. Keep the
+        // existing sidebar metadata for other IDs from saved history.
+        row["id"]
+            .as_str()
+            .filter(|id| valid_thread_id(id))
+            .is_none_or(|id| projects::require_worktree(&s.state, id, row).is_ok())
+    });
+
     if let Some(row) = briefing_row {
         rows.push(row);
     }
@@ -977,9 +1011,9 @@ async fn providers(
     axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
 ) -> Result<Json<Value>> {
     if query.background {
-        let mut guard = s.engine.lock().await;
-        if let Some(engine) = guard.as_mut()
-            && engine.alive()
+        let guard = s.engine.lock().await;
+        if let Some(engine) = guard.as_ref()
+            && s.engine_child.alive().await
         {
             let value = catalog(&engine.rpc).await?;
             s.idle.save_catalog(&value);
@@ -999,6 +1033,8 @@ async fn providers(
 pub(super) struct Selection {
     #[serde(default, rename = "subscriptionOnly")]
     subscription_only: bool,
+    #[serde(default, rename = "allowMetered")]
+    allow_metered: bool,
     #[serde(default, rename = "talkTurn")]
     talk_turn: bool,
     #[serde(skip)]
@@ -1034,14 +1070,23 @@ pub(super) struct Selection {
     #[serde(default)]
     captain: bool,
 }
+impl Selection {
+    fn permits_metered(&self) -> bool {
+        !self.subscription_only
+            && self.allow_metered
+            && self.provider.is_some()
+            && self.model.is_some()
+    }
+}
 
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
+    let permits_metered = sel.permits_metered();
     // The pin starts background provider probes. Wait only on explicit chat actions.
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
-                && (!sel.subscription_only || picker::subscription(p))
+                && (permits_metered || picker::subscription(p))
                 && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider
@@ -1053,7 +1098,10 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                 .ok_or(Failure("provider has no models"))?;
             let pick = models
                 .iter()
-                .filter(|m| sel.model.as_ref().is_none_or(|id| m["slug"] == **id))
+                .filter(|m| {
+                    sel.model.as_ref().is_none_or(|id| m["slug"] == **id)
+                        && (permits_metered || !picker::metered_model(m))
+                })
                 .collect::<Vec<_>>();
             let pick = pick
                 .iter()
@@ -1072,13 +1120,14 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
         tokio::time::sleep(Duration::from_millis(250)).await;
         ps = catalog(rpc).await?;
     }
-    Err(Failure(if sel.subscription_only {
-        "Select a signed-in subscription provider for this turn"
+    Err(Failure(if !permits_metered {
+        "Select a signed-in subscription or explicitly choose a usage-billed model"
     } else {
         "no matching ready provider and model"
     }))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
+    let _turn = s.admit_turn()?;
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
@@ -1101,13 +1150,33 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     )
     .await?;
     let id = random_id();
-    let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
-    // A new worktree is made and bound after launch returns; a message sent before that would start
-    // in no folder and be cut off when the engine binds it. Reply once the thread has its worktree.
-    let mut projection = v["projection"].clone();
-    if strategy["type"] == "worktree" {
-        projection = overlap::bound_worktree(&s, &id, projection).await?;
+    let isolated = strategy["type"] == "worktree";
+    if isolated {
+        projects::record_worktree(&s.state, &id, "")?;
     }
+    let launched=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await;
+    let projection = if isolated {
+        let prepared = async {
+            launched?;
+            let projection = projects::await_worktree(&s, &rpc, &id).await?;
+            let path = projection["thread"]["worktreePath"]
+                .as_str()
+                .ok_or(Failure("worktree is not attached to the thread"))?;
+            projects::record_worktree(&s.state, &id, path)?;
+            Ok(projection)
+        }
+        .await;
+        match prepared {
+            Ok(projection) => projection,
+            Err(error) => {
+                // The durable pending record still blocks access if cleanup fails or is interrupted.
+                projects::retire_unprepared(&rpc, &id).await;
+                return Err(error);
+            }
+        }
+    } else {
+        launched?["projection"].clone()
+    };
     let _rows = list(State(s)).await?;
     let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {
