@@ -98,6 +98,11 @@ cargo test --workspace --locked
 cargo build --locked -p arca-harnessd
 ```
 
+The relay continuity test is separate from the Rust workspace checks. From
+`desktop/relay/`, run `npm ci`, `npm run pretest` to build the daemon with
+`relay-e2e`, then `node --test continuity.test.mjs`. It uses a synthetic engine,
+identity service, and push delivery on loopback.
+
 The [Talk model helper](apps/talk-model/Cargo.toml) has its own Cargo workspace
 and is not covered by `cargo test --workspace` above. For helper changes, run:
 
