@@ -725,18 +725,31 @@ pub(super) async fn start_split(
         created_at: threads::iso_now(),
         tasks,
     };
-    for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
-        let (project, strategy) =
-            projects::workspace(&s, &rpc, Some(&t.project_id), true, None, None).await?;
-        let id = random_id();
-        rpc.unary("orchestration.launchThread", &json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":t.title,
-            "modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":strategy,"creationSource":"web"})).await?;
-        // The worktree is bound just after launch; the part starts only once it is.
-        overlap::bound_worktree(&s, &id, s.detail(&id).await?).await?;
-        t.provider = model["instanceId"].as_str().map(str::to_owned);
-        t.model = model["model"].as_str().map(str::to_owned);
-        t.thread_id = Some(id);
+    let mut launches = projects::ProtectedLaunches::new(&s, &rpc);
+    let prepared = async {
+        for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
+            let (project, strategy) =
+                projects::workspace(&s, &rpc, Some(&t.project_id), true, None, None).await?;
+            let id = random_id();
+            launches
+                .prepare(projects::LaunchThread {
+                    thread_id: &id,
+                    project,
+                    title: &t.title,
+                    model: &model,
+                    runtime_mode: &mode,
+                    interaction_mode: "default",
+                    workspace: strategy,
+                })
+                .await?;
+            t.provider = model["instanceId"].as_str().map(str::to_owned);
+            t.model = model["model"].as_str().map(str::to_owned);
+            t.thread_id = Some(id);
+        }
+        Ok(())
     }
+    .await;
+    launches.finish(prepared).await?;
     let saved = run.clone();
     edit(&s.state, |b| b.runs.push(saved));
     for index in ready(&run) {

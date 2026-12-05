@@ -1,5 +1,6 @@
 //! Projects: real folders the chat can work in, through the engine's own project records.
 use super::*;
+use arca_t3::{ProjectId, WorkspaceStrategy};
 
 #[derive(Deserialize, Default)]
 pub(super) struct ListQuery {
@@ -407,10 +408,12 @@ pub(super) async fn workspace(
     worktree: bool,
     base_ref: Option<&str>,
     existing: Option<&str>,
-) -> Result<(Value, Value)> {
+) -> Result<(ProjectId, WorkspaceStrategy)> {
     let Some(id) = project else {
-        let scratch = rpc.unary("projects.ensureScratch", &json!({})).await?;
-        return Ok((scratch["projectId"].clone(), json!({"type":"root"})));
+        return Ok((
+            ProjectId::new(scratch_id(rpc).await?),
+            WorkspaceStrategy::Root { branch: None },
+        ));
     };
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
     let p = shell["projects"]
@@ -419,8 +422,9 @@ pub(super) async fn workspace(
         .flatten()
         .find(|p| p["id"] == id)
         .ok_or(Failure("unknown project"))?;
+    let project = ProjectId::new(id);
     if !worktree {
-        return Ok((p["id"].clone(), json!({"type":"root"})));
+        return Ok((project, WorkspaceStrategy::Root { branch: None }));
     }
     let root = p["workspaceRoot"]
         .as_str()
@@ -430,18 +434,18 @@ pub(super) async fn workspace(
         let refs = super::git::local_refs(rpc, root).await?;
         // Compared as real paths, so `/tmp/x` and the `/private/tmp/x` the engine lists match.
         let want = std::path::Path::new(path).canonicalize().ok();
-        let found = worktrees(&refs, root)
-            .into_iter()
-            .find(|w| {
-                let listed = w["path"]
-                    .as_str()
-                    .map(|p| std::path::Path::new(p).canonicalize().ok());
-                want.is_some() && listed == Some(want.clone())
-            })
+        let listed = worktrees(&refs, root);
+        let found = listed
+            .iter()
+            .filter_map(|w| w["path"].as_str())
+            .find(|path| want.is_some() && std::path::Path::new(path).canonicalize().ok() == want)
             .ok_or(Failure("choose a worktree of this project"))?;
         return Ok((
-            p["id"].clone(),
-            json!({"type":"existing_worktree","worktreePath":found["path"]}),
+            project,
+            WorkspaceStrategy::ExistingWorktree {
+                worktree_path: found.to_owned(),
+                branch: None,
+            },
         ));
     }
     let branch = match base_ref {
@@ -455,7 +459,14 @@ pub(super) async fn workspace(
                 .to_owned()
         }
     };
-    Ok((p["id"].clone(), json!({"type":"worktree","baseRef":branch})))
+    Ok((
+        project,
+        WorkspaceStrategy::Worktree {
+            base_ref: branch,
+            branch: None,
+            start_from_origin: None,
+        },
+    ))
 }
 
 /// The project's other worktrees as the engine lists them: each local branch checked out
@@ -480,7 +491,7 @@ fn worktree_record(state: &std::path::Path, id: &str) -> PathBuf {
     state.join("isolated-threads").join(id)
 }
 
-pub(super) fn record_worktree(state: &std::path::Path, id: &str, path: &str) -> Result<()> {
+fn record_worktree(state: &std::path::Path, id: &str, path: &str) -> Result<()> {
     use std::io::Write;
 
     let directory = state.join("isolated-threads");
@@ -510,10 +521,149 @@ pub(super) fn require_worktree(state: &std::path::Path, id: &str, thread: &Value
     }
 }
 
+pub(super) struct LaunchThread<'a> {
+    pub thread_id: &'a str,
+    pub project: ProjectId,
+    pub title: &'a str,
+    pub model: &'a Value,
+    pub runtime_mode: &'a str,
+    pub interaction_mode: &'a str,
+    pub workspace: WorkspaceStrategy,
+}
+
+struct PendingLaunch {
+    id: String,
+    path: Option<String>,
+}
+
+/// Keep all isolated threads pending until every launch in the operation is ready.
+pub(super) struct ProtectedLaunches<'a> {
+    app: &'a App,
+    rpc: &'a T3Client,
+    setup_timeout: Duration,
+    pending: Vec<PendingLaunch>,
+}
+
+impl<'a> ProtectedLaunches<'a> {
+    pub(super) fn new(app: &'a App, rpc: &'a T3Client) -> Self {
+        Self {
+            app,
+            rpc,
+            setup_timeout: Duration::from_secs(120),
+            pending: Vec::new(),
+        }
+    }
+
+    pub(super) async fn prepare(&mut self, launch: LaunchThread<'_>) -> Result<Value> {
+        let id = launch.thread_id;
+        if !valid_thread_id(id) {
+            return Err(Failure("unknown chat thread"));
+        }
+        let pending = match &launch.workspace {
+            WorkspaceStrategy::Root { .. } => None,
+            WorkspaceStrategy::Worktree { .. } | WorkspaceStrategy::ExistingWorktree { .. } => {
+                record_worktree(&self.app.state, id, "")?;
+                self.pending.push(PendingLaunch {
+                    id: id.to_owned(),
+                    path: None,
+                });
+                self.pending.last_mut()
+            }
+        };
+        let launched = self
+            .rpc
+            .unary(
+                "orchestration.launchThread",
+                &json!({
+                    "commandId": random_id(),
+                    "threadId": id,
+                    "projectId": launch.project,
+                    "title": launch.title,
+                    "modelSelection": launch.model,
+                    "runtimeMode": launch.runtime_mode,
+                    "interactionMode": launch.interaction_mode,
+                    "workspaceStrategy": launch.workspace,
+                    "creationSource": "web",
+                }),
+            )
+            .await?;
+        let projection = match &launch.workspace {
+            WorkspaceStrategy::Root { .. } => return Ok(launched["projection"].clone()),
+            WorkspaceStrategy::Worktree { .. } => {
+                await_worktree(self.app, self.rpc, id, self.setup_timeout).await?
+            }
+            WorkspaceStrategy::ExistingWorktree { worktree_path, .. } => {
+                let projection = &launched["projection"];
+                if projection["thread"]["id"] != id
+                    || !same_worktree(worktree_path, &projection["thread"]["worktreePath"])
+                {
+                    return Err(Failure("worktree is not attached to the thread"));
+                }
+                projection.clone()
+            }
+        };
+        if let Some(pending) = pending {
+            pending.path = projection["thread"]["worktreePath"]
+                .as_str()
+                .map(str::to_owned);
+        }
+        Ok(projection)
+    }
+
+    pub(super) async fn finish<T>(self, prepared: Result<T>) -> Result<T> {
+        let outcome = prepared.and_then(|value| {
+            for launch in &self.pending {
+                let path = launch
+                    .path
+                    .as_deref()
+                    .ok_or(Failure("worktree is not attached to the thread"))?;
+                record_worktree(&self.app.state, &launch.id, path)?;
+            }
+            Ok(value)
+        });
+        if outcome.is_err() {
+            // On setup errors these are still empty. If publishing a path failed partway
+            // through the batch, restore every pending record before touching the engine.
+            for launch in &self.pending {
+                if !std::fs::read_to_string(worktree_record(&self.app.state, &launch.id))
+                    .is_ok_and(|path| path.is_empty())
+                    && let Err(error) = record_worktree(&self.app.state, &launch.id, "")
+                {
+                    eprintln!(
+                        "Arca chat: could not quarantine worktree launch {}: {}",
+                        launch.id, error.0
+                    );
+                }
+            }
+            futures_util::future::join_all(
+                self.pending
+                    .iter()
+                    .map(|launch| retire_unprepared(self.rpc, &launch.id)),
+            )
+            .await;
+        }
+        outcome
+    }
+}
+
+fn same_worktree(expected: &str, projected: &Value) -> bool {
+    let Some(projected) = projected.as_str().filter(|path| !path.is_empty()) else {
+        return false;
+    };
+    let expected = std::path::Path::new(expected).canonicalize();
+    let projected = std::path::Path::new(projected).canonicalize();
+    matches!((expected, projected), (Ok(expected), Ok(projected)) if expected == projected && projected.is_dir())
+}
+
 /// The engine accepts a launch before checkout and workspace setup finish. Hold the
 /// first send until the engine reports success and the isolated path is bound.
-pub(super) async fn await_worktree(s: &App, rpc: &T3Client, id: &str) -> Result<Value> {
-    tokio::time::timeout(Duration::from_secs(120), async {
+async fn await_worktree(
+    s: &App,
+    rpc: &T3Client,
+    id: &str,
+    setup_timeout: Duration,
+) -> Result<Value> {
+    tokio::time::timeout(setup_timeout, async {
         let mut stream = rpc
             .stream("subscribeWorktreeSetup", &json!({"threadId":id}))
             .await?;
@@ -543,19 +693,21 @@ pub(super) async fn await_worktree(s: &App, rpc: &T3Client, id: &str) -> Result<
     .map_err(|_| Failure("worktree setup timed out"))?
 }
 
-pub(super) async fn retire_unprepared(rpc: &T3Client, id: &str) {
-    let _ = tokio::time::timeout(Duration::from_secs(5), async {
-        let _ = rpc
-            .unary("worktreeSetup.cancel", &json!({"threadId":id}))
-            .await;
-        let _ = rpc
-            .unary(
-                "orchestration.dispatchCommand",
-                &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
-            )
-            .await;
-    })
-    .await;
+async fn retire_unprepared(rpc: &T3Client, id: &str) {
+    for (tag, payload) in [
+        ("worktreeSetup.cancel", json!({"threadId":id})),
+        (
+            "orchestration.dispatchCommand",
+            json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
+        ),
+    ] {
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(5), rpc.unary(tag, &payload)).await,
+            Ok(Ok(_))
+        ) {
+            eprintln!("Arca chat: retirement of worktree launch {id} did not complete {tag}");
+        }
+    }
 }
 
 /// `want` only if the engine listed it as a local branch, so caller text never reaches git.
@@ -1671,6 +1823,128 @@ mod worktree_use_tests {
 #[cfg(test)]
 mod isolation_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn isolation_times_out_an_open_setup_stream_and_retires_the_launch() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = tempfile::tempdir().unwrap();
+        let memory = Arc::new(
+            brain::Memory::open(
+                &state.path().join("brain.sqlite3"),
+                state.path().join("memory-thread"),
+            )
+            .unwrap(),
+        );
+        let s = Arc::new(Service {
+            state: state.path().to_owned(),
+            owner: "fixture".into(),
+            binary: state.path().join("unused-engine"),
+            git_card_engine: false,
+            voice_sessions: Default::default(),
+            checkpoint_writes: Default::default(),
+            turns: Default::default(),
+            engine: Default::default(),
+            engine_child: Default::default(),
+            idle: Default::default(),
+            briefing: briefing::Briefing::for_tests(state.path(), memory.clone(), "fixture"),
+            memory,
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("ws://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let id = "a".repeat(64);
+        let pending_record = worktree_record(state.path(), &id);
+        let checkout = tempfile::tempdir().unwrap();
+        let checkout_path = checkout.path().to_owned();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let mut actions = Vec::new();
+            while let Some(frame) = ws.next().await {
+                let frame: Value = serde_json::from_slice(&frame.unwrap().into_data()).unwrap();
+                if frame["_tag"] == "Interrupt" {
+                    actions.push("interrupt".to_owned());
+                }
+                let Some(tag) = frame["tag"].as_str() else {
+                    continue;
+                };
+                assert_eq!(std::fs::read_to_string(&pending_record).unwrap(), "");
+                actions.push(tag.to_owned());
+                let reply = match tag {
+                    "subscribeWorktreeSetup" => {
+                        json!({"_tag":"Chunk","requestId":frame["id"],"values":[{
+                            "threadId":frame["payload"]["threadId"],"phase":"running","worktreePath":checkout_path,
+                            "startedAt":"2026-01-01T00:00:00Z","endedAt":null,"branch":"fixture","baseRef":"main",
+                            "setupScript":null,"stages":[],"error":null,"sequence":1
+                        }]})
+                    }
+                    _ => {
+                        let value = match tag {
+                            "orchestration.launchThread" => {
+                                json!({"threadId":frame["payload"]["threadId"],"projection":{},"resumed":false})
+                            }
+                            "worktreeSetup.cancel" => json!({"cancelled":true}),
+                            "orchestration.dispatchCommand" => {
+                                assert_eq!(frame["payload"]["type"], "thread.delete");
+                                json!({"sequence":2})
+                            }
+                            _ => panic!("unexpected timeout fixture RPC: {tag}"),
+                        };
+                        json!({"_tag":"Exit","requestId":frame["id"],"exit":{"_tag":"Success","value":value}})
+                    }
+                };
+                ws.send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+                if tag == "orchestration.dispatchCommand" {
+                    return actions;
+                }
+            }
+            panic!("socket closed before thread retirement");
+        });
+        let rpc = T3Client::connect(origin, arca_t3::T3Auth::Bearer("fixture".into()))
+            .await
+            .unwrap();
+        let mut launches = ProtectedLaunches {
+            setup_timeout: Duration::from_secs(1),
+            ..ProtectedLaunches::new(&s, &rpc)
+        };
+        let result = launches
+            .prepare(LaunchThread {
+                thread_id: &id,
+                project: ProjectId::new("fixture"),
+                title: "Fixture",
+                model: &json!({"instanceId":"fixture","model":"fixture-model"}),
+                runtime_mode: "full-access",
+                interaction_mode: "default",
+                workspace: WorkspaceStrategy::Worktree {
+                    base_ref: "main".into(),
+                    branch: None,
+                    start_from_origin: None,
+                },
+            })
+            .await;
+        assert_eq!(
+            launches.finish(result).await.unwrap_err().0,
+            "worktree setup timed out"
+        );
+        assert_eq!(
+            server.await.unwrap(),
+            [
+                "orchestration.launchThread",
+                "subscribeWorktreeSetup",
+                "interrupt",
+                "worktreeSetup.cancel",
+                "orchestration.dispatchCommand"
+            ]
+        );
+        assert!(
+            require_worktree(state.path(), &id, &json!({"worktreePath":checkout.path()})).is_err()
+        );
+    }
 
     #[test]
     fn interrupted_worktree_launch_stays_blocked_on_disk() {

@@ -4,6 +4,9 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+#[path = "support/isolation.rs"]
+mod isolation;
+
 #[tokio::test]
 async fn authenticated_history_does_not_launch_an_engine() {
     let profile = tempfile::tempdir().unwrap();
