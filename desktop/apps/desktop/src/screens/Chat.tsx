@@ -419,7 +419,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
         where: { projectId: item.projectId, workspace: item.workspace, baseRef: item.baseRef ?? null, threadId: item.threadId },
         onCreated: (threadId) => {
           createdThread = threadId;
-          rememberMeteredChoice(threadId, chosen);
+          rememberMeteredChoice(threadId, chosen, owner);
           setQueued({ ...item, threadId }, threadId);
           setQueued(current => current?.id === item.id ? null : current);
         },
@@ -496,7 +496,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       let accepted = false;
       const chosen = turnSelection();
       void chat.send(text, chosen, undefined, { followUp, attachments: files, messageId,
-        onCreated: threadId => rememberMeteredChoice(threadId, chosen),
+        onCreated: threadId => rememberMeteredChoice(threadId, chosen, owner),
         onAccepted: () => {
           accepted = true;
           if (freshNext && !followUp) setFreshNext(false);
@@ -727,7 +727,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
-            <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
             <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={() => setPlanMode(on => !on)}>{t("planMode")}</button></>}
           trailing={<>
             <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />

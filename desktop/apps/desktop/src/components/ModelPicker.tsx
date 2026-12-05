@@ -19,7 +19,9 @@ type Option = { id: string; name: string; isDefault?: boolean };
 export type PickerModel = { id: string; name: string; isDefault?: boolean; reasoning: Option[]; speeds: Option[] };
 type PickerProvider = ChatProvider & { mark: ProviderMark | null; access: string[] };
 type ProviderModels = Omit<PickerProvider, "models"> & { models: PickerModel[] };
-export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string; allowMetered?: boolean };
+export type ModelChoice = { provider: string; model: string; reasoning?: string; speed?: string; access?: string; allowMetered?: boolean;
+  /** Who allowed the usage-billed route. The permission counts for that owner only. */
+  allowedBy?: string };
 
 const ACCESS_KEYS: Record<string, StringKey> = { "approval-required": "modelAccessApproval", "full-access": "modelAccessFull", "auto": "aiAuto", "auto-accept-edits": "aiAutoEdits" };
 // Engine labels come in English, or as a gateway named the model ("GPT-6.2-Sol · 구독"); the words
@@ -106,12 +108,17 @@ function read<T>(key: string, fallback: T): T {
 function write(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* per-viewer convenience only */ }
 }
+/** The saved choice. Another owner on this Mac keeps the model as a preference but has to allow a usage-billed route again. */
+function readChoice(owner: string, threadId: string | null): ModelChoice | null {
+  const saved = read<ModelChoice | null>(choiceKey(threadId), null);
+  return saved?.allowMetered && saved.allowedBy !== owner ? { ...saved, allowMetered: false } : saved;
+}
 
-export function rememberMeteredChoice(threadId: string, selection?: ChatSelection) {
+export function rememberMeteredChoice(threadId: string, selection: ChatSelection | undefined, owner: string) {
   if (!selection?.allowMetered || !selection.provider || !selection.model) return;
   write(choiceKey(threadId), {
     provider: selection.provider, model: selection.model,
-    reasoning: selection.reasoningLevel, speed: selection.speed, allowMetered: true,
+    reasoning: selection.reasoningLevel, speed: selection.speed, allowMetered: true, allowedBy: owner,
   } satisfies ModelChoice);
 }
 
@@ -139,27 +146,29 @@ function ReasoningControl({ levels, current, onPick, t }: { levels: Option[]; cu
   </div>;
 }
 
-export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection }: {
+export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection, owner = "local" }: {
   data: DesktopData; threadId: string | null; thread?: ChatThread; open: boolean; onOpenChange: (open: boolean) => void;
   /** What the next turn should run on, in the contract's ChatSelection shape. */
   onSelection?: (selection: ChatSelection | undefined) => void;
+  /** Whose chat this is: a usage-billed route is allowed per owner. */
+  owner?: string;
 }) {
   const { t } = useLanguage();
   const [providers, setProviders] = useState<ProviderModels[] | null>(null);
-  const [choice, setChoice] = useState<ModelChoice | null>(() => read(choiceKey(threadId), null));
+  const [choice, setChoice] = useState<ModelChoice | null>(() => readChoice(owner, threadId));
   const [favourites, setFavourites] = useState<string[]>(() => read(FAVOURITES_KEY, []));
   const [rail, setRail] = useState<string>("favourites");
   const [query, setQuery] = useState("");
   const wrapper = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  useEffect(() => { setChoice(read(choiceKey(threadId), null)); }, [threadId]);
+  useEffect(() => { setChoice(readChoice(owner, threadId)); }, [owner, threadId]);
   // A new chat started in a project picks up that project's default model.
   useEffect(() => {
     if (threadId) return;
-    const again = () => setChoice(read(choiceKey(null), null));
+    const again = () => setChoice(readChoice(owner, null));
     window.addEventListener("arca:new-chat-model", again);
     return () => window.removeEventListener("arca:new-chat-model", again);
-  }, [threadId]);
+  }, [owner, threadId]);
   // The engine can start after the first paint, so an empty or failed read is retried when the
   // picker opens and when the window regains focus.
   const [refresh, setRefresh] = useState({ background: false });
@@ -243,7 +252,8 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     const provider = usable.find(p => p.id === next.provider);
     const model = provider?.models.find(m => m.id === next.model);
     const allowMetered = provider && model && !canSelectAutomatically(model.name, provider.subscription);
-    const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next, allowMetered };
+    const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next,
+      allowMetered, allowedBy: allowMetered ? owner : undefined };
     setChoice(merged);
     write(choiceKey(threadId), merged);
   }
