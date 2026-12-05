@@ -51,7 +51,10 @@ export interface ArcaElectronBridge {
   microphoneAccess?: ArcaBridge["microphoneAccess"];
   notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
+  revealProject?: ArcaBridge["revealProject"];
   shareText?: ArcaBridge["shareText"];
+  printPdf?: ArcaBridge["printPdf"];
+  system?: ArcaBridge["system"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -139,13 +142,15 @@ export async function createElectronRuntime(
     client: local ?? client,
     baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
     signIn,
-    shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
+    shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
   const built: ElectronRuntime = {
     signIn,
     data: {
       ...desktop,
+      // The Settings routes exist only on the bundled private-chat daemon.
+      ...(local ? {} : { admin: undefined }),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
         const receipt = await desktop.dispatchGesture!(request);
@@ -184,7 +189,9 @@ export async function createElectronRuntime(
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
-      ...(local ? { localMeetings: localMeetings(local) } : {}),
+      ...(local ? { localMeetings: localMeetings(local, endpoint.chatBaseUrl),
+        importT3Providers: () => local.json<{ imported: string[]; attention?: { name: string; reason: string }[] }>("POST", "/v3/chat/providers/t3/import", {}),
+      } : {}),
       // Briefings and project skill links are private-chat routes. Do not
       // advertise the capabilities on a configured-only daemon or probe it.
       ...(local ? { briefings: electronBriefings(local), agentSkillLinks: electronAgentSkillLinks(local) } : {}),

@@ -430,10 +430,14 @@ struct ArcaFloatingTabBar: View {
             let selectedWidth = min(107, (geometry.size.width - 8) * 107 / 391)
             HStack(spacing: 0) {
                 ForEach(ArcaPhoneTab.allCases) { tab in
-                    Button { selection = tab } label: {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selection = tab }
+                    } label: {
                         Group {
                             if tab == .chat {
-                                ArcaPetFrame(size: 30, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+                                // The Mac nav's chat glyph: the one Arca character.
+                                Image("ArcaCurrentCharacter").resizable().scaledToFit()
+                                    .frame(width: 30, height: 30)
                             } else if let asset = tab.asset {
                                 Image(asset).resizable().renderingMode(.template).scaledToFit()
                                     .frame(width: 24, height: 24)
@@ -448,12 +452,13 @@ struct ArcaFloatingTabBar: View {
                     }
                     .frame(width: selection == tab ? selectedWidth : (geometry.size.width - 8 - selectedWidth) / 3)
                     .accessibilityLabel(tab.title)
-                    .accessibilityIdentifier("tab-\(tab.rawValue)")
+                    .accessibilityIdentifier(tab.accessibilityID)
                     .accessibilityAddTraits(selection == tab ? .isSelected : [])
                 }
             }
             .padding(4).buttonStyle(.plain)
         }
+        .sensoryFeedback(.selection, trigger: selection)
         .frame(maxWidth: 399).frame(height: 62)
         .arcaGlass(radius: 31, floating: true, fill: ArcaTheme.tabBar)
         .accessibilityElement(children: .contain)

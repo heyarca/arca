@@ -115,3 +115,28 @@ it("shows no diff, undo or changed-files UI for a plain chat with no project fol
   expect(screen.queryByText(labels.undoReviewError)).toBeNull();
   expect(screen.queryByRole("region", { name: labels.changedFiles })).toBeNull();
 });
+
+it("rewinds a plain folder thread keeping its files and puts the prompt back in the composer", async () => {
+  const ask = { id: "ask", role: "user" as const, markdown: "Rename the helper", runId: "b", createdAt: "2026-12-01T09:00:00Z" };
+  const answer = { id: "last", role: "assistant" as const, runId: "b", markdown: "Renamed it.", createdAt: "2026-12-01T09:00:01Z" };
+  const earlier = { id: "e", role: "assistant" as const, runId: "a", markdown: "Earlier answer", createdAt: "2026-12-01T08:00:00Z" };
+  const folder = { ...thread, id: "folder", title: "Folder chat", projectId: "p", messages: [earlier, ask, answer], changes: [{ path: "a.ts", additions: 1, deletions: 0 }] };
+  let rewound = false;
+  const keepTurn = vi.fn(async () => ({ requestId: "keep-1" }));
+  const revertTurn = vi.fn(async () => ({ requestId: "never" }));
+  const data = fixtureData({ listChatThreads: async () => [folder], readChatThread: async () => rewound ? { ...folder, messages: [earlier], checkpointTurns: [] } : folder,
+    listProjects: async () => [{ id: "p", title: "Repo", workspaceRoot: "/fixture/repo" }],
+    previewRevert: async () => { throw new Error("a folder has no file restore"); }, revertTurn, keepTurn,
+    revertStatus: async () => { rewound = true; return { status: "restored" }; } });
+  render(<App data={data} />);
+  fireEvent.click(await screen.findByRole("button", { name: folder.title }));
+  expect(await screen.findByText("Renamed it.")).toBeTruthy();
+  fireEvent.click(screen.getAllByText(labels.undoTurn).at(-1)!);
+  const group = await screen.findByRole("group", { name: labels.undoKeepConfirm });
+  expect(within(group).queryByText(labels.undoConfirm)).toBeNull();
+  fireEvent.click(within(group).getByText(labels.undoKeepConfirm));
+  expect(await screen.findByText(labels.undoKeepDone)).toBeTruthy();
+  expect(keepTurn).toHaveBeenCalledWith("folder", "b");
+  expect(revertTurn).not.toHaveBeenCalled();
+  await waitFor(() => expect((screen.getByLabelText(labels.talkToArca) as HTMLTextAreaElement).value).toBe("Rename the helper"));
+});

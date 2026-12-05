@@ -2,6 +2,7 @@ use super::*;
 use arca_t3::{ChatAttachment, DispatchMode, ThreadId, ThreadItem, ThreadStream};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use std::convert::Infallible;
+use std::process::Stdio;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -16,6 +17,12 @@ pub(super) struct Send {
     /// Files this desktop uploaded for the message (`POST /v3/chat/attachments`).
     #[serde(default)]
     attachments: Vec<ChatAttachment>,
+    /// Arca itself sends this message (an unfinished-ask follow-up), never a client.
+    #[serde(skip)]
+    from_arca: bool,
+    /// A phone that shows approval cards: its runs keep approvals pending for the person.
+    #[serde(default, rename = "phoneApproves")]
+    phone_approves: bool,
 }
 
 // T3 packages/contracts/src/chatAttachment.ts limits.
@@ -45,7 +52,10 @@ fn acceptable(a: &ChatAttachment) -> bool {
         "file" => (1..=MAX_FILE_BYTES).contains(&a.size_bytes),
         _ => false,
     };
-    named && sized && a.source.is_none() && !a.mime_type.is_empty() && a.mime_type.len() <= 100
+    // Only long pasted text carries a source, and only on a file (T3 `PastedTextAttachmentSource`).
+    let source = a.source.is_none()
+        || (a.r#type == "file" && a.source.as_ref() == Some(&json!({"_tag":"pasted-text"})));
+    named && sized && source && !a.mime_type.is_empty() && a.mime_type.len() <= 100
 }
 
 /// An id the engine issued for a fresh upload. The engine copies only these into the thread at
@@ -87,6 +97,9 @@ pub(super) struct UploadQuery {
     name: String,
     #[serde(rename = "mimeType")]
     mime_type: String,
+    /// Set for long pasted text kept as a file.
+    #[serde(default)]
+    pasted: Option<String>,
 }
 
 /// Stores one picked, pasted or dropped file in the engine (T3's signed upload) and returns the
@@ -97,13 +110,14 @@ pub(super) async fn upload(
     body: axum::body::Bytes,
 ) -> Result<Json<ChatAttachment>> {
     let _turn = s.admit_turn()?;
+    let pasted = q.pasted.as_deref() == Some("1") && q.r#type == "file";
     let mut attachment = ChatAttachment {
         r#type: q.r#type,
         id: String::new(),
         name: q.name,
         mime_type: q.mime_type.to_ascii_lowercase(),
         size_bytes: body.len() as u64,
-        source: None,
+        source: pasted.then(|| json!({"_tag":"pasted-text"})),
     };
     if !acceptable(&attachment) {
         return Err(Failure("invalid attachment"));
@@ -187,23 +201,37 @@ async fn emit(tx: &Frames, kind: &str, data: Value) {
 pub(super) async fn send(
     State(s): State<App>,
     Path(id): Path<String>,
+    phone: Option<axum::Extension<super::idle::FromPhone>>,
     Json(input): Json<Send>,
 ) -> Result<Response> {
+    // Older phones show questions but not approval cards, so a run they start declines approvals
+    // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
+    let from_phone = phone.is_some();
+    let decline_approvals = from_phone && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
-    // A follow-up retried with the id it was first sent under is already queued or steered.
-    if follow_up && stored(&s.detail(&id).await?, &input.message_id) {
+    // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
+    // it was first sent under is already stored: acknowledge it, never post it twice.
+    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
     let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    // Every ask in the message is tracked outside the model (asks.rs). Runs started from the phone
+    // have nobody at the Mac to see a follow-up, so their messages are never checked.
     let (tx, rx) = mpsc::channel(64);
     let frames = (!follow_up).then_some(tx);
+    // Put a frame on the wire now. The renderer can dispatch follow-ups as
+    // soon as the first message is stored, even before any provider output.
+    if let Some(tx) = &frames {
+        emit(tx, "accepted", json!(null)).await;
+    }
     tokio::spawn(async move {
         let _turn = turn;
         match follow(
@@ -214,6 +242,7 @@ pub(super) async fn send(
             frames.as_ref(),
             true,
             desktop_alert,
+            decline_approvals,
         )
         .await
         {
@@ -221,7 +250,7 @@ pub(super) async fn send(
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 if let Some(tx) = &frames {
-                    emit(tx, "done", reply).await;
+                    emit(tx, "done", reply.clone()).await;
                 }
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
@@ -233,8 +262,27 @@ pub(super) async fn send(
                 } else {
                     Some(text)
                 };
-                let Some(text) = text else { return };
-                super::brain::after_turn(s, id, mid, text, answer);
+                let capture_text = text.clone();
+                let capture_message_id = mid.clone();
+                // `arca-note` blocks at the end of the reply go to the threads they name.
+                super::captain::from_reply(&s, &id, &answer).await;
+                if let Some(text) = text {
+                    super::brain::after_turn(s.clone(), id.clone(), mid.clone(), text, answer);
+                }
+                // Promise extraction uses the engine's subscription-only, toolless path. Start it
+                // only after the foreground run has reached a terminal state. The engine shares
+                // keep-awake and provider fibers between these calls, so starting extraction
+                // while the coding run is still streaming can interrupt that run and leave its
+                // projection stuck in `running`.
+                if !from_phone {
+                    let captured = super::asks::capture(
+                        &s,
+                        &id,
+                        &capture_message_id,
+                        &capture_text.unwrap_or_default(),
+                    );
+                    tokio::spawn(super::asks::after_run(s, id, captured, reply));
+                }
             }
             Err(e) => {
                 if let Some(tx) = &frames {
@@ -276,6 +324,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let rpc = s.rpc().await?;
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
+    let fresh_context = requested.fresh_context;
     let interaction = super::threads::interaction_mode(&requested)?;
     let source_plan = super::threads::plan_ref(id, &requested)?;
     let original_provider = saved["instanceId"]
@@ -324,16 +373,53 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     .await
     .map_err(|_| Failure("thread subscription timed out"))??;
     let mid = input.message_id;
-    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":input.text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":input.dispatch_mode,"createdBy":"user","creationSource":"web"});
+    let (dispatch_mode, auto) = match input.dispatch_mode {
+        DispatchMode::SteerActive { ref target_run_id } => (
+            DispatchMode::QueueAfterActive,
+            active_run(&s.detail(id).await?).is_some_and(|run| run["id"] == target_run_id.as_str()),
+        ),
+        mode => (mode, false),
+    };
+    // Notes from other threads (and, in the main chat, the thread map) ride in front of the text.
+    let (text, carried) = super::captain::with_context(s, id, &input.text, requested.captain).await;
+    let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
+    if input.from_arca {
+        command["createdBy"] = json!("system");
+        command["creationSource"] = json!("server");
+    }
+    if auto {
+        command["deliveryIntent"] = json!("auto");
+    }
     if let Some(plan) = source_plan.filter(|_| immediate) {
         command["sourcePlanRef"] = plan;
     }
+    // T3 never steers a fresh-context message, so it only goes with a message that starts its own run.
+    if fresh_context && immediate {
+        command["freshContext"] = json!(true);
+    }
+    if let Some(seed) = title_seed(&p, &input.text) {
+        command["titleSeed"] = json!(seed);
+    }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
+    super::captain::mark_delivered(s, &carried, &mid);
     eprintln!(
         "Arca chat dispatched via {}",
         selection["instanceId"].as_str().unwrap_or("unknown")
     );
     Ok((rpc, stream, mid))
+}
+
+/// The seed that lets T3 name a thread after its first message (T3 `titleSeed`). Sent only while
+/// the thread is empty and still carries the title Arca derived from this very message; a title
+/// someone chose is never offered for replacement.
+fn title_seed(p: &Value, text: &str) -> Option<String> {
+    if p["messages"].as_array().is_some_and(|m| !m.is_empty()) {
+        return None;
+    }
+    let derived: String = text.trim().chars().take(80).collect();
+    let derived = derived.trim();
+    (!derived.is_empty() && p["thread"]["title"].as_str().map(str::trim) == Some(derived))
+        .then(|| derived.to_owned())
 }
 
 /// A stateless subscription turn for private text. The dedicated RPC cannot
@@ -351,21 +437,48 @@ fn require_toolless(binary: &std::path::Path) -> Result<()> {
     }
 }
 
+/// A ready subscription provider that can run toolless and is not `avoid`.
+fn other_toolless(providers: &Value, avoid: &str) -> Option<String> {
+    providers
+        .as_array()?
+        .iter()
+        .find(|p| {
+            picker::can_run(p)
+                && picker::subscription(p)
+                && matches!(p["driver"].as_str(), Some("codex" | "claudeAgent"))
+                && p["instanceId"] != avoid
+        })
+        .and_then(|p| p["instanceId"].as_str().map(str::to_owned))
+}
+
 fn toolless_request(model: &Value, text: &str) -> Value {
     json!({"instanceId":model["instanceId"], "model":model["model"], "text":text,
            "toolless":true, "subscriptionOnly":true})
 }
 
 pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
+    toolless_avoiding(s, text, None).await
+}
+
+/// A toolless turn on another subscription than `avoid` when one is ready (the ask judge checks
+/// the agent's work with a different model), else on the default one.
+pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) -> Result<String> {
     let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     let rpc = s.rpc().await?;
-    let selection = Selection {
+    let mut selection = Selection {
         subscription_only: true,
         toolless: true,
         ..Default::default()
     };
+    if let Some(avoid) = avoid {
+        let catalog = catalog(&rpc).await?;
+        selection.provider = other_toolless(&catalog["providers"], avoid);
+    }
     let (model, _) = choose(&rpc, &selection).await?;
+    if gateway_provider(&rpc, &model).await? {
+        return gateway_toolless(&model, text).await;
+    }
     let reply = rpc
         .unary(TOOLLESS_RPC, &toolless_request(&model, text))
         .await?;
@@ -375,6 +488,73 @@ pub(super) async fn toolless(s: &App, text: &str) -> Result<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or(Failure("empty subscription reply"))
+}
+
+/// The bundled engine's toolless precondition only recognizes Claude's native subscription
+/// route. A loopback custom server explicitly marked subscription-only is the same trusted route
+/// for Arca, so run the provider's own no-tools CLI path when the engine still has the older check.
+async fn gateway_provider(rpc: &T3Client, model: &Value) -> Result<bool> {
+    let catalog = catalog(rpc).await?;
+    Ok(catalog["providers"].as_array().is_some_and(|providers| {
+        providers.iter().any(|p| {
+            p["instanceId"] == model["instanceId"]
+                && p["driver"] == "claudeAgent"
+                && p["auth"]["claudeSubscriptionRoute"] == "customServer"
+                && picker::subscription(p)
+        })
+    }))
+}
+
+async fn gateway_toolless(model: &Value, text: &str) -> Result<String> {
+    let binary = std::env::var_os("ARCA_CLAUDE_BINARY")
+        .or_else(|| Some(std::ffi::OsString::from("claude")))
+        .ok_or(Failure("Claude CLI unavailable"))?;
+    let model_name = model["model"]
+        .as_str()
+        .ok_or(Failure("missing Claude model"))?;
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args([
+            "--print",
+            "--output-format",
+            "text",
+            "--tools=",
+            "--disallowedTools=*",
+            "--permission-mode=dontAsk",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--model",
+            model_name,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|_| Failure("Claude CLI unavailable"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(text.as_bytes())
+            .await
+            .map_err(|_| Failure("Claude CLI input failed"))?;
+    }
+    let output = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output())
+        .await
+        .map_err(|_| Failure("Claude toolless turn timed out"))?
+        .map_err(|_| Failure("Claude toolless turn failed"))?;
+    if !output.status.success() {
+        return Err(Failure("Claude toolless turn failed"));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|_| Failure("invalid Claude toolless reply"))
+        .and_then(|reply| {
+            let reply = reply.trim().to_owned();
+            (!reply.is_empty())
+                .then_some(reply)
+                .ok_or(Failure("empty subscription reply"))
+        })
 }
 
 #[cfg(test)]
@@ -407,6 +587,27 @@ mod toolless_tests {
         );
         assert_eq!(TOOLLESS_RPC, "orchestration.toollessTurn");
     }
+
+    #[test]
+    fn the_judge_prefers_another_ready_subscription() {
+        let ready = |id: &str, driver: &str| {
+            json!({"instanceId":id,"driver":driver,"enabled":true,"installed":true,
+            "status":"ready","auth":{"status":"authenticated","type":"chatgpt","subscriptionSharing":true}})
+        };
+        let mut claude = ready("claude", "claudeAgent");
+        claude["auth"]["type"] = json!("max");
+        let both = json!([ready("codex", "codex"), claude.clone()]);
+        assert_eq!(other_toolless(&both, "codex").as_deref(), Some("claude"));
+        assert_eq!(other_toolless(&both, "claude").as_deref(), Some("codex"));
+        assert_eq!(
+            other_toolless(&json!([ready("codex", "codex")]), "codex"),
+            None
+        );
+        assert_eq!(
+            other_toolless(&json!([ready("x", "opencode")]), "codex"),
+            None
+        );
+    }
 }
 
 /// Dispatch one turn without a client stream; `follow` then waits for it.
@@ -425,6 +626,32 @@ pub(super) async fn start(
             dispatch_mode: DispatchMode::StartImmediately,
             message_id: uuid::Uuid::new_v4().to_string(),
             attachments: Vec::new(),
+            from_arca: false,
+            phone_approves: false,
+        },
+    )
+    .await
+}
+
+/// Sends a message Arca writes itself into a visible chat, under the thread's own model and
+/// access. The engine records it as a system message, so it never reads as the user's words.
+pub(super) async fn start_from_arca(
+    s: &App,
+    id: &str,
+    text: String,
+    message_id: String,
+) -> Result<(T3Client, ThreadStream, String)> {
+    dispatch(
+        s,
+        id,
+        Send {
+            text,
+            selection: None,
+            dispatch_mode: DispatchMode::StartImmediately,
+            message_id,
+            attachments: Vec::new(),
+            from_arca: true,
+            phone_approves: false,
         },
     )
     .await
@@ -439,9 +666,11 @@ pub(super) async fn background(
 ) -> Result<Value> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible, visible).await
+    follow(&rpc, &mut stream, id, &mid, None, visible, visible, true).await
 }
 
+/// Follows one turn to its end. `decline_approvals` is for runs nobody watches (memory and meeting
+/// jobs): a tool request there is declined at once. A chat the user can see leaves it to the card.
 pub(super) async fn follow(
     rpc: &T3Client,
     stream: &mut ThreadStream,
@@ -450,12 +679,22 @@ pub(super) async fn follow(
     tx: Option<&Frames>,
     notify_phone: bool,
     desktop_alert: bool,
+    decline_approvals: bool,
 ) -> Result<Value> {
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
-    while let Some(item) = stream.next().await {
-        let item = item?;
+    loop {
+        let Some(item) = stream.next().await else {
+            return finish_disconnected(rpc, id, &run).await;
+        };
+        let item = match item {
+            Ok(item) => item,
+            Err(error) => {
+                eprintln!("Arca chat stream interrupted for {id}: {error}");
+                return finish_disconnected(rpc, id, &run).await;
+            }
+        };
         if let ThreadItem::Snapshot { projection, .. } = &item
             && projection["turnItems"]
                 .as_array()
@@ -505,13 +744,15 @@ pub(super) async fn follow(
                 }
                 _ => {}
             }
-            for req in projection["runtimeRequests"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| r["runId"] == run)
-            {
-                handle_request(rpc, id, req).await?;
+            if decline_approvals {
+                for req in projection["runtimeRequests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["runId"] == run)
+                {
+                    decline_request(rpc, id, req).await?;
+                }
             }
         }
         let ThreadItem::Event { event, .. } = item else {
@@ -566,6 +807,10 @@ pub(super) async fn follow(
                     arca_relay_link::questions_changed(id);
                     desktop_event("refresh", id, &p["requestId"]);
                 }
+                // A secret card the agent opened must show up without a reload.
+                if notify_phone && p["type"] == "secret_request" {
+                    desktop_event("refresh", id, &p["id"]);
+                }
                 if let (Some(tx), Some(row)) = (tx, work_item(&p)) {
                     emit(tx, "activity", row).await;
                 }
@@ -583,16 +828,39 @@ pub(super) async fn follow(
                         desktop_event("refresh", id, &p["id"]);
                     }
                 }
+                // An approval is raised to the person the same way a question is.
+                if desktop_alert && approval_pending(&p) {
+                    desktop_event("approval", id, &p["id"]);
+                }
                 if notify_phone {
                     arca_relay_link::observe(&event.event_type, id, &p);
                 }
-                handle_request(rpc, id, &p).await?
+                // A visible chat leaves an approval to the user's card; an unwatched job declines it.
+                if decline_approvals {
+                    decline_request(rpc, id, &p).await?;
+                } else if desktop_alert && p["kind"] != "user_input" {
+                    report_event("request", id, &p);
+                }
             }
             _ => {}
         }
     }
+}
+
+/// A stream can be interrupted after the engine has accepted a run. Do not leave the daemon's
+/// caller staring at a live run forever. Ask the engine to close that run, then surface the
+/// failure through the SSE stream so the UI can render a terminal error.
+async fn finish_disconnected(rpc: &T3Client, thread: &str, run: &str) -> Result<Value> {
+    if !run.is_empty() {
+        let _ = rpc
+            .unary(
+                "orchestration.forceStopThread",
+                &json!({"threadId":thread,"runId":run}),
+            )
+            .await;
+    }
     Err(Failure(
-        "engine stream disconnected; check the thread before retrying",
+        "the engine stream ended before this run finished; the run was stopped",
     ))
 }
 pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
@@ -605,7 +873,7 @@ pub(super) fn is_steer(item: &Value, mid: &str) -> bool {
 }
 
 // Private stdout pipe to the Electron parent. Only opaque IDs and a fixed event kind cross it.
-fn desktop_event(kind: &str, thread: &str, event: &Value) {
+pub(super) fn desktop_event(kind: &str, thread: &str, event: &Value) {
     if let Some(id) = event.as_str() {
         println!(
             "chat-event {}",
@@ -613,21 +881,28 @@ fn desktop_event(kind: &str, thread: &str, event: &Value) {
         );
     }
 }
-fn report_event(kind: &str, thread: &str, p: &Value) {
-    let signal = match (kind, p["status"].as_str()) {
-        ("run.updated", Some("completed" | "failed" | "cancelled" | "interrupted")) => "finished",
+/// The alert a run or request update raises on the desktop, if any.
+fn event_signal(kind: &str, p: &Value) -> Option<&'static str> {
+    Some(match (kind, p["status"].as_str()) {
+        ("run.updated", Some("failed")) => "failed",
+        ("run.updated", Some("completed" | "cancelled" | "interrupted")) => "finished",
         ("request", Some("pending")) if p["responseCapability"]["type"] == "live" => "question",
         ("request", _) => "refresh",
-        _ => return,
-    };
-    desktop_event(signal, thread, &p["id"]);
+        _ => return None,
+    })
+}
+/// A live approval waits for the person: anything pending that is not a question.
+fn approval_pending(p: &Value) -> bool {
+    super::approvals::needs_approval(p)
+}
+fn report_event(kind: &str, thread: &str, p: &Value) {
+    if let Some(signal) = event_signal(kind, p) {
+        desktop_event(signal, thread, &p["id"]);
+    }
 }
 
-async fn handle_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
-    if p["kind"] != "user_input"
-        && p["status"] == "pending"
-        && p["responseCapability"]["type"] == "live"
-    {
+async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
+    if super::approvals::needs_approval(p) {
         let rid = p["id"]
             .as_str()
             .ok_or(Failure("missing approval identity"))?;
@@ -661,8 +936,16 @@ pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum QueueAction {
-    Edit { text: String },
+    Edit {
+        text: String,
+    },
     Cancel,
+    /// Steer the running turn with this message, or start it now when nothing runs.
+    SendNow,
+    /// Move this message before another queued one; no `before` moves it to the end.
+    Reorder {
+        before: Option<String>,
+    },
 }
 
 pub(super) async fn update_queued(
@@ -675,8 +958,18 @@ pub(super) async fn update_queued(
     }
     let _turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    if !super::runs::plain_id(&run) {
+        return Err(Failure("invalid queued message"));
+    }
     let mut command = json!({"commandId":random_id(), "threadId":id, "runId":run});
     match action {
+        QueueAction::SendNow => {
+            let p = s.detail(&id).await?;
+            command = super::runs::send_now_command(&id, &run, active_run(&p));
+        }
+        QueueAction::Reorder { before } => {
+            command = super::runs::reorder_command(&id, &run, before.as_deref())?;
+        }
         QueueAction::Edit { text } => {
             if text.trim().is_empty() || text.len() > 128 * 1024 {
                 return Err(Failure("invalid chat message"));
@@ -697,6 +990,30 @@ pub(super) async fn update_queued(
 #[cfg(test)]
 mod dispatch_mode_tests {
     use super::*;
+
+    #[test]
+    fn only_a_first_message_title_is_offered_to_t3_for_renaming() {
+        let empty = |title: &str| json!({"thread":{"title":title},"messages":[]});
+        let long = "x".repeat(120);
+        assert_eq!(
+            title_seed(&empty("Fix the build"), "  Fix the build \n"),
+            Some("Fix the build".into())
+        );
+        assert_eq!(
+            title_seed(&empty(&"x".repeat(80)), &long),
+            Some("x".repeat(80))
+        );
+        // A name someone chose, a thread that already talked, and an empty message get no seed.
+        assert_eq!(title_seed(&empty("Release notes"), "Fix the build"), None);
+        assert_eq!(
+            title_seed(
+                &json!({"thread":{"title":"Fix"},"messages":[{"id":"m"}]}),
+                "Fix"
+            ),
+            None
+        );
+        assert_eq!(title_seed(&empty("Arca chat"), "   "), None);
+    }
 
     #[test]
     fn a_retried_follow_up_is_recognised_by_its_first_id() {
@@ -772,7 +1089,16 @@ mod dispatch_mode_tests {
             .unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(5),
-            follow(&rpc, &mut stream, "chat", "later", None, false, false),
+            follow(
+                &rpc,
+                &mut stream,
+                "chat",
+                "later",
+                None,
+                false,
+                false,
+                false,
+            ),
         )
         .await
         .unwrap()
@@ -837,7 +1163,21 @@ mod dispatch_mode_tests {
                 source: Some(json!({"kind":"snap-shot"})),
                 ..image(id, 1)
             },
+            // Pasted text is a file thing: an image cannot claim it, and the tag is exact.
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text"})),
+                ..image(id, 1)
+            },
+            ChatAttachment {
+                source: Some(json!({"_tag":"pasted-text","path":"/etc/passwd"})),
+                ..pdf.clone()
+            },
         ];
+        let pasted = ChatAttachment {
+            source: Some(json!({"_tag":"pasted-text"})),
+            ..pdf.clone()
+        };
+        assert!(check_attachments(std::slice::from_ref(&pasted)).is_ok());
         for a in refused {
             assert!(
                 check_attachments(std::slice::from_ref(&a)).is_err(),
@@ -905,30 +1245,213 @@ mod dispatch_mode_tests {
 pub(super) mod fake_engine;
 
 #[cfg(test)]
-mod question_tests {
+mod approval_tests {
     use super::*;
-    use arca_t3::T3Auth;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
 
+    /// A tool approval waits for the user's card. Nothing the daemon sends may answer it: the old
+    /// code declined it at once and the agent never got to ask again.
     #[tokio::test]
-    async fn waiting_for_user_input() {
-        let server = super::fake_engine::start_fake_server().await;
+    async fn a_pending_approval_is_never_answered_by_the_daemon() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let event = |i: usize, kind: &str, payload: Value| {
+                json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}})
+            };
+            let values = vec![
+                event(
+                    1,
+                    "run.created",
+                    json!({"id":"r","status":"running","userMessageId":"m"}),
+                ),
+                event(
+                    2,
+                    "runtime-request.created",
+                    json!({"id":"approve-me","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}}),
+                ),
+                event(
+                    3,
+                    "message.updated",
+                    json!({"runId":"r","role":"assistant","text":"done"}),
+                ),
+                event(
+                    4,
+                    "run.updated",
+                    json!({"id":"r","status":"completed","userMessageId":"m"}),
+                ),
+            ];
+            ws.send(Message::Text(
+                json!({"_tag":"Chunk","requestId":request["id"],"values":values})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            // Anything the daemon writes after the subscription is an answer to the approval.
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+            while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
+                let frame: Value =
+                    serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                assert_ne!(
+                    frame["_tag"], "Request",
+                    "daemon answered an approval: {frame}"
+                );
+            }
+        });
         let rpc = T3Client::connect(
-            server.url.parse().unwrap(),
-            T3Auth::Bearer("fixture".into()),
+            url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
         )
         .await
         .unwrap();
-        let conn = server.next_connection().await;
-        let task = tokio::spawn(async move {
-            let request = json!({"kind":"user_input","id":"r1","status":"pending","responseCapability":{"type":"live"}});
-            handle_request(&rpc, "thread", &request).await.unwrap();
+        let mut stream = rpc
+            .subscribe_thread(ThreadId::new("chat"), None, true)
+            .await
+            .unwrap();
+        let reply = follow(&rpc, &mut stream, "chat", "m", None, false, false, false)
+            .await
+            .unwrap();
+        assert_eq!(reply["markdown"], "done");
+        engine.await.unwrap();
+    }
+
+    /// A memory or meeting job has nobody to ask, so its tool request is declined at once.
+    #[tokio::test]
+    async fn an_unwatched_job_still_declines_a_tool_request() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let request: Value =
+                serde_json::from_slice(&ws.next().await.unwrap().unwrap().into_data()).unwrap();
+            let event = |i: usize, kind: &str, payload: Value| {
+                json!({
+                "kind":"event","sequence":i,"event":{"id":format!("e{i}"),"threadId":"chat",
+                "occurredAt":"2026-12-03T12:00:00Z","type":kind,"payload":payload}})
+            };
+            let values = vec![
+                event(
+                    1,
+                    "run.created",
+                    json!({"id":"r","status":"running","userMessageId":"m"}),
+                ),
+                event(
+                    2,
+                    "runtime-request.created",
+                    json!({"id":"ask","kind":"command","status":"pending","runId":"r","responseCapability":{"type":"live"}}),
+                ),
+            ];
+            ws.send(Message::Text(
+                json!({"_tag":"Chunk","requestId":request["id"],"values":values})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            while let Some(Ok(frame)) = ws.next().await {
+                let frame: Value =
+                    serde_json::from_slice(&frame.into_data()).unwrap_or(Value::Null);
+                if frame["_tag"] == "Request" {
+                    assert_eq!(frame["payload"]["type"], "runtime-request.respond");
+                    assert_eq!(frame["payload"]["requestId"], "ask");
+                    assert_eq!(frame["payload"]["decision"], "decline");
+                    return;
+                }
+            }
+            panic!("the unwatched job never declined the request");
         });
-        let wire = conn.next_request_within(Duration::from_secs(2)).await;
-        assert!(
-            wire.is_none(),
-            "unsolicited response: {:?}",
-            wire.map(|r| r["payload"].clone())
+        let rpc = T3Client::connect(
+            url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let mut stream = rpc
+            .subscribe_thread(ThreadId::new("chat"), None, true)
+            .await
+            .unwrap();
+        let waiting = tokio::spawn(async move {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                follow(&rpc, &mut stream, "chat", "m", None, false, false, true),
+            )
+            .await;
+        });
+        engine.await.unwrap();
+        waiting.abort();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_stream_force_stops_the_accepted_run() {
+        let server = fake_engine::start_fake_server().await;
+        let rpc = T3Client::connect(
+            server.url.parse().unwrap(),
+            arca_t3::T3Auth::Bearer("fixture".into()),
+        )
+        .await
+        .unwrap();
+        let connection = server.next_connection().await;
+        let task = tokio::spawn(async move { finish_disconnected(&rpc, "chat", "run-1").await });
+        let request = connection.next_request().await;
+        assert_eq!(request["tag"], "orchestration.forceStopThread");
+        assert_eq!(
+            request["payload"],
+            json!({"threadId":"chat","runId":"run-1"})
         );
-        task.await.unwrap();
+        connection
+            .send_exit(request["id"].as_str().unwrap(), Value::Null)
+            .await;
+        assert_eq!(
+            task.await.unwrap().unwrap_err().0,
+            "the engine stream ended before this run finished; the run was stopped"
+        );
+    }
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_run_alerts_as_failed_and_other_endings_as_finished() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        assert_eq!(event_signal("run.updated", &run("failed")), Some("failed"));
+        for ended in ["completed", "cancelled", "interrupted"] {
+            assert_eq!(event_signal("run.updated", &run(ended)), Some("finished"));
+        }
+        assert_eq!(event_signal("run.updated", &run("running")), None);
+    }
+
+    #[test]
+    fn a_live_pending_approval_is_not_a_question_and_a_question_is_not_an_approval() {
+        let live = |kind: &str, status: &str| json!({"id":"q","kind":kind,"status":status,"responseCapability":{"type":"live"}});
+        assert!(approval_pending(&live("command_approval", "pending")));
+        assert!(!approval_pending(&live("user_input", "pending")));
+        assert!(!approval_pending(&live("command_approval", "resolved")));
+        assert!(!approval_pending(
+            &json!({"kind":"command_approval","status":"pending","responseCapability":{"type":"async"}})
+        ));
+        assert_eq!(
+            event_signal("request", &live("user_input", "pending")),
+            Some("question")
+        );
+        assert_eq!(
+            event_signal("request", &live("user_input", "resolved")),
+            Some("refresh")
+        );
     }
 }

@@ -52,7 +52,8 @@ describe("git actions in a chat", () => {
     render(<ChangedFiles thread={thread} folder="/work" data={data} />);
     fireEvent.click(await screen.findByRole("button", { name: "Commit" }));
     const input = screen.getByLabelText("Commit message");
-    expect(input).toHaveProperty("value", "Fix the save button");
+    expect(input).toHaveProperty("value", "");
+    expect(input.getAttribute("placeholder")).toBe("Leave empty and Arca writes it from the changes");
     fireEvent.change(input, { target: { value: "Keep edits on error" } });
     fireEvent.click(screen.getByRole("button", { name: "Commit changes" }));
     expect(await screen.findByText("1234abc1")).toBeTruthy();

@@ -37,7 +37,7 @@ describe("thread management", () => {
     return { manageChatThread, deleteChatThread, searchChatThreads };
   }
   const titles = (list: Awaited<ReturnType<typeof sidebar>>) =>
-    list.getAllByRole("button").filter((b) => b.classList.contains("thread-row")).map((b) => b.getAttribute("aria-label"));
+    list.getAllByRole("button").filter((b) => b.classList.contains("thread-row") && !b.classList.contains("thread-main-start")).map((b) => b.getAttribute("aria-label"));
 
   it("renames by double-click, pins to the top and reorders ⌘1", async () => {
     const { manageChatThread } = setup();
@@ -52,7 +52,7 @@ describe("thread management", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadPin }));
     await waitFor(() => expect(manageChatThread).toHaveBeenCalledWith("c", { action: "pin" }));
     await waitFor(() => expect(titles(list)[0]).toBe("Design review"));
-    expect(within(list.getByRole("region", { name: labels.pinnedThread })).getByText("Design review")).toBeTruthy();
+    expect(list.getByRole("button", { name: "Design review" }).querySelector(".card-head .icon")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
     expect(await screen.findByText("Body of Design review")).toBeTruthy();
     fireEvent.contextMenu(list.getByRole("button", { name: "Design review" }));
@@ -66,6 +66,7 @@ describe("thread management", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadArchive }));
     await waitFor(() => expect(manageChatThread).toHaveBeenCalledWith("a", { action: "archive" }));
     await waitFor(() => expect(list.queryByRole("button", { name: "Release notes" })).toBeNull());
+    fireEvent.click(list.getByRole("button", { name: labels.history }));
     fireEvent.click(list.getByRole("button", { name: labels.archivedChats }));
     const archive = within(list.getByRole("region", { name: labels.archivedChats }));
     fireEvent.contextMenu(await archive.findByRole("button", { name: "Release notes" }));
@@ -86,11 +87,11 @@ describe("thread management", () => {
     await waitFor(() => expect(list.queryByRole("button", { name: "Weekend plan" })).toBeNull());
   });
 
-  it("⌘F opens search, which matches message text through the engine and shows the snippet", async () => {
+  it("the search button opens search, which matches message text through the engine and shows the snippet", async () => {
     const { searchChatThreads } = setup();
     const list = await sidebar();
     await list.findByRole("button", { name: "Design review" });
-    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    fireEvent.click(list.getByRole("button", { name: labels.searchChats }));
     const box = list.getByRole("searchbox");
     expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: "rollout" } });

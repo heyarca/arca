@@ -91,7 +91,7 @@
   background: var(--surface);
   overflow-x: auto;
 }
-.diff-patch code { font-family: ui-monospace, monospace; font-size: .875rem; }
+.diff-patch code { font-family: var(--mono, ui-monospace, monospace); font-size: var(--code-size, .875rem); }
 .diff-line { display: block; min-height: 1.4em; white-space: pre; }
 .diff-line[data-line="added"] { color: var(--live); background: color-mix(in srgb, var(--live) 12%, transparent); }
 .diff-line[data-line="removed"] { color: var(--rec); background: color-mix(in srgb, var(--rec) 12%, transparent); }

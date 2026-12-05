@@ -9,8 +9,12 @@ use std::{
 use uuid::Uuid;
 
 mod capture;
+mod diagram;
 mod inference;
 mod notes;
+mod share;
+mod snapshots;
+mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +22,13 @@ struct Preferences {
     #[serde(default)]
     disabled: bool,
 }
+#[derive(Clone, Serialize, Deserialize)]
+struct NoteModel {
+    provider: String,
+    model: String,
+}
+const DEFAULT_NOTE_MODEL: &str = "claude-opus-5-5";
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Choice {
     provider: Option<String>,
@@ -73,6 +84,8 @@ enum Phase {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<sync::Replica>,
     id: Uuid,
     created_at: i64,
     phase: Phase,
@@ -91,12 +104,18 @@ struct Meetings {
     chat: App,
     dir: PathBuf,
     model_dir: PathBuf,
-    recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), Value>>,
+    recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), IndexedMeeting>>,
     unreadable: std::sync::atomic::AtomicBool,
     worker: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
+    share: share::Share,
+    /// Meetings whose diagram is being drawn right now.
+    drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
+    /// Tests replace the subscription call with a fixture reply.
+    model_call: std::sync::OnceLock<ModelCall>,
 }
+type ModelCall = Arc<dyn Fn(String) -> Result<String> + Send + Sync>;
 type MeetingsApp = Arc<Meetings>;
 fn now() -> i64 {
     SystemTime::now()
@@ -116,10 +135,72 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     fs::rename(temp, path)?;
     Ok(())
 }
+struct IndexedMeeting {
+    replica: Option<Value>,
+    row: Value,
+    text: String,
+}
+impl IndexedMeeting {
+    fn new(m: &Meeting) -> Self {
+        let row = meeting_row(m);
+        let mut text = String::new();
+        if let Some(notes) = &m.notes {
+            for value in [&notes.title, &notes.tldr]
+                .into_iter()
+                .chain(notes.topics.iter().flat_map(|t| [&t.title, &t.body]))
+                .chain(notes.decisions.iter())
+                .chain(notes.promises.iter().flat_map(|p| [&p.who, &p.what]))
+            {
+                text.push_str(value);
+                text.push('\n');
+            }
+        }
+        for segment in &m.segments {
+            text.push_str(&segment.text);
+            text.push('\n');
+        }
+        Self {
+            row,
+            text: text.to_lowercase(),
+            replica: sync::manifest(m),
+        }
+    }
+}
 fn meeting_row(m: &Meeting) -> Value {
-    json!({"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
+    let mut people = std::collections::BTreeSet::new();
+    let mut projects = std::collections::BTreeSet::new();
+    if let Some(notes) = &m.notes {
+        for topic in &notes.topics {
+            let names = match topic.title.trim() {
+                "참석자" | "Participants" => &mut people,
+                "프로젝트" | "Projects" => &mut projects,
+                _ => continue,
+            };
+            names.extend(topic.body.lines().map(str::trim).filter(|s| !s.is_empty()));
+        }
+    }
+    json!({"people":people,"projects":projects,"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
 }
 impl Meetings {
+    fn note_model(&self) -> Result<Option<NoteModel>> {
+        let path = self.dir.join("note-model.json");
+        if path.try_exists()? {
+            Ok(Some(read(&path)?))
+        } else {
+            Ok(None)
+        }
+    }
+    fn apply_note_model(&self, choice: &mut Choice) -> Result<()> {
+        if choice.model.is_none() {
+            if let Some(model) = self.note_model()? {
+                choice.provider = Some(model.provider);
+                choice.model = Some(model.model);
+            } else {
+                choice.model = Some(DEFAULT_NOTE_MODEL.into());
+            }
+        }
+        Ok(())
+    }
     fn folder(&self, id: Uuid) -> PathBuf {
         self.dir.join(id.to_string())
     }
@@ -129,7 +210,7 @@ impl Meetings {
             .write()
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
-        rows.insert((m.created_at, m.id), meeting_row(m));
+        rows.insert((m.created_at, m.id), IndexedMeeting::new(m));
         Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
@@ -170,6 +251,7 @@ impl Meetings {
     }
     fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
         self.save(&Meeting {
+            relay: None,
             id,
             created_at: now(),
             phase: Phase::Queued,
@@ -190,6 +272,17 @@ impl Meetings {
     fn brain(&self) -> &arca_brain::BrainStore {
         &self.chat.memory.store
     }
+    /// One toolless subscription turn (no thread, no tools).
+    async fn call(&self, prompt: &str) -> Result<String> {
+        if let Some(call) = self.model_call.get() {
+            return call(prompt.to_owned());
+        }
+        super::turns::toolless(&self.chat, prompt).await
+    }
+    #[cfg(test)]
+    fn set_model_call(&self, call: impl Fn(String) -> Result<String> + Send + Sync + 'static) {
+        let _ = self.model_call.set(Arc::new(call));
+    }
 }
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     let dir = chat.state.join("meetings");
@@ -208,6 +301,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         worker: Mutex::new(()),
         talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
+        share: share::Share::composio(),
+        drawing: Default::default(),
+        model_call: Default::default(),
     });
     if let Ok(ids) = app.ids() {
         for id in ids {
@@ -218,7 +314,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 app.recent
                     .write()
                     .map_err(|_| Error::Config("could not index local meetings".into()))?
-                    .insert((m.created_at, m.id), meeting_row(&m));
+                    .insert((m.created_at, m.id), IndexedMeeting::new(&m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error=Some("Notes interrupted. Check the saved AI thread before requesting another run.".into());
@@ -248,16 +344,57 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
         )
         .route("/v3/meetings", get(list))
+        .route("/v3/meetings/sync", post(sync::exchange))
         .route("/v3/meetings/recent", get(recent))
+        .route("/v3/meetings/library", get(library))
         .route(
             "/v3/meetings/import",
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
         )
+        .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
         .route("/v3/meetings/{id}/retry", post(retry))
+        .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
+        .route(
+            "/v3/meetings/sharing",
+            get(share::get_settings).post(share::set_settings),
+        )
+        .route("/v3/meetings/sharing/adopt", post(share::adopt))
+        .route("/v3/meetings/sharing/slack", get(share::slack))
+        .route(
+            "/v3/meetings/{id}/share",
+            get(share::state)
+                .post(share::approve)
+                .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
+        )
+        .route(
+            "/v3/meetings/capture/snapshot",
+            post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
+        )
         .route("/v3/meetings/capture/{action}", post(capture::command))
+        .route(
+            "/v3/meetings/{id}/snapshots/{at}",
+            get(snapshots::read_image),
+        )
+        .route(
+            "/v3/meetings/{id}/snapshots/delete",
+            post(snapshots::remove),
+        )
         .with_state(app))
+}
+async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteModel>>> {
+    Ok(Json(s.note_model()?))
+}
+async fn set_note_model(
+    State(s): State<MeetingsApp>,
+    Json(model): Json<NoteModel>,
+) -> Result<Json<NoteModel>> {
+    if model.provider.trim().is_empty() || model.model.trim().is_empty() {
+        return Err(Failure("missing meeting provider or model"));
+    }
+    write(&s.dir.join("note-model.json"), &model)?;
+    Ok(Json(model))
 }
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Preferences>> {
     Ok(Json(s.prefs()?))
@@ -270,6 +407,20 @@ async fn set_settings(
     Ok(Json(p))
 }
 async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
+    indexed_rows(&s, 3, "")
+}
+#[derive(Default, Deserialize)]
+struct LibraryQuery {
+    #[serde(default)]
+    q: String,
+}
+async fn library(
+    State(s): State<MeetingsApp>,
+    Query(query): Query<LibraryQuery>,
+) -> Result<Json<Vec<Value>>> {
+    indexed_rows(&s, usize::MAX, &query.q.trim().to_lowercase())
+}
+fn indexed_rows(s: &MeetingsApp, limit: usize, query: &str) -> Result<Json<Vec<Value>>> {
     if s.unreadable.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(Failure("could not read local meetings"));
     }
@@ -279,8 +430,9 @@ async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
             .map_err(|_| Failure("could not read local meetings"))?
             .values()
             .rev()
-            .take(3)
-            .cloned()
+            .filter(|entry| entry.text.contains(query))
+            .take(limit)
+            .map(|entry| entry.row.clone())
             .collect(),
     ))
 }
@@ -323,8 +475,11 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
 async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let m = s.get(id)?;
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
+    // Finished notes get their one diagram in the background (a no-op once it is cached).
+    diagram::ensure(&s, &m, false);
+    let (diagram, drawing) = diagram::cached(&s, id);
     Ok(Json(
-        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES}),
+        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
     ))
 }
 async fn import(
@@ -369,6 +524,11 @@ async fn retry(
     Ok(Json(id))
 }
 async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+    process_notes(s, m).await?;
+    diagram::ensure(s, m, false);
+    Ok(())
+}
+async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.segments.is_empty() {
         inference::transcribe(s, m).await?;
     }
@@ -377,6 +537,7 @@ async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             m.phase = Phase::TranscriptReady;
             return s.save(m);
         }
+        s.apply_note_model(&mut m.choice)?;
         m.phase = Phase::Writing;
         s.save(m)?;
         let started = std::time::Instant::now();
@@ -396,6 +557,9 @@ mod tests {
     use tempfile::tempdir;
 
     fn service(path: &FsPath) -> MeetingsApp {
+        service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+    pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -425,12 +589,16 @@ mod tests {
             worker: Mutex::new(()),
             talk_worker: Mutex::new(None),
             capture: Mutex::new(None),
+            share,
+            drawing: Default::default(),
+            model_call: Default::default(),
         })
     }
-    fn fixture(s: &MeetingsApp) -> Meeting {
+    pub(super) fn fixture(s: &MeetingsApp) -> Meeting {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            relay: None,
             id,
             created_at: now(),
             phase: Phase::Saving,
@@ -463,6 +631,80 @@ mod tests {
             duration_ms: 5000,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn offline_library_pages_chunk_replay_and_audio_preservation() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut first = fixture(&s);
+        first.phase = Phase::Complete;
+        first.notes.as_mut().unwrap().topics.push(Topic {
+            title: "Projects".into(),
+            body: "Cedar".into(),
+        });
+        let id = first.id;
+        s.save(&first).unwrap();
+        fs::write(s.folder(id).join("import.wav"), b"synthetic local audio").unwrap();
+        for _ in 0..64 {
+            let mut m = fixture(&s);
+            m.phase = Phase::Complete;
+            s.save(&m).unwrap();
+        }
+        let call = |q| sync::exchange(State(s.clone()), Json(q));
+        let page = call(json!({"op":"list"})).await.unwrap().0;
+        assert_eq!(page["rows"].as_array().unwrap().len(), 64);
+        let tail = call(json!({"op":"list","after":page["rows"][63]["id"]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(tail["rows"].as_array().unwrap().len(), 1);
+        let entry = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(tail["rows"].as_array().unwrap())
+            .find(|r| r["id"] == id.to_string())
+            .unwrap();
+        let response = call(json!({"op":"get","uid":entry["uid"],"rev":entry["rev"]}))
+            .await
+            .unwrap()
+            .0;
+        let mut wire: Value =
+            serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert!(wire["summaryMarkdown"].as_str().unwrap().contains("Cedar"));
+        wire["roughMarkdown"] = "phone offline edit".repeat(9000).into();
+        let data = serde_json::to_vec(&wire).unwrap();
+        let transfer = Uuid::new_v4();
+        let mut last = Value::Null;
+        for (n, part) in data.chunks(96000).enumerate() {
+            last=call(json!({"op":"put","uid":entry["uid"],"base":entry["rev"],"offset":n*96000,"upload":transfer,"size":data.len(),"data":STANDARD.encode(part)})).await.unwrap().0;
+        }
+        assert!(last["rev"].is_string());
+        let stale = call(json!({"op":"put","uid":entry["uid"],"base":entry["rev"]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(stale["conflict"], true);
+        let persisted = s.get(id).unwrap();
+        assert_eq!(sync::manifest(&persisted).unwrap()["rev"], last["rev"]);
+        assert_eq!(
+            persisted
+                .notes
+                .unwrap()
+                .topics
+                .iter()
+                .filter(|t| t.title == "Notes")
+                .count(),
+            1
+        );
+        assert_eq!(s.ids().unwrap().len(), 65);
+        assert_eq!(
+            fs::read(s.folder(id).join("import.wav")).unwrap(),
+            b"synthetic local audio"
+        );
     }
 
     #[test]
@@ -506,6 +748,31 @@ mod tests {
         assert!(saved.phase == Phase::TranscriptReady);
         assert_eq!(saved.segments.len(), 1);
         assert!(s.chat.engine.lock().await.is_none());
+    }
+    #[tokio::test]
+    async fn meeting_model_defaults_to_opus_and_restores_the_selected_account_after_restart() {
+        let dir = tempdir().unwrap();
+        let app = service(dir.path());
+        let mut default = Choice::default();
+        app.apply_note_model(&mut default).unwrap();
+        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
+        assert!(default.provider.is_none());
+        let _ = set_note_model(
+            State(app),
+            Json(NoteModel {
+                provider: "personal-codex".into(),
+                model: "gpt-6.1-terra".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let reopened = service(dir.path());
+        let mut next = Choice::default();
+        reopened.apply_note_model(&mut next).unwrap();
+        assert_eq!(next.provider.as_deref(), Some("personal-codex"));
+        assert_eq!(next.model.as_deref(), Some("gpt-6.1-terra"));
+        reopened.apply_note_model(&mut default).unwrap();
+        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
     }
     #[test]
     fn only_import_mono_pcm16_wav_with_complete_data() {

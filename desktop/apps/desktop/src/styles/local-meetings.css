@@ -80,3 +80,54 @@
   display: block;
   margin-top: 4px;
 }
+
+.meeting-library .swiftLib-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.meeting-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-block: 10px;
+}
+.meeting-links button { color: var(--ink); }
+.meeting-back { align-self: start; margin: 8px 16px; }
+.meeting-document .swiftLib-card p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.meeting-snapshots-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.meeting-snapshots-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  list-style: none;
+  margin: 10px 0 6px;
+  padding: 0 0 6px;
+  scroll-snap-type: x proximity;
+}
+.meeting-snapshots-strip li { flex: 0 0 auto; scroll-snap-align: start; }
+.meeting-snapshots-strip button {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mute);
+  cursor: zoom-in;
+  text-align: start;
+}
+.meeting-snapshots-strip img {
+  display: block;
+  width: 176px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--surface);
+  transition: transform 160ms ease;
+}
+.meeting-snapshots-strip button:hover img { transform: scale(1.03); }
+.meeting-snapshots-strip button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 10px; }
+@media (prefers-reduced-motion: reduce) { .meeting-snapshots-strip img { transition: none; } .meeting-snapshots-strip button:hover img { transform: none; } }

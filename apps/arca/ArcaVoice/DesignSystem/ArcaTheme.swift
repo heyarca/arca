@@ -506,15 +506,31 @@ enum ArcaMascot {
     case full
 
     /// A living, decorative pet (breathes, blinks, glances). Square, never stretched.
+    /// iPhone: the Mac app's character art, so both screens show one Arca.
+    @ViewBuilder
     func image(width: CGFloat, mood: PetMood = .idle) -> some View {
+        #if os(iOS)
+        Image("ArcaCurrentCharacter").resizable().scaledToFit()
+            .frame(width: width, height: width).accessibilityHidden(true)
+        #else
         ArcaPet(size: width, mood: mood)
+        #endif
     }
 }
 
 /// ARCA's round avatar beside her words (chat, toasts, headers).
 struct ArcaAvatarView: View {
     var size: CGFloat = 30
-    var body: some View { ArcaPetAvatar(size: size) }
+    var body: some View {
+        #if os(iOS)
+        Image("ArcaCurrentCharacter").resizable().scaledToFit()
+            .frame(width: size * 0.86, height: size * 0.86)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+        #else
+        ArcaPetAvatar(size: size)
+        #endif
+    }
 }
 
 /// A real brand logo (simple-icons SVG, Assets "Brand-<slug>") on its brand tile.

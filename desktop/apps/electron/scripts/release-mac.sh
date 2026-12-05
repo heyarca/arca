@@ -26,6 +26,11 @@ if [[ ! -x resources/whisper/whisper-cli || ! -x resources/whisper/talk-decoder 
 fi
 cargo build --release --locked --manifest-path "$workspace/Cargo.toml" --target-dir "$workspace/target" -p arca-harnessd
 install -m755 "$workspace/target/release/arca-harnessd" resources/harnessd/arca-harnessd
+# Arca in the notch: the Swift helper and the character art it draws. electron-builder signs it with the app.
+swift build -c release --package-path "$workspace/apps/notch"
+mkdir -p resources/notch
+install -m755 "$workspace/apps/notch/.build/release/arca-notch" resources/notch/arca-notch
+install -m644 "$workspace/apps/desktop/src/assets/character/arca-character-body.png" resources/notch/arca-character-body.png
 pnpm build:renderer
 pnpm build:main
 

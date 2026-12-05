@@ -2,12 +2,14 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { ReactNode } from "react";
 import { applyChatColor, readChatColor, writeChatColor } from "./chatColor";
 import { characterHue, DEFAULT_CHARACTER_ID, readCharacterColor, writeCharacterColor } from "./characterColor";
+import { applyTypography, loadTypography, saveTypography, type Typography } from "./typography";
 
 export type Appearance = "system" | "light" | "dark";
 const AppearanceContext = createContext<{
   choice: Appearance; setChoice: (value: Appearance) => void;
   colorId: string; setColorId: (id: string) => void;
   characterId: string; setCharacterId: (id: string) => void;
+  typography: Typography; setTypography: (value: Typography) => void;
 } | null>(null);
 const storageKey = "arcaAppearance";
 
@@ -34,6 +36,15 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     root.style.setProperty("--character-glow", characterHue(characterId));
     return () => { root.style.removeProperty("--character-glow"); };
   }, [characterId]);
+  const [typography, updateTypography] = useState(loadTypography);
+  useLayoutEffect(() => {
+    applyTypography(typography);
+    return () => applyTypography({ ...typography, zoom: 100, codeSize: 12.5, family: "arca", codeFamily: "system", motion: "system" });
+  }, [typography]);
+  function setTypography(next: Typography) {
+    saveTypography(next);
+    updateTypography(next);
+  }
   function setChoice(next: Appearance) {
     localStorage.setItem(storageKey, next);
     update(next);
@@ -46,7 +57,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     writeCharacterColor(next);
     updateCharacter(next);
   }
-  return <AppearanceContext.Provider value={{ choice, setChoice, colorId, setColorId, characterId, setCharacterId }}>{children}</AppearanceContext.Provider>;
+  return <AppearanceContext.Provider value={{ choice, setChoice, colorId, setColorId, characterId, setCharacterId, typography, setTypography }}>{children}</AppearanceContext.Provider>;
 }
 
 export function useAppearance() {

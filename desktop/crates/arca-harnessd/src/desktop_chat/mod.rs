@@ -1,6 +1,11 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
+mod admin;
+mod approvals;
+mod asks;
 mod brain;
 mod briefing;
+mod captain;
+mod chat_sync;
 mod checkpoints;
 mod composer;
 mod engine;
@@ -8,15 +13,23 @@ mod git;
 mod idle;
 #[cfg(target_os = "macos")]
 mod meetings;
+mod memory_import;
+mod notes;
+mod ops;
+mod overlap;
 mod picker;
 mod projects;
 mod questions;
+mod recaps;
+mod runs;
 mod setup;
 mod skill_links;
 mod talk;
 mod terminal;
 mod threads;
+mod todos;
 mod turns;
+mod world;
 use crate::{CallerAuthenticator, CallerSecret, Error};
 use arca_harness_api::{ServiceIdentity, UserId};
 use arca_t3::{T3Client, T3Error};
@@ -53,11 +66,28 @@ impl From<std::io::Error> for Failure {
 }
 impl From<T3Error> for Failure {
     fn from(e: T3Error) -> Self {
-        Self(match e {
-            T3Error::Rejected { .. } => "engine rejected the command",
-            T3Error::Protocol { .. } => "incompatible engine response",
-            _ => "engine connection failed",
-        })
+        match e {
+            T3Error::Rejected { summary, failure } => {
+                let message = failure
+                    .errors
+                    .iter()
+                    .find_map(|error| {
+                        ["detail", "reason", "message"].iter().find_map(|key| {
+                            error.raw[*key].as_str().filter(|value| !value.is_empty())
+                        })
+                    })
+                    .unwrap_or(&summary);
+                Self(Box::leak(
+                    message
+                        .chars()
+                        .take(400)
+                        .collect::<String>()
+                        .into_boxed_str(),
+                ))
+            }
+            T3Error::Protocol { .. } => Self("incompatible engine response"),
+            _ => Self("engine connection failed"),
+        }
     }
 }
 impl IntoResponse for Failure {
@@ -171,6 +201,8 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
     let update_state = app.clone();
     let reaper = idle::reap(app.clone());
+    let _due = asks::watch_due(app.clone());
+    let _notes = notes::spawn(app.clone());
     let routes = chat_router(app.clone());
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meetings::router(app.clone())?);
@@ -205,11 +237,20 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
 fn chat_router(app: App) -> Router {
     Router::new()
         .merge(briefing::routes::router())
+        .route("/v3/chats/sync", post(chat_sync::exchange))
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
-        .route("/v3/chat/providers", get(providers))
+        .route(
+            "/v3/chat/providers",
+            get(providers).post(admin::add_instance),
+        )
+        .route(
+            "/v3/chat/providers/{id}/instance",
+            get(admin::instance).post(admin::update_instance),
+        )
+        .route("/v3/chat/providers/t3/import", post(setup::import_t3))
         .route("/v3/chat/providers/{id}/{action}", post(setup::action))
         .route("/v3/chat/threads/{id}", get(detail))
         .route("/v3/chat/threads/{id}/work/{item}", get(work_output))
@@ -222,7 +263,36 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/questions/{request}",
             post(questions::answer),
         )
+        .route(
+            "/v3/chat/threads/{id}/questions/{request}/dismiss",
+            post(questions::dismiss),
+        )
+        .route(
+            "/v3/chat/threads/{id}/mcp-sign-in/{step}",
+            post(approvals::mcp_sign_in),
+        )
+        .route(
+            "/v3/chat/threads/{id}/approvals/{request}",
+            post(approvals::respond),
+        )
+        .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
         .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
+        .route(
+            "/v3/chat/threads/{id}/queue-resume",
+            post(runs::resume_queue),
+        )
+        .route("/v3/chat/threads/{id}/fork", post(runs::fork))
+        .route(
+            "/v3/chat/threads/{id}/subagents/{child}/stop",
+            post(runs::stop_subagent),
+        )
+        .route("/v3/chat/threads/{id}/notes", post(captain::post_note))
+        .route(
+            "/v3/chat/threads/{id}/move-to-worktree",
+            post(overlap::move_to_worktree),
+        )
+        .route("/v3/chat/captain/runs", post(captain::start_split))
         .route(
             "/v3/chat/attachments",
             post(turns::upload).layer(axum::extract::DefaultBodyLimit::max(
@@ -234,13 +304,24 @@ fn chat_router(app: App) -> Router {
             get(turns::attachment),
         )
         .route("/v3/chat/threads/{id}/delete", post(delete))
+        .route(
+            "/v3/chat/threads/{id}/to-project",
+            post(projects::from_thread),
+        )
         .route("/v3/chat/threads/{id}/manage", post(threads::manage))
         .route("/v3/chat/archived", get(threads::archived))
         .route("/v3/chat/search", get(threads::search))
         .route("/v3/gestures", post(gesture))
         .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))
+        .route("/v3/chat/projects/new", post(projects::create_new))
+        .route("/v3/chat/projects/clone", post(projects::clone_repo))
+        .route("/v3/chat/projects/{id}", post(projects::edit))
         .route("/v3/chat/projects/{id}/branches", get(projects::branches))
+        .route(
+            "/v3/chat/projects/{id}/worktrees/cleanup",
+            post(projects::cleanup_worktrees),
+        )
         .route(
             "/v3/chat/threads/{id}/workspace",
             get(projects::workspace_folder),
@@ -258,8 +339,19 @@ fn chat_router(app: App) -> Router {
             "/v3/chat/threads/{id}/runs/{run}/revert/{request}",
             get(checkpoints::status),
         )
+        .route(
+            "/v3/chat/threads/{id}/runs/{run}/rewind",
+            post(checkpoints::rewind_keep),
+        )
         .route("/v3/chat/threads/{id}/git", get(git::status).post(git::act))
         .route("/v3/chat/threads/{id}/git/branches", get(git::branches))
+        .route("/v3/chat/threads/{id}/git/live", get(git::live))
+        .route("/v3/chat/threads/{id}/pr", get(git::pull_request))
+        .route("/v3/chat/threads/{id}/review", get(git::review))
+        .route(
+            "/v3/chat/threads/{id}/review/commits",
+            get(git::review_commits),
+        )
         .route("/v3/chat/composer/files", get(composer::files))
         .route("/v3/chat/composer/commands", get(composer::commands))
         .route(
@@ -269,10 +361,62 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chat/files/markdown", get(projects::read_markdown))
         .route("/v3/chat/files/image", get(projects::read_image))
         .route("/v3/chat/files/open-editor", post(projects::open_file))
+        .route("/v3/chat/files/read", get(projects::read_file))
+        .route(
+            "/v3/chat/threads/{id}/renders/{file}",
+            get(projects::render_page),
+        )
+        .route("/v3/chat/files/entries", get(projects::entries))
+        .route("/v3/chat/files/find", get(projects::find))
+        .route("/v3/chat/files/grep", get(projects::grep))
+        .route("/v3/chat/editors", get(projects::editors))
+        .route(
+            "/v3/chat/settings",
+            get(admin::settings).post(admin::update_settings),
+        )
+        .route("/v3/chat/diagnostics", get(admin::diagnostics))
+        .route("/v3/chat/storage", get(ops::storage))
+        .route("/v3/chat/storage/cleanup", post(ops::run_cleanup))
+        .route("/v3/chat/usage", get(ops::usage))
+        .route("/v3/chat/usage/prices", post(ops::refresh_prices))
+        .route(
+            "/v3/chat/keybindings",
+            get(ops::keybindings).post(ops::set_keybinding),
+        )
+        .route(
+            "/v3/chat/secrets",
+            get(ops::secrets).post(ops::add_secret_provider),
+        )
+        .route("/v3/chat/secrets/check", post(ops::check_secret))
+        .route(
+            "/v3/chat/secrets/{id}/remove",
+            post(ops::remove_secret_provider),
+        )
+        .route(
+            "/v3/chat/agent-sessions",
+            get(ops::scan_sessions).post(ops::import_sessions),
+        )
+        .route("/v3/chat/acp", get(ops::acp_search).post(ops::acp_add))
+        .route(
+            "/v3/chat/projects/{id}/settings",
+            get(admin::project_settings).post(admin::update_project_settings),
+        )
+        .route(
+            "/v3/chat/threads/{id}/secrets/{item}",
+            post(admin::answer_secret),
+        )
         .route("/v3/chat/terminal/{id}/stream", get(terminal::stream))
         .route("/v3/chat/terminal/{id}/write", post(terminal::write))
         .route("/v3/chat/terminal/{id}/close", post(terminal::close))
         .route("/v3/chat/terminal/{id}/resize", post(terminal::resize))
+        .route("/v3/chat/terminal/{id}/actions", get(terminal::actions))
+        .route(
+            "/v3/chat/terminal/{id}/actions/import",
+            post(terminal::import_actions),
+        )
+        .route("/v3/chat/terminal/{id}/run", post(terminal::run))
+        .route("/v3/chat/terminal/{id}/clear", post(terminal::clear))
+        .route("/v3/chat/preview/servers", get(terminal::servers))
         .route(
             "/v3/chat/threads/{id}/open-editor",
             post(projects::open_editor),
@@ -282,8 +426,24 @@ fn chat_router(app: App) -> Router {
             idle::request,
         ))
         .route("/v3/chat/activity-days", get(activity_days))
+        .route("/v3/chat/world", get(world::list))
+        .route("/v3/chat/map", get(overlap::map))
+        .route(
+            "/v3/chat/captain/settings",
+            get(captain::settings).post(captain::update_settings),
+        )
         .route("/v3/brain/people", get(people))
-        .route("/v3/brain/promises", get(promise_counts))
+        .route("/v3/brain/promises", get(promise_counts).post(todos::add))
+        .route("/v3/brain/promises/{id}/state", post(todos::set_state))
+        .route("/v3/recaps", get(recaps::list))
+        .route(
+            "/v3/recaps/{id}",
+            axum::routing::put(recaps::put)
+                .layer(axum::extract::DefaultBodyLimit::max(recaps::BODY_LIMIT)),
+        )
+        .route("/v3/recaps/line", post(recaps::line))
+        .route("/v3/recaps/kept", get(recaps::kept))
+        .route("/v3/chat/asks", get(open_asks))
         .route("/v3/skills", get(skills))
         .route("/v3/memory", get(brain::index))
         .route("/v3/memory/sequence", get(brain::sequence))
@@ -291,6 +451,29 @@ fn chat_router(app: App) -> Router {
         .route("/v3/memory/writings", get(brain::writings))
         .route("/v3/memory/days", get(brain::days))
         .route("/v3/memory/entities/{id}", get(brain::entity))
+        .route("/v3/memory/documents", get(memory_import::documents))
+        .route("/v3/notes", get(notes::list))
+        .route("/v3/notes/search", get(notes::search))
+        .route("/v3/notes/sync", post(notes::sync))
+        .route(
+            "/v3/notes/{id}",
+            get(notes::read)
+                .post(notes::save)
+                .layer(axum::extract::DefaultBodyLimit::max(notes::BODY_LIMIT)),
+        )
+        .route("/v3/notes/{id}/settle", post(notes::settle))
+        .route("/v3/notes/{id}/delete", post(notes::delete))
+        .route("/v3/notes/{id}/sorting/undo", post(notes::undo))
+        .route(
+            "/v3/memory/import",
+            get(memory_import::status).post(memory_import::start),
+        )
+        .route("/v3/memory/import/scan", get(memory_import::scan))
+        .route("/v3/memory/import/cancel", post(memory_import::cancel))
+        .route(
+            "/v3/memory/import/slack/connect",
+            post(memory_import::connect_slack),
+        )
         .with_state(app.clone())
         .merge(crate::connectors::router(
             app.state.join("brain.sqlite3"),
@@ -392,6 +575,14 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
         },
     };
     let mut rows = rows;
+    for phone in chat_sync::sidebar(&s.state)? {
+        if !rows.iter().any(|row| row["id"] == phone["id"])
+            && let Some(id) = phone["id"].as_str()
+            && !chat_sync::has_engine_thread(&s.state, id)?
+        {
+            rows.push(phone);
+        }
+    }
     if let Some(row) = briefing_row {
         rows.push(row);
     }
@@ -408,8 +599,19 @@ async fn cache_threads(s: &Service, engine: &Engine) -> Result<Vec<Value>> {
     std::fs::rename(tmp, cache)?;
     Ok(rows)
 }
+/// A thread the app made (64 hex) or one imported from another agent (`import:claudeAgent:<uuid>`).
 fn valid_thread_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    let imported = id.strip_prefix("import:").is_some_and(|rest| {
+        rest.split_once(':').is_some_and(|(driver, session)| {
+            matches!(driver, "claudeAgent" | "codex" | "pi")
+                && session.len() <= 96
+                && !session.is_empty()
+                && session
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+    });
+    imported || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 /// Sidebar rows from engine thread shells, without the private memory thread.
 fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
@@ -426,14 +628,31 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         .filter(|t| {
             t["id"]
                 .as_str()
-                .is_some_and(|id| id.len() == 64 && hidden != Some(id))
+                .is_some_and(|id| valid_thread_id(id) && hidden != Some(id))
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
+            if let (Some(row), Some(state)) =
+                (row.as_object_mut(), threads::shell_state(t).as_object())
+            {
+                row.extend(state.clone());
+            }
             if let Some(count) = t["visibleItemCount"].as_u64() {
                 row["empty"] = json!(count == 0 && t["latestRunId"].is_null());
             }
             row["system"] = json!(t["createdBy"] == "system");
+            // The newest visible message in one line (the notch's main chat row).
+            if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
+                row["lastLine"] = json!(
+                    captain::strip_context(text)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(160)
+                        .collect::<String>()
+                );
+            }
             if t["title"].as_str().is_none_or(|title| {
                 matches!(
                     title.trim().to_ascii_lowercase().as_str(),
@@ -442,7 +661,8 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
             }) && let Some(text) = t["latestVisibleMessage"]["text"].as_str()
             {
                 row["title"] = json!(
-                    text.split_whitespace()
+                    captain::strip_context(text)
+                        .split_whitespace()
                         .collect::<Vec<_>>()
                         .join(" ")
                         .chars()
@@ -537,10 +757,18 @@ fn thread(t: &Value, p: &Value) -> Value {
         .flatten()
         .filter_map(work_item)
         .collect::<Vec<_>>();
-    json!({"activeRunId":active_run(p).and_then(|r|r["id"].as_str()),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
+    let active = active_run(p);
+    json!({"activeRunId":active.and_then(|r|r["id"].as_str()),"activeRunStartedAt":active.and_then(|r|r["startedAt"].as_str().or_else(|| r["requestedAt"].as_str())),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
 fn message(m: &Value) -> Value {
-    let mut row = json!({"id":m["id"],"role":m["role"],"markdown":m["text"],"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    let text = m["text"]
+        .as_str()
+        .map_or(m["text"].clone(), |t| json!(captain::strip_context(t)));
+    let mut row = json!({"id":m["id"],"role":m["role"],"markdown":text,"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
+    // Arca's own follow-up on unfinished asks: a user-role message nobody typed.
+    if m["role"] == "user" && m["createdBy"] == "system" && m["creationSource"] == "server" {
+        row["sender"] = json!("arca");
+    }
     if let Some(files) = m["attachments"].as_array().filter(|a| !a.is_empty()) {
         row["attachments"] = files
             .iter()
@@ -567,6 +795,18 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         Some(s) => json!(s.chars().take(400).collect::<String>()),
         None => v.clone(),
     };
+    // A to-do list keeps its steps so the work log can show them, not just how many there are.
+    let steps = (kind == "todo_list").then(|| {
+        json!(
+            i["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(40)
+                .map(|s| json!({"text":clip(&s["text"]),"status":s["status"]}))
+                .collect::<Vec<_>>()
+        )
+    });
     let command = kind == "command_execution";
     // The engine withholds command output from thread snapshots and live events and sets
     // `outputOmitted`; `work_output` reads it when the row opens. Commands stay whole.
@@ -577,8 +817,9 @@ pub(super) fn work_item(i: &Value) -> Option<Value> {
         "detail":if command { detail } else { clip(&detail) },"exitCode":i["exitCode"],
         "hasOutput":has_output,
         "additions":i["additions"],"deletions":i["deletions"],
-        "childThreadId":i["childThreadId"],"result":clip(&i["result"]),
+        "childThreadId":i["childThreadId"],"result":clip(&i["result"]),"steps":steps,
         "startedAt":i["startedAt"],"completedAt":i["completedAt"],
+        "htmlRender":projects::html_render(i),
     }))
 }
 /// The suffix T3 appends to text it cut for transport. Its single-item read keeps the first
@@ -623,8 +864,29 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         return Ok(Json(briefing::detail_view(&s.briefing)?));
     }
     s.require_visible(&id)?;
+    let phone = chat_sync::phone_messages(&s.state, &id)?;
+    if !phone.is_empty() && !chat_sync::has_engine_thread(&s.state, &id)? {
+        let mut view = chat_sync::sidebar(&s.state)?
+            .into_iter()
+            .find(|r| r["id"] == id)
+            .ok_or(Failure("unknown chat"))?;
+        view["messages"] = json!(phone);
+        return Ok(Json(view));
+    }
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    if !phone.is_empty() {
+        let rows = view["messages"]
+            .as_array_mut()
+            .ok_or(Failure("invalid thread messages"))?;
+        rows.extend(phone);
+        rows.sort_by(|a, b| {
+            a["createdAt"]
+                .as_str()
+                .cmp(&b["createdAt"].as_str())
+                .then(a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+    }
     let receipts = s
         .memory
         .store
@@ -643,13 +905,26 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["missingChanges"] = json!(false);
         view["checkpointTurns"] = json!([]);
     }
+    let memory = s.memory.clone();
+    let thread_id = id.clone();
+    view["asks"] = tokio::task::spawn_blocking(move || memory.thread_asks(&thread_id))
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .unwrap_or_else(|| json!([]));
+    view["pendingSecrets"] = admin::pending_secrets(&p);
     view["pendingQuestions"] = json!(
         questions::pending(&p)
             .map(|item| json!({"requestId":item["requestId"], "questions":item["questions"]}))
             .collect::<Vec<_>>()
     );
+    view["pendingApprovals"] = json!(approvals::for_thread(&s, &p).await);
+    view["mcpSignIns"] = json!(approvals::mcp_notices(&p));
+    runs::annotate(&mut view, &p);
     view["reactions"] = reaction_state(receipts);
     view["plan"] = threads::active_plan(&p);
+    view["notes"] = captain::notes_view(&s, &id);
+    captain::label_notes(&mut view);
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()
@@ -743,13 +1018,23 @@ pub(super) struct Selection {
     /// A new worktree starts from this local branch; unset means the project's current branch.
     #[serde(default, rename = "baseRef")]
     base_ref: Option<String>,
+    /// Reuse this existing worktree of the project instead of making a new one.
+    #[serde(default, rename = "worktreePath")]
+    worktree_path: Option<String>,
     /// "plan" asks the agent for a plan before it changes anything; "default" runs normally.
     #[serde(rename = "interactionMode")]
     interaction: Option<String>,
     /// The proposed plan this turn carries out ("Run this plan").
     #[serde(rename = "sourcePlanId")]
     source_plan: Option<String>,
+    /// Starts a new provider session without the thread's earlier context (`/clear`).
+    #[serde(default, rename = "freshContext")]
+    fresh_context: bool,
+    /// Sent from Arca's main chat: the turn gets the thread map and may propose a split.
+    #[serde(default)]
+    captain: bool,
 }
+
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
     // The pin starts background provider probes. Wait only on explicit chat actions.
@@ -797,18 +1082,38 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
     let (model, mode) = choose(&rpc, &sel).await?;
+    // A folder another thread already works in gets this chat its own worktree (Settings can turn it off).
+    let auto_worktree = sel.workspace.as_deref() != Some("worktree")
+        && sel.worktree_path.is_none()
+        && match sel.project.as_deref() {
+            Some(project) => {
+                captain::worktree_when_busy(&s) && overlap::folder_busy(&s, project).await
+            }
+            None => false,
+        };
     let (project, strategy) = projects::workspace(
         &s,
         &rpc,
         sel.project.as_deref(),
-        sel.workspace.as_deref() == Some("worktree"),
+        sel.workspace.as_deref() == Some("worktree") || auto_worktree,
         sel.base_ref.as_deref(),
+        sel.worktree_path.as_deref(),
     )
     .await?;
     let id = random_id();
     let v=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await?;
+    // A new worktree is made and bound after launch returns; a message sent before that would start
+    // in no folder and be cut off when the engine binds it. Reply once the thread has its worktree.
+    let mut projection = v["projection"].clone();
+    if strategy["type"] == "worktree" {
+        projection = overlap::bound_worktree(&s, &id, projection).await?;
+    }
     let _rows = list(State(s)).await?;
-    Ok(Json(thread(&v["projection"]["thread"], &v["projection"])))
+    let mut view = thread(&projection["thread"], &projection);
+    if auto_worktree {
+        view["autoWorktree"] = json!(true);
+    }
+    Ok(Json(view))
 }
 
 fn gesture_hash(body: &Value) -> String {
@@ -943,18 +1248,29 @@ async fn people(State(s): State<App>) -> Result<Json<Value>> {
     )))
 }
 
-/// How many promises the local brain holds in each state: the Insights progress line.
+/// How many promises the local brain holds in each state: the Insights progress line. Asks the
+/// user gave Arca are counted apart: kept, and missed (still open past their due date).
 async fn promise_counts(State(s): State<App>) -> Result<Json<Value>> {
-    let promises = s
-        .memory
-        .store
-        .list_promises(None)
-        .map_err(|_| Failure("could not read the local brain"))?;
+    let read = |_| Failure("could not read the local brain");
+    let mut promises = s.memory.store.list_promises(None).map_err(read)?;
+    promises.retain(|p| p.promisor_id != s.memory.arca);
     let count = |status| promises.iter().filter(|p| p.status == status).count();
     use arca_brain::PromiseStatus::*;
+    let (kept, missed) = s.memory.ask_score(brain::now_ms()).map_err(read)?;
     Ok(Json(
-        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed)}),
+        json!({"open":count(Open),"done":count(Done),"broken":count(Broken),"snoozed":count(Snoozed),
+               "asks":{"kept":kept,"missed":missed}}),
     ))
+}
+
+/// Arca's open asks across every chat, for Quests.
+async fn open_asks(State(s): State<App>) -> Result<Json<Value>> {
+    let memory = s.memory.clone();
+    tokio::task::spawn_blocking(move || memory.open_asks())
+        .await
+        .map_err(|_| Failure("could not read the local brain"))?
+        .map(Json)
+        .map_err(|_| Failure("could not read the local brain"))
 }
 
 /// The built-in skill catalog (ported from the Swift app), bilingual.
@@ -965,6 +1281,14 @@ async fn skills() -> Json<Value> {
 #[cfg(test)]
 mod work_tests {
     use super::*;
+
+    #[test]
+    fn chat_selection_allows_a_signed_in_custom_endpoint_by_default() {
+        // Claude through the user's own gateway reports subscription=false. Requiring a
+        // subscription by default refused every chat turn on such Macs (seen 2026-12-04).
+        let selection: Selection = serde_json::from_value(json!({})).unwrap();
+        assert!(!selection.subscription_only);
+    }
 
     #[test]
     fn reopening_folds_stored_reaction_operations_in_order() {
@@ -1020,6 +1344,38 @@ mod work_tests {
     }
 
     #[test]
+    fn imported_threads_are_valid_but_nothing_else_with_a_colon_is() {
+        assert!(valid_thread_id(&"a".repeat(64)));
+        assert!(valid_thread_id(
+            "import:claudeAgent:11111111-2222-4333-8444-555555555555"
+        ));
+        assert!(valid_thread_id("import:codex:abc_123"));
+        for bad in [
+            "",
+            "import:",
+            "import:grok:abc",
+            "import:codex:",
+            "import:codex:a/b",
+            "import:codex:../x",
+            "other:claudeAgent:abc",
+            &"g".repeat(64),
+        ] {
+            assert!(!valid_thread_id(bad), "{bad}");
+        }
+        let shell = json!({"projects":[],"threads":[{"id":"import:claudeAgent:abc-1","title":"Add a README"},{"id":"nope","title":"x"}]});
+        let rows = shell_rows(&shell, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "import:claudeAgent:abc-1");
+        assert!(rows[0]["lastLine"].is_null());
+        let shell = json!({"projects":[],"threads":[{"id":"a".repeat(64),"title":"Main",
+            "latestVisibleMessage":{"text":"  all   done\nwith the  thing ","role":"assistant"}}]});
+        assert_eq!(
+            shell_rows(&shell, None).unwrap()[0]["lastLine"],
+            "all done with the thing"
+        );
+    }
+
+    #[test]
     fn work_rows_keep_tools_and_drop_conversation() {
         let cmd = json!({"id":"i1","runId":"r1","type":"command_execution","title":"Ran","status":"completed",
             "input":"ls -la","output":"x".repeat(900),"exitCode":0});
@@ -1035,6 +1391,21 @@ mod work_tests {
                 .unwrap();
         assert_eq!(agent["detail"].as_str().unwrap().len(), 400);
         assert_eq!(agent["childThreadId"], "c");
+    }
+
+    #[test]
+    fn a_todo_row_carries_its_steps_in_order() {
+        let row = work_item(&json!({"id":"t","type":"todo_list","status":"running","steps":[
+            {"id":"1","text":"Read the code","status":"completed"},{"id":"2","text":"Write the fix","status":"running"}]})).unwrap();
+        assert_eq!(row["detail"], 2);
+        assert_eq!(
+            row["steps"],
+            json!([{"text":"Read the code","status":"completed"},{"text":"Write the fix","status":"running"}])
+        );
+        assert!(
+            work_item(&json!({"id":"c","type":"command_execution","input":"ls"})).unwrap()["steps"]
+                .is_null()
+        );
     }
 
     #[test]

@@ -1,21 +1,34 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { AgentSkillLinks, ChatProject, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
+import "../styles/settings-admin.css";
+import "../styles/agent-skills.css";
 
 type Props = {
   api: DesktopData["agentSkillLinks"];
   projects: ChatProject[];
   initialProjectId?: string;
-  focus?: boolean;
 };
 
 type Preview = { projectId: string; result: AgentSkillLinks | "error" };
 
-export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
+/** Settings → Agent Skills: loads the projects, then shows one project's skills. */
+export function AgentSkillsPage({ data, initialProjectId }: { data: DesktopData; initialProjectId?: string }) {
   const { t } = useLanguage();
-  const headingId = useId();
+  const [projects, setProjects] = useState<ChatProject[]>();
+  useEffect(() => {
+    let current = true;
+    void data.listProjects?.().then((list) => { if (current) setProjects(list); }, () => { if (current) setProjects([]); });
+    return () => { current = false; };
+  }, [data]);
+  if (!projects) return <section className="sa-section"><p className="sa-note" role="status">{t("loading")}</p></section>;
+  return <AgentSkills api={data.agentSkillLinks} projects={projects} initialProjectId={initialProjectId} />;
+}
+
+/** A project's Codex skills beside their Claude Code paths. Nothing is linked until Link is pressed on one skill. */
+export function AgentSkills({ api, projects, initialProjectId }: Props) {
+  const { t } = useLanguage();
   const pickerId = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
   const [selected, setSelected] = useState(initialProjectId ?? "");
   const project = projects.find(({ id }) => id === selected);
   const projectId = project?.id ?? "";
@@ -27,16 +40,6 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkedName, setLinkedName] = useState<string | null>(null);
   const result = preview?.projectId === projectId ? preview.result : null;
-
-  // `/agent-skills` brings the section into view once its preview is in, since the rows set the page height.
-  const reveal = useRef(Boolean(focus));
-  const settled = !api || !projectId || result !== null;
-  useEffect(() => {
-    if (!reveal.current || !settled || !heading.current) return;
-    reveal.current = false;
-    if (document.activeElement === document.body) heading.current.focus({ preventScroll: true });
-    heading.current.scrollIntoView?.({ block: "start" });
-  }, [settled]);
 
   useEffect(() => {
     if (!api || !projectId) return;
@@ -57,7 +60,7 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
       const result = await api.link(projectId, name);
       const status = result.skills.find((skill) => skill.name === name)?.status;
       if (status && status !== "ready" && document.activeElement === button) {
-        button.closest(".world-agent-skill-head")?.querySelector("h4")?.focus({ preventScroll: true });
+        button.closest(".agent-skill-head")?.querySelector("h3")?.focus({ preventScroll: true });
       }
       if (status === "linked") setLinkedName(name);
       setPreview((previous) => {
@@ -76,59 +79,56 @@ export function AgentSkills({ api, projects, initialProjectId, focus }: Props) {
   }
 
   return (
-    <section className="world-agent-skills" aria-labelledby={headingId}>
+    <section className="sa-section agent-skills" aria-label={t("agentSkills")}>
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {linkedName && t("worldAgentSkillsLinkedName").replace("{name}", () => linkedName)}
+        {linkedName && t("agentSkillsLinkedName").replace("{name}", () => linkedName)}
       </div>
-      <div className="world-agent-skills-header">
-        <div>
-          <h3 ref={heading} id={headingId} tabIndex={-1}>{t("worldAgentSkills")}</h3>
-          {api && <p className="connect-note">{t("worldAgentSkillsDetail")}</p>}
-        </div>
-        {api && projects.length > 0 && <div className="world-agent-skills-project">
-          <label htmlFor={pickerId}>{t("worldAgentSkillsProject")}</label>
+      {api && <p className="sa-note">{t("agentSkillsDetail")}</p>}
+      {api && projects.length > 0 && <>
+        <div className="sa-field">
+          <label htmlFor={pickerId}>{t("agentSkillsProject")}</label>
           <select id={pickerId} value={projectId} disabled={linking !== null} aria-describedby={project ? `${pickerId}-path` : undefined} onChange={(event) => {
             setSelected(event.currentTarget.value);
             setPreview(null);
             setLinkError(null);
             setLinkedName(null);
           }}>
-            <option value="">{t("worldAgentSkillsChooseProject")}</option>
+            <option value="">{t("agentSkillsChooseProject")}</option>
             {projects.map(({ id, title, workspaceRoot }) => <option key={id} value={id}>
               {(titleCounts.get(title) ?? 0) > 1 ? `${title} (${workspaceRoot})` : title}
             </option>)}
           </select>
-          {project && <code id={`${pickerId}-path`}><bdi>{project.workspaceRoot}</bdi></code>}
-        </div>}
-      </div>
-      {!api ? <p className="connect-note">{t("worldAgentSkillsUnavailable")}</p>
-        : projects.length === 0 ? <p className="connect-note">{t("worldAgentSkillsNoProjects")}</p>
-          : projectId && (result === null ? <p className="connect-note" role="status">{t("worldAgentSkillsLoading")}</p>
-            : result === "error" ? <div className="world-agent-skills-error">
-              <p className="connect-note" role="alert">{t("worldAgentSkillsPreviewFailed")}</p>
-              <button className="world-try" type="button" onClick={() => {
+        </div>
+        {project && <code className="agent-skills-root" id={`${pickerId}-path`}><bdi>{project.workspaceRoot}</bdi></code>}
+      </>}
+      {!api ? <p className="sa-note">{t("agentSkillsUnavailable")}</p>
+        : projects.length === 0 ? <p className="sa-note">{t("agentSkillsNoProjects")}</p>
+          : projectId && (result === null ? <p className="sa-note" role="status">{t("agentSkillsLoading")}</p>
+            : result === "error" ? <div className="agent-skills-retry">
+              <p className="sa-note" role="alert">{t("agentSkillsPreviewFailed")}</p>
+              <button className="button" type="button" onClick={() => {
                 setPreview(null);
                 setAttempt((value) => value + 1);
               }}>{t("tryAgain")}</button>
             </div> : <>
-              {result.partial && <p className="connect-note" role="status">{t("worldAgentSkillsPartial")}</p>}
-              {result.truncated && <p className="connect-note" role="status">{t("worldAgentSkillsTruncated")}</p>}
-              {result.skills.length === 0 ? (!result.partial && !result.truncated && <p className="connect-note" role="status">{t("worldAgentSkillsEmpty")}</p>)
-              : <ul className="world-agent-skills-list">{result.skills.map(({ name, source, target, status }) => (
-                <li className="world-agent-skill" key={name}>
-                  <div className="world-agent-skill-head">
-                    <h4 tabIndex={-1}><bdi>{name}</bdi></h4>
-                    {status === "ready" ? <button className="world-try" type="button" disabled={linking !== null && linking !== name} aria-disabled={linking === name || undefined}
-                      aria-label={t(linking === name ? "worldAgentSkillsLinkingName" : "worldAgentSkillsLinkName").replace("{name}", () => name)}
-                      onClick={(event) => void link(name, event.currentTarget)}>{t(linking === name ? "worldAgentSkillsLinking" : "worldAgentSkillsLink")}</button>
-                      : <span className="world-agent-skill-status" data-state={status}>{t(status === "linked" ? "worldAgentSkillsLinked" : "worldAgentSkillsConflict")}</span>}
+              {result.partial && <p className="sa-note" role="status">{t("agentSkillsPartial")}</p>}
+              {result.truncated && <p className="sa-note" role="status">{t("agentSkillsTruncated")}</p>}
+              {result.skills.length === 0 ? (!result.partial && !result.truncated && <p className="sa-note" role="status">{t("agentSkillsEmpty")}</p>)
+              : <ul className="agent-skills-list">{result.skills.map(({ name, source, target, status }) => (
+                <li className="agent-skill" key={name}>
+                  <div className="agent-skill-head">
+                    <h3 tabIndex={-1}><bdi>{name}</bdi></h3>
+                    {status === "ready" ? <button className="button" type="button" disabled={linking !== null && linking !== name} aria-disabled={linking === name || undefined}
+                      aria-label={t(linking === name ? "agentSkillsLinkingName" : "agentSkillsLinkName").replace("{name}", () => name)}
+                      onClick={(event) => void link(name, event.currentTarget)}>{t(linking === name ? "agentSkillsLinking" : "agentSkillsLink")}</button>
+                      : <span className="agent-skill-status" data-state={status}>{t(status === "linked" ? "agentSkillsLinked" : "agentSkillsConflict")}</span>}
                   </div>
-                  <dl className="world-agent-skill-paths">
-                    <dt>{t("worldAgentSkillsCodex")}</dt><dd><code><bdi>{source}</bdi></code></dd>
-                    <dt>{t("worldAgentSkillsClaudeCode")}</dt><dd><code><bdi>{target}</bdi></code></dd>
+                  <dl className="agent-skill-paths">
+                    <dt>{t("agentSkillsCodex")}</dt><dd><code><bdi>{source}</bdi></code></dd>
+                    <dt>{t("agentSkillsClaudeCode")}</dt><dd><code><bdi>{target}</bdi></code></dd>
                   </dl>
-                  {status === "conflict" && <p className="connect-note">{t("worldAgentSkillsConflictDetail")}</p>}
-                  {linkError === name && <p className="connect-note" role="alert">{t("worldAgentSkillsLinkFailed")}</p>}
+                  {status === "conflict" && <p className="sa-note">{t("agentSkillsConflictDetail")}</p>}
+                  {linkError === name && <p className="sa-note" role="alert">{t("agentSkillsLinkFailed")}</p>}
                 </li>
               ))}</ul>}</>)}
     </section>

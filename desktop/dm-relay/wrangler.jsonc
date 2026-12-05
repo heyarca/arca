@@ -1,0 +1,14 @@
+{
+  // NOT DEPLOYED. Deploying needs Min's approval and a Cloudflare account choice (see README.md).
+  "name": "arca-dm-relay",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-02-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "IDENTITY_ORIGIN": "https://arca-the-zone-bio.vercel.app" },
+  "durable_objects": { "bindings": [
+    { "name": "CONVERSATIONS", "class_name": "Conversation" },
+    { "name": "KEYS", "class_name": "KeyBox" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Conversation", "KeyBox"] }]
+}

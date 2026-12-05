@@ -2,12 +2,13 @@
 import ArcaVoiceKit
 import Foundation
 import Network
+import SwiftData
 import SwiftUI
 import UserNotifications
 
-private enum RelayError: Error { case offline, signedOut }
+enum RelayError: Error { case offline, signedOut }
 
-private struct RelayMessage: Codable, Identifiable {
+struct RelayMessage: Codable, Identifiable {
     let id: String
     let role: String
     var text: String
@@ -16,7 +17,7 @@ private struct RelayMessage: Codable, Identifiable {
     var workSteps: PhoneWorkSteps?
 }
 
-private struct RelayFrame: Codable {
+struct RelayFrame: Codable {
     let type: String
     let request: String
     var thread: String?
@@ -30,6 +31,15 @@ private struct RelayFrame: Codable {
     var data: String?
     var threads: [RelayThread]?
     var messages: [RelayMessage]?
+    var pendingApprovals: [RelayApproval]?
+    var approvals: [RelayApproval]?
+    var approval: String?
+    var decision: String?
+    var child: String?
+    /// Runs this phone starts keep approvals pending for its cards instead of declining them.
+    var approvalCards: Bool?
+    var title: String?
+    var threadId: String?
 }
 
 struct RelayDestination: Identifiable, Equatable {
@@ -38,12 +48,14 @@ struct RelayDestination: Identifiable, Equatable {
     let account: String?
     let id: UUID
     let initialDraft: String
+    var title: String?
 
-    init(host: String, thread: String?, account: String?, initialDraft: String = "") {
+    init(host: String, thread: String?, account: String?, initialDraft: String = "", title: String? = nil) {
         self.host = host
         self.thread = thread
         self.account = account
         self.initialDraft = initialDraft
+        self.title = title
         id = UUID()
     }
 }
@@ -57,6 +69,7 @@ final class PhoneRelay {
     private var registeredCredential: String?
     private var currentAccount: String?
     private var pending: RelayDestination?
+    var hasPendingRoute: Bool { pending != nil }
     private static var origin: URL? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "ArcaPhoneRelayURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host != nil else { return nil }
@@ -144,40 +157,137 @@ final class PhoneRelay {
         return try JSONDecoder().decode([String].self, from: bytes)
     }
 
-    func connection(host: String) throws -> URLSessionWebSocketTask {
+    func connection(host: String, libraryAccount: String? = nil, allowsCellular: Bool = false) throws -> URLSessionWebSocketTask {
         guard let credential = ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
         var req = try request("phone", credential: credential)
         guard var url = URLComponents(url: req.url!, resolvingAgainstBaseURL: false) else { throw RelayError.offline }
         url.scheme = "wss"
         url.queryItems = [URLQueryItem(name: "host", value: host)]
         req.url = url.url
+        if let libraryAccount {
+            req.setValue(libraryAccount, forHTTPHeaderField: "x-expected-account")
+            req.allowsCellularAccess = allowsCellular
+        }
         let task = URLSession.shared.webSocketTask(with: req)
         task.resume()
         return task
     }
-}
+    /// One library request and its reply on an open phone socket.
+    private static func exchange(_ socket: URLSessionWebSocketTask, _ collection: String, _ body: [String: Any],
+                                 check: () throws -> Void) async throws -> [String: Any] {
+        try check()
+        let id = UUID().uuidString
+        let bytes = try JSONSerialization.data(withJSONObject: ["type":"librarySync","request":id,
+            "collection":collection,"body":body] as [String:Any])
+        guard bytes.count <= 256 * 1024 else { throw RelayError.offline }
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(15))
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        defer { deadline.cancel() }
+        try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
+        let response = try await socket.receive()
+        try check()
+        guard case .string(let raw) = response, raw.utf8.count <= 256 * 1024,
+              let frame = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String:Any],
+              frame["request"] as? String == id, frame["type"] as? String == "libraryResult",
+              let result = frame["body"] as? [String:Any] else { throw RelayError.offline }
+        return result
+    }
 
-struct PhoneRelayHosts: View {
-    let hosts: [String]
-    var body: some View {
-        ForEach(hosts, id: \.self) { host in
-            Button {
-                PhoneRelay.shared.destination = RelayDestination(host: host, thread: nil, account: nil)
-            } label: {
-                Label(hosts.count == 1 ? L("내 Mac 대화", "Chats on my Mac") : "Mac · " + host.suffix(6), systemImage: "desktopcomputer")
-                    .font(.headline).padding(.horizontal, 20).padding(.vertical, 8)
-            }.buttonStyle(.plain)
+    /// Trade notes with the Mac this phone writes notes with, over any network (they are small
+    /// text, unlike meeting audio). The first Mac seen becomes that Mac.
+    // ponytail: one Mac per phone; a second Mac's notes need a per-host base, add when someone has two.
+    func syncNotes(_ store: NoteStore) async throws {
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              let credential = ArcaCloudAccount.storedToken else { return }
+        let key = "phoneNotesHost.v1"
+        let online = try await hosts(timeout: 5)
+        let saved = AccountDefaults.string(key)
+        guard let host = saved.map({ online.contains($0) ? $0 : nil }) ?? online.sorted().first else { return }
+        AccountDefaults.set(host, for: key)
+        var identity = try request("identity", credential: credential)
+        identity.timeoutInterval = 5
+        guard let owner = try JSONDecoder().decode([String: String].self, from: await data(identity))["account"] else { return }
+        let socket = try connection(host: host, libraryAccount: owner, allowsCellular: true)
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        let check = {
+            try Task.checkCancellation()
+            guard ArcaCloudAccount.storedToken == credential,
+                  AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+        }
+        try await NoteSync.run(store: store) { body in try await Self.exchange(socket, "notes", body, check: check) }
+    }
+
+    private(set) var libraryScope: String?
+    private let libraryPath = NWPathMonitor()
+    private var libraryLoop: Task<Void, Never>?
+    private var librarySocket: URLSessionWebSocketTask?
+
+    func configureLibrary(_ container: ModelContainer) {
+        libraryPath.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self else { return }
+                self.libraryLoop?.cancel()
+                self.librarySocket?.cancel(with: .goingAway, reason: nil)
+                guard path.status == .satisfied, path.usesInterfaceType(.wifi) else { return }
+                self.libraryLoop = Task { @MainActor in
+                    while !Task.isCancelled {
+                        try? await self.syncLibraries(container.mainContext)
+                        try? await Task.sleep(for: .seconds(30))
+                    }
+                }
+            }
+        }
+        libraryPath.start(queue: DispatchQueue(label: "app.heyarca.library-wifi"))
+    }
+
+    private func syncLibraries(_ context: ModelContext) async throws {
+        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+              let credential = ArcaCloudAccount.storedToken else { return }
+        func check() throws {
+            try Task.checkCancellation()
+            guard libraryPath.currentPath.usesInterfaceType(.wifi),
+                  ArcaCloudAccount.storedToken == credential,
+                  AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+        }
+        var identity = try request("identity", credential: credential)
+        identity.allowsCellularAccess = false
+        let bytes = try await data(identity)
+        try check()
+        guard let owner = try JSONDecoder().decode([String:String].self, from: bytes)["account"] else { return }
+        // A local SwiftData store may only replicate under its first authenticated cloud owner.
+        let key = "phoneLibraryCloudOwner.v1"
+        guard AccountDefaults.string(key).map({ $0 == owner }) ?? true else { throw RelayError.signedOut }
+        AccountDefaults.set(owner, for: key)
+        var discovery = try request("hosts", credential: credential)
+        discovery.allowsCellularAccess = false
+        discovery.setValue(owner, forHTTPHeaderField: "x-expected-account")
+        let hosts = try JSONDecoder().decode([String].self, from: await data(discovery))
+        for host in Set(hosts).sorted() {
+            try check()
+            let socket = try connection(host: host, libraryAccount: owner)
+            libraryScope = owner + "." + host
+            librarySocket = socket
+            defer { if librarySocket === socket { libraryScope = nil }; socket.cancel(with: .goingAway, reason: nil) }
+            func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
+                try await Self.exchange(socket, collection, body, check: check)
+            }
+            try? await MeetingLibrarySync.run(context: context, scope: owner + "." + host) { try await exchange("meetings", $0) }
+            try check()
+            try? await ChatLibrarySync.run(context: context) { try await exchange("chats", $0) }
         }
     }
+
 }
 
-private struct RelayAttachment: Codable, Identifiable {
+struct RelayAttachment: Codable, Identifiable {
     let id: String
     let type: String
     let name: String
 }
 
-private enum RelayAnswer: Codable, Equatable {
+enum RelayAnswer: Codable, Equatable {
     case text(String)
     case choices([String])
 
@@ -196,7 +306,7 @@ private enum RelayAnswer: Codable, Equatable {
     }
 }
 
-private struct RelayQuestion: Codable, Identifiable {
+struct RelayQuestion: Codable, Identifiable {
     struct Option: Codable {
         let label: String
         let value: String?
@@ -217,13 +327,13 @@ private struct RelayQuestion: Codable, Identifiable {
     }
 }
 
-private struct RelayQuestionSet: Codable, Identifiable {
+struct RelayQuestionSet: Codable, Identifiable {
     let requestId: String
     let questions: [RelayQuestion]
     var id: String { requestId }
 }
 
-private struct PhoneQuestionCard: View {
+struct PhoneQuestionCard: View {
     let item: RelayQuestionSet
     let busy: Bool
     let failed: Bool
@@ -283,314 +393,4 @@ private struct PhoneQuestionCard: View {
 }
 
 
-struct PhoneRelayChat: View {
-    let route: RelayDestination
-    let sendOnIPhone: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    @State private var threads: [RelayThread] = []
-    @State private var selected: RelayThread?
-    @State private var messages: [RelayMessage] = []
-    @State private var questions: [RelayQuestionSet] = []
-    @State private var draft = ""
-    @State private var streaming = false
-    @State private var ready = false
-    @State private var retrying = false
-    @State private var stopped = false
-    @State private var generation = 0
-    @State private var socket: URLSessionWebSocketTask?
-    @State private var activeRequest = ""
-    @State private var answering: [String: String] = [:]
-    @State private var failedAnswers = Set<String>()
-    @State private var previews: [String: Data] = [:]
-    @State private var fetching: [String: String] = [:]
-    @State private var waiting: [String] = []
-    @State private var failedFiles = Set<String>()
-    @State private var ownerCredential: String?
-
-    init(route: RelayDestination, sendOnIPhone: @escaping (String) -> Void = { _ in }) {
-        self.route = route
-        self.sendOnIPhone = sendOnIPhone
-        _draft = State(initialValue: route.initialDraft)
-        _selected = State(initialValue: route.thread.map { RelayThread(id: $0, title: L("Mac 대화", "Mac chat")) })
-        _ownerCredential = State(initialValue: ArcaCloudAccount.storedToken)
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if stopped {
-                    ContentUnavailableView {
-                        Label(L("Mac에 연결할 수 없어요", "Mac unavailable"), systemImage: "desktopcomputer")
-                    } actions: {
-                        Button(L("다시 시도", "Try again")) { navigate(to: selected) }
-                    }
-                } else {
-                    if !ready {
-                        HStack {
-                            ProgressView()
-                            Text(retrying ? L("Mac에 다시 연결하는 중", "Reconnecting to Mac") : L("Mac에 연결하는 중", "Connecting to Mac"))
-                        }.font(.footnote).padding(8)
-                    }
-                    if selected == nil { threadList } else { conversation }
-                }
-                if stopped || retrying || (ready && selected == nil && threads.isEmpty) {
-                    Button(L("이 iPhone에서 대화", "Chat on this iPhone")) {
-                        fallbackToIPhone()
-                    }
-                    .padding()
-                }
-            }
-            .navigationTitle(selected?.title ?? L("내 Mac 대화", "Chats on my Mac"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L("닫기", "Close")) { dismiss() } }
-                if selected != nil {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(L("목록", "Threads")) { navigate(to: nil) }
-                    }
-                }
-            }
-        }
-        .task(id: "\(generation)/\(phase == .active)") {
-            if phase == .active { await connect() }
-        }
-        .onChange(of: retrying || stopped) { _, disconnected in
-            guard disconnected, !route.initialDraft.isEmpty, draft == route.initialDraft else { return }
-            fallbackToIPhone()
-        }
-    }
-
-    private func fallbackToIPhone() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = ""
-        dismiss()
-        sendOnIPhone(text)
-    }
-
-    private var threadList: some View {
-        List {
-            ForEach(PhoneThreadSections.group(threads)) { section in
-                Section(section.title ?? L("기타 대화", "Other chats")) {
-                    ForEach(section.threads) { thread in
-                        Button(thread.title) { navigate(to: thread) }.foregroundStyle(ArcaTheme.ink)
-                    }
-                }
-            }
-        }.overlay { if ready && threads.isEmpty { Text(L("Mac 대화가 없어요", "No Mac chats")).foregroundStyle(ArcaTheme.mute) } }
-    }
-
-    private var conversation: some View {
-        VStack {
-            if !messages.isEmpty { PhoneChatSourceChip(onIPhone: false) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(messages) { message in
-                        VStack(alignment: .leading) {
-                            if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
-                            ForEach(message.attachments ?? []) { file in
-                                if file.type == "image" {
-                                    if let bytes = previews[file.id], let image = UIImage(data: bytes) {
-                                        Image(uiImage: image).resizable().scaledToFit()
-                                            .frame(maxWidth: 220, maxHeight: 180).accessibilityLabel(file.name)
-                                    } else {
-                                        Button { failedFiles.remove(file.id); enqueue(file.id) } label: {
-                                            Label(file.name, systemImage: failedFiles.contains(file.id) ? "arrow.clockwise" : "photo")
-                                        }.task(id: ready) { if ready { enqueue(file.id) } }
-                                    }
-                                } else { Label(file.name, systemImage: "paperclip") }
-                            }
-                            if let changed = message.changedFiles, changed.count > 0 { PhoneChangedFilesRow(changed: changed) }
-                            if let work = message.workSteps, work.count > 0 { PhoneWorkStepsRow(work: work) }
-                            if message.role == "user" { PhoneReactionChip(reaction: .of(message.text)) }
-                        }.padding(12).background(message.role == "user" ? ArcaTheme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    ForEach(questions) { item in
-                        PhoneQuestionCard(item: item, busy: !ready || answering.values.contains(item.id), failed: failedAnswers.contains(item.id)) { values in
-                            Task { await answer(item.id, values: values) }
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-            HStack {
-                TextField(L("메시지", "Message"), text: $draft, axis: .vertical)
-                Button {
-                    if ready { Task { await send() } }
-                    else { fallbackToIPhone() }
-                } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .accessibilityLabel(L("보내기", "Send"))
-                    .disabled((!ready && !retrying) || streaming || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding().background(ArcaTheme.surface)
-        }
-    }
-
-    private func navigate(to thread: RelayThread?) {
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        if selected != nil { draft = "" }
-        selected = thread
-        messages = []; questions = []; previews = [:]
-        ready = false; stopped = false; retrying = false
-        generation += 1
-    }
-
-    private func write(_ frame: RelayFrame, to task: URLSessionWebSocketTask) async throws {
-        guard ownerCredential != nil, ownerCredential == ArcaCloudAccount.storedToken, socket === task else { throw RelayError.signedOut }
-        let bytes = try JSONEncoder().encode(frame)
-        try await task.send(.string(String(decoding: bytes, as: UTF8.self)))
-    }
-
-    private func connect() async {
-        var backoff = 2.0
-        while !Task.isCancelled {
-            guard ownerCredential != nil, ownerCredential == ArcaCloudAccount.storedToken else {
-                threads = []; messages = []; questions = []; previews = [:]; draft = ""; stopped = true; dismiss(); return
-            }
-            let task: URLSessionWebSocketTask
-            do { task = try PhoneRelay.shared.connection(host: route.host) }
-            catch { stopped = true; return }
-            socket = task
-            ready = false; streaming = false
-            fetching = [:]; waiting = []; failedFiles = []; answering = [:]; failedAnswers = []
-            activeRequest = UUID().uuidString
-            let started = ContinuousClock.now
-            // The account object stops routing to a phone after five minutes,
-            // including on an otherwise healthy, idle connection.
-            let expiry = Task {
-                try await Task.sleep(for: .seconds(285))
-                task.cancel(with: .goingAway, reason: nil)
-            }
-            do {
-                try await withTaskCancellationHandler {
-                    try await write(RelayFrame(type: selected == nil ? "list" : "open", request: activeRequest, thread: selected?.id, details: true), to: task)
-                    while !Task.isCancelled {
-                        let received = try await task.receive()
-                        try Task.checkCancellation()
-                        guard socket === task else { return }
-                        guard ownerCredential == ArcaCloudAccount.storedToken else { throw RelayError.signedOut }
-                        guard case let .string(raw) = received else { throw RelayError.offline }
-                        let frame = try JSONDecoder().decode(RelayFrame.self, from: Data(raw.utf8))
-                        try handle(frame)
-                    }
-                } onCancel: { task.cancel(with: .goingAway, reason: nil) }
-            } catch { /* Inspect the socket close reason below before retrying. */ }
-            expiry.cancel()
-            guard socket === task else { return }
-            let denied = task.closeCode == .policyViolation && task.closeReason.map { String(decoding: $0, as: UTF8.self) } == "Device disconnected"
-            let status = (task.response as? HTTPURLResponse)?.statusCode
-            task.cancel(with: .goingAway, reason: nil)
-            socket = nil; ready = false; streaming = false
-            guard !Task.isCancelled else { return }
-            if ownerCredential != ArcaCloudAccount.storedToken || denied || status == 401 || status == 403 || stopped {
-                messages = []; questions = []; previews = [:]; threads = []; stopped = true; return
-            }
-            retrying = true
-            if started.duration(to: .now) >= .seconds(30) { backoff = 2 }
-            if await pause(backoff) { backoff = 2 } else { backoff = min(backoff * 2, 60) }
-        }
-    }
-
-    /// Sleeps the jittered backoff, but wakes early when the network comes back.
-    /// Returns true if it woke early so the caller can reset its backoff.
-    private func pause(_ backoff: Double) async -> Bool {
-        let delay = backoff * Double.random(in: 0.8...1.0)
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask { try? await Task.sleep(for: .seconds(delay)); return false }
-            group.addTask {
-                let paths = AsyncStream<Bool> { continuation in
-                    let monitor = NWPathMonitor()
-                    monitor.pathUpdateHandler = { continuation.yield($0.status == .satisfied) }
-                    continuation.onTermination = { _ in monitor.cancel() }
-                    monitor.start(queue: DispatchQueue(label: "com.thezone.arca.relay.path"))
-                }
-                var path = NetworkReturn()
-                for await satisfied in paths where path.update(satisfied: satisfied) { return true }
-                return false
-            }
-            let woke = await group.next() ?? false
-            group.cancelAll()
-            return woke
-        }
-    }
-
-    private func handle(_ frame: RelayFrame) throws {
-        if let file = fetching.removeValue(forKey: frame.request) {
-            if frame.type == "thumbnail", let encoded = frame.data, encoded.utf8.count <= 64 * 1024,
-               let data = Data(base64Encoded: encoded) { previews[file] = data }
-            else { failedFiles.insert(file) }
-            pumpThumbnails()
-            return
-        }
-        if let id = answering.removeValue(forKey: frame.request) {
-            if frame.type == "answered" { questions.removeAll { $0.id == id } }
-            else { failedAnswers.insert(id) }
-            return
-        }
-        guard frame.request == activeRequest else { return }
-        switch frame.type {
-        case "threads": threads = frame.threads ?? []; ready = true
-        case "snapshot":
-            messages = frame.messages ?? []
-            questions = frame.pendingQuestions ?? []
-            streaming = frame.runInProgress == true
-            ready = true
-        case "questions": questions = frame.pendingQuestions ?? []
-        case "reply", "delta":
-            if let i = messages.firstIndex(where: { $0.id == frame.request }) {
-                messages[i].text = (frame.type == "delta" ? messages[i].text : "") + (frame.text ?? "")
-            } else { messages.append(RelayMessage(id: frame.request, role: "assistant", text: frame.text ?? "")) }
-        case "done":
-            streaming = false; ready = false
-            // Reopen once to restore the authoritative snapshot and subscribe to future questions.
-            activeRequest = UUID().uuidString
-            if let socket, let selected {
-                let frame = RelayFrame(type: "open", request: activeRequest, thread: selected.id, details: true)
-                Task { await transmit(frame, socket: socket) }
-            }
-        case "error":
-            if !streaming { stopped = true }
-            throw RelayError.offline
-        default: break
-        }
-    }
-
-    private func transmit(_ frame: RelayFrame, socket task: URLSessionWebSocketTask) async {
-        do { try await write(frame, to: task) }
-        catch { task.cancel(with: .goingAway, reason: nil) }
-    }
-
-    private func enqueue(_ file: String) {
-        guard ready, previews[file] == nil, !failedFiles.contains(file),
-              !fetching.values.contains(file), !waiting.contains(file) else { return }
-        waiting.append(file)
-        pumpThumbnails()
-    }
-
-    private func pumpThumbnails() {
-        guard let socket, let selected else { return }
-        while fetching.count < 3 && !waiting.isEmpty {
-            let file = waiting.removeFirst()
-            let frame = RelayFrame(type: "thumbnail", request: UUID().uuidString, thread: selected.id, file: file)
-            fetching[frame.request] = file
-            Task { await transmit(frame, socket: socket) }
-        }
-    }
-
-    private func answer(_ id: String, values: [String: RelayAnswer]) async {
-        guard ready, let socket, let selected, !answering.values.contains(id) else { return }
-        let frame = RelayFrame(type: "answer", request: UUID().uuidString, thread: selected.id, question: id, answers: values)
-        answering[frame.request] = id
-        failedAnswers.remove(id)
-        await transmit(frame, socket: socket)
-    }
-
-    private func send() async {
-        guard ready, let socket, let selected, !streaming, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let text = draft
-        let frame = RelayFrame(type: "send", request: UUID().uuidString, thread: selected.id, text: text, details: true)
-        activeRequest = frame.request; streaming = true; draft = ""
-        messages.append(RelayMessage(id: "user-" + frame.request, role: "user", text: text))
-        await transmit(frame, socket: socket)
-    }
-}
 #endif

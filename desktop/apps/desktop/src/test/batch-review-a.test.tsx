@@ -160,18 +160,17 @@ describe("4–5 · follow-ups keep one id and steer only the run on screen", () 
     expect(sendFollowUp).toHaveBeenCalledTimes(1);
   });
 
-  it("⌘Enter never steers a run that started after the one being viewed; the draft stays and says why", async () => {
+  it("keeps the intended run id when plain Enter races the next run", async () => {
     let store = running("active");
     const sendFollowUp = vi.fn<NonNullable<DesktopData["sendFollowUp"]>>(async () => {});
     render(<LanguageProvider><Chat data={fixtureData({ sendFollowUp, listChatThreads: async () => [store], readChatThread: async () => structuredClone(store) })} /></LanguageProvider>);
     await openThread("a");
-    // The viewed run ends and the next queued one starts before the user presses ⌘Enter.
     store = running("next");
     fireEvent.input(editor(), { target: { value: "Focus on tests" } });
-    fireEvent.keyDown(editor(), { key: "Enter", metaKey: true });
-    expect((await screen.findByRole("alert")).textContent).toBe(labels.steerEnded);
-    expect(sendFollowUp).not.toHaveBeenCalled();
-    expect(editor().value).toBe("Focus on tests");
+    fireEvent.keyDown(editor(), { key: "Enter" });
+    await waitFor(() => expect(sendFollowUp).toHaveBeenCalledTimes(1));
+    expect(sendFollowUp.mock.calls[0]?.[2]).toEqual({ type: "steer_active", targetRunId: "active" });
+    expect(editor().value).toBe("");
   });
 });
 

@@ -30,9 +30,9 @@ final class NoticeCenter {
         let created = SidebarFixtureMode.isActive ? Date.now.timeIntervalSince1970
             : UserDefaults.standard.double(forKey: Self.shortcutDateKey)
         return ArcaNotice(id: "shortcut", kind: .shortcut,
-                          title: L("단축어를 설정할 수 있어요", "Set up the Arca shortcut"),
-                          body: L("동작 버튼을 누르고 말하면 앱을 열지 않아도 대답해요.",
-                                  "Press the Action Button and talk. Arca answers without opening the app."),
+                          title: L("동작 버튼으로 녹음하기", "Record with the Action Button"),
+                          body: L("길게 누르면 녹음을 시작하고, 다시 길게 누르면 저장해요.",
+                                  "Press and hold to start recording. Press and hold again to stop and save."),
                           date: Date(timeIntervalSince1970: created))
     }
 

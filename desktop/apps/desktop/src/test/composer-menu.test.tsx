@@ -213,7 +213,7 @@ describe("composer @ and / menus", () => {
     expect(send.mock.calls.map(([text]) => text)).toEqual(["/new "]);
   });
 
-  it("offers navigation only when the slash token is the entire draft", async () => {
+  it("offers /new only when the slash token is the entire draft", async () => {
     const openSkills = vi.fn();
     const newChat = vi.fn();
     const send = vi.fn(() => false);
@@ -225,23 +225,23 @@ describe("composer @ and / menus", () => {
     type("keep this /");
     // Mid-sentence the menu keeps skills; provider commands wait for the start of the message.
     expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^skill:deploy/)]));
-    expect(options()).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/new|^\/agent-skills/)]));
+    expect(options()).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/new/)]));
+    // `/agent-skills` opens Settings over the chat, so the rest of the draft is safe.
+    expect(options()).toEqual(expect.arrayContaining([expect.stringMatching(/^\/agent-skills/)]));
 
-    for (const command of ["/new", "/agent-skills"]) {
-      const draft = "keep this " + command;
-      type(draft);
-      fireEvent.keyDown(field(), { key: "Enter" });
-      expect(send).toHaveBeenLastCalledWith(draft);
-      expect(field().value).toBe(draft);
-    }
+    const draft = "keep this /new";
+    type(draft);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(send).toHaveBeenLastCalledWith(draft);
+    expect(field().value).toBe(draft);
     // A caret at the end of the command does not make later draft text disposable.
-    type("/agent-skills");
-    expect(screen.getByRole("option", { name: /\/agent-skills/ })).toBeTruthy();
-    const suffix = "/agent-skills and keep this";
+    type("/new");
+    expect(screen.getByRole("option", { name: /\/new/ })).toBeTruthy();
+    const suffix = "/new and keep this";
     field().value = suffix;
-    field().setSelectionRange(13, 13);
+    field().setSelectionRange(4, 4);
     fireEvent.input(field());
-    expect(screen.queryByRole("option", { name: /\/agent-skills/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /\/new/ })).toBeNull();
     expect(openSkills).not.toHaveBeenCalled();
     expect(newChat).not.toHaveBeenCalled();
   });
@@ -255,7 +255,7 @@ describe("composer @ and / menus", () => {
     render(<Composer onSend={send} menu={menu} attachments={[attachment]} />);
     type("/");
     await screen.findByRole("option", { name: /\/review/ });
-    expect(screen.queryByRole("option", { name: /\/new|\/agent-skills/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /\/new/ })).toBeNull();
     type("/new");
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(send).toHaveBeenCalledWith("/new");
@@ -425,4 +425,13 @@ describe("composer @ and / menus", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(send).toHaveBeenCalledExactlyOnceWith("@a");
   });
+});
+
+it("opens skills with $, and offers /clear, /model and /usage-limits as Arca commands", async () => {
+  const { detectTrigger } = await import("../data/composerMenu");
+  expect(detectTrigger("use $rev", 8)).toMatchObject({ kind: "skill", query: "rev" });
+  expect(detectTrigger("it costs $5", 11)).toBeNull();
+  expect(detectTrigger("$", 1)).toMatchObject({ kind: "skill", query: "" });
+  const { BUILTIN_ORDER } = await import("../data/composerMenu");
+  expect(BUILTIN_ORDER).toEqual(expect.arrayContaining(["clear", "model", "usage-limits"]));
 });

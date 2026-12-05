@@ -21,12 +21,16 @@ export default async ({ appOutDir, packager, arch }) => {
   if ((await fs.readFile(path.join(source, "ARCA_CODEX_FOLLOW_THROUGH"), "utf8").catch(() => "")).trim() !== "1") {
     throw new Error("Rebuild the bundled engine for Codex chat follow-through.");
   }
+  if ((await fs.readFile(path.join(source, "ARCA_UNDO_TURN_START"), "utf8").catch(() => "")).trim() !== "1") {
+    throw new Error("Rebuild the bundled engine for turn-start snapshots.");
+  }
   if (packager.platform.name !== "mac" || arch !== 3) {
     throw new Error("The bundled engine currently requires a macOS arm64 package.");
   }
   await fs.access(path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "whisper", "whisper-cli"), fs.constants.X_OK);
   const resources = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources");
   await fs.access(path.join(resources, "harnessd", "arca-harnessd"), fs.constants.X_OK);
+  await fs.access(path.join(resources, "notch", "arca-notch"), fs.constants.X_OK);
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);

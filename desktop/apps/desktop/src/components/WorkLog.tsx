@@ -18,7 +18,7 @@ const VISIBLE = 4;
 
 /// T3's work log in Arca's chat: one compact row per command, edit, search, tool or worker.
 /// A finished turn collapses to a summary; a running turn shows its latest rows.
-type Reader = { threadId?: string; data?: Pick<DesktopData, "workOutput" | "copyMarkdownCode"> };
+type Reader = { threadId?: string; data?: Pick<DesktopData, "workOutput" | "copyMarkdownCode" | "stopSubagent"> };
 
 export function WorkLog({ rows, running, onOpenThread, threadId, data }: { rows: ChatActivity[]; running: boolean; onOpenThread?: (id: string) => void } & Reader) {
   const { t } = useLanguage();
@@ -45,11 +45,13 @@ export function WorkLog({ rows, running, onOpenThread, threadId, data }: { rows:
 function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onOpenThread?: (id: string) => void } & Reader) {
   const { t } = useLanguage();
   const [detail, setDetail] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const panel = useId();
   const kind = KIND[row.type];
   const command = row.type === "command_execution";
   const text = row.type === "todo_list" ? "" : String(row.detail ?? row.title ?? "");
-  const expandable = command || Boolean(row.output || row.result);
+  const todo = row.type === "todo_list" && Boolean(row.steps?.length);
+  const expandable = command || todo || Boolean(row.output || row.result);
   const body = <>
     <span className="work-row-icon"><Icon name={kind.icon} /></span>
     <span className="work-row-text" title={text}><b>{t(kind.label)}</b>{command ? <code>{text}</code> : text}</span>
@@ -62,11 +64,19 @@ function WorkRow({ row, onOpenThread, threadId, data }: { row: ChatActivity; onO
         {row.deletions != null && <span className="del">{`−${row.deletions}`}</span>}
         {row.exitCode != null && row.exitCode !== 0 && <span>{t("workExit").replace("{code}", String(row.exitCode))}</span>}
         {row.childThreadId && /^[0-9a-f]{64}$/.test(row.childThreadId) && onOpenThread && <button type="button" className="work-open" onClick={() => onOpenThread(row.childThreadId!)}>{t("workOpenWorker")}</button>}
+        {row.type === "subagent" && (row.status === "running" || row.status === "waiting") && row.childThreadId && threadId && data?.stopSubagent
+          && <button type="button" className="work-open" disabled={stopping} onClick={async () => {
+            setStopping(true);
+            try { await data.stopSubagent!(threadId, row.childThreadId!); } catch { /* the row stays; Stop can be pressed again */ }
+            setStopping(false);
+          }}>{t("workStopWorker")}</button>}
         <span className="work-status" data-status={row.status ?? "idle"} aria-label={row.status ?? ""} />
       </span>
       {detail && (command
         ? <CommandDetail id={panel} row={row} command={text} threadId={threadId} data={data} />
-        : <pre id={panel} className="work-output">{row.output || row.result}</pre>)}
+        : todo ? <ol id={panel} className="work-todo">{row.steps!.map((step, i) =>
+          <li key={i} data-status={step.status}><span aria-hidden="true" className="work-todo-mark" />{step.text}</li>)}</ol>
+          : <pre id={panel} className="work-output">{row.output || row.result}</pre>)}
     </div>
   );
 }
@@ -81,17 +91,23 @@ function CommandDetail({ id, row, command, threadId, data }: { id: string; row: 
   const [loaded, setLoaded] = useState<Loaded>(() => row.hasOutput
     ? { state: "loading" }
     : { state: "done", output: row.output ?? null, outputTruncated: false, exitCode: row.exitCode });
+  // A command still running keeps its open output current (T3 streams it; this reads it each second).
+  const running = row.status === "running" || row.status === "pending";
   useEffect(() => {
     if (!row.hasOutput) return;
     if (!read || !threadId) { setLoaded({ state: "error" }); return; }
     let live = true;
-    setLoaded({ state: "loading" });
-    read(threadId, row.id).then(
-      (value) => { if (live) setLoaded({ state: "done", ...value }); },
-      () => { if (live) setLoaded({ state: "error" }); },
-    );
-    return () => { live = false; };
-  }, [read, threadId, row.id, row.hasOutput, row.status]);
+    const load = (first: boolean) => {
+      if (first) setLoaded({ state: "loading" });
+      read(threadId, row.id).then(
+        (value) => { if (live) setLoaded({ state: "done", ...value }); },
+        () => { if (live && first) setLoaded({ state: "error" }); },
+      );
+    };
+    load(true);
+    const timer = running ? setInterval(() => load(false), 1000) : undefined;
+    return () => { live = false; clearInterval(timer); };
+  }, [read, threadId, row.id, row.hasOutput, row.status, running]);
   const exitCode = (loaded.state === "done" ? loaded.exitCode : null) ?? row.exitCode;
   const output = loaded.state === "done" ? loaded.output : null;
   return (

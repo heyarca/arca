@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../strings/language";
 import { Chat } from "../screens/Chat";
+import { Composer } from "../components/Composer";
 import { admit, MAX_ATTACHMENTS } from "../data/attachments";
 import type { ChatMessage, ChatThread, ChatUpload, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
@@ -134,7 +135,7 @@ describe("composer attachments", () => {
     const { data } = chat({ sendFollowUp, listChatThreads: async () => [thread], readChatThread: async () => structuredClone(thread) });
     const editor = await open(data);
     fireEvent.paste(editor, { clipboardData: { files: [png()], types: ["Files"] } });
-    fireEvent.keyDown(editor, { key: "Enter" });
+    fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
     await waitFor(() => expect(sendFollowUp).toHaveBeenCalledTimes(1));
     const [, text, mode, , files] = sendFollowUp.mock.calls[0]!;
     expect([text, mode, files?.map(f => f.name)]).toEqual(["", { type: "queue_after_active" }, ["Screenshot.png"]]);
@@ -149,5 +150,41 @@ describe("composer attachments", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.attachMenu }));
     const item = within(screen.getByRole("menu", { name: labels.attachMenu })).getByRole<HTMLButtonElement>("menuitem");
     expect([item.disabled, item.textContent?.includes(labels.attachUnavailable)]).toEqual([true, true]);
+  });
+});
+
+describe("photo and paste intake", () => {
+  it("converts an iPhone photo to JPEG, scales a too-large photo down until it fits, and leaves unreadable files alone", async () => {
+    const { prepareImages } = await import("../data/imageIntake");
+    const heic = new File(["heic"], "IMG_1.HEIC", { type: "image/heic" });
+    const huge = new File([new Uint8Array(11 * MB)], "huge.png", { type: "image/png" });
+    const small = new File(["x"], "ok.png", { type: "image/png" });
+    const sizes: number[] = [];
+    const codec = {
+      decode: async () => ({ width: 6000, height: 4000 }),
+      encode: async (_image: unknown, width: number) => { sizes.push(width); return new Blob([new Uint8Array(width > 2000 ? 11 * MB : 1000)]); },
+    };
+    const [a, b, c] = await prepareImages([heic, huge, small], codec);
+    expect([a!.name, a!.type]).toEqual(["IMG_1.jpg", "image/jpeg"]);
+    expect(a!.size).toBe(1000);
+    expect(sizes[0]).toBe(3072);
+    expect([b!.name, b!.type, b!.size <= 10 * MB]).toEqual(["huge.jpg", "image/jpeg", true]);
+    expect(c).toBe(small);
+    const broken = { decode: async () => { throw new Error("no decoder"); }, encode: async () => null };
+    expect((await prepareImages([heic], broken))[0]).toBe(heic);
+  });
+
+  it("keeps a long paste as a file marked as pasted text, and short paste as text", () => {
+    const attach = vi.fn();
+    render(<Composer onSend={() => {}} onAttach={attach} />);
+    const field = screen.getByRole("textbox");
+    const paste = (text: string) => fireEvent.paste(field, { clipboardData: { files: [], getData: () => text } });
+    paste("short text");
+    expect(attach).not.toHaveBeenCalled();
+    paste("x".repeat(33 * 1024));
+    const [files, pasted] = attach.mock.calls[0]!;
+    expect([files[0].name, files[0].type, pasted]).toEqual(["Pasted text.txt", "text/plain", true]);
+    expect(admit([], files, true).added[0]).toMatchObject({ type: "file", pasted: true });
+    expect(admit([], files).added[0]!.pasted).toBeUndefined();
   });
 });

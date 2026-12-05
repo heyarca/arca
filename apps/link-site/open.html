@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Arca</title>
+<style>
+  :root { color-scheme: light dark; --bg:#faf7f2; --ink:#1d1b19; --mute:#6f6a63; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141210; --ink:#f4efe8; --mute:#a39d95; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:var(--bg); color:var(--ink);
+         font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", system-ui, sans-serif; }
+  main { width:100%; max-width:360px; padding:32px 24px; text-align:center; }
+  .mark { width:64px; height:64px; margin:0 auto 20px; border-radius:18px;
+          background:linear-gradient(#ff8238, #e2560f); }
+  h1 { font-size:22px; margin:0 0 8px; letter-spacing:-0.3px; }
+  p { color:var(--mute); margin:0 0 28px; font-size:15px; }
+  a.btn { display:block; padding:16px; border-radius:16px; text-decoration:none; font-weight:600; }
+  a.primary { background:linear-gradient(#ff8238, #e2560f); color:#fff; }
+  a.secondary { margin-top:12px; color:var(--ink); border:1px solid rgba(128,120,110,0.4); }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true"></div>
+  <h1>Arca 앱에서 열기</h1>
+  <p id="msg">이 링크는 Arca 앱에서 열려요.</p>
+  <a id="open" class="btn primary" href="arca://">Arca 앱에서 열기</a>
+  <a class="btn secondary" href="https://testflight.apple.com/join/U78MNCxj">TestFlight에서 Arca 받기</a>
+</main>
+<script>
+  // Only the kind and id travel; nothing about the item is on this page.
+  var m = location.pathname.match(/^\/t\/(thread|task|approval|note)\/([A-Za-z0-9._-]{1,128})$/);
+  var open = document.getElementById("open");
+  if (m && m[2] !== "." && m[2] !== "..") {
+    open.href = "arca://t/" + m[1] + "/" + m[2];
+  } else {
+    open.classList.add("hide");
+    document.getElementById("msg").textContent = "올바르지 않은 링크예요.";
+  }
+</script>
+</body>
+</html>

@@ -35,3 +35,22 @@ it("opens the notified thread, reloads its pending question and submits the prov
   await act(() => refresh(thread.id));
   expect(screen.queryByLabelText("Everything")).toBeNull();
 });
+
+it("skips a pending question without answering it", async () => {
+  const thread = { id: "sample", title: "Release", createdAt: "", updatedAt: "",
+    messages: [{ id: "u", role: "user" as const, markdown: "Plan the release", createdAt: "2026-11-26T12:00:00Z" }] };
+  let pendingQuestions: PendingQuestion[] = [{ requestId: "request", questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [{ label: "Everything" }] }] }];
+  let open!: (id: string) => void;
+  const answerQuestion = vi.fn(async () => {});
+  const dismissQuestion = vi.fn(async () => { pendingQuestions = []; });
+  render(<App data={fixtureData({
+    chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: cb => { open = cb; return () => {}; }, onQuestionsChanged: () => () => {} },
+    listChatThreads: async () => [thread], readChatThread: async () => ({ ...thread, pendingQuestions }), answerQuestion, dismissQuestion,
+  })} />);
+  await act(() => open(thread.id));
+  fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+  await act(async () => {});
+  expect(dismissQuestion).toHaveBeenCalledWith("sample", "request");
+  expect(answerQuestion).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Everything")).toBeNull();
+});

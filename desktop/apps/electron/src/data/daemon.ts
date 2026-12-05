@@ -175,6 +175,14 @@ export class DaemonClient {
     return JSON.parse(text) as T;
   }
 
+  /// A text answer (an HTML page) read as data, never loaded as a document.
+  async text(path: string, signal?: AbortSignal): Promise<string> {
+    await this.#authorize();
+    const headers: Record<string, string> = {};
+    if (this.#options.bearer) headers.authorization = `Bearer ${await this.#options.bearer()}`;
+    return this.#read("GET", path, headers, undefined, signal);
+  }
+
   async upload<T>(path: string, file: Blob, signal?: AbortSignal, contentType = "audio/wav"): Promise<T> {
     await this.#authorize();
     const response = await this.#send("POST", path, { "content-type": contentType }, file, signal);

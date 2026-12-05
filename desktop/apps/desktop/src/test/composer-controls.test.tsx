@@ -4,7 +4,9 @@ import { App } from "../App";
 import { modelLabel } from "../components/ModelPicker";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
+import { LanguageProvider } from "../strings/language";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
 async function openTerminalFromMenu() {
@@ -135,7 +137,7 @@ describe("composer controls", () => {
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
     const bar = within(await screen.findByRole("toolbar", { name: "Selection actions" }));
-    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute"]);
+    expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["📌Remember", "✨Taste", "⚡Execute", labels.quoteReply]);
     fireEvent.click(bar.getByRole("button", { name: /Remember/ }));
     expect((await screen.findByRole("alert")).textContent).toBe(labels.highlightFailed.replace("{action}", "Remember"));
   });
@@ -166,7 +168,7 @@ describe("composer controls", () => {
       createChatThread: async () => { throw new Error("Execute must use the gesture route"); },
     });
     render(<App data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     fireEvent.click(await screen.findByRole("button", { name: "First" }));
     await screen.findByText("Keep the release notes short");
     await act(async () => selectText("Keep the release notes short"));
@@ -175,8 +177,8 @@ describe("composer controls", () => {
     await act(async () => finishCreation());
     expect(requests).toMatchObject([{ action: "execute", target: { threadId: "one", messageId: "m1", quote: "the rel", author: "assistant" } }]);
     expect(await screen.findByText("Execute brief")).toBeTruthy();
-    // The new task is open and visibly running.
-    expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
+    // The new task is open and visibly running (its own Working row; the sidebar card says Working too).
+    await waitFor(() => expect(document.querySelector(".working-row")).toBeTruthy());
     expect(screen.getByText(labels.executeStarted)).toBeTruthy();
   });
 });
@@ -237,7 +239,7 @@ describe("projects", () => {
     } as DesktopData;
     render(<App data={data} />);
     fireEvent.click(await screen.findByRole("button", { name: labels.addProject }));
-    expect(await screen.findByRole("region", { name: "demo-repo" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "demo-repo" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("radio", { name: labels.runInWorktree }));
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "run the tests" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
@@ -252,9 +254,9 @@ describe("projects", () => {
       ],
       createChatThread: async () => { throw new Error("branch moved"); },
     })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New chat in Beta" }));
+    await newChatInProject("Beta");
     expect(screen.getByRole<HTMLButtonElement>("radio", { name: labels.runInWorktree }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     fireEvent.click(screen.getByRole("radio", { name: labels.runInWorktree }));
     fireEvent.keyDown(window, { key: "j", metaKey: true });
     expect(await screen.findByText(labels.terminalNoWorktree)).toBeTruthy();
@@ -333,7 +335,7 @@ describe("terminal and documents", () => {
       listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/repos/Alpha" }],
       openTerminal: (id) => { opened.push(id); return { write() {}, resize() {}, close() {} }; },
     })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     fireEvent.keyDown(window, { key: "j", metaKey: true });
     expect(within(await screen.findByRole("region", { name: labels.terminal })).getByTitle("/repos/Alpha")).toBeTruthy();
     expect(opened).toEqual(["project:a"]);
@@ -447,4 +449,22 @@ describe("model labels follow the UI language", () => {
     expect(modelLabel("GPT-6.2-Sol · API", en)).toBe("GPT-6.2-Sol · API");
     expect(modelLabel("Opus 5.5", ko)).toBe("Opus 5.5");
   });
+});
+
+it("steps effort with ⌘⇧E and opens the picker with ⌘⇧M", async () => {
+  const chosen: (string | undefined)[] = [];
+  const open = vi.fn();
+  const provider = { id: "codex", name: "Codex", driver: "codex", available: true, authStatus: "authenticated" as const, accessModes: ["full-access"],
+    models: [{ id: "m", name: "GPT", isDefault: true, speedTiers: [], reasoningLevels: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium", isDefault: true }, { id: "high", name: "High" }] }] };
+  const { ModelPicker } = await import("../components/ModelPicker");
+  render(<LanguageProvider><ModelPicker data={fixtureData({ listChatProviders: async () => [provider] })} threadId={null} open={false} onOpenChange={open}
+    onSelection={(s) => chosen.push(s?.reasoningLevel)} /></LanguageProvider>);
+  await waitFor(() => expect(chosen.at(-1)).toBe("medium"));
+  fireEvent.keyDown(window, { key: "e", metaKey: true, shiftKey: true });
+  await waitFor(() => expect(chosen.at(-1)).toBe("high"));
+  expect(screen.getByText("Effort: High")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "e", metaKey: true, shiftKey: true });
+  await waitFor(() => expect(chosen.at(-1)).toBe("low"));
+  fireEvent.keyDown(window, { key: "m", metaKey: true, shiftKey: true });
+  expect(open).toHaveBeenCalledWith(true);
 });

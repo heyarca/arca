@@ -1,6 +1,6 @@
 # Arca phone link
 
-One outbound TLS WebSocket per signed-in Mac connects to a single workers.dev host. The Worker asks the existing Arca identity endpoint to verify the install credential on every connection and HTTP operation. Only the returned user ID selects the account Durable Object. Phones discover online hosts inside that object. A host routes list, open, send, answer and thumbnail requests to its account’s desktop-chat router. The phone uses the existing chat drawer. Chat contents pass through Cloudflare in transit. Only registrations and short-lived notification jobs are persisted. Notifications contain a fixed title and routing identifiers.
+One outbound TLS WebSocket per signed-in Mac connects to a single workers.dev host. The Worker asks the existing Arca identity endpoint to verify the install credential on every connection and HTTP operation. Only the returned user ID selects the account Durable Object. Phones discover online hosts inside that object. A host routes list, open, send, answer and thumbnail requests, and chat, meeting and note library sync, to its account’s desktop-chat router. The phone uses the existing chat drawer. Chat contents pass through Cloudflare in transit. Only registrations and short-lived notification jobs are persisted. Notifications contain a fixed title and routing identifiers.
 
 The disposable deployment is `arca-phone-link-test` on `arca-phone-link-test.arca-labs.workers.dev`. No per-host DNS records, tunnels, database subscription or Clerk tenant. WebSockets use hibernation. Macs revalidate sign-in on the open socket every 270 seconds. The relay accepts a renewal only for the same authenticated account and device before the five-minute authentication deadline. If renewal fails, the Mac closes and backs off before reconnecting. Local sign-out or expiry of the 45-second desktop lease also closes the socket. Phone sockets retain their five-minute authentication limit. An authenticated DELETE to `/revoke?device=<device-id>` immediately rejects the target in the current account, closes its connections and removes its push registration. A revoked installation must use a fresh Arca device credential to rejoin.
 
@@ -22,6 +22,17 @@ The Mac keeps live `user_input` requests pending. Its authenticated thread detai
 Clients opt in with `details: true` on list, open and send. The list includes optional project IDs and titles. The snapshot includes message attachments, run state and pending questions. A live open or send can receive a `questions` frame on its original request ID. Submit `{type:"answer", request, thread, question, answers}` with a fresh request ID. The desktop validates the live user-input request and replies with `answered` or `error`. A disconnect resumes with a read. It never replays an answer or a message. Push carries only the existing fixed title and routing IDs.
 
 A visible image can be fetched with `{type:"thumbnail", request, thread, file}`. The host verifies membership using the desktop attachment route, scales the image to at most 256 pixels per side, and returns a base64 JPEG. The entire thumbnail frame is capped at 64 KiB at both the host and Worker. Fetches and answers use the existing socket and do not replace the open thread subscription. Older clients keep the text-only attachment summary.
+
+## Notes
+
+The phone's notes and the Mac's Memory → Write notes are one library. The phone keeps its own copy, so writing works offline or while the Mac sleeps, and trades it with the Mac over the existing socket: `{type:"librarySync", request, collection:"notes", body}`, answered by `libraryResult`. The host forwards `body` to `POST /v3/notes/sync` (desktop_chat/notes.rs). Unlike meetings, notes sync on any network, since they are small text.
+
+- `{op:"list", after?}` returns `{rows:[{id, hash, updatedAt, size, title, kind, tags}], next}`, 200 rows per page in id order. `hash` is the SHA-256 of the markdown. `kind` and `tags` are what Arca's sorter found.
+- `{op:"get", id}` returns the row plus `markdown`, or `{missing:true}`. A note over 96 KiB (pasted images) returns `tooLarge:true` without the text and stays Mac-only.
+- `{op:"put", id, markdown, base, updatedAt}` saves the whole text. `base` is the hash of the Mac text the phone last saw (null for a new note). If the Mac's text changed since, the reply is `{conflict:true, note}` and nothing is written. Otherwise `{saved: row}`; the note is settled, so it is indexed for search and queued for sorting like one typed on the Mac. Blank text deletes.
+- `{op:"delete", id, base}` deletes only if the Mac still has the text the phone saw; otherwise `{conflict:true, note}`.
+
+On a conflict the phone keeps both texts: the later edit by `updatedAt` keeps the note and the other becomes a separate note marked "(충돌 사본)". A note open in the phone editor is never rewritten while it is open. The Worker forwards `notes` like `chats` and `meetings`; deploy it with the updated Mac daemon before shipping the phone build.
 
 ## Reproduce and move
 

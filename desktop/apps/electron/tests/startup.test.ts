@@ -15,6 +15,7 @@ vi.mock("electron", () => ({
     isActive: () => false,
     whenReady: () => Promise.resolve(),
     getVersion: () => "test",
+    getLoginItemSettings: () => ({ wasOpenedAtLogin: false, openAtLogin: false }),
     getPath: () => "/unused",
     getAppPath: () => "/unused",
     requestSingleInstanceLock: () => true, commandLine: { appendSwitch: vi.fn() },
