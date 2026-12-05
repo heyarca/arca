@@ -16,7 +16,7 @@ import { fixtureData } from "./fixtures";
 const labels = catalogs.en;
 const today = new Date();
 const pad = (n: number) => String(n).padStart(2, "0");
-const dayOf = (offset: number) => { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dayOf = (offset: number, from = today) => { const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const promise = (id: string, extra: Partial<MemoryPromise> = {}): MemoryPromise => ({
   id, action: `Do ${id}`, promisorId: "me", beneficiaryId: "me", projectIds: [], status: "open",
   dueAt: null, dueLocalDate: null, dueTimezone: null, source: null, ...extra,
@@ -40,8 +40,11 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe("To-dos", () => {
   it("lists my promises by group with overdue first and a chip that says how late", async () => {
+    // A fixed Wednesday: on the last day of a week, tomorrow belongs to Later, not This week.
+    const wednesday = new Date(2026, 11, 2, 12);
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: wednesday });
     const data = fixtureData({ memoryIndex: async () => index([
-      promise("late", { dueLocalDate: dayOf(-2), dueTimezone: "UTC" }), promise("tomorrow", { dueLocalDate: dayOf(1), dueTimezone: "UTC" }),
+      promise("late", { dueLocalDate: dayOf(-2, wednesday), dueTimezone: "UTC" }), promise("tomorrow", { dueLocalDate: dayOf(1, wednesday), dueTimezone: "UTC" }),
     ]), actions: api() });
     render(<Place data={data} />);
     const late = within(await screen.findByRole("region", { name: new RegExp(`^${labels.todoGroupOverdue}, 1`) }));
