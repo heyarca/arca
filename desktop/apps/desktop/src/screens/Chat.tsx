@@ -366,8 +366,11 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const threadMap = useThreadMap(data, !briefing);
   const [autoWorktree, setAutoWorktree] = useState<string | null>(null);
   useEffect(() => { if (chat.detail?.autoWorktree && chat.detail.id) setAutoWorktree(chat.detail.id); }, [chat.detail]);
-  const thread: ThreadView | undefined = chat.selectedId && live.length > 0
-    ? { id: chat.selectedId, title: selected?.title || t("newChat"), messages: live }
+  const loadedThread = useRef<ChatState["detail"]>(null);
+  if (chat.detail?.id === chat.selectedId) loadedThread.current = chat.detail;
+  const transcriptReady = Boolean(chat.selectedId && chat.detail?.id === chat.selectedId);
+  const thread: ThreadView | undefined = chat.selectedId && live.length > 0 && loadedThread.current
+    ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), messages: live }
     : undefined;
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
@@ -509,7 +512,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     });
   }
   const respondRef = useRef((text: string) => submitDraft(text, false, NO_FILES));
-  respondRef.current = (text) => submitDraft(text, false, NO_FILES);
+  respondRef.current = (text) => transcriptReady ? submitDraft(text, false, NO_FILES) : Promise.resolve(false);
   const respondToChoice = useCallback((text: string) => respondRef.current(text), []);
   const openThread = chat.openThread;
   // "Ask about this": quote the stored brief under a divider; the question typed above it
@@ -610,7 +613,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
           </header>
           <h2 className="visually-hidden">{thread.title}</h2>
-          <ol className="thread-messages">{thread.messages.map((message, i) => {
+          <ol className="thread-messages" inert={!transcriptReady || undefined}>{thread.messages.map((message, i) => {
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
               || new Date(message.createdAt).toDateString() !== new Date(previous.createdAt).toDateString();
@@ -634,7 +637,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               </div> : undefined}
               work={work} workingSince={pendingReply ? workingSince : undefined} data={data}
               onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
-              briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice}
+              briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice} choiceDisabled={!transcriptReady}
               captain={isMain && message.role === "assistant" && !pendingReply ? captainProps : undefined} />;
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
@@ -750,7 +753,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
 type CaptainProps = { mainId: string; mainProject: string | null; projects: ChatState["projects"]; providers: import("../data/contract").ChatProvider[];
   runs: import("../data/contract").CaptainRun[]; onStarted: () => void };
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, queue, canSteerNow, onFork, forkRun, captain }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, queue, canSteerNow, onFork, forkRun, captain }: {
   /** Set on the main chat's replies: an `arca-split` block there shows as a split card. */
   captain?: CaptainProps;
   checkpoint?: ReactNode;
@@ -761,7 +764,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
-  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>;
+  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>; choiceDisabled: boolean;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = Boolean(workingSince);
@@ -791,7 +794,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {(markdown || (!choice?.card && !message.attachments?.length)) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
-        {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} />}
+        {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {split?.split && captain && <SplitCard data={data} split={split.split} cardId={`split-${message.id}`} mainId={captain.mainId} mainProject={captain.mainProject}
           projects={captain.projects} providers={captain.providers} run={captain.runs.find((r) => r.id === `split-${message.id}`)} onStarted={captain.onStarted} />}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
