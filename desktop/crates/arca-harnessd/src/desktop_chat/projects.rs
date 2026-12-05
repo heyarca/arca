@@ -409,11 +409,11 @@ pub(super) async fn workspace(
     worktree: bool,
     base_ref: Option<&str>,
     existing: Option<&str>,
-) -> Result<(ProjectId, WorkspaceStrategy)> {
+) -> Result<(ProjectId, LaunchWorkspace)> {
     let Some(id) = project else {
         return Ok((
             ProjectId::new(scratch_id(rpc).await?),
-            WorkspaceStrategy::Root { branch: None },
+            LaunchWorkspace::new(WorkspaceStrategy::Root { branch: None }),
         ));
     };
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
@@ -425,7 +425,10 @@ pub(super) async fn workspace(
         .ok_or(Failure("unknown project"))?;
     let project = ProjectId::new(id);
     if !worktree {
-        return Ok((project, WorkspaceStrategy::Root { branch: None }));
+        return Ok((
+            project,
+            LaunchWorkspace::new(WorkspaceStrategy::Root { branch: None }),
+        ));
     }
     let root = p["workspaceRoot"]
         .as_str()
@@ -433,34 +436,7 @@ pub(super) async fn workspace(
     // Reuse a worktree the engine lists for this project (T3 "existing worktree").
     if let Some(path) = existing {
         let refs = super::git::local_refs(rpc, root).await?;
-        // Compared as real paths, so `/tmp/x` and the `/private/tmp/x` the engine lists match.
-        const CHOOSE_CHECKOUT: &str = "choose a worktree of this project";
-        let root_directory = PathBuf::from(root)
-            .canonicalize()
-            .map_err(|_| Failure(CHOOSE_CHECKOUT))?;
-        let want = PathBuf::from(path)
-            .canonicalize()
-            .map_err(|_| Failure(CHOOSE_CHECKOUT))?;
-        if want == root_directory || !want.is_dir() {
-            return Err(Failure(CHOOSE_CHECKOUT));
-        }
-        let listed = worktrees(&refs, root);
-        let found = listed
-            .iter()
-            .filter_map(|w| w["path"].as_str())
-            .find(|path| {
-                PathBuf::from(path)
-                    .canonicalize()
-                    .is_ok_and(|listed| listed == want)
-            })
-            .ok_or(Failure(CHOOSE_CHECKOUT))?;
-        return Ok((
-            project,
-            WorkspaceStrategy::ExistingWorktree {
-                worktree_path: found.to_owned(),
-                branch: None,
-            },
-        ));
+        return Ok((project, select_existing_worktree(&refs, root, path)?));
     }
     let branch = match base_ref {
         None => {
@@ -475,18 +451,40 @@ pub(super) async fn workspace(
     };
     Ok((
         project,
-        WorkspaceStrategy::Worktree {
+        LaunchWorkspace::new(WorkspaceStrategy::Worktree {
             base_ref: branch,
             branch: None,
             start_from_origin: None,
-        },
+        }),
     ))
+}
+
+fn select_existing_worktree(refs: &Value, root: &str, path: &str) -> Result<LaunchWorkspace> {
+    const CHOOSE_CHECKOUT: &str = "choose a worktree of this project";
+    let project_root = CheckoutIdentity::read(root).ok_or(Failure(CHOOSE_CHECKOUT))?;
+    let selected = CheckoutIdentity::read(path).ok_or(Failure(CHOOSE_CHECKOUT))?;
+    if selected == project_root {
+        return Err(Failure(CHOOSE_CHECKOUT));
+    }
+    let listed = worktrees(refs, root);
+    let found = listed
+        .iter()
+        .filter_map(|w| w["path"].as_str())
+        .find(|path| CheckoutIdentity::read(path).as_ref() == Some(&selected))
+        .ok_or(Failure(CHOOSE_CHECKOUT))?;
+    Ok(LaunchWorkspace {
+        strategy: WorkspaceStrategy::ExistingWorktree {
+            worktree_path: found.to_owned(),
+            branch: None,
+        },
+        selected: Some(selected),
+    })
 }
 
 /// The project's other worktrees as the engine lists them: each local branch checked out
 /// somewhere other than the project folder.
 fn worktrees(refs: &Value, root: &str) -> Vec<Value> {
-    let root = std::path::Path::new(root);
+    let root = canonical(root);
     refs["refs"]
         .as_array()
         .into_iter()
@@ -494,7 +492,7 @@ fn worktrees(refs: &Value, root: &str) -> Vec<Value> {
         .filter(|r| r["isRemote"] != true)
         .filter_map(|r| {
             let path = r["worktreePath"].as_str()?;
-            (std::path::Path::new(path) != root).then(|| json!({"branch":r["name"],"path":path}))
+            (canonical(path) != root).then(|| json!({"branch":r["name"],"path":path}))
         })
         .collect()
 }
@@ -526,6 +524,7 @@ const UNAVAILABLE: &str = "the isolated worktree is unavailable";
 const BINDING_PREFIX: char = '\0';
 
 #[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct CheckoutIdentity {
     canonical_path: PathBuf,
     device: u64,
@@ -545,10 +544,17 @@ impl CheckoutIdentity {
 }
 
 #[derive(serde::Serialize, Deserialize)]
-struct Binding {
-    path: String,
-    checkout: CheckoutIdentity,
-    group: Option<String>,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Binding {
+    Reused {
+        path: String,
+        checkout: CheckoutIdentity,
+    },
+    Split {
+        path: String,
+        checkout: CheckoutIdentity,
+        group: String,
+    },
 }
 
 impl Binding {
@@ -560,8 +566,13 @@ impl Binding {
     }
 
     fn require_path(&self, thread: &Value) -> Result<()> {
-        if thread["worktreePath"] != self.path
-            || CheckoutIdentity::read(&self.path).as_ref() != Some(&self.checkout)
+        let (path, checkout) = match self {
+            Self::Reused { path, checkout } | Self::Split { path, checkout, .. } => {
+                (path, checkout)
+            }
+        };
+        if thread["worktreePath"] != *path
+            || CheckoutIdentity::read(path).as_ref() != Some(checkout)
         {
             return Err(Failure(UNAVAILABLE));
         }
@@ -573,10 +584,8 @@ fn group_marker(state: &std::path::Path, group: &str) -> PathBuf {
     state.join("isolated-threads").join("groups").join(group)
 }
 
-fn require_admitted(state: &std::path::Path, binding: &Binding) -> Result<()> {
-    if let Some(group) = &binding.group
-        && (!valid_thread_id(group) || !group_marker(state, group).is_file())
-    {
+pub(super) fn require_group_committed(state: &std::path::Path, group: &str) -> Result<()> {
+    if !valid_thread_id(group) || !group_marker(state, group).is_file() {
         return Err(Failure(PENDING));
     }
     Ok(())
@@ -596,9 +605,9 @@ fn read_worktree_record(state: &std::path::Path, id: &str) -> Result<Option<Stri
 
 pub(super) fn require_split_admitted(state: &std::path::Path, id: &str) -> Result<()> {
     if let Some(record) = read_worktree_record(state, id)?
-        && let Some(binding) = Binding::read(&record)?
+        && let Some(Binding::Split { group, .. }) = Binding::read(&record)?
     {
-        require_admitted(state, &binding)?;
+        require_group_committed(state, &group)?;
     }
     Ok(())
 }
@@ -608,13 +617,29 @@ pub(super) fn require_worktree(state: &std::path::Path, id: &str, thread: &Value
         return Ok(());
     };
     if let Some(binding) = Binding::read(&record)? {
-        require_admitted(state, &binding)?;
+        if let Binding::Split { group, .. } = &binding {
+            require_group_committed(state, group)?;
+        }
         return binding.require_path(thread);
     }
     if thread["worktreePath"] != record || !std::path::Path::new(&record).is_dir() {
         return Err(Failure(UNAVAILABLE));
     }
     Ok(())
+}
+
+pub(super) struct LaunchWorkspace {
+    strategy: WorkspaceStrategy,
+    selected: Option<CheckoutIdentity>,
+}
+
+impl LaunchWorkspace {
+    fn new(strategy: WorkspaceStrategy) -> Self {
+        Self {
+            strategy,
+            selected: None,
+        }
+    }
 }
 
 pub(super) struct LaunchThread<'a> {
@@ -624,7 +649,7 @@ pub(super) struct LaunchThread<'a> {
     pub model: &'a Value,
     pub runtime_mode: &'a str,
     pub interaction_mode: &'a str,
-    pub workspace: WorkspaceStrategy,
+    pub workspace: LaunchWorkspace,
 }
 
 pub(super) struct ProtectedLaunches<'a> {
@@ -654,19 +679,24 @@ impl<'a> ProtectedLaunches<'a> {
         }
     }
 
+    pub(super) fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
     pub(super) async fn prepare(&mut self, launch: LaunchThread<'_>) -> Result<Value> {
         let id = launch.thread_id;
         if !valid_thread_id(id) {
             return Err(Failure("unknown chat thread"));
         }
-        let expected = match &launch.workspace {
+        let LaunchWorkspace { strategy, selected } = launch.workspace;
+        let expected = match &strategy {
             WorkspaceStrategy::Root { .. } if self.group.is_some() => return Err(Failure(PENDING)),
             WorkspaceStrategy::Root { .. } | WorkspaceStrategy::Worktree { .. } => None,
-            WorkspaceStrategy::ExistingWorktree { worktree_path, .. } => {
-                Some(CheckoutIdentity::read(worktree_path).ok_or(Failure(UNAVAILABLE))?)
+            WorkspaceStrategy::ExistingWorktree { .. } => {
+                Some(selected.ok_or(Failure(UNAVAILABLE))?)
             }
         };
-        if !matches!(launch.workspace, WorkspaceStrategy::Root { .. }) {
+        if !matches!(strategy, WorkspaceStrategy::Root { .. }) {
             record_worktree(&self.app.state, id, "")?;
             self.pending.push(id.to_owned());
         }
@@ -682,12 +712,12 @@ impl<'a> ProtectedLaunches<'a> {
                     "modelSelection": launch.model,
                     "runtimeMode": launch.runtime_mode,
                     "interactionMode": launch.interaction_mode,
-                    "workspaceStrategy": launch.workspace,
+                    "workspaceStrategy": strategy,
                     "creationSource": "web",
                 }),
             )
             .await?;
-        let projection = match &launch.workspace {
+        let projection = match &strategy {
             WorkspaceStrategy::Root { .. } => return Ok(launched["projection"].clone()),
             WorkspaceStrategy::Worktree { .. } => {
                 await_worktree(self.app, self.rpc, id, self.setup_timeout).await?
@@ -712,10 +742,14 @@ impl<'a> ProtectedLaunches<'a> {
             {
                 return Err(Failure("worktree is not attached to the thread"));
             }
-            let binding = Binding {
-                path: path.to_owned(),
-                checkout,
-                group: self.group.clone(),
+            let path = path.to_owned();
+            let binding = match &self.group {
+                Some(group) => Binding::Split {
+                    path,
+                    checkout,
+                    group: group.clone(),
+                },
+                None => Binding::Reused { path, checkout },
             };
             let value = serde_json::to_string(&binding)
                 .map_err(|_| Failure("cannot encode worktree binding"))?;
@@ -731,7 +765,8 @@ impl<'a> ProtectedLaunches<'a> {
             let projection = self.app.projection(id).await?;
             let record = read_worktree_record(&self.app.state, id)?.ok_or(Failure(PENDING))?;
             let binding = Binding::read(&record)?.ok_or(Failure(PENDING))?;
-            if binding.group.is_none() || binding.group != self.group {
+            if !matches!(&binding, Binding::Split { group, .. } if Some(group) == self.group.as_ref())
+            {
                 return Err(Failure(PENDING));
             }
             binding.require_path(&projection["thread"])?;
@@ -1951,23 +1986,14 @@ mod worktree_use_tests {
 mod isolation_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn isolation_times_out_an_open_setup_stream_and_retires_the_launch() {
-        use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::tungstenite::Message;
-
-        let state = tempfile::tempdir().unwrap();
+    fn isolation_app(state: &std::path::Path) -> App {
         let memory = Arc::new(
-            brain::Memory::open(
-                &state.path().join("brain.sqlite3"),
-                state.path().join("memory-thread"),
-            )
-            .unwrap(),
+            brain::Memory::open(&state.join("brain.sqlite3"), state.join("memory-thread")).unwrap(),
         );
-        let s = Arc::new(Service {
-            state: state.path().to_owned(),
+        Arc::new(Service {
+            state: state.to_owned(),
             owner: "fixture".into(),
-            binary: state.path().join("unused-engine"),
+            binary: state.join("unused-engine"),
             git_card_engine: false,
             voice_sessions: Default::default(),
             checkpoint_writes: Default::default(),
@@ -1975,9 +2001,150 @@ mod isolation_tests {
             engine: Default::default(),
             engine_child: Default::default(),
             idle: Default::default(),
-            briefing: briefing::Briefing::for_tests(state.path(), memory.clone(), "fixture"),
+            briefing: briefing::Briefing::for_tests(state, memory.clone(), "fixture"),
             memory,
+        })
+    }
+
+    #[tokio::test]
+    async fn isolation_refuses_a_checkout_swapped_between_selection_and_launch() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = tempfile::tempdir().unwrap();
+        let s = isolation_app(state.path());
+        let root = state.path().join("repo");
+        let selected = state.path().join("selected");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&selected).unwrap();
+        let refs = json!({"refs":[{"name":"selected","worktreePath":selected}]});
+        let workspace =
+            select_existing_worktree(&refs, root.to_str().unwrap(), selected.to_str().unwrap())
+                .unwrap();
+        std::fs::rename(&selected, state.path().join("old-checkout")).unwrap();
+        std::os::unix::fs::symlink(&root, &selected).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("ws://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(frame) = ws.next().await {
+                let frame: Value = serde_json::from_slice(&frame.unwrap().into_data()).unwrap();
+                let Some(tag) = frame["tag"].as_str() else {
+                    continue;
+                };
+                let id = &frame["payload"]["threadId"];
+                let reply = match tag {
+                    "orchestration.launchThread" => {
+                        json!({"threadId":id,"projection":{"thread":{"id":id,"worktreePath":selected}},"resumed":false})
+                    }
+                    "worktreeSetup.cancel" => json!({"cancelled":false}),
+                    "orchestration.dispatchCommand" => json!({"sequence":2}),
+                    _ => panic!("unexpected swap fixture RPC: {tag}"),
+                };
+                let frame = json!({"_tag":"Exit","requestId":frame["id"],"exit":{"_tag":"Success","value":reply}});
+                ws.send(Message::Text(frame.to_string().into()))
+                    .await
+                    .unwrap();
+                if tag == "orchestration.dispatchCommand" {
+                    break;
+                }
+            }
         });
+        let rpc = T3Client::connect(origin, arca_t3::T3Auth::Bearer("fixture".into()))
+            .await
+            .unwrap();
+        let id = "a".repeat(64);
+        let mut launches = ProtectedLaunches::new(&s, &rpc);
+        let result = launches
+            .prepare(LaunchThread {
+                thread_id: &id,
+                project: ProjectId::new("fixture"),
+                title: "Fixture",
+                model: &json!({"instanceId":"fixture","model":"fixture-model"}),
+                runtime_mode: "full-access",
+                interaction_mode: "default",
+                workspace,
+            })
+            .await;
+        let blocked = launches.finish(result).await;
+        assert!(
+            blocked.is_err(),
+            "approved checkout was replaced by the project root"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree_record(state.path(), &id)).unwrap(),
+            ""
+        );
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn isolation_rejects_malformed_structured_bindings() {
+        let state = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let path = checkout.path().to_str().unwrap();
+        let id = "a".repeat(64);
+        let group = "b".repeat(64);
+        let identity = CheckoutIdentity::read(path).unwrap();
+        let binding = json!({"kind":"split", "path":path, "checkout":identity, "group":group});
+        let projection = json!({"worktreePath":path});
+        let marker = group_marker(state.path(), &group);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(marker, "").unwrap();
+
+        let mut missing = binding.clone();
+        missing.as_object_mut().unwrap().remove("group");
+        let mut misspelled = missing.clone();
+        misspelled["group_id"] = json!(group);
+        let mut extra = binding.clone();
+        extra["extra"] = json!(true);
+        let mut extra_identity = binding.clone();
+        extra_identity["checkout"]["extra"] = json!(true);
+        let mut null_group = binding.clone();
+        null_group["group"] = Value::Null;
+        let corrupt = [missing, misspelled, extra, extra_identity, null_group];
+        let tests = corrupt
+            .iter()
+            .map(Value::to_string)
+            .chain(std::iter::once("{\"kind\": ".to_owned()));
+        let mut admitted = Vec::new();
+        for malformed in tests {
+            record_worktree(state.path(), &id, &format!("{BINDING_PREFIX}{malformed}")).unwrap();
+            if require_worktree(state.path(), &id, &projection).is_ok() {
+                admitted.push(malformed);
+            }
+        }
+        assert!(
+            admitted.is_empty(),
+            "accepted malformed binding records: {admitted:?}"
+        );
+        record_worktree(state.path(), &id, &format!("{BINDING_PREFIX}{binding}")).unwrap();
+        require_worktree(state.path(), &id, &projection).unwrap();
+        record_worktree(
+            state.path(),
+            &id,
+            &format!(
+                "{BINDING_PREFIX}{}",
+                json!({"kind":"reused","path":path,"checkout":identity})
+            ),
+        )
+        .unwrap();
+        require_worktree(state.path(), &id, &projection).unwrap();
+        record_worktree(state.path(), &id, path).unwrap();
+        require_worktree(state.path(), &id, &projection).unwrap();
+    }
+
+    #[tokio::test]
+    async fn isolation_times_out_an_open_setup_stream_and_retires_the_launch() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = tempfile::tempdir().unwrap();
+        let s = isolation_app(state.path());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("ws://{}", listener.local_addr().unwrap())
             .parse()
@@ -2047,11 +2214,11 @@ mod isolation_tests {
                 model: &json!({"instanceId":"fixture","model":"fixture-model"}),
                 runtime_mode: "full-access",
                 interaction_mode: "default",
-                workspace: WorkspaceStrategy::Worktree {
+                workspace: LaunchWorkspace::new(WorkspaceStrategy::Worktree {
                     base_ref: "main".into(),
                     branch: None,
                     start_from_origin: None,
-                },
+                }),
             })
             .await;
         assert_eq!(

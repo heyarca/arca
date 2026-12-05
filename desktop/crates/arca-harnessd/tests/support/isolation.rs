@@ -639,7 +639,7 @@ async fn captain_never_admits_a_member_when_the_commit_marker_cannot_be_written(
 }
 
 #[tokio::test]
-async fn captain_never_admits_members_when_saving_the_run_fails() {
+async fn captain_never_admits_members_when_reading_the_book_fails() {
     let f = Fixture::new(json!([{"cleanupError":true}, {"cleanupError":true}])).await;
     let mut pending = f.start_split();
     let first = waits_for_setup(&f, &mut pending, 0).await;
@@ -656,6 +656,106 @@ async fn captain_never_admits_members_when_saving_the_run_fails() {
     for id in [&first, &second] {
         f.hidden(id, "worktree setup did not complete").await;
     }
+}
+
+#[tokio::test]
+async fn captain_never_admits_members_when_saving_the_run_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(json!([{"cleanupError":true}, {"cleanupError":true}])).await;
+    let book_path = f.state.join("captain.json");
+    let original = json!({"runs":[legacy_run()]});
+    std::fs::write(&book_path, original.to_string()).unwrap();
+    let mut pending = f.start_split();
+    let first = waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    let second = waits_for_setup(&f, &mut pending, 1).await;
+    let mode = f.state.metadata().unwrap().permissions();
+    std::fs::set_permissions(&f.state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Reads and staged member writes stay available. Captain cannot create a replacement book.
+    let can_read = std::fs::read_to_string(&book_path);
+    let can_save = tempfile::NamedTempFile::new_in(&f.state);
+    f.finish(1, "done").await;
+    let response = pending.await.unwrap().unwrap();
+    std::fs::set_permissions(&f.state, mode).unwrap();
+    assert_eq!(can_read.unwrap(), original.to_string());
+    assert_eq!(
+        can_save.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(rejected(response).await["message"], "engine I/O failed");
+    assert_eq!(
+        std::fs::read_to_string(book_path).unwrap(),
+        original.to_string()
+    );
+    assert!(!f.state.join("isolated-threads/groups").exists());
+    f.quarantined(&[&first, &second]);
+    for id in [&first, &second] {
+        f.hidden(id, "worktree setup did not complete").await;
+    }
+}
+
+fn legacy_run() -> Value {
+    json!({"id":"legacy-split", "main":BEARER, "title":"Legacy split", "createdAt":"2026-01-01T00:00:00Z", "tasks":[]})
+}
+
+#[tokio::test]
+async fn captain_map_does_not_show_a_saved_run_without_its_group_marker() {
+    let f = Fixture::new(json!([{}, {}])).await;
+    let mut pending = f.start_split();
+    waits_for_setup(&f, &mut pending, 0).await;
+    f.finish(0, "done").await;
+    waits_for_setup(&f, &mut pending, 1).await;
+    f.finish(1, "done").await;
+    assert_eq!(pending.await.unwrap().unwrap().status(), StatusCode::OK);
+    // Wait for both begin() status writes before simulating the saved-but-uncommitted disk state.
+    ok(f.http.get(format!("{}/fixture/dispatched", f.engine))).await;
+    let committed = ok(f.get("/v3/chat/map")).await;
+    assert_eq!(committed["captain"][0]["id"], "fixture-split");
+    let marker = std::fs::read_dir(f.state.join("isolated-threads/groups"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_file(marker).unwrap();
+    let path = f.state.join("captain.json");
+    let mut book: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    book["runs"].as_array_mut().unwrap().push(legacy_run());
+    std::fs::write(&path, book.to_string()).unwrap();
+    let staged = ok(f.get("/v3/chat/map")).await;
+    let ids: Vec<_> = staged["captain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| &run["id"])
+        .collect();
+    assert_eq!(
+        ids,
+        [&json!("legacy-split")],
+        "map reported a split before commitment"
+    );
+    assert_eq!(
+        rejected(f.start_split().await.unwrap().unwrap()).await["message"],
+        "worktree setup did not complete"
+    );
+}
+
+#[tokio::test]
+async fn branches_omits_project_root_alias_from_reusable_checkout_list() {
+    let f = Fixture::new(json!([])).await;
+    let branches = ok(f.get("/v3/chat/projects/fixture-project/branches")).await;
+    let paths: Vec<_> = branches["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|worktree| &worktree["path"])
+        .collect();
+    assert_eq!(
+        paths,
+        [&json!(f.state.join("reused"))],
+        "branch picker offered a root alias as a worktree"
+    );
 }
 
 #[tokio::test]

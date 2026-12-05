@@ -60,6 +60,26 @@ pub(super) struct Run {
     pub title: String,
     pub created_at: String,
     pub tasks: Vec<Task>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_group: Option<String>,
+}
+
+impl Run {
+    fn require_committed(&self, state: &std::path::Path) -> Result<()> {
+        if let Some(group) = &self.launch_group {
+            return projects::require_group_committed(state, group);
+        }
+        // Older runs have no top-level marker. Keep the legacy member check, which
+        // accepts historical threads without a binding or with a path-only record.
+        for id in self
+            .tasks
+            .iter()
+            .filter_map(|task| task.thread_id.as_deref())
+        {
+            projects::require_split_admitted(state, id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -723,13 +743,7 @@ pub(super) async fn start_split(
         .into_iter()
         .find(|r| r.id == split.id)
     {
-        for id in run
-            .tasks
-            .iter()
-            .filter_map(|task| task.thread_id.as_deref())
-        {
-            projects::require_split_admitted(&s.state, id)?;
-        }
+        run.require_committed(&s.state)?;
         return Ok(Json(json!({"run":run})).into_response());
     }
     let rpc = s.rpc().await?;
@@ -769,14 +783,15 @@ pub(super) async fn start_split(
         };
         picks.push(choose(&rpc, &sel).await?);
     }
+    let mut launches = projects::ProtectedLaunches::for_split(&s, &rpc);
     let mut run = Run {
         id: split.id.clone(),
         main: split.main.clone(),
         title: clip(&split.title, 200),
         created_at: threads::iso_now(),
         tasks,
+        launch_group: launches.group().map(str::to_owned),
     };
-    let mut launches = projects::ProtectedLaunches::for_split(&s, &rpc);
     let prepared = async {
         for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
             let (project, strategy) =
@@ -894,8 +909,13 @@ async fn finish(s: &App, run_id: &str, index: usize, thread: &str, outcome: Resu
 pub(super) fn runs_view(s: &Service) -> Value {
     let book = load(&s.state);
     let following = FOLLOWING.lock().unwrap().clone();
-    let runs = &book.runs[book.runs.len().saturating_sub(RUNS_SHOWN)..];
-    json!(runs.iter().rev().map(|r| json!({"id":r.id,"mainThreadId":r.main,"title":r.title,"createdAt":r.created_at,
+    let runs = book
+        .runs
+        .iter()
+        .rev()
+        .filter(|run| run.require_committed(&s.state).is_ok())
+        .take(RUNS_SHOWN);
+    json!(runs.map(|r| json!({"id":r.id,"mainThreadId":r.main,"title":r.title,"createdAt":r.created_at,
         "tasks":r.tasks.iter().map(|t| json!({"title":t.title,"projectId":t.project_id,"provider":t.provider,"model":t.model,
             "threadId":t.thread_id,"status":t.status,"summary":t.summary,"commit":t.commit,"after":t.after,
             "followed":t.thread_id.as_ref().is_some_and(|id| following.contains(id))})).collect::<Vec<_>>()})).collect::<Vec<_>>())
@@ -1039,6 +1059,7 @@ mod tests {
             main: id(9),
             title: "Ship".into(),
             created_at: "now".into(),
+            launch_group: None,
             tasks: statuses
                 .iter()
                 .zip(afters)
