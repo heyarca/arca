@@ -47,6 +47,7 @@ export interface DiagramSpec {
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean; snapshots?: MeetingSnapshot[] };
+
 export type MeetingModel = { provider: string; model: string };
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;

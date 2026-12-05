@@ -12,6 +12,7 @@ import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
+
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
@@ -146,6 +147,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
       </label>
       {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} />}
       {api.share && <SharePreferences api={api.share} />}
+
       <small>{t("meetingPrivacy")}</small>
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>

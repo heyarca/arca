@@ -133,6 +133,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
+
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>

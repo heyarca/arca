@@ -198,6 +198,7 @@ export async function createElectronRuntime(
       // Briefings and project skill links are private-chat routes. Do not
       // advertise the capabilities on a configured-only daemon or probe it.
       ...(local ? { briefings: electronBriefings(local), agentSkillLinks: electronAgentSkillLinks(local) } : {}),
+
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
     recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess) : electronRecordingData,

@@ -13,6 +13,7 @@ git -C "$scratch" fetch -q --depth=1 https://github.com/pingdotgg/t3code.git "$p
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$scratch" rev-parse HEAD)" == "$pin" ]]
 for patch in engine-git-card.patch engine-toolless.patch engine-subscription-recognition.patch engine-heap.patch engine-modules.patch engine-idle-readers.patch engine-codex-follow-through.patch engine-undo-turn-baseline.patch; do
+
   git -C "$scratch" apply "$resources/../scripts/$patch"
 done
 cd "$scratch"

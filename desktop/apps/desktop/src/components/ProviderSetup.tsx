@@ -53,6 +53,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
       // Every instance of the driver: a second account signs in through the same flow.
       const rows = providersRef.current.filter(p => (p.driver ?? p.id) === finished.driver);
       if (rows.length) void Promise.all(rows.map(row => data.providerAction?.(row.id, "refresh", { models: true }).catch(() => null))).finally(() => { setRevision(v => v + 1); window.dispatchEvent(new Event("arca:providers-changed")); });
+
     }
   });
   const providersRef = useRef<ChatProvider[]>([]);
