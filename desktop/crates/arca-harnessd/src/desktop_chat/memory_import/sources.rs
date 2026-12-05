@@ -201,7 +201,7 @@ pub fn obsidian_roots(home: &Path) -> Vec<PathBuf> {
                 ))
             })
             .collect();
-        listed.sort_by(|a, b| b.0.cmp(&a.0));
+        listed.sort_by_key(|a| std::cmp::Reverse(a.0));
         roots.extend(listed.into_iter().map(|(_, p)| p));
     }
     let mut seen = HashSet::new();

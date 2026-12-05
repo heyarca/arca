@@ -106,10 +106,10 @@ pub(super) fn manage_command(id: &str, action: &Manage) -> Result<Value> {
                 command["opened"] = json!(true);
             }
         }
-        Manage::Settle { expected_run } => {
-            if let Some(run) = expected_run {
-                command["expectedLatestRunId"] = json!(token(run, "invalid run")?);
-            }
+        Manage::Settle {
+            expected_run: Some(run),
+        } => {
+            command["expectedLatestRunId"] = json!(token(run, "invalid run")?);
         }
         Manage::Unsettle { restore } => {
             command["reason"] = json!("user");

@@ -994,6 +994,31 @@ pub(super) async fn update_project_settings(
     Ok(Json(project_settings_view(&p, &cfg)))
 }
 
+/// Removes a project's `defaultProjectScripts` override (left by an older import), so
+/// `project.scripts` is the one list Run and Project Settings both use. Other overrides stay.
+pub(super) async fn drop_script_override(rpc: &T3Client, settings: &Value, id: &str) -> Result<()> {
+    let Some(mut set) = settings["projectSettingsOverrides"][id]
+        .as_object()
+        .cloned()
+    else {
+        return Ok(());
+    };
+    if set.remove("defaultProjectScripts").is_none() {
+        return Ok(());
+    }
+    let value = if set.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(set)
+    };
+    rpc.unary(
+        "server.updateSettings",
+        &json!({"patch":{"projectSettingsOverrides":{id:value}}}),
+    )
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1230,29 +1255,4 @@ mod tests {
         assert!(view["trace"]["error"].is_null());
         assert_eq!(view["host"]["cpuCount"], 8);
     }
-}
-
-/// Removes a project's `defaultProjectScripts` override (left by an older import), so
-/// `project.scripts` is the one list Run and Project Settings both use. Other overrides stay.
-pub(super) async fn drop_script_override(rpc: &T3Client, settings: &Value, id: &str) -> Result<()> {
-    let Some(mut set) = settings["projectSettingsOverrides"][id]
-        .as_object()
-        .cloned()
-    else {
-        return Ok(());
-    };
-    if set.remove("defaultProjectScripts").is_none() {
-        return Ok(());
-    }
-    let value = if set.is_empty() {
-        Value::Null
-    } else {
-        Value::Object(set)
-    };
-    rpc.unary(
-        "server.updateSettings",
-        &json!({"patch":{"projectSettingsOverrides":{id:value}}}),
-    )
-    .await?;
-    Ok(())
 }

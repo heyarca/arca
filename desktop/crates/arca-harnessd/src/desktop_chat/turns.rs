@@ -682,6 +682,8 @@ pub(super) async fn background(
 
 /// Follows one turn to its end. `decline_approvals` is for runs nobody watches (memory and meeting
 /// jobs): a tool request there is declined at once. A chat the user can see leaves it to the card.
+// Keep the existing call interface while the turn followers share these independent options.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn follow(
     rpc: &T3Client,
     stream: &mut ThreadStream,

@@ -483,9 +483,7 @@ async fn extract(
         if imp.cancelled() {
             return None;
         }
-        let Some(row) = imp.ledger.pending(sources, 1).into_iter().next() else {
-            return None;
-        };
+        let row = imp.ledger.pending(sources, 1).into_iter().next()?;
         let m = memory.clone();
         let (event, source, title) = (row.event.clone(), row.source.clone(), row.title.clone());
         let made = tokio::task::spawn_blocking(move || {
