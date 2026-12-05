@@ -49,6 +49,20 @@ describe("windowShower", () => {
     expect(window.show).toHaveBeenCalledOnce();
   });
 
+  it("holds back only the first window of a hidden start", () => {
+    const app = fakeApp();
+    const show = windowShower(app, "darwin", true);
+    const first = fakeWindow();
+    show(first);
+    // The Dock icon shows the first window through `activate`; becoming active alone does not.
+    app.emit("did-become-active");
+    expect(first.show).not.toHaveBeenCalled();
+    // The person closed that window and opened Arca again: the new window must appear.
+    const second = fakeWindow();
+    show(second);
+    expect(second.show).toHaveBeenCalledOnce();
+  });
+
   it("does not wait for macOS activity on other platforms", () => {
     const window = fakeWindow();
     windowShower(fakeApp(), "linux")(window);

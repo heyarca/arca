@@ -99,7 +99,7 @@ app.setAsDefaultProtocolClient(LINK_SCHEME);
 /** When the main window last lost focus; a finished sign-in may take focus back for this long. */
 let leftAt = 0;
 const FOCUS_STEAL_WINDOW_MS = 3 * 60 * 1000;
-const showWindow = windowShower(app, process.platform);
+const showWindow = windowShower(app, process.platform, startHidden);
 
 function focusMainWindow(): void {
   const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
@@ -521,7 +521,7 @@ function createWindow(): BrowserWindow {
   markStartup("window");
   guardShellWindow(window);
   guardPreviewWindow(window);
-  window.once("ready-to-show", () => { if (!startHidden) showWindow(window); });
+  window.once("ready-to-show", () => showWindow(window));
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     void window.loadURL(devServerUrl);
