@@ -47,12 +47,7 @@ pub(super) fn can_run(p: &Value) -> bool {
 pub(super) fn subscription(p: &Value) -> bool {
     let headers = std::env::var("ANTHROPIC_CUSTOM_HEADERS").ok();
     let settings = headers.is_none().then(read_claude_custom_headers).flatten();
-    subscription_with_gateway_header(
-        p,
-        headers
-            .as_deref()
-            .or(settings.as_deref()),
-    )
+    subscription_with_gateway_header(p, headers.as_deref().or(settings.as_deref()))
 }
 
 /// The Claude agent inherits this environment from its settings file. The harness daemon does
@@ -60,7 +55,9 @@ pub(super) fn subscription(p: &Value) -> bool {
 fn read_claude_custom_headers() -> Option<String> {
     let path = std::env::home_dir()?.join(".claude/settings.json");
     let settings: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().map(str::to_owned)
+    settings["env"]["ANTHROPIC_CUSTOM_HEADERS"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn subscription_with_gateway_header(p: &Value, custom_headers: Option<&str>) -> bool {
@@ -144,8 +141,11 @@ fn gateway_subscription_header(raw: &str) -> bool {
         return true;
     }
     raw.lines().any(|line| {
-        let Some((name, value)) = line.split_once(':') else { return false };
-        name.trim().eq_ignore_ascii_case("x-ai-gateway-subscription-only")
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        name.trim()
+            .eq_ignore_ascii_case("x-ai-gateway-subscription-only")
             && value.trim() == "1"
     })
 }

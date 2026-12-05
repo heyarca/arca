@@ -229,7 +229,9 @@ const NOTE_RULE: &str = "Other Arca threads may work in the same project. A mess
 
 pub(super) fn language_args(driver: &str) -> String {
     match driver {
-        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\"'"),
+        "codex" => {
+            format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\"'")
+        }
         _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\""),
     }
 }
