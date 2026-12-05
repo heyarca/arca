@@ -149,6 +149,7 @@ function LibraryPanes({ data, relay, openProfile, onRecord, recording, recording
   if (wiki) return <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote} onNewNoteTaken={onNewNoteTaken}
     onOpenLibrary={(id) => { setOpened(id); setSearching(id === null); setWiki(false); }} />;
   if (data.localMeetings) return <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+
   if (relay && connected) {
     return (
       <div className="swiftLib">

@@ -15,6 +15,7 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
+
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
@@ -165,6 +166,7 @@ export function LocalLibrary({
 }: {
   api: LocalMeetings;
   data: NoteData;
+
   chrome: ReactNode;
   query: string;
   liveStage: ReactNode;
@@ -258,6 +260,7 @@ export function LocalLibrary({
   );
 }
 function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+
   const { t, lang } = useLanguage();
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
