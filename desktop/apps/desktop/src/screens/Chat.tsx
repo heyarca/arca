@@ -401,6 +401,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }, [hasReply, replied]);
   // Suggestions and automatic draft delivery use subscriptions only.
   const chipSelection = subscriptionSelection(ai.providers, selection);
+  const waitingForRoute = ai.ready !== true || (ai.providers.length > 0 && !chipSelection && !selection?.allowMetered);
   const bindingOf = (item: QueuedMessage) => item.driver || item.provider ? { driver: item.driver, provider: item.provider } : undefined;
   const queuedSubscription = queued ? subscriptionSelection(ai.providers, selection, bindingOf(queued)) : undefined;
   const manualQueuedSelection = queuedSubscription ?? (queued ? (selection?.allowMetered ? selection : chipSelection) : undefined);
@@ -458,7 +459,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }
   function submitDraft(text: string, queue = false, files = attachmentsRef.current) {
     pinned.current = true;
-    if (ai.ready !== true && !chat.busy) {
+    if (waitingForRoute && !chat.busy) {
       // The waiting first message is kept across reloads as text; files cannot wait with it.
       if (files.length) { setNotice({ ok: false, text: t("attachNeedsAi") }); return Promise.resolve(false); }
       const item: QueuedMessage = {
@@ -723,7 +724,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const current = draftStore.get(draftScope);
             draftStore.set(draftScope, current ? current + "\n" + text : text);
           }} attachments={attachments} menu={composerMenu}
-          onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={ai.ready === true || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
+          onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />

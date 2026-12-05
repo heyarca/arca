@@ -62,6 +62,16 @@ describe("first message before an AI is connected", () => {
     expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
   });
 
+  it("keeps the first message waiting until a metered route is selected", async () => {
+    const sendChatMessage = reply();
+    render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
+      listChatProviders: async () => [ai("codex", "ready", { subscription: false })] })} />);
+    await screen.findByText(labels.chatPickBilling);
+    type("waiting for a route");
+    expect(await card().findByText("waiting for a route")).toBeTruthy();
+    expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
   it("requires an explicit model selection before using a usage-billed provider", async () => {
     const sendChatMessage = reply();
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
