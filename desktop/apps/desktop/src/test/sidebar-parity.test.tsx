@@ -83,9 +83,9 @@ describe("settle, snooze and undo", () => {
     fireEvent.contextMenu(await list.findByRole("button", { name: "Finished job" }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadSettle }));
     await waitFor(() => expect(calls).toContainEqual([hex(1), { action: "settle", expectedRunId: "r1" }]));
-    const toast = await list.findByRole("status", { name: "" }).catch(() => null);
-    expect(toast ?? true).toBeTruthy();
-    fireEvent.click(await list.findByRole("button", { name: new RegExp(labels.undo) }));
+    const toast = (await list.findByText(labels.undoSettle)).closest('[role="status"]');
+    expect(toast).not.toBeNull();
+    fireEvent.click(within(toast as HTMLElement).getByRole("button", { name: new RegExp(labels.undo) }));
     await waitFor(() => expect(calls).toContainEqual([hex(1), { action: "unsettle", restoreUnsettledAt: null }]));
   });
 

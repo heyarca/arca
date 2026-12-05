@@ -75,6 +75,6 @@ body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .swift-shell .nav-button:active { transform: none; } }
 
 /* ⌘B hides the sidebar entirely; a small button brings it back. */
-.shell.swift-shell[data-sidebar-hidden] { grid-template-columns: 0 minmax(0, 1fr); }
+.shell.swift-shell[data-sidebar-hidden] { grid-template-columns: minmax(0, 1fr); }
 .shell.swift-shell[data-sidebar-hidden] > .sidebar, .shell.swift-shell[data-sidebar-hidden] > .window-drag-strip { display: none; }
 .sidebar-reveal { position: absolute; top: 10px; left: 10px; z-index: 3; }
