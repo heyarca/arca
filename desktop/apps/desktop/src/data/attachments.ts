@@ -27,7 +27,7 @@ function kind(file: File): { type: "image" | "file"; mimeType: string } | null {
 }
 
 /** Adds what fits the limits; the first file that does not is reported with its reason. */
-export function admit(current: ComposerAttachment[], files: File[]): { added: ComposerAttachment[]; refusal: AttachRefusal | null } {
+export function admit(current: ComposerAttachment[], files: File[], pasted = false): { added: ComposerAttachment[]; refusal: AttachRefusal | null } {
   const added: ComposerAttachment[] = [];
   let refusal: AttachRefusal | null = null;
   let imageBytes = current.reduce((sum, a) => sum + (a.type === "image" ? a.file.size : 0), 0);
@@ -44,7 +44,7 @@ export function admit(current: ComposerAttachment[], files: File[]): { added: Co
     if (reason || !found) { refusal ??= { reason: reason ?? "attachUnsupported", name }; continue; }
     if (found.type === "image") imageBytes += file.size;
     const previewUrl = found.type === "image" && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined;
-    added.push({ ...found, name, file, key: crypto.randomUUID(), ...(previewUrl ? { previewUrl } : {}) });
+    added.push({ ...found, name, file, key: crypto.randomUUID(), ...(previewUrl ? { previewUrl } : {}), ...(pasted && found.type === "file" ? { pasted: true } : {}) });
   }
   return { added, refusal };
 }

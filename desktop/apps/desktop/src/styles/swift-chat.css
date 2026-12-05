@@ -54,6 +54,15 @@
 :root[data-chat-ink="light"] [data-role="user"] .chat-bubble, :root[data-chat-ink="light"] .color-preview-bubble[data-mine] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%); }
 /* A picked chat color can take light ink; markdown inside the user bubble follows --userInk. */
 :root[data-chat-color] [data-role="user"] .chat-bubble .arca-markdown { --arca-markdown-ink: var(--userInk); --arca-markdown-dim: var(--userInk); --arca-markdown-link: var(--userInk); --arca-markdown-line: var(--userInk); --arca-markdown-header: color-mix(in srgb, var(--userInk) 10%, transparent); --arca-markdown-surface: color-mix(in srgb, var(--userInk) 8%, transparent); }
+/* Tables in a message: read as a table, not a wrapped paragraph. Columns size to their content, text
+   wraps at spaces, inline code (paths, ids) never breaks mid-token, and a table wider than the bubble
+   scrolls inside the bubble, never the page. */
+.chat-bubble .arca-markdown-table { --arca-markdown-line: var(--line2); max-inline-size: 100%; margin-block: .5em; overflow-y: hidden; }
+.chat-bubble .arca-markdown-table table { inline-size: auto; min-inline-size: 100%; table-layout: auto; border-collapse: separate; font-size: .875em; line-height: 1.45; }
+.chat-bubble .arca-markdown-table :where(th, td) { padding: .5em .8em; overflow-wrap: normal; word-break: normal; }
+.chat-bubble .arca-markdown-table th { color: var(--dim); font-size: .92em; font-weight: 600; }
+.chat-bubble .arca-markdown-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface3) 40%, transparent); }
+.chat-bubble .arca-markdown-table code { white-space: nowrap; overflow-wrap: normal; font-size: .94em; }
 .swift-chat-thread > .read-only-note { margin-top: 16px; }
 @media (max-width: 899px) {
   .swift-chat { grid-template-columns: minmax(190px, 30%) minmax(0, 1fr); }
@@ -70,9 +79,19 @@
 /* The character at the top of the chat is a button: press feedback, a focus ring, and a popover
    with the chat and character colors anchored under it. */
 .character-anchor { position: relative; display: grid; justify-items: center; }
-.character-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 28px; background: none; }
-.character-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.character-anchor[data-size="avatar"] .character-button { padding: 2px; border-radius: 20px; }
+.character-stage { position: relative; display: grid; place-items: center; padding: 6px; border-radius: 28px; touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: grab; }
+.character-stage:active { cursor: grabbing; }
+.character-anchor[data-size="avatar"] .character-stage { padding: 2px; border-radius: 20px; }
+/* The color sheet's handle: a small pencil by the character's side, shown on hover, on focus and on touch. */
+.character-edit { position: absolute; right: -2px; bottom: 10%; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface2); color: var(--dim); opacity: 0; scale: .8; pointer-events: none; transition: opacity .18s ease, scale .22s cubic-bezier(.34, 1.56, .64, 1), color .15s ease; }
+.character-edit .icon { width: 14px; height: 14px; }
+.character-stage:hover .character-edit, .character-edit:focus-visible, .character-edit[aria-expanded="true"] { opacity: 1; scale: 1; pointer-events: auto; }
+.character-edit:hover { color: var(--ink); }
+.character-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (hover: none) { .character-edit { opacity: .85; scale: 1; pointer-events: auto; } }
+.character-anchor[data-size="avatar"] .character-edit { width: 18px; height: 18px; right: -6px; bottom: 0; }
+.character-anchor[data-size="avatar"] .character-edit .icon { width: 10px; height: 10px; }
+@media (prefers-reduced-motion: reduce) { .character-edit { transition: opacity .01s; scale: 1; } }
 .character-popover { position: fixed; z-index: 20; overflow-y: auto; overscroll-behavior: contain; width: min(440px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 12px; padding: 14px 16px 16px; border-radius: 22px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 10%); text-align: start; }
 .character-popover-header { display: flex; align-items: center; gap: 8px; }
 .character-popover-header h2 { flex: 1; font: 600 16px/20px var(--font); letter-spacing: -.16px; }
@@ -105,7 +124,6 @@
 .chat-canvas .gesture-highlight-layer { position: fixed; }
 @media (prefers-reduced-motion: reduce) { .composer .composer-round, .composer .composer-record, .composer .composer-talk { transition: none; } .composer .composer-round:active, .composer .composer-record:active, .composer .composer-talk:active { transform: none; } }
 
-.queue-shortcuts { display: block; text-align: center; color: var(--mute); font-size: 12px; }
 .queue-controls { justify-self: end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--mute); font: 400 12px/18px var(--font); }
 .queue-controls button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .queue-controls textarea { font: inherit; background: var(--surface); color: var(--ink); }
@@ -190,9 +208,15 @@
    composer stays at the bottom instead of floating. */
 .chat-transcript-loading { flex: 1 1 auto; }
 
-/* In a conversation the header floats over the transcript: it sticks to the top of the
-   scrolling thread, so messages pass behind it and stay visible around the controls. */
-.swift-chat-thread > .chat-canvas-header { position: sticky; top: -4px; z-index: 3; flex: none; margin: -4px -24px 0; pointer-events: none; }
+/* The strongest part of the fade covers every header control. Its tail extends
+   below the header so scrolling text dissolves before it reaches the controls. */
+.swift-chat-thread > .chat-canvas-header { position: sticky; top: -4px; z-index: 3; flex: none; margin: -4px -24px 0; padding-bottom: 16px; pointer-events: none; }
+.swift-chat-thread > .chat-canvas-header::before {
+  content: ""; position: absolute; z-index: -1; inset: 0 0 -38px;
+  /* One solid-to-clear fade, no backdrop blur or mask on top of it: the blur smeared a visible band
+     across the transcript and the mask made the fade bunch up at its end. */
+  background: linear-gradient(to bottom, var(--bg) calc(100% - 38px), color-mix(in srgb, var(--bg) 0%, transparent));
+}
 .swift-chat-thread > .chat-canvas-header :is(button, .name-capsule) { pointer-events: auto; }
 .swift-chat-thread > .chat-canvas-header .detail-back { margin: 0; background: var(--bg); box-shadow: var(--panel-shadow); }
 .swift-chat-thread > .chat-canvas-header .name-capsule { background: var(--bg); }
@@ -204,3 +228,19 @@
 .chat-phone-offer { justify-self: center; max-width: 100%; }
 .chat-phone-offer:empty { display: none; }
 .chat-phone-offer .phone-offer { flex-wrap: wrap; justify-content: center; }
+.chat-phone-offer .phone-offer { gap: 8px; padding-block: 4px; }
+.image-preview-save { position: absolute; left: 10px; bottom: 10px; padding: 6px 12px; border-radius: 999px; color: #fff; background: rgb(0 0 0 / 50%); text-decoration: none; font: 500 13px/18px var(--font); }
+/* Visual replies (T3 html_render): sandboxed pages above the reply. */
+.html-render { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.html-render figcaption { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); color: var(--dim); font: 500 12px/18px var(--font); }
+.html-render figcaption span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.html-render iframe { display: block; width: 100%; border: 0; background: var(--bg); }
+.html-render[data-full] { position: fixed; inset: 16px; z-index: 60; margin: 0; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgb(0 0 0 / 28%); }
+.html-render[data-full] iframe { flex: 1; height: auto; }
+.character-popover .sa-row { font-size: 14px; }
+.character-popover .character-name input { width: 168px; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; font: 400 14px/20px var(--font); }
+.character-popover .character-name input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.character-popover-switches { display: grid; gap: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+
+.thread-schedule { display: inline-flex; color: var(--dim); flex: none; align-self: center; }
+.thread-schedule svg { width: 14px; height: 14px; }

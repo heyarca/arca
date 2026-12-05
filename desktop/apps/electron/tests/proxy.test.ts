@@ -52,6 +52,19 @@ describe("harness proxy", () => {
     expect(seenAuthorization).toBe("Bearer test-caller-secret");
   });
 
+  it("refuses page and frame loads, so a document never runs at an address holding the secret prefix", async () => {
+    let reached = 0;
+    const port = await startUpstream((_request, response) => { reached++; response.writeHead(200).end("<p>page</p>"); });
+    proxy = await startHarnessProxy({ target: { host: "127.0.0.1", port }, bearer: "test-caller-secret" });
+    for (const dest of ["document", "iframe", "frame", "embed", "object"]) {
+      const response = await fetch(`${proxy.url}/v3/chat/threads/t/renders/x`, { headers: { "sec-fetch-dest": dest } });
+      expect(response.status, dest).toBe(403);
+    }
+    expect(reached).toBe(0);
+    expect((await fetch(`${proxy.url}/v3/chat/threads/t/renders/x`, { headers: { "sec-fetch-dest": "empty" } })).status).toBe(200);
+    expect((await fetch(`${proxy.url}/v3/chat/threads/t/attachments/a`, { headers: { "sec-fetch-dest": "image" } })).status).toBe(200);
+  });
+
   it("replaces a caller Authorization header with the injected bearer", async () => {
     let seenAuthorization = "";
     const port = await startUpstream((request, response) => {

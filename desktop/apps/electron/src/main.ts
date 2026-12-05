@@ -4,14 +4,16 @@
 import { chatAlertCoordinator } from "./chatAlerts";
 import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
-import { registerUpdates } from "./updates";
+import { registerUpdates, type UpdateControl } from "./updates";
+import { createLogs } from "./logs";
 import { registerTalkVoice } from "./talkVoice";
+import { registerPrintPdf } from "./printPdf";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
@@ -24,14 +26,21 @@ import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } 
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
-import { createSystemLogin } from "./providerLogin";
+import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
+import { isNotchTalkPhase, notchEnabled, notchRecord, readDroppedFiles, readNotchColor, resolveNotch, saveNotchEnabled, startNotch, THREAD_ID, type NotchControl, type NotchMessage } from "./notch";
 
 const READY_TIMEOUT_MS = 10_000;
-// The daemon drains its own shutdown under a deadline; the SIGTERM grace caps it.
-const SHUTDOWN_GRACE_MS = 5_000;
+// The bundled daemon allows five seconds each for the briefing and engine to exit.
+const BUNDLED_CHAT_SHUTDOWN_GRACE_MS = 11_000;
+
+// Support logs: ~/Library/Logs/Arca/{main,daemon,engine}.log. The engine's own file is written by the
+// daemon, which learns the folder from ARCA_LOG_DIR.
+const logs = createLogs(app.getPath("logs"));
+process.env.ARCA_LOG_DIR = logs.dir;
 
 function log(line: string): void {
   console.log(`[arca] ${line}`);
+  logs.write("main.log", line);
 }
 
 function markStartup(phase: string): void {
@@ -54,8 +63,27 @@ let endpoint: Promise<HarnessEndpointInfo | null> = Promise.resolve(null);
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let stopVoice = () => {};
+let updateControl: UpdateControl | null = null;
+// Arca in the notch: the helper runs while the bundled chat daemon does and the setting is on.
+let notch: NotchControl | null = null;
+/** The window's saved character color, kept so a helper started later draws it from the first frame. */
+let notchColor: string | null = null;
+// The window's main chat, kept here so a helper that (re)starts learns it at once.
+let notchMain: string | null = null;
+let chatBackend: { target: { port: number }; bearer: string } | null = null;
+// A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
+const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
-const appInfo: ArcaAppInfo = { version: app.getVersion(), platform: process.platform };
+declare const __ARCA_BUILD_SHA__: string;
+declare const __ARCA_BUILD_DATE__: string;
+
+const appInfo: ArcaAppInfo = {
+  version: app.getVersion(),
+  platform: process.platform,
+  ...(typeof __ARCA_BUILD_SHA__ === "string" && typeof __ARCA_BUILD_DATE__ === "string"
+    ? { buildSha: __ARCA_BUILD_SHA__, buildDate: __ARCA_BUILD_DATE__ }
+    : {}),
+};
 
 // One app instance per daemon port: a second shell would spawn a second
 // daemon that cannot bind the same endpoint.
@@ -71,7 +99,7 @@ app.setAsDefaultProtocolClient(LINK_SCHEME);
 /** When the main window last lost focus; a finished sign-in may take focus back for this long. */
 let leftAt = 0;
 const FOCUS_STEAL_WINDOW_MS = 3 * 60 * 1000;
-const showWindow = windowShower(app, process.platform);
+const showWindow = windowShower(app, process.platform, startHidden);
 
 function focusMainWindow(): void {
   const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
@@ -91,7 +119,8 @@ function alertsEnabled() {
 const alerts = chatAlertCoordinator({
   enabled: alertsEnabled,
   focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
-  badge: count => app.dock?.setBadge(count ? String(count) : ""),
+  // The dock badge counts the threads that need the person, as the sidebar reports them (arca:attention).
+  badge: () => undefined,
   refresh: thread => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:question-changed", thread);
   },
@@ -101,20 +130,110 @@ const alerts = chatAlertCoordinator({
     // Briefing notifications stay a fixed private copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
-      : kind === "briefing"
-        ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
-        : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
+      : kind === "approval"
+        ? (ko ? "승인이 필요한 작업이 있습니다." : "A chat needs your approval.")
+        : kind === "failed"
+          ? (ko ? "작업이 실패했습니다." : "Your chat run failed.")
+          : kind === "briefing"
+            ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+            : kind === "overdue"
+              ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
+            : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();
   },
-  open: thread => {
-    openFromAlert = thread;
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
-    focusMainWindow();
-    mainWindow?.webContents.send("arca:open-chat");
-  },
+  open: thread => openChatThread(thread),
 });
+
+function openChatThread(thread: string): void {
+  openFromAlert = thread;
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  focusMainWindow();
+  mainWindow?.webContents.send("arca:open-chat");
+}
+
+const notchFile = () => join(app.getPath("userData"), "notch");
+// "Ask when a meeting starts" (the notch's "Should Arca listen?"): on unless turned off, like the notch.
+const meetingPromptFile = () => join(app.getPath("userData"), "notch-meeting-prompt");
+function notchLanguage(): "ko" | "en" { return (alertLanguage ?? app.getLocale()).startsWith("ko") ? "ko" : "en"; }
+
+/** Starts or stops the notch helper to match the setting and the daemon. */
+function syncNotch(): void {
+  const want = process.platform === "darwin" && !quitting && chatBackend !== null && notchEnabled(notchFile());
+  if (!want) {
+    const running = notch;
+    notch = null;
+    void running?.stop();
+    return;
+  }
+  if (notch || !chatBackend) return;
+  const found = resolveNotch({ isPackaged: app.isPackaged, resourcesPath: app.isPackaged ? process.resourcesPath : null, env: process.env, appPath: app.getAppPath() });
+  if (!found) { log("no notch helper; Arca stays out of the notch"); return; }
+  const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(), color: notchColor,
+    askMeetings: notchEnabled(meetingPromptFile()), onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
+  control.child.once("exit", (code, signal) => {
+    if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
+  });
+  notch = control;
+  if (notchMain) control.setMain(notchMain);
+}
+
+/** Sends to the window once it has loaded; creates it (shown) when there is none. */
+function toWindow(channel: string, payload?: unknown): void {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  const window = mainWindow!;
+  const deliver = () => window.webContents.send(channel, payload);
+  if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
+}
+
+/** Record from the notch: the shell asks for the microphone (only it can show the prompt), then the daemon records. */
+async function notchRecording(action: "start" | "stop"): Promise<void> {
+  const backend = chatBackend;
+  if (!backend) return;
+  if (action === "start") {
+    const status = systemPreferences.getMediaAccessStatus("microphone");
+    const granted = status === "granted" || (status === "not-determined" && await systemPreferences.askForMediaAccess("microphone"));
+    if (!granted) { notch?.recordFailed(); return; }
+  }
+  const ok = await notchRecord(backend.target, backend.bearer, action);
+  if (!ok && action === "start") notch?.recordFailed();
+  notch?.refresh();
+}
+
+function onNotchMessage(message: NotchMessage): void {
+  if (message.type === "record") { void notchRecording(message.action); return; }
+  // Talk runs the window's voice session; the window may stay hidden behind the overlay.
+  if (message.type === "start-talk" || message.type === "stop-talk") {
+    if (message.type === "stop-talk" && (!mainWindow || mainWindow.isDestroyed())) return;
+    toWindow("arca:notch-talk", message.type === "start-talk");
+    return;
+  }
+  if (message.type === "open-actions") {
+    app.focus({ steal: true });
+    toWindow("arca:notch-open-actions");
+    focusMainWindow();
+    return;
+  }
+  if (message.type === "toggle-window") {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) { mainWindow.hide(); return; }
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    app.focus({ steal: true });
+    focusMainWindow();
+  } else if (message.type === "open-thread") {
+    app.focus({ steal: true });
+    openChatThread(message.id);
+  } else if (message.type === "open-meeting" || message.type === "attach") {
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    app.focus({ steal: true });
+    focusMainWindow();
+    const payload = message.type === "attach" ? readDroppedFiles(message.paths) : message.id;
+    if (message.type === "attach" && !payload.length) return;
+    const window = mainWindow!;
+    const deliver = () => window.webContents.send(message.type === "attach" ? "arca:notch-attach" : "arca:notch-open-meeting", payload);
+    if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
+  }
+}
 
 function handleLinkUrl(url: string): void {
   if (!url.startsWith(`${LINK_SCHEME}://`)) return;
@@ -132,6 +251,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  registerPrintPdf(trusted);
   ipcMain.handle("arca:chat-alerts", (event, value?: unknown) => {
     trusted(event);
     if (value === undefined) return alertsEnabled();
@@ -140,6 +260,48 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!value) alerts.clear();
     return value;
   });
+  // The window tells the notch which chat is the main chat and what its voice session is doing.
+  ipcMain.handle("arca:notch-main", (event, id: unknown) => {
+    trusted(event);
+    if (id !== null && (typeof id !== "string" || !THREAD_ID.test(id))) throw new Error("invalid thread");
+    if (id === notchMain) return;
+    notchMain = id;
+    notch?.setMain(id);
+  });
+  ipcMain.handle("arca:notch-talk-phase", (event, phase: unknown) => {
+    trusted(event);
+    if (!isNotchTalkPhase(phase)) throw new Error("invalid phase");
+    notch?.setTalk(phase);
+  });
+  ipcMain.handle("arca:notch", (event, value?: unknown) => {
+    trusted(event);
+    if (value === undefined) return notchEnabled(notchFile());
+    if (typeof value !== "boolean") throw new Error("invalid preference");
+    saveNotchEnabled(notchFile(), value);
+    syncNotch();
+    return value;
+  });
+  ipcMain.handle("arca:notch-meeting-prompt", (event, value?: unknown) => {
+    trusted(event);
+    if (value === undefined) return notchEnabled(meetingPromptFile());
+    if (typeof value !== "boolean") throw new Error("invalid preference");
+    saveNotchEnabled(meetingPromptFile(), value);
+    notch?.setAskMeetings(value);
+    return value;
+  });
+  ipcMain.handle("arca:notch-character", (event, value: unknown) => {
+    trusted(event);
+    const color = readNotchColor(value);
+    if (color === undefined) throw new Error("invalid color");
+    notchColor = color;
+    notch?.setCharacter(color);
+  });
+  // The sidebar's count of threads that need the person (approval, question, failure, unread result).
+  ipcMain.handle("arca:attention", (event, count: unknown) => {
+    trusted(event);
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 999) throw new Error("invalid count");
+    app.dock?.setBadge(count ? String(count) : "");
+  });
   ipcMain.handle("arca:take-open-chat", event => {
     trusted(event);
     const id = openFromAlert;
@@ -147,7 +309,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     return id;
   });
   if (app.isPackaged) ipcMain.on("arca:update-language", (event, lang) => {
-    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) alertLanguage = lang;
+    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) { alertLanguage = lang; notch?.setLanguage(lang); }
   });
   ipcMain.handle("arca:provider-login", async (event, driver: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
@@ -161,10 +323,39 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   // Codex and Claude sign in inside Arca: the CLI's own login runs here, the renderer polls its state.
   const login = createSystemLogin(url => shell.openExternal(assertWebUrl(url)),
     app.isPackaged ? app.getPath("userData") : undefined);
-  ipcMain.handle("arca:provider-login:start", (event, driver: unknown) => {
+  ipcMain.handle("arca:provider-login:start", (event, driver: unknown, home?: unknown) => {
+    trusted(event);
+    if (typeof driver !== "string" || !supportsInAppLogin(driver)) throw new Error("invalid driver");
+    const folder = home === undefined ? undefined : accountHome(home, app.getPath("home"));
+    if (home !== undefined && !folder) throw new Error("invalid account folder");
+    if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return login.start(driver, folder ?? undefined);
+  });
+  ipcMain.handle("arca:provider-login:sign-out", (event, driver: unknown, home?: unknown) => {
     trusted(event);
     if (typeof driver !== "string") throw new Error("invalid driver");
-    return login.start(driver);
+    const folder = home === undefined ? undefined : accountHome(home, app.getPath("home"));
+    if (home !== undefined && !folder) throw new Error("invalid account folder");
+    return login.signOut(driver, folder ?? undefined);
+  });
+  ipcMain.handle("arca:system", async (event, op: unknown, arg?: unknown) => {
+    trusted(event);
+    if (op === "open-logs") {
+      logs.write("main.log", "opened the log folder");
+      const failure = await shell.openPath(logs.dir);
+      if (failure) throw new Error("could not open the log folder");
+      return;
+    }
+    if (op === "login-item") return app.getLoginItemSettings().openAtLogin;
+    if (op === "set-login-item" && typeof arg === "boolean") {
+      app.setLoginItemSettings({ openAtLogin: arg, args: arg ? ["--hidden"] : [] });
+      return app.getLoginItemSettings().openAtLogin;
+    }
+    if (!updateControl) throw new Error("updates unavailable");
+    if (op === "updates") return updateControl.status();
+    if (op === "check-updates") return updateControl.check();
+    if (op === "set-auto-updates" && typeof arg === "boolean") return updateControl.setAuto(arg);
+    throw new Error("invalid system request");
   });
   ipcMain.handle("arca:provider-login:state", (event) => { trusted(event); return login.state(); });
   ipcMain.handle("arca:provider-login:cancel", (event) => { trusted(event); login.cancel(); });
@@ -265,7 +456,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   ipcMain.handle("arca:reveal-path", async (event, threadId: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
-    if (typeof threadId !== "string" || !/^[0-9a-f]{64}$/i.test(threadId)) throw new Error("unknown thread");
+    if (typeof threadId !== "string" || !/^(?:[0-9a-f]{64}|import:(?:claudeAgent|codex|pi):[\w-]{1,96})$/i.test(threadId)) throw new Error("unknown thread");
     const service = await endpoint;
     if (!service) throw new Error("chat unavailable");
     const url = (service.chatBaseUrl ?? service.baseUrl) + "/v3/chat/threads/" + threadId + "/workspace";
@@ -275,6 +466,19 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!value || typeof value !== "object" || !("folder" in value) || typeof value.folder !== "string" ||
         !isAbsolute(value.folder) || realpathSync(value.folder) !== value.folder || !statSync(value.folder).isDirectory()) throw new Error("invalid workspace");
     shell.showItemInFolder(value.folder);
+  });
+  // A project's folder in Finder: the root comes from the daemon's project list, never from the page.
+  ipcMain.handle("arca:reveal-project", async (event, projectId: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
+    if (typeof projectId !== "string" || !/^[\w-]{1,128}$/.test(projectId)) throw new Error("unknown project");
+    const service = await endpoint;
+    if (!service) throw new Error("chat unavailable");
+    const response = await fetch((service.chatBaseUrl ?? service.baseUrl) + "/v3/chat/projects", { redirect: "error" });
+    if (!response.ok) throw new Error("projects unavailable");
+    const list: unknown = await response.json();
+    const root = Array.isArray(list) ? list.find((p) => p && typeof p === "object" && p.id === projectId)?.workspaceRoot : undefined;
+    if (typeof root !== "string" || !isAbsolute(root) || !statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error("folder not found");
+    shell.showItemInFolder(root);
   });
   ipcMain.handle("arca:share-text", (event, text: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
@@ -310,7 +514,7 @@ function createWindow(): BrowserWindow {
         details.mediaTypes.some(type => type !== "audio")) { callback(false); return; }
     void systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
   });
-  window.webContents.on("render-process-gone", () => stopVoice());
+  window.webContents.on("render-process-gone", (_event, details) => { logs.write("main.log", `window process gone: ${details.reason}`); stopVoice(); });
   window.on("closed", () => stopVoice());
   window.on("focus", () => alerts.clear());
   window.on("blur", () => { leftAt = Date.now(); });
@@ -341,6 +545,7 @@ app.on("window-all-closed", () => {
 
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  else focusMainWindow();
 });
 
 // The quit path owns the sidecar: SIGTERM first, SIGKILL only after the grace
@@ -349,9 +554,13 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   stopVoice();
+  syncNotch();
   event.preventDefault();
   const stopped = (async () => {
-    await Promise.all([sidecar, chatSidecar].map(child => child && shutdownSidecar(child, SHUTDOWN_GRACE_MS)));
+    await Promise.all([
+      sidecar && shutdownSidecar(sidecar),
+      chatSidecar && shutdownSidecar(chatSidecar, BUNDLED_CHAT_SHUTDOWN_GRACE_MS),
+    ]);
     await Promise.all([proxy?.close(), chatProxy?.close()]);
   })();
   void stopped.then(() => {
@@ -377,7 +586,7 @@ app.whenReady().then(() => {
     },
   });
 
-  registerUpdates(() => mainWindow, async () => {
+  updateControl = registerUpdates(() => mainWindow, async () => {
     // A separately configured harness has independent admission. Defer its
     // restart until that daemon supports the same reservation contract.
     if (sidecar || !chatProxy) return null;
@@ -409,8 +618,10 @@ app.whenReady().then(() => {
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, log, signal => alerts.receive(signal));
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { alerts.receive(signal); notch?.refresh(); });
     attachPhoneLink(store, backend);
+    chatBackend = backend;
+    syncNotch();
     chatProxy = await startHarnessProxy(backend);
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
   }

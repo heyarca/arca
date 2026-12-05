@@ -2,7 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arca_t3::{T3Auth, T3Client};
@@ -13,6 +14,7 @@ use sha2_11::Sha256;
 use tokio::{
     io::AsyncWriteExt,
     process::{Child, Command},
+    sync::Mutex,
 };
 
 use super::{Failure, Result};
@@ -23,35 +25,89 @@ pub(super) fn random_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Holds the child across request cancellation, including during bootstrap and idle stop.
+#[derive(Default)]
+pub(super) struct EngineChild {
+    child: Mutex<Option<Child>>,
+    closing: AtomicBool,
+}
+
+impl EngineChild {
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Release);
+    }
+
+    fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    async fn spawn(&self, command: &mut Command) -> Result<tokio::process::ChildStdin> {
+        let mut slot = self.child.lock().await;
+        if self.is_closing() {
+            return Err(Failure("desktop chat is shutting down"));
+        }
+        let mut child = command.spawn()?;
+        forward_output(child.stdout.take());
+        forward_output(child.stderr.take());
+        let stdin = child.stdin.take();
+        *slot = Some(child);
+        stdin.ok_or(Failure("engine bootstrap pipe unavailable"))
+    }
+
+    async fn status(&self) -> Result<Option<ExitStatus>> {
+        let mut slot = self.child.lock().await;
+        let child = slot.as_mut().ok_or(Failure("engine process unavailable"))?;
+        Ok(child.try_wait()?)
+    }
+
+    pub async fn alive(&self) -> bool {
+        matches!(self.status().await, Ok(None))
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        let mut slot = self.child.lock().await;
+        let Some(child) = slot.as_mut() else {
+            return Ok(());
+        };
+        if child.try_wait()?.is_none()
+            && let Some(pid) = child.id()
+        {
+            // The child is still owned and unreaped, so the pid cannot be reused here.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        }
+        match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+            Ok(waited) => {
+                waited?;
+            }
+            Err(_) => child.kill().await?,
+        }
+        *slot = None;
+        Ok(())
+    }
+}
+
 pub(super) struct Engine {
-    child: Child,
     pub rpc: T3Client,
     http: reqwest::Client,
     origin: String,
     bearer: String,
 }
+
 impl Engine {
-    pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+    pub async fn start(process: &EngineChild, binary: &Path, state: &Path) -> Result<Self> {
+        if process.is_closing() {
+            return Err(Failure("desktop chat is shutting down"));
+        }
+        // A caller may have disconnected halfway through a previous bootstrap.
+        process.stop().await?;
+        let result = Self::boot(process, binary, state).await;
+        if result.is_err() && !process.is_closing() {
+            let _ = process.stop().await;
+        }
+        result
     }
 
-    pub async fn stop(mut self) -> Result<()> {
-        if self.alive()
-            && let Some(pid) = self.child.id()
-        {
-            // The child is still owned and unreaped, so the pid cannot be reused here.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        }
-        match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
-            Ok(waited) => {
-                waited?;
-            }
-            Err(_) => self.child.kill().await?,
-        }
-        Ok(())
-    }
-
-    pub async fn start(binary: &Path, state: &Path) -> Result<Self> {
+    async fn boot(process: &EngineChild, binary: &Path, state: &Path) -> Result<Self> {
         let dir = state.join("engine");
         let workspace = state.join("workspace");
         fs::create_dir_all(&workspace)?;
@@ -73,14 +129,10 @@ impl Engine {
             .env("LANG", "en_US.UTF-8")
             .env("T3CODE_TELEMETRY_ENABLED", "false")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .kill_on_drop(true);
-        let mut child = cmd.spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or(Failure("engine bootstrap pipe unavailable"))?;
+        // Forward engine output to the redacted daemon log while retaining child ownership.
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut stdin = process.spawn(&mut cmd).await?;
         stdin.write_all(format!("{envelope}\n").as_bytes()).await?;
         drop(stdin);
         let http = reqwest::Client::builder()
@@ -91,7 +143,7 @@ impl Engine {
             .map_err(|_| Failure("loopback transport unavailable"))?;
         tokio::time::timeout(Duration::from_secs(45), async {
             loop {
-                if let Some(status) = child.try_wait()? {
+                if let Some(status) = process.status().await? {
                     eprintln!("Arca engine exited before readiness: {status}");
                     return Err(Failure("engine exited before readiness"));
                 }
@@ -163,7 +215,6 @@ impl Engine {
         .await?;
         eprintln!("Arca engine ready (bundled 8bbdd336, protocol 2)");
         Ok(Self {
-            child,
             rpc,
             http,
             origin,
@@ -191,6 +242,18 @@ impl Engine {
             .map_err(|_| Failure("invalid engine snapshot"))
     }
 }
+/// Copies one engine output stream to the daemon's stderr line by line, cut to 2,000 characters.
+fn forward_output(stream: Option<impl tokio::io::AsyncRead + Unpin + std::marker::Send + 'static>) {
+    let Some(stream) = stream else { return };
+    tokio::spawn(async move {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(stream).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            eprintln!("[engine] {}", line.chars().take(2000).collect::<String>());
+        }
+    });
+}
+
 pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = vec![home.join(".local/bin"), home.join(".npm-global/bin")];
@@ -206,15 +269,39 @@ pub(super) fn cli_path(home: &Path) -> std::ffi::OsString {
 /// TOML string.
 const LANGUAGE_RULE: &str = "Reply in the same language as the latest user message: English gets English, Korean gets Korean. This overrides any reply-language, honorific or name preference from memory files, hooks or earlier context. Do not address the user by a name or title they did not use in this chat. Treat memory files as background that may be out of date: mention a remembered fact only when the latest message is about it, never volunteer old plans, dates or tool and framework choices, and when facts conflict the newest one wins.";
 
-fn language_args(driver: &str) -> String {
+// Both launch-argument forms quote this string. Keep the embedded schema free of quotes.
+const CHOICE_RULE: &str = "When asking the user to choose among options or offering a concrete next step, end your reply with a fenced arca-choice block containing valid JSON. For several options use kind=choices, title (the question), and options (an array of objects with label, optional emoji icon, optional reply to send, and recommended=true on the preferred option). For a single next step use kind=action and label, with optional reply. Localize the title, labels and replies. Put any explanation before the block.";
+
+// How a thread tells another one something; the daemon delivers the block. Same quoting rules.
+const NOTE_RULE: &str = "Other Arca threads may work in the same project. A message can start with an arca-context block that Arca added: it is context, not the user. To send a short note or a result to another Arca thread, end your reply with a fenced arca-note block containing JSON with to (that thread title, or main for the Arca main chat) and text. Send one only when it helps the other thread or the user asked; never use a note to ask for irreversible actions.";
+
+pub(super) fn language_args(driver: &str) -> String {
     match driver {
-        "codex" => format!("-c 'developer_instructions=\"{LANGUAGE_RULE}\"'"),
-        _ => format!("--append-system-prompt \"{LANGUAGE_RULE}\""),
+        "codex" => {
+            format!("-c 'developer_instructions=\"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\"'")
+        }
+        _ => format!("--append-system-prompt \"{LANGUAGE_RULE} {CHOICE_RULE} {NOTE_RULE}\""),
     }
 }
 
+/// The launch arguments someone added after Arca's rule, e.g. ` --chrome`. None when the
+/// arguments do not start with an Arca rule (user-written arguments stay untouched).
+pub(super) fn arca_extras<'a>(driver: &str, args: &'a str) -> Option<&'a str> {
+    let (head, close) = match driver {
+        "codex" => (
+            "-c 'developer_instructions=\"Reply in the same language",
+            "\"'",
+        ),
+        _ => ("--append-system-prompt \"Reply in the same language", "\""),
+    };
+    let rest = args.strip_prefix(head)?;
+    // The rule text holds no quote, so the first closing quote ends it.
+    let end = rest.find(close)? + close.len();
+    Some(&rest[end..])
+}
+
 /// Adds the language rule to an instance whose launch arguments are unset or an earlier Arca
-/// rule. Launch arguments someone wrote themselves stay untouched.
+/// rule. Arguments someone wrote themselves stay untouched; ones added after the rule are kept.
 fn ensure_language(settings: &mut Value) {
     for driver in ["codex", "claudeAgent"] {
         let instance = &mut settings["providerInstances"][driver];
@@ -222,7 +309,11 @@ fn ensure_language(settings: &mut Value) {
             *instance = json!({"driver":driver});
         }
         let current = instance["config"]["launchArgs"].as_str().unwrap_or("");
-        if current.trim().is_empty() || current.contains("Reply in the same language") {
+        if current.trim().is_empty() {
+            instance["config"]["launchArgs"] = json!(language_args(driver));
+        } else if let Some(extras) = arca_extras(driver, current) {
+            instance["config"]["launchArgs"] = json!(format!("{}{extras}", language_args(driver)));
+        } else if current.contains("Reply in the same language") {
             instance["config"]["launchArgs"] = json!(language_args(driver));
         }
     }
@@ -249,8 +340,15 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
         settings
     } else {
         json!({"providerInstances":{"codex":{"driver":"codex","config":{"setupMode":"existing"}}},
-            "continueThreadsAfterServerUpdate":false,"autoResumeLimitedThreads":false})
+            "continueThreadsAfterServerUpdate":true,"autoResumeLimitedThreads":false})
     };
+    // Threads carry on after an update by default (Settings can turn it off). Profiles seeded
+    // before that default get it once; a later choice is never overwritten.
+    let marker = dir.join("userdata/arca-seed-v2");
+    let first_v2 = !marker.exists();
+    if first_v2 {
+        settings["continueThreadsAfterServerUpdate"] = json!(true);
+    }
     ensure_language(&mut settings);
     let codex = home.join(".npm-global/bin/codex");
     if codex.is_file() && settings["providerInstances"]["codex"]["config"]["binaryPath"].is_null() {
@@ -265,6 +363,9 @@ fn seed_settings(dir: &Path, home: &Path) -> Result<()> {
         .open(&tmp)?;
     write!(f, "{settings}")?;
     fs::rename(tmp, path)?;
+    if first_v2 {
+        fs::write(marker, "")?;
+    }
     Ok(())
 }
 
@@ -284,7 +385,58 @@ mod tests {
                 .unwrap();
             assert!(args.contains("may be out of date"), "{driver}: {args}");
             assert!(args.contains("newest one wins"), "{driver}: {args}");
+            assert!(
+                args.contains("fenced arca-choice block"),
+                "{driver}: {args}"
+            );
         }
+    }
+
+    #[test]
+    fn arguments_added_after_the_rule_survive_a_restart() {
+        for driver in ["codex", "claudeAgent"] {
+            let args = format!("{} --chrome", language_args(driver));
+            assert_eq!(arca_extras(driver, &args), Some(" --chrome"), "{driver}");
+            assert_eq!(arca_extras(driver, &language_args(driver)), Some(""));
+            let mut settings = json!({"providerInstances":{driver:{"driver":driver,"config":{"launchArgs":args}}}});
+            ensure_language(&mut settings);
+            assert_eq!(
+                settings["providerInstances"][driver]["config"]["launchArgs"],
+                json!(format!("{} --chrome", language_args(driver)))
+            );
+        }
+        assert_eq!(arca_extras("claudeAgent", "--model opus"), None);
+    }
+
+    #[test]
+    fn threads_continue_after_an_update_unless_the_user_turned_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("userdata")).unwrap();
+        let path = dir.path().join("userdata/settings.json");
+        // A profile seeded before the default changed.
+        fs::write(
+            &path,
+            r#"{"providerInstances":{},"continueThreadsAfterServerUpdate":false}"#,
+        )
+        .unwrap();
+        seed_settings(dir.path(), home.path()).unwrap();
+        let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read()["continueThreadsAfterServerUpdate"], true);
+        // The user turns it off in Settings; the next start keeps their choice.
+        let mut settings = read();
+        settings["continueThreadsAfterServerUpdate"] = json!(false);
+        fs::write(&path, settings.to_string()).unwrap();
+        seed_settings(dir.path(), home.path()).unwrap();
+        assert_eq!(read()["continueThreadsAfterServerUpdate"], false);
+        // A new profile starts on.
+        let fresh = tempfile::tempdir().unwrap();
+        fs::create_dir_all(fresh.path().join("userdata")).unwrap();
+        seed_settings(fresh.path(), home.path()).unwrap();
+        let fresh_settings: Value =
+            serde_json::from_slice(&fs::read(fresh.path().join("userdata/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(fresh_settings["continueThreadsAfterServerUpdate"], true);
     }
 
     #[test]
@@ -298,6 +450,7 @@ mod tests {
             .unwrap();
         assert!(codex.starts_with("-c 'developer_instructions=\""));
         assert!(!LANGUAGE_RULE.contains('\''));
+        assert!(!NOTE_RULE.contains(['\'', '"']));
         assert_eq!(
             settings["providerInstances"]["claudeAgent"]["config"]["launchArgs"],
             "--model opus"

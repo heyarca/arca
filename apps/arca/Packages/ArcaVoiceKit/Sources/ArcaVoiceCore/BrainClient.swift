@@ -215,6 +215,21 @@ public enum BrainClient {
         return context
     }
 
+    public struct Page: Codable, Sendable, Equatable {
+        public var slug: String
+        public var title: String
+        public var summary: String
+        public var body: String
+    }
+
+    /// One memory page's full text (`people/kim-cs`, a project slug, …). nil offline or missing.
+    public static func page(_ slug: String) async -> Page? {
+        guard let request = request("pages/" + slug) else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? decoder.decode(Page.self, from: data)
+    }
+
     /// The last fetched context, or nil. Reading never touches the network.
     public static var cachedContext: BrainContext? {
         guard isAvailable, let text = AccountDefaults.string(cacheKey),

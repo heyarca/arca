@@ -78,7 +78,7 @@ enum ArcaManual {
         let autonomy = AutonomyLevel(rawValue: defaults.object(forKey: "autonomyLevel") as? Int
                                      ?? AutonomyLevel.readOnly.rawValue) ?? .readOnly
         lines.append("autonomy: \(autonomy.label)")
-        lines.append("summary email after each meeting: \(defaults.object(forKey: "autoEmailSummary") as? Bool ?? true ? "on" : "off")")
+        lines.append("meeting notes email: only after the user approves it on the meeting (never automatic)")
         lines.append("auto participant names (Mac): \(defaults.object(forKey: "autoRosterCapture") as? Bool ?? true ? "on" : "off")")
         lines.append("vitals from Apple Health: \(defaults.object(forKey: "vitalsEnabled") as? Bool ?? true ? "on" : "off")")
         let aiReady = ArcaCloud.anthropicKey?.isEmpty == false || KeychainStore.get(.openAI)?.isEmpty == false

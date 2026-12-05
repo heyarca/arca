@@ -596,6 +596,10 @@ struct ArcaPet: View {
 
     var body: some View {
         Group {
+            #if os(iOS)
+            // The iPhone shows the Mac app's character (one Arca on both screens), breathing gently.
+            ArcaCharacterArt(size: size, mood: mood, breathes: animated && !reduceMotion)
+            #else
             if animated && !reduceMotion {
                 TimelineView(.animation(minimumInterval: frameInterval, paused: !desktopCompanion && scenePhase != .active)) { ctx in
                     frame(at: ctx.date)
@@ -604,6 +608,7 @@ struct ArcaPet: View {
                 // Reduce Motion / static: a still pet with the right expression.
                 frame(at: .distantPast, still: true)
             }
+            #endif
         }
         .frame(width: size, height: size)
         .contentShape(Circle().scale(0.8))
@@ -757,5 +762,27 @@ final class PetTilt {
     }
 
     func stop() { motion.stopDeviceMotionUpdates() }
+}
+#endif
+
+#if os(iOS)
+/// The Mac app's character (desktop/apps/desktop/src/assets/character/arca-character.png). It
+/// breathes and sways a little while listening or thinking, so the one Arca still feels alive.
+struct ArcaCharacterArt: View {
+    let size: CGFloat
+    var mood: PetMood = .idle
+    var breathes = true
+
+    var body: some View {
+        Image("ArcaCurrentCharacter").resizable().scaledToFit()
+            .frame(width: size, height: size)
+            .phaseAnimator(breathes ? [0, 1] : [0]) { art, phase in
+                art.scaleEffect(x: 1 + 0.012 * phase, y: 1 + 0.026 * phase, anchor: .bottom)
+                    .rotationEffect(.degrees(busy ? (phase - 0.5) * 3 : 0), anchor: .bottom)
+            } animation: { _ in .easeInOut(duration: busy ? 0.7 : 1.6) }
+            .accessibilityHidden(true)
+    }
+
+    private var busy: Bool { [.listening, .thinking, .working].contains(mood) }
 }
 #endif

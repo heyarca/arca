@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneOffer } from "./components/PhoneOffer";
 import { AccountSheet } from "./components/AccountSheet";
 import { ArcaPet } from "./components/ArcaPet";
@@ -9,8 +9,9 @@ import { RecordControl } from "./components/RecordControl";
 import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
-import { AppearanceProvider } from "./design/appearance";
-import { CommandRegistryContext, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
+import { AppearanceProvider, useAppearance } from "./design/appearance";
+import { characterHue, DEFAULT_CHARACTER_ID } from "./design/characterColor";
+import { CommandRegistryContext, extraCommands, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
 import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
@@ -18,12 +19,21 @@ import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingData, RecordingStatus } from "./data/recording";
+import { useSidebarPrefs } from "./data/sidebarPrefs";
+import { queueNewChatFiles } from "./data/sidebarDrafts";
+import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
+import { requestSettingsSection } from "./data/settingsNav";
+import { keyOf, resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
+import { useRecaps } from "./data/recaps";
+import { RecapToast } from "./components/actions/RecapToast";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { ChatCanvas } from "./screens/Chat";
+import { isMainThread } from "./data/threadSections";
+import { useNotchTalk } from "./components/talk/useNotchTalk";
 import type { DayViewData } from "./screens/local/Day";
 import type { MemoryViewData } from "./screens/local/Memory";
 import type { ConditionViewData } from "./screens/local/Condition";
@@ -33,7 +43,7 @@ import "./styles/swift-shell.css";
 // Chat is the first view and loads with the shell; every other screen loads on first visit.
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
 const MemoryWiki = lazy(() => import("./screens/MemoryWiki").then((m) => ({ default: m.MemoryWiki })));
-const Insights = lazy(() => import("./screens/Insights").then((m) => ({ default: m.Insights })));
+const Insights = lazy(() => import("./screens/ActionsPlace").then((m) => ({ default: m.ActionsPlace })));
 const Connect = lazy(() => import("./screens/Connect").then((m) => ({ default: m.Connect })));
 const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
 const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) => ({ default: m.Actions })));
@@ -43,6 +53,10 @@ const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) =>
 // panel; Profile and Settings live in the account sheet behind the bottom-left account row.
 const places = ["chat", "memory", "insights", "connect", "world"] as const;
 type Place = typeof places[number] | "library" | "actions";
+const LAST_SPOT_KEY = "arca:lastSpot";
+function readLastSpot(): { place?: string; thread?: string | null } | null {
+  try { const value = JSON.parse(localStorage.getItem(LAST_SPOT_KEY) ?? "null"); return value && typeof value === "object" ? value : null; } catch { return null; }
+}
 export type LocalViewData = { day?: DayViewData; memory?: MemoryViewData; condition?: ConditionViewData };
 
 export function App({ data = desktopData, harness, recording, localViews }: {
@@ -51,12 +65,16 @@ export function App({ data = desktopData, harness, recording, localViews }: {
   return <LanguageProvider><AppearanceProvider><Shell data={data} harness={harness} recording={recording} localViews={localViews} /></AppearanceProvider></LanguageProvider>;
 }
 
-type Sheet = { section: "profile" | "settings"; entry: number } | null;
+/** `skillProjectId`: only when `/agent-skills` opened Settings, the chat's project to preview. */
+type Sheet = { section: "profile" | "settings"; entry: number; skillProjectId?: string } | null;
 
 function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [memoryPromiseId, setMemoryPromiseId] = useState<string>();
+  // ⌘I: a count the Memory screen takes once to open a new blank note (0: none pending).
+  const [newNote, setNewNote] = useState(0);
+  const takeNewNote = useCallback(() => setNewNote(0), []);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [palette, setPalette] = useState(false);
   const [registry] = useState<CommandRegistry>(() => new Map());
@@ -76,6 +94,18 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const memory = useMemory(data);
   const cloudProfile = useCloudProfile(data, identity);
   const chat = useChat(data);
+  // Recaps are written locally for each finished day, week and month; a new one raises a toast, a system notice and the Actions badge.
+  const [recapToOpen, setRecapToOpen] = useState<string | null>(null);
+  const { lang } = useLanguage();
+  const recaps = useRecaps(data, lang, useCallback((doc: import("./data/actionsApi").RecapDoc) => {
+    if (document.hasFocus() || typeof Notification === "undefined") return;
+    void (data.chatAlerts?.enabled() ?? Promise.resolve(true)).then((on) => {
+      if (!on) return;
+      const kind = t(doc.kind === "day" ? "recapKindDay" : doc.kind === "week" ? "recapKindWeek" : "recapKindMonth");
+      const note = new Notification(t("recapReadyToast").replace("{kind}", kind));
+      note.onclick = () => { window.focus(); setPlace("insights"); setRecapToOpen(doc.id); };
+    }).catch(() => undefined);
+  }, [data]));
   const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   // Explicit view data wins (previews); otherwise the store-backed views load.
   const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
@@ -91,13 +121,34 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   }, [signIn.ownerGeneration, newChat, reloadThreads]);
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
+  // Settings imported sessions: the sidebar reads the engine's threads and projects again.
+  useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  // `/agent-skills` opens World on its Agent Skills section for the chat's project; plain navigation does not.
-  const [skillLinks, setSkillLinks] = useState<{ projectId?: string } | null>(null);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); setSkillLinks(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
-  const openAgentSkills = useCallback((projectId: string | undefined) => { setSkillLinks({ projectId }); setPlace("world"); setSheet(null); }, []);
+  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  // `/agent-skills` opens Settings on Agent Skills for the chat's project. The project rides on
+  // this one sheet, so Settings opened any other way starts with no project chosen.
+  const openAgentSkills = useCallback((projectId: string | undefined) => {
+    requestSettingsSection("skills");
+    setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1, skillProjectId: projectId }));
+  }, []);
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
+  const startNote = useCallback(() => {
+    if (!data.myNotes) return;
+    setSheet(null);
+    setPlace((current) => {
+      if (current !== "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); }
+      return "memory";
+    });
+    setNewNote((n) => n + 1);
+  }, [data.myNotes]);
+  // ⌘[ and ⌘] walk the chats visited, like a browser (T3 navigation.back / forward).
+  const visited = useRef<{ stack: (string | null)[]; at: number; replaying: boolean }>({ stack: [null], at: 0, replaying: false });
   const openChat = useCallback((id: string | null) => {
+    const trail = visited.current;
+    if (!trail.replaying && trail.stack[trail.at] !== id) {
+      trail.stack = [...trail.stack.slice(0, trail.at + 1), id].slice(-50);
+      trail.at = trail.stack.length - 1;
+    }
     setDraft("");
     setPlace("chat");
     setSheet(null);
@@ -112,6 +163,16 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setDraft("");
     void openThreadFromAlert(id);
   }), [data, openThreadFromAlert]);
+  // Arca in the notch: a meeting row opens it in the library; files dropped there start a new chat.
+  const notch = data.system?.notch;
+  useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
+  // The notch draws the same Arca in the same saved color.
+  const { characterId } = useAppearance();
+  useEffect(() => { notch?.setCharacter?.(characterId === DEFAULT_CHARACTER_ID ? null : characterHue(characterId)); }, [notch, characterId]);
+  useEffect(() => notch?.onAttach(files => {
+    openChat(null);
+    queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));
+  }), [notch, openChat]);
   function trySkill(text: string) {
     openChat(null);
     setDraft(text);
@@ -132,14 +193,90 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet(null);
     setRecordingRequest((request) => request + 1);
   };
-  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id));
+  const sidebarPrefs = useSidebarPrefs();
+  // The notch shows the main chat, opens Actions for a to-do without a chat, and talks to the main chat.
+  const threadList = Array.isArray(chat.threads) ? chat.threads : null;
+  const mainThread = useMemo(() => threadList ? threadList.find((thread) => thread.id === sidebarPrefs.mainThread && thread.archived !== true)
+    ?? threadList.find((thread) => thread.archived !== true && isMainThread(thread)) : undefined, [threadList, sidebarPrefs.mainThread]);
+  useNotchTalk(data, mainThread);
+  // Launch: back where the person left off (screen and chat); the first launch opens the main chat.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !threadList) return;
+    restored.current = true;
+    const spot = readLastSpot();
+    const place = spot?.place && (places as readonly string[]).concat("library", "actions").includes(spot.place) ? spot.place as Place : "chat";
+    if (place !== "chat") { setPlace(place); return; }
+    const thread = threadList.find((row) => row.id === spot?.thread && row.archived !== true) ?? mainThread;
+    if (thread) void chat.openThread(thread.id);
+  }, [threadList, mainThread, chat]);
+  useEffect(() => {
+    if (!restored.current) return;
+    try { localStorage.setItem(LAST_SPOT_KEY, JSON.stringify({ place, thread: chat.selectedId })); } catch { /* not remembered; next launch opens the main chat */ }
+  }, [place, chat.selectedId]);
+  // The Actions place (to-dos and asks) is the "insights" place, named Actions in the nav.
+  useEffect(() => notch?.onOpenActions?.(() => { setPlace("insights"); setSheet(null); }), [notch]);
+  const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { only: sidebarPrefs.onlyProject });
+  const { setChoice: setTheme } = useAppearance();
+  const goVisited = useCallback((step: -1 | 1) => {
+    const trail = visited.current;
+    const to = trail.at + step;
+    if (to < 0 || to >= trail.stack.length) return;
+    trail.at = to;
+    trail.replaying = true;
+    try { openChat(trail.stack[to] ?? null); } finally { trail.replaying = false; }
+  }, [openChat]);
+  const openScratch = useCallback(() => { chat.newChatIn(null); openChat(null); }, [chat, openChat]);
+  // The Dock badge counts the chats that need the person: approvals, questions, failures and unread results.
+  const { chatAlerts } = data;
+  const attention = Array.isArray(chat.threads) ? chat.threads.filter((thread) => isListed(thread) && !thread.archived && !isSettled(thread) && !isSnoozed(thread) && needsAttention(thread)).length : 0;
+  useEffect(() => { void chatAlerts?.setAttention?.(attention).catch(() => undefined); }, [chatAlerts, attention]);
+  // F6 moves between the sidebar and the workspace (⇧F6 back).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F6" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const areas = [...document.querySelectorAll<HTMLElement>(".sidebar, .workspace")].filter((area) => area.offsetParent !== null || area.getClientRects().length > 0);
+      if (areas.length < 2) return;
+      event.preventDefault();
+      const at = areas.findIndex((area) => area.contains(document.activeElement));
+      const next = areas[(at + (event.shiftKey ? areas.length - 1 : 1)) % areas.length]!;
+      const field = next.matches(".workspace") ? next.querySelector<HTMLElement>("textarea, [contenteditable=true]") : null;
+      (field ?? next.querySelector<HTMLElement>("[aria-current], [data-nav], button, [tabindex]") ?? next).focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useLoadShortcuts(data.admin);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
+      // Shortcuts the person changed in Settings (the table in data/shortcuts.ts); defaults fall through below.
+      const choice = resolveChoice(event);
+      if (choice) {
+        if (choice === "displaced" || event.repeat || imeActive(event)) return;
+        const run: Record<string, (() => void) | undefined> = {
+          "commandPalette.toggle": () => setPalette((open) => !open),
+          "chat.new": () => openChat(null),
+          "note.new": () => startNote(),
+          "settings.open": openSettings,
+          "usage.open": () => { requestSettingsSection("usage"); openSettings(); },
+          "thread.previous": () => { const target = neighbourThread(order, chat.selectedId, -1); if (target !== undefined) openChat(target); },
+          "thread.next": () => { const target = neighbourThread(order, chat.selectedId, 1); if (target !== undefined) openChat(target); },
+        };
+        const action = run[choice.command];
+        if (action && (!palette || choice.command === "commandPalette.toggle")) { event.preventDefault(); event.stopImmediatePropagation(); action(); }
+        return;
+      }
+      if (!event.metaKey || event.repeat || imeActive(event)) return;
+      // ⌥⌘N: a new chat without a project (T3 chat.newLocal).
+      if (event.altKey) {
+        if (!palette && !event.shiftKey && (event.code === "KeyN" || event.key.toLowerCase() === "n")) { event.preventDefault(); openScratch(); }
+        return;
+      }
       // ⌘K toggles the palette; a Korean IME mid-composition keeps its keys. While it is open nothing else fires behind it.
       if (isPaletteShortcut(event)) { if (!event.isComposing && event.keyCode !== 229) { event.preventDefault(); setPalette((open) => !open); } return; }
       if (palette) return;
       if (event.key === ",") { event.preventDefault(); openSettings(); return; }
+      if (event.key.toLowerCase() === "u" && !event.shiftKey && data.admin) { event.preventDefault(); requestSettingsSection("usage"); openSettings(); return; }
       if (event.key === "[" && sheet?.section === "settings") { event.preventDefault(); openProfile(); return; }
       // ⇧⌘[ / ⇧⌘] step through the thread list (T3's thread.previous / thread.next); `code` because Shift changes `key`.
       if (event.shiftKey && (event.code === "BracketLeft" || event.code === "BracketRight")) {
@@ -149,7 +286,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         openChat(target);
         return;
       }
+      if (!event.shiftKey && (event.key === "[" || event.key === "]")) { event.preventDefault(); goVisited(event.key === "[" ? -1 : 1); return; }
+      if (!event.shiftKey && event.key.toLowerCase() === "b" && !(event.ctrlKey && (event.target as HTMLElement | null)?.closest(".terminal-panel, .xterm"))) {
+        event.preventDefault(); sidebarLayout.toggleHidden(); return;
+      }
       if (event.shiftKey) return;
+      // ⌘I is a new note in Memory, from anywhere in the app.
+      if (keyOf(event) === "i" && !event.ctrlKey) { event.preventDefault(); startNote(); return; }
       // ⌘N is a new chat (T3 Code); recording moved to ⇧⌘N (RecordControl).
       if (event.key.toLowerCase() === "n") { event.preventDefault(); openChat(null); return; }
       // ⌘1…⌘9 open the Nth row of the thread list, main control first.
@@ -162,16 +305,20 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openSettings, openProfile, openChat, sheet, order, palette, chat.selectedId]);
+  }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId, data.admin, startNote]);
   const closePalette = useCallback(() => setPalette(false), []);
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <CommandRegistryContext.Provider value={registry}>
-      <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined}
+      <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined} data-sidebar-hidden={sidebarLayout.hidden || undefined}
         style={{ "--sidebar-width": `${sidebarLayout.width}px` } as React.CSSProperties}>
         <div className="window-drag-strip" data-tauri-drag-region="true" />
+        {sidebarLayout.hidden && <button type="button" className="icon-button sidebar-reveal" aria-label={t("sidebarShow")} title={`${t("sidebarShow")} ⌘B`}
+          onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
         <aside className="sidebar">
+          {!sidebarLayout.collapsed && <button type="button" className="icon-button subtle sidebar-hide" aria-label={t("sidebarHide")} title={`${t("sidebarHide")} ⌘B`}
+            onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {places.map((location) => (
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
@@ -179,6 +326,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
                   : <Icon name={location === "insights" ? "insights" : location === "connect" ? "people" : "globe"} />}</span>
                 <span>{t(location)}</span>
+                {location === "insights" && recaps.unseen.length > 0 && <span className="nav-badge" aria-label={t("recapBadge").replace("{count}", String(recaps.unseen.length))}>{recaps.unseen.length}</span>}
               </button>
             ))}
           </nav>
@@ -202,20 +350,30 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner}
-            skillLinks={skillLinks} onAgentSkills={openAgentSkills} />
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+            newNote={newNote} onNewNoteTaken={takeNewNote}
+            onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner}
-            skillLinks={skillLinks} onAgentSkills={openAgentSkills} />}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+              newNote={newNote} onNewNoteTaken={takeNewNote}
+              onAgentSkills={openAgentSkills} />}
         </main>
+        {recaps.fresh && place !== "insights" && <RecapToast doc={recaps.fresh} onDismiss={recaps.dismissFresh}
+          onWatch={() => { const id = recaps.fresh!.id; recaps.dismissFresh(); selectPlace("insights"); setRecapToOpen(id); }} />}
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
           ...[...registry.values()].flat(),
-        ]} threads={threadEntries({ t, threads: Array.isArray(chat.threads) ? chat.threads : [], threadIds: order, openThread: openChat })}
-          onRun={runPalette} onClose={closePalette} />}
+          ...extraCommands({
+            t, projects: chat.projects, addProject: chat.addProject ? () => void chat.addProject!().then((added) => { if (added) openChat(null); }) : undefined,
+            newScratch: openScratch, toggleSidebar: sidebarLayout.toggleHidden, newChatIn: (id) => { chat.newChatIn(id); openChat(null); },
+            pinProject: chat.updateProject ? (id, pinned) => void chat.updateProject!(id, { pinned }) : undefined, setTheme,
+          }),
+        ]} threads={threadEntries({ t, threads: Array.isArray(chat.threads) ? chat.threads.map((thread) => ({ id: thread.id, title: thread.title,
+            project: chat.projects.find((p) => p.id === thread.projectId)?.title ?? thread.projectTitle ?? null, branch: thread.branch ?? null })) : [], threadIds: order, openThread: openChat })}
+          search={chat.searchMessages} onRun={runPalette} onClose={closePalette} />}
       </div>
       </CommandRegistryContext.Provider>
     </OwnerGenerationContext.Provider>
@@ -235,9 +393,10 @@ type WorkspaceProps = {
   onAskAbout: (text: string) => void;
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
-  /** Set when `/agent-skills` opened World: the chat's project to preview. */
-  skillLinks: { projectId?: string } | null;
   onAgentSkills: (projectId: string | undefined) => void;
+  recaps: import("./data/recaps").Recaps; openRecap: string | null; onOpenedRecap: () => void;
+  /** ⌘I: a pending new note for Memory (0: none). */
+  newNote: number; onNewNoteTaken: () => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -255,15 +414,19 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} />
-          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary} />
-            : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} />
+          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
+          : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
+            recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat}
+            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
+          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
+            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
+            : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
+              onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />
-                : place === "world" ? <World data={data} chat={chat} harness={harness} seed={props.owner} onTry={props.onTry}
-                  focusAgentSkills={props.skillLinks !== null} initialSkillProjectId={props.skillLinks?.projectId} />
+                : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      onClose={props.closeSheet} onOpenPeople={props.openPeople} />}
+      onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
   </>;
 }

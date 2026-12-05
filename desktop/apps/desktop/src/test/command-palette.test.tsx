@@ -24,7 +24,7 @@ describe("command palette: command list and filter", () => {
   it("lists only existing actions: new chat, the other four tabs, settings, with the shortcuts the app already has", () => {
     const list = shell();
     expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-insights", "go-connect", "go-world", "settings"]);
-    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open Insights", "Open Connect", "Open World", "Open settings"]);
+    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open Actions", "Open Connect", "Open World", "Open settings"]);
     expect(Object.fromEntries(list.filter((c) => c.shortcut).map((c) => [c.id, c.shortcut]))).toEqual({ "new-chat": "⌘N", settings: "⌘," });
   });
 
@@ -68,7 +68,7 @@ describe("command palette: command list and filter", () => {
 
   it("matches Korean labels", () => {
     const list = shellCommands({ ...{ t: (key) => ko[key], place: "chat" as const, selectedId: null, threadIds: [], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn() } });
-    expect(filterPalette(list, [], "인사").commands.map((c) => c.label)).toEqual(["인사이트 열기"]);
+    expect(filterPalette(list, [], "액션").commands.map((c) => c.label)).toEqual(["액션 열기"]);
     expect(filterPalette(list, [], "설정").commands.map((c) => c.id)).toEqual(["settings"]);
   });
 });
@@ -80,10 +80,10 @@ describe("command palette: IME guard", () => {
     expect(imeActive({ isComposing: false, keyCode: 13 })).toBe(false);
   });
 
-  it("recognises ⌘K and Ctrl+K on a Korean layout, and nothing else", () => {
+  it("recognises ⌘K on a Korean layout, and nothing else (Ctrl+K stays a text-editing key)", () => {
     const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
     expect(isPaletteShortcut(key({ key: "k", metaKey: true }))).toBe(true);
-    expect(isPaletteShortcut(key({ key: "K", ctrlKey: true }))).toBe(true);
+    expect(isPaletteShortcut(key({ key: "k", ctrlKey: true }))).toBe(false);
     expect(isPaletteShortcut(key({ key: "ㅏ", code: "KeyK", metaKey: true }))).toBe(true);
     expect(isPaletteShortcut(key({ key: "k" }))).toBe(false);
     expect(isPaletteShortcut(key({ key: "k", metaKey: true, shiftKey: true }))).toBe(false);
@@ -98,7 +98,7 @@ const selected = () => screen.getByRole("option", { selected: true }).textConten
 const renderApp = (extra: Parameters<typeof fixtureData>[0] = {}) => render(<App data={fixtureData({ listChatThreads: async () => threads, ...extra })} />);
 
 describe("command palette in the app", () => {
-  it("opens on ⌘K and Ctrl+K, closes on Esc and on ⌘K again, and focuses the field", async () => {
+  it("opens on ⌘K, closes on Esc and on ⌘K again, ignores Ctrl+K, and focuses the field", async () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     expect(palette()).toBeNull();
@@ -108,8 +108,10 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(search(), { key: "Escape" });
     expect(palette()).toBeNull();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(palette()).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(palette()).not.toBeNull();
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(palette()).toBeNull();
   });
 
@@ -146,7 +148,8 @@ describe("command palette in the app", () => {
     const dialog = within(palette()!);
     expect(dialog.getByText(labels.cpCommands)).toBeTruthy();
     expect(options()).toEqual([
-      "New chat⌘N", "Open Memory", "Open Insights", "Open Connect", "Open World", "Open settings⌘,", "Search chats⌘F", "Show or hide terminal⌘J",
+      "New chat⌘N", "Open Memory", "Open Actions", "Open Connect", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
+      "New chat without a project⌥⌘N", "Toggle sidebar⌘B", "Theme: light", "Theme: dark", "Theme: follow system",
       "Release notes⌘1", "Weekend plan⌘2", "Tax filing⌘3",
     ]);
     expect(selected()).toBe("New chat⌘N");
@@ -165,7 +168,7 @@ describe("command palette in the app", () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     fireEvent.keyDown(window, { key: "k", metaKey: true });
-    fireEvent.change(search(), { target: { value: "insi" } });
+    fireEvent.change(search(), { target: { value: "acti" } });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(palette()).toBeNull();
     expect(screen.getByRole("button", { name: labels.insights }).getAttribute("aria-current")).toBe("page");
@@ -224,6 +227,6 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.getByRole("dialog", { name: ko.cpTitle })).toBeTruthy();
     expect(screen.getByPlaceholderText(ko.cpPlaceholder)).toBeTruthy();
-    expect(options().slice(0, 3)).toEqual(["새 대화⌘N", "메모리 열기", "인사이트 열기"]);
+    expect(options().slice(0, 3)).toEqual(["새 대화⌘N", "메모리 열기", "액션 열기"]);
   });
 });

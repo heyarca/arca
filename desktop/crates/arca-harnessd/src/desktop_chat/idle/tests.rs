@@ -17,6 +17,7 @@ async fn fixture() -> (tempfile::TempDir, App, rusqlite::Connection) {
         checkpoint_writes: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),
+        engine_child: Default::default(),
         idle: Default::default(),
         briefing: briefing::Briefing::for_tests(path, memory.clone(), "local"),
         memory,
@@ -39,7 +40,7 @@ fn age(s: &Service, elapsed: Duration) {
 }
 
 async fn resident(s: &Service) -> bool {
-    s.engine.lock().await.as_mut().is_some_and(Engine::alive)
+    s.engine_child.alive().await
 }
 
 #[tokio::test]

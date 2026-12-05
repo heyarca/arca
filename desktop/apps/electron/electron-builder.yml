@@ -17,6 +17,12 @@ extraResources:
     to: harnessd
     filter:
       - arca-harnessd
+  # Arca in the notch: the Swift helper (apps/notch, built by release-mac.sh) and its character art.
+  - from: resources/notch
+    to: notch
+    filter:
+      - arca-notch
+      - arca-character-body.png
 protocols:
   - name: Arca
     schemes:
@@ -33,6 +39,7 @@ mac:
   extendInfo:
     NSMicrophoneUsageDescription: Arca uses your microphone for Talk and for meetings you choose to record.
     NSAudioCaptureUsageDescription: Arca records meeting audio from other apps on this Mac.
+    NSAppleEventsUsageDescription: Arca reads your Apple Notes when you choose to bring them into Arca's memory.
   category: public.app-category.productivity
   minimumSystemVersion: "15.0"
   target:

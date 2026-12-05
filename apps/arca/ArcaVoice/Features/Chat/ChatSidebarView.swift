@@ -41,9 +41,6 @@ struct ChatSidebarView: View {
         }
     }
 
-    #if os(iOS)
-    @State private var relayHosts: [String] = []
-    #endif
 
     private var visible: ChatSidebarIndex { store.index.filtered(appliedQuery) }
 
@@ -53,10 +50,10 @@ struct ChatSidebarView: View {
             if searching { searchField.padding(.horizontal, 16).padding(.bottom, 10) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    newChatRow
                     #if os(iOS)
-                    PhoneRelayHosts(hosts: relayHosts)
+                    if appliedQuery.isEmpty { mainChatRow }
                     #endif
+                    newChatRow
                     let index = visible
                     if index.isEmpty && !appliedQuery.isEmpty {
                         Text(L("찾는 대화가 없어요", "No chats match"))
@@ -70,9 +67,10 @@ struct ChatSidebarView: View {
                     } else if appliedQuery.isEmpty {
                         sectionLabel(L("프로젝트", "Projects"), trailing: AnyView(newProjectButton))
                     }
-                    if !index.ungrouped.isEmpty {
-                        sectionLabel(L("최근 대화", "Recent chats"))
-                        ForEach(index.ungrouped) { conversation in row(conversation, indented: false) }
+                    let threads = index.ungrouped.filter { !Self.isMain($0.id) }
+                    if !threads.isEmpty {
+                        sectionLabel(L("쓰레드", "Threads"))
+                        ForEach(threads) { conversation in row(conversation, indented: false) }
                     }
                     if store.index.isEmpty {
                         Text(L("아직 대화가 없어요", "No conversations yet"))
@@ -84,15 +82,6 @@ struct ChatSidebarView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)
-            #if os(iOS)
-            .task {
-                guard !SidebarFixtureMode.isActive else { return }
-                while !Task.isCancelled {
-                    relayHosts = (try? await PhoneRelay.shared.hosts()) ?? []
-                    try? await Task.sleep(for: .seconds(30))
-                }
-            }
-            #endif
         }
         .foregroundStyle(ArcaTheme.ink)
         .task(id: query) {
@@ -165,12 +154,53 @@ struct ChatSidebarView: View {
         #endif
     }
 
+    private static func isMain(_ id: String) -> Bool {
+        #if os(iOS)
+        id == PhoneChatStorage.mainID
+        #else
+        false
+        #endif
+    }
+
+    #if os(iOS)
+    /// Pinned at the top: the one ongoing chat with Arca, apart from the per-project threads.
+    private var mainChatRow: some View {
+        let id = PhoneChatStorage.mainID
+        let selected = selectedID == id || selectedID == nil
+        let last = store.index.allConversations.first { $0.id == id }
+        return Button { onOpen(id) } label: {
+            HStack(spacing: 12) {
+                ArcaPetFrame(size: 34, t: 0, mood: .idle, pose: PetPose(), showsShadow: false)
+                    .frame(width: 40, height: 40)
+                    .background(ArcaTheme.o1.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Arca").arcaTypography(size: 17, lineHeight: 22, weight: .semibold)
+                    Text(last?.preview.isEmpty == false ? last!.preview : L("메인 채팅", "Main chat"))
+                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let last {
+                    Text(Self.relative(last.lastAt)).arcaTypography(size: 12, lineHeight: 16)
+                        .foregroundStyle(ArcaTheme.mute).fixedSize()
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(selected ? ArcaTheme.surface : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.arcaPress)
+        .padding(.horizontal, 8).padding(.bottom, 6)
+        .accessibilityLabel(L("메인 채팅", "Main chat"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #endif
+
     private var newChatRow: some View {
         Button(action: onNew) {
             HStack(spacing: 12) {
                 Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .medium))
                     .frame(width: 22)
-                Text(L("새 대화", "New chat"))
+                Text(desktop ? L("새 대화", "New chat") : L("새 쓰레드", "New thread"))
                     .arcaTypography(size: desktop ? 15 : 17, lineHeight: 22, weight: .medium)
                 Spacer(minLength: 0)
             }
@@ -320,6 +350,7 @@ struct ChatSidebarView: View {
             Button(L("프로젝트에서 빼기", "Remove from project")) { store.place(conversation.id, in: nil) }
         }
         Button(L("이름 바꾸기", "Rename")) { edit(.renameChat(conversation.id), text: conversation.title) }
+        ItemLinkCopyButton(kind: .thread, id: conversation.id)
         if let onDelete {
             Divider()
             Button(L("삭제", "Delete"), role: .destructive) { onDelete(conversation.id) }

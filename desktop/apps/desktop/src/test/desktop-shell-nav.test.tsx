@@ -1,8 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Insights } from "../screens/Insights";
-import { World } from "../screens/World";
-import { useChat } from "../data/useChat";
 import { App } from "../App";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
@@ -11,6 +8,7 @@ import { SWATCHES } from "../design/chatColor";
 import type { ChatMessage, ChatProvider, ChatSelection, ChatThread } from "../data/contract";
 import type { HarnessData, RunSummary } from "../data/harness";
 import { catalogs } from "../strings/catalog";
+import { connectCopy } from "../strings/connectCopy";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData, identity, snapshot } from "./fixtures";
 
@@ -25,13 +23,13 @@ const threads = [
 ];
 
 describe("desktop shell navigation", () => {
-  it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition, Actions or Profile", async () => {
+  it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition or Profile", async () => {
     render(<App data={fixtureData()} />);
     const nav = within(screen.getByRole("navigation"));
     expect(nav.getAllByRole("button").map((button) => button.getAttribute("aria-label")))
       .toEqual([labels.chat, labels.memory, labels.insights, labels.connect, labels.world]);
     expect(screen.queryByText(labels.onThisMac)).toBeNull();
-    for (const gone of [labels.library, labels.day, labels.condition, labels.actions, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
+    for (const gone of [labels.library, labels.day, labels.condition, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
     await screen.findByText(labels.emptyChats);
   });
 
@@ -55,9 +53,40 @@ describe("desktop shell navigation", () => {
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.input(input);
     fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    // Settings opens over the chat on Agent Skills, with the chat's project chosen.
+    expect((await screen.findByRole("tab", { name: labels.agentSkills })).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    expect(screen.getByRole("article")).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
+  });
+
+  it("forgets the /agent-skills project when Settings is opened another way", async () => {
+    const preview = vi.fn(async () => ({ skills: [] }));
+    const project = { id: "app", title: "Arca project", workspaceRoot: "/fixture/arca" };
+    const session = thread("p", "Review", { projectId: project.id });
+    render(<App data={fixtureData({
+      listProjects: async () => [project],
+      listChatThreads: async () => [session],
+      readChatThread: async () => session,
+      agentSkillLinks: { preview, link: vi.fn() },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    input.value = "/agent-skills";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    preview.mockClear();
+
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    fireEvent.click(await screen.findByRole("tab", { name: labels.agentSkills }));
+    expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: labels.agentSkillsProject })).value).toBe("");
+    expect(preview).not.toHaveBeenCalled();
   });
 
   it("keeps the chat's project for /agent-skills while the project list is still loading", async () => {
@@ -78,14 +107,14 @@ describe("desktop shell navigation", () => {
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.input(input);
     fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
-    await screen.findByRole("heading", { name: labels.worldAgentSkills });
+    await screen.findByRole("heading", { name: labels.agentSkills });
     expect(preview).not.toHaveBeenCalled();
     await act(async () => listed([project]));
     await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: labels.worldAgentSkillsProject }).value).toBe(project.id);
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: labels.agentSkillsProject }).value).toBe(project.id);
   });
 
-  it("opens and focuses Agent Skills from Scratch without waiting for a project", async () => {
+  it("opens Agent Skills from Scratch with no project chosen", async () => {
     const preview = vi.fn();
     const send = vi.fn();
     const scratch = thread("scratch-thread", "Scratch notes", { projectId: "unlisted-project" });
@@ -103,9 +132,8 @@ describe("desktop shell navigation", () => {
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.input(input);
     fireEvent.click(await screen.findByRole("option", { name: /\/agent-skills/ }));
-    const heading = await screen.findByRole("heading", { name: labels.worldAgentSkills });
-    await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(screen.getByText(labels.worldAgentSkillsNoProjects)).toBeTruthy();
+    await screen.findByRole("heading", { name: labels.agentSkills });
+    expect(await screen.findByText(labels.agentSkillsNoProjects)).toBeTruthy();
     expect(preview).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -115,10 +143,12 @@ describe("desktop shell navigation", () => {
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));
     const rows = await list.findAllByRole("button", { name: /Release notes|Weekend plan|메인 관제/ });
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["메인 관제", "Release notes", "Weekend plan"]);
-    expect(rows[0]!.textContent).toContain(labels.pinnedThread);
+    expect(rows[0]!.textContent).toContain(labels.mainChat);
     expect(rows[1]!.textContent).toContain("arca-app");
     expect(rows[1]!.getAttribute("data-running")).toBe("true");
-    expect(rows[2]!.textContent).toContain(labels.product);
+    expect(rows[2]!.closest("section")?.getAttribute("aria-label")).toBe(labels.threads);
+    expect(rows[2]!.textContent).toContain(labels.noProject);
+    expect(rows[2]!.textContent).not.toContain(labels.product);
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(within(await screen.findByRole("article")).getByText("Body of Release notes")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
@@ -173,12 +203,9 @@ describe("desktop shell navigation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Arca desktop" }));
     expect(await within(screen.getByRole("article")).findByRole("heading", { name: "Arca desktop" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
-    // The insight memory is what Insights lists; the counts are the real store sizes.
+    // The insight memory is what Actions lists on its Insights side.
     const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
     expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
-    // The Memories counter reads the local Brain, not the legacy graph.
-    await waitFor(() => expect(screen.getByText(labels.insightsStatMemories).nextElementSibling?.textContent).toBe("3"));
-    expect(document.querySelector(".insights button")).toBeNull();
   });
 
   it("only shows an empty quest list after a successful retry", async () => {
@@ -250,17 +277,22 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
   });
 
-  it("puts recent recordings on Memory and opens Library from See all", async () => {
+  it("opens Memory on the Wiki and toggles to recordings in place", async () => {
     const row = { id: "m1", createdAt: Date.parse(at), phase: "complete" as const, title: "Design sync", tldr: "Ship the nav.", provider: null, model: null };
     const localMeetings = { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error("none"); },
       import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false };
     render(<App data={fixtureData({ localMeetings })} />);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByText("Design sync")).toBeTruthy();
-    fireEvent.click(recent.getByRole("button", { name: labels.memorySeeAll }));
-    expect(await screen.findByPlaceholderText(labels.libraryUiSearchLibrary)).toBeTruthy();
-    expect(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
+    const wiki = await screen.findByRole("button", { name: labels.libraryUiWiki });
+    expect(wiki.getAttribute("aria-current")).toBe("true");
+    expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
+    expect(screen.queryByText("Design sync")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: labels.recordings }));
+    expect(await screen.findByText("Design sync")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
+    expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 
   it("lists brain people in Connect and forwards a chat as text", async () => {
@@ -274,8 +306,8 @@ describe("desktop shell navigation", () => {
     const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
     expect(await people.findByText("Yeo Joonho")).toBeTruthy();
     expect(people.getByText(labels.connectOpenPromises.replace("{count}", "2"))).toBeTruthy();
-    const forward = within(screen.getByRole("region", { name: labels.connectForward }));
-    fireEvent.click(await forward.findByRole("button", { name: `${labels.connectForwardAction}: Release notes` }));
+    fireEvent.click(screen.getByRole("button", { name: connectCopy.en.forwardChat }));
+    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: `${labels.connectForwardAction}: Release notes` }));
     fireEvent.click(await screen.findByRole("button", { name: labels.connectCopy }));
     expect(await screen.findByText(labels.connectCopied)).toBeTruthy();
     expect(copied[0]).toContain("# Release notes");
@@ -290,7 +322,8 @@ describe("desktop shell navigation", () => {
     render(<App data={fixtureData({ listChatThreads: async () => [{ ...threads[0]!, messages: [] }],
       readChatThread: detail, copyMarkdownCode: copy, shareText: async () => {} })} />);
     fireEvent.click(screen.getByRole("button", { name: labels.connect }));
-    fireEvent.click(await screen.findByRole("button", { name: labels.connectForwardAction + ": Release notes" }));
+    fireEvent.click(await screen.findByRole("button", { name: connectCopy.en.forwardChat }));
+    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: labels.connectForwardAction + ": Release notes" }));
     const dialog = within(await screen.findByRole("dialog", { name: labels.connectForward }));
     const retry = await dialog.findByRole("button", { name: labels.tryAgain });
     const copyButton = dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectCopy });
@@ -304,72 +337,21 @@ describe("desktop shell navigation", () => {
     expect(copy).toHaveBeenCalledWith(expect.stringContaining("Body of Release notes"));
   });
 
-  it("rolls all weekly metrics over at local Monday midnight and counts every run state", async () => {
-    vi.useFakeTimers();
-    const sunday = new Date(2026, 10, 29, 23, 59, 59);
-    vi.setSystemTime(sunday);
-    const row = { id: "meeting", title: "Design", tldr: null, createdAt: sunday.getTime(), phase: "complete" as const, provider: null, model: null };
-    const data = fixtureData({ listChatThreads: async () => [thread("sun", "Sunday", { updatedAt: sunday.toISOString() })],
-      localMeetings: { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error(); },
-        import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false } });
-    const states: RunSummary["state"][] = ["accepted", "queued", "running", "awaitingApproval", "needsReconciliation", "failed", "stopped", "succeeded"];
-    const harness = { listRuns: async () => states.map(state => ({ run: { state } })) } as unknown as HarnessData;
-    function View() { return <Insights data={data} chat={useChat(data)} harness={harness} />; }
-    await act(async () => { render(<View />); });
-    const count = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
-    expect(count(labels.insightsStatChatsWeek)).toBe("1");
-    expect(count(labels.insightsStatRecordingsWeek)).toBe("1");
-    expect(screen.getByRole("region", { name: labels.insightsWhereWorked })).toBeTruthy();
-    const progress = screen.getByRole("progressbar", { name: labels.insightsTasksDone });
-    expect([progress.getAttribute("aria-valuenow"), progress.getAttribute("aria-valuemax")]).toEqual(["1", "8"]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(count(labels.insightsStatChatsWeek)).toBe("0");
-    expect(count(labels.insightsStatRecordingsWeek)).toBe("0");
-    expect(screen.queryByRole("region", { name: labels.insightsWhereWorked })).toBeNull();
-  });
-
-  it("counts the 30 local dates ending today and expires old activity at midnight", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 59));
-    const data = fixtureData({ chatActivityDays: async () => ["2026-10-31", "2026-11-01", "2026-11-10", "2026-11-28", "2026-11-29"],
-      listChatThreads: async () => [thread("metadata", "Renamed", { updatedAt: new Date().toISOString(), messages: [] })] });
-    function View() { return <World data={data} chat={useChat(data)} onTry={() => {}} />; }
-    await act(async () => { render(<View />); });
-    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "2"))).toBeTruthy();
-    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "4"))).toBeTruthy();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(screen.getByText(labels.worldStreakDays.replace("{count}", "0"))).toBeTruthy();
-    expect(screen.getByText(labels.worldStreakDetail.replace("{count}", "3"))).toBeTruthy();
-  });
-
-  it("shows Insights from real sources and World's skills with Try it filling the composer", async () => {
+  it("shows Actions' week from real sources and opens World as the office", async () => {
     render(<App data={fixtureData({
       listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
         messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
       brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
-      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0 }),
+      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0, asks: { kept: 4, missed: 1 } }),
       skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
         requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
     })} />);
-    await screen.findByText(labels.pinnedThread);
+    await screen.findByText(labels.mainChat);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.insights }));
-    expect((await screen.findByText(labels.insightsStatChatsWeek)).nextElementSibling?.textContent).toBe("3");
-    expect(within(await screen.findByRole("region", { name: labels.insightsWhoMet })).getByText("Yeo Joonho")).toBeTruthy();
-    expect(within(await screen.findByRole("region", { name: labels.insightsProgress })).getByRole("progressbar", { name: labels.insightsPromisesKept }).getAttribute("aria-valuenow")).toBe("3");
-    expect(screen.getByRole("progressbar", { name: labels.insightsPromisesKept }).getAttribute("aria-valuemax")).toBe("11");
+    const week = within(await screen.findByRole("region", { name: labels.weekChanges }));
+    expect(week.getByText(labels.deltaChats).parentElement?.textContent).toContain("3");
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
-    expect(await screen.findByText(labels.worldStreakDays.replace("{count}", "1"))).toBeTruthy();
-    const skills = within(await screen.findByRole("region", { name: labels.worldSkills }));
-    expect(await skills.findByText("Web search")).toBeTruthy();
-    fireEvent.click(skills.getByRole("button", { name: labels.worldTry }));
-    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
-    expect(composer.value).toBe("Check today's USD/KRW rate");
-    fireEvent.input(composer, { target: { value: "" } });
-    const nav = within(screen.getByRole("navigation", { name: labels.primaryNavigation }));
-    fireEvent.click(nav.getByRole("button", { name: labels.memory }));
-    await screen.findByRole("heading", { name: labels.memory });
-    fireEvent.click(nav.getByRole("button", { name: labels.chat }));
-    expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca })).value).toBe("");
+    expect(await screen.findByRole("group", { name: labels.world })).toBeTruthy();
   });
 });
 

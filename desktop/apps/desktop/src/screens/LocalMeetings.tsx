@@ -1,14 +1,42 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   promisesThisWeek,
   type LocalDetail,
   type LocalIndex,
   type LocalMeetings,
   type MeetingPhase,
+  type MeetingRow,
 } from "../data/localMeetings";
+import { MarkdownContent } from "../components/MarkdownContent";
+import { MeetingDiagram } from "../components/MeetingDiagram";
+import { MeetingSnapshots } from "../components/MeetingSnapshots";
+import { meetingPdfHtml } from "../data/meetingPdf";
+import "../styles/meeting-diagram.css";
+
+import type { DesktopData } from "../data/contract";
+import type { MeetingModel } from "../data/localMeetings";
+import { canSelectAutomatically } from "../data/modelFilter";
+
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
+import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+
+const diagramCopy = {
+  en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
+  ko: { title: "한눈에 보기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
+};
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf">;
+
+/** Scrolls to the part of the note a diagram node points at and marks it briefly. */
+function showNoteRef(ref: string) {
+  const target = [...document.querySelectorAll<HTMLElement>("[data-note-ref]")].find((node) => node.dataset.noteRef === ref);
+  if (!target) return;
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+  target.classList.add("meeting-note-flash");
+  setTimeout(() => target.classList.remove("meeting-note-flash"), 1400);
+}
 
 const phases: Record<MeetingPhase, StringKey> = {
   queued: "meetingQueued",
@@ -23,7 +51,7 @@ const phases: Record<MeetingPhase, StringKey> = {
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-function useRead<T>(read: () => Promise<T>, repeat: boolean) {
+function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
   const [state, set] = useState<{ value?: T; error?: boolean }>({});
   useEffect(() => {
     let active = true;
@@ -43,10 +71,55 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean) {
       active = false;
       clearTimeout(timer);
     };
-  }, [read, repeat]);
+  }, [read, repeat, revision]);
   return state;
 }
-export function MeetingPreferences({ api }: { api: LocalMeetings }) {
+function MeetingModelSetting({ read, save, providers }: {
+  read: NonNullable<LocalMeetings["model"]>;
+  save: NonNullable<LocalMeetings["setModel"]>;
+  providers: NonNullable<DesktopData["listChatProviders"]>;
+}) {
+  const { t } = useLanguage();
+  const settings = useRead(read, false);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const catalog = useRead(providers, false, revision);
+  useEffect(() => {
+    window.addEventListener("focus", refresh);
+    window.addEventListener("arca:providers-changed", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("arca:providers-changed", refresh);
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (!catalog.value?.some(p => p.state === "checking")) return;
+    const timer = setTimeout(refresh, 5000);
+    return () => clearTimeout(timer);
+  }, [catalog.value, refresh]);
+  const [updated, setUpdated] = useState<MeetingModel>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const selected = updated ?? settings.value;
+  const options = (catalog.value ?? []).filter(p => p.available && p.subscription).flatMap(p =>
+    p.models.filter(m => canSelectAutomatically(m.name, p.subscription)).map(m => ({ label: p.name + " · " + m.name, choice: { provider: p.id, model: m.id } })));
+  const id = (item: MeetingModel) => JSON.stringify([item.provider, item.model]);
+  return <label>{t("meetingModel")}
+    <select disabled={busy || settings.value === undefined || !catalog.value} value={selected ? id(selected) : ""} onChange={async e => {
+      const choice = options.find(o => id(o.choice) === e.currentTarget.value)?.choice;
+      if (!choice) return;
+      setBusy(true); setFailed(false);
+      try { setUpdated(await save(choice)); } catch { setFailed(true); } finally { setBusy(false); }
+    }}>
+      {!selected && <option value="">{t("meetingModelDefault")}</option>}
+      {selected && !options.some(o => id(o.choice) === id(selected)) &&
+        <option value={id(selected)}>{`${selected.provider} · ${selected.model} (${t("aiAttention")})`}</option>}
+      {options.map(o => <option key={id(o.choice)} value={id(o.choice)}>{o.label}</option>)}
+    </select>
+    {(settings.error || catalog.error || failed) && <small role="alert">{t("meetingLoadError")}</small>}
+  </label>;
+}
+export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
   const [updated, setUpdated] = useState<boolean>();
@@ -74,35 +147,62 @@ export function MeetingPreferences({ api }: { api: LocalMeetings }) {
         />{" "}
         {t("meetingAuto")}
       </label>
+      {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} />}
+      {api.share && <SharePreferences api={api.share} />}
+
       <small>{t("meetingPrivacy")}</small>
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>
   );
 }
+type RecordingPage = { kind: "recording"; id: string } | { kind: "people" | "projects"; name: string };
+
 export function LocalLibrary({
   api,
   chrome,
   query,
   liveStage,
+  data,
   initial = null,
 }: {
   api: LocalMeetings;
+  data: NoteData;
+
   chrome: ReactNode;
   query: string;
   liveStage: ReactNode;
   initial?: string | null;
 }) {
   const { t, lang } = useLanguage();
-  const { value, error } = useRead(api.list, true);
-  const [selected, select] = useState<string | null>(initial);
+  const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
+  const { value, error } = useRead(readRows, true);
+  const [history, navigate] = useState<RecordingPage[]>(initial ? [{ kind: "recording", id: initial }] : []);
   const [failed, setFailed] = useState(false);
-  const rows = value?.meetings ?? [];
-  const filtered = rows.filter((r) =>
-    (r.title || t("meetingUntitled")).toLowerCase().includes(query.toLowerCase()),
+  const rows = value ?? [];
+  const needle = query.trim().toLocaleLowerCase();
+  const [hits, setHits] = useState<{ needle: string; rows: MeetingRow[] }>();
+  const [searchError, setSearchError] = useState("");
+  useEffect(() => {
+    if (!needle || !api.library) return;
+    let active = true;
+    const search = api.library;
+    const timer = setTimeout(() => {
+      search(needle).then((rows) => {
+        if (active) { setHits({ needle, rows }); setSearchError(""); }
+      }, () => { if (active) setSearchError(needle); });
+    }, 180);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, needle, value]);
+  const filtered = needle && hits?.needle === needle ? hits.rows : rows.filter((r) =>
+    [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
+      .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
-  const id = selected ?? rows[0]?.id;
+  const page = history.at(-1) ?? (filtered[0] && { kind: "recording", id: filtered[0].id } satisfies RecordingPage);
+  const id = page?.kind === "recording" ? page.id : undefined;
+  const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
+  const select = (id: string) => navigate([{ kind: "recording", id }]);
   return (
-    <div className="swiftLib">
+    <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
         {chrome}
         <label className="button meeting-import">
@@ -124,7 +224,7 @@ export function LocalLibrary({
           />
         </label>
         {failed && <p role="alert">{t("meetingImportError")}</p>}
-        {error && <p role="alert">{t("meetingLoadError")}</p>}
+        {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
         {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
         <div className="meeting-list">
           {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
@@ -139,25 +239,52 @@ export function LocalLibrary({
         </div>
       </aside>
       <section className="swiftLib-detail">
+        {!liveStage && history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
         {liveStage ||
           (id ? (
-            <MeetingPage key={id} id={id} api={api} />
+            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
+          ) : page && page.kind !== "recording" ? (
+            <article className="meeting-document">
+              <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
+              <h2>{page.name}</h2>
+              <h3>{t("meetingRecordings")}</h3>
+              <div className="meeting-list">{rows.filter((r) => r[page.kind]?.includes(page.name)).map((r) =>
+                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })}>
+                  <strong>{r.title || t("meetingUntitled")}</strong><small>{new Date(r.createdAt).toLocaleDateString(lang)}</small>
+                </button>)}</div>
+            </article>
           ) : value ? (
-            <div className="meeting-empty">{t("meetingNoRecordings")}</div>
+            <div className="meeting-empty">{t(rows.length ? "libraryUiNoMatch" : "meetingNoRecordings")}</div>
           ) : null)}
       </section>
     </div>
   );
 }
-function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
+function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+
   const { t, lang } = useLanguage();
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
+  const [redrawing, setRedrawing] = useState(false);
+  const [cleared, setCleared] = useState(false);
+  const words = diagramCopy[lang];
+  // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
+  const done = value?.meeting.phase === "complete" ? value.meeting : null;
+  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, value?.diagram ?? null, lang]) : "";
+  const pdf = useMemo<MeetingPdf | undefined>(() => {
+    if (!pdfKey || !data.printPdf || !done) return undefined;
+    const meeting = done, diagram = value?.diagram, print = data.printPdf;
+    return { make: async () => print(await meetingPdfHtml(meeting, diagram, {
+      summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), noDue: t("meetingNoDue"), footer: words.footer,
+    }, lang, t("meetingUntitled"))) };
+    // pdfKey stands for the meeting, diagram and language it is made from.
+  }, [pdfKey, data.printPdf]);
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const diagram = m.phase === "complete" ? value.diagram : null;
   return (
     <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
@@ -166,6 +293,12 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
+      {(["people", "projects"] as const).map((kind) => row?.[kind]?.length ? (
+        <section className="meeting-links" key={kind}>
+          <strong>{t(kind === "people" ? "memoryPeople" : "memoryProjects")}</strong>
+          {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
+        </section>
+      ) : null)}
       <div className="swiftLib-tabs swiftLib-glass" role="tablist">
         {(["notes", "transcript"] as const).map((item) => (
           <button
@@ -230,15 +363,37 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
       ) : (
         notes && (
           <>
-            <section className="swiftLib-card">
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} />}
+            <section className="swiftLib-card" data-note-ref="summary">
               <h3>{t("summary")}</h3>
-              <p>{notes.tldr}</p>
+              <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
             </section>
+            {diagram && (
+              <section className="swiftLib-card meeting-diagram-card">
+                <div className="meeting-diagram-head">
+                  <h3>{words.title}</h3>
+                  {api.redrawDiagram && (
+                    <button type="button" className="meeting-diagram-redraw" disabled={redrawing || value.drawing}
+                      onClick={async () => {
+                        setRedrawing(true);
+                        try { await api.redrawDiagram!(m.id); } catch { /* the current diagram stays */ } finally { setRedrawing(false); }
+                      }}>
+                      {redrawing || value.drawing ? words.drawing : words.redraw}
+                    </button>
+                  )}
+                </div>
+                <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
+              </section>
+            )}
+            {api.snapshotUrl && !cleared && value.snapshots?.length ? (
+              <MeetingSnapshots items={value.snapshots} src={(at) => api.snapshotUrl!(m.id, at)}
+                onDelete={api.deleteSnapshots ? async () => { await api.deleteSnapshots!(m.id); setCleared(true); } : undefined} />
+            ) : null}
             {notes.decisions.length > 0 && (
               <section className="swiftLib-card">
                 <h3>{t("decisions")}</h3>
                 {notes.decisions.map((d, i) => (
-                  <p key={i}>
+                  <p key={i} data-note-ref={"decision:" + i}>
                     <strong>{d}</strong>
                   </p>
                 ))}
@@ -250,7 +405,7 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                 {notes.promises.map((p, i) => {
                   const span = m.segments[p.segment];
                   return (
-                    <p key={i}>
+                    <p key={i} data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
@@ -276,10 +431,10 @@ function MeetingPage({ api, id }: { api: LocalMeetings; id: string }) {
                 })}
               </section>
             )}
-            {notes.topics.map((topic, i) => (
-              <section key={i} className="swiftLib-card">
+            {notes.topics.map((topic, i) => ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (
+              <section key={i} className="swiftLib-card" data-note-ref={"topic:" + i}>
                 <h3>{topic.title}</h3>
-                <p>{topic.body}</p>
+                <MarkdownContent data={data} variant="wiki" source={topic.body} />
               </section>
             ))}
           </>

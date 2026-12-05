@@ -103,7 +103,7 @@ async fn authenticated_history_does_not_launch_an_engine() {
     assert_eq!(people[0]["openPromises"], 0);
     assert_eq!(
         read("/v3/brain/promises").await,
-        serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0})
+        serde_json::json!({"open":0,"done":0,"broken":0,"snoozed":0,"asks":{"kept":0,"missed":0}})
     );
     let commit = |tag: &str| arca_brain::Commit::new("test", tag, tag);
     let other = brain
@@ -330,4 +330,104 @@ async fn gestures_route_remembers_and_dedupes_without_an_engine() {
     assert!(!ignored.exists());
     assert!(profile.path().join("brain.sqlite3").is_file());
     child.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn quit_reaps_engine_during_readiness_and_catalog() {
+    let profile = tempfile::tempdir().unwrap();
+    let engine =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/idle-engine.py");
+    let bearer = "dc".repeat(32);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let limit = Duration::from_secs(10);
+
+    // The same profile must reopen after each interrupted engine operation.
+    for phase in ["readiness", "catalog", "ready"] {
+        let stall = profile.path().join(format!("stall-{phase}"));
+        if phase == "readiness" {
+            std::fs::write(&stall, "").unwrap();
+        }
+        let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+            .arg("--desktop-chat")
+            .arg(profile.path())
+            .arg(&engine)
+            .arg("local")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = daemon.stdin.take().unwrap();
+        stdin.write_all(bearer.as_bytes()).await.unwrap();
+        drop(stdin);
+        let line = tokio::time::timeout(
+            limit,
+            BufReader::new(daemon.stdout.take().unwrap())
+                .lines()
+                .next_line(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        let port = line.strip_prefix("listening ").unwrap();
+        let url = format!("http://127.0.0.1:{port}/v3/chat/providers");
+        let request = http.get(&url).bearer_auth(&bearer);
+        let pid = if phase == "ready" {
+            let response = tokio::time::timeout(limit, request.send())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(response.status().is_success());
+            None
+        } else {
+            // The background route takes the engine state lock during its catalog RPC.
+            let request = if phase == "catalog" {
+                let warmed = tokio::time::timeout(limit, request.send())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(warmed.status().is_success());
+                std::fs::write(&stall, "").unwrap();
+                http.get(format!("{url}?background=true"))
+                    .bearer_auth(&bearer)
+            } else {
+                request
+            };
+            let pending = tokio::spawn(request.send());
+            let marker = profile.path().join(format!("waiting-{phase}"));
+            let pid: libc::pid_t = tokio::time::timeout(limit, async {
+                loop {
+                    if let Ok(pid) = std::fs::read_to_string(&marker)
+                        && let Ok(pid) = pid.parse()
+                    {
+                        break pid;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(!pending.is_finished());
+            Some((pid, pending))
+        };
+
+        let daemon_pid = daemon.id().unwrap() as libc::pid_t;
+        assert_eq!(unsafe { libc::kill(daemon_pid, libc::SIGTERM) }, 0);
+        let status = tokio::time::timeout(limit, daemon.wait()).await.unwrap();
+        if let Some((pid, pending)) = pid {
+            pending.abort();
+            let still_running = unsafe { libc::kill(pid, 0) } == 0;
+            if still_running {
+                // Clean up only this test fixture if the regression reappears.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+            assert!(!still_running, "{phase} left its engine running");
+            std::fs::remove_file(stall).unwrap();
+        }
+        assert!(
+            status.unwrap().success(),
+            "daemon failed to quit during {phase}"
+        );
+    }
 }

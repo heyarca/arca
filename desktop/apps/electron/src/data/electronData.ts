@@ -17,6 +17,9 @@
 
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
 import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
+import { electronAdmin } from "./electronAdmin";
+import { electronActions } from "./actionsApi";
+import { electronMemoryImport } from "./electronMemoryImport";
 import { isExternalLink } from "../externalLinks";
 import type {
   DesktopData,
@@ -46,6 +49,7 @@ import type {
   StopRunRequest,
 } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
+import type { MyNoteRow, MyNotesData } from "../../../desktop/src/data/myNotes";
 import type { ElectronSignIn } from "./electronSignIn";
 
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
@@ -273,7 +277,7 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
-  shell: { loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; shareText?(text: string): Promise<void> };
+  shell: { system?: DesktopData["system"]; loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void>; printPdf?: DesktopData["printPdf"] };
   clipboard: { writeText(text: string): Promise<void> };
 }
 
@@ -294,6 +298,20 @@ function* terminalChunks(text: string) {
   if (end > start) yield text.slice(start);
 }
 
+// Notes written in Memory, over the private chat daemon (desktop_chat/notes.rs).
+function electronMyNotes(client: DaemonClient): MyNotesData {
+  const path = (id: string) => "/v3/notes/" + encodeURIComponent(id);
+  return {
+    list: async () => (await client.json<{ notes: MyNoteRow[] }>("GET", "/v3/notes")).notes,
+    search: async (query) => (await client.json<{ notes: MyNoteRow[] }>("GET", "/v3/notes/search?q=" + encodeURIComponent(query))).notes,
+    read: (id) => client.json("GET", path(id)),
+    save: (id, markdown) => client.json("POST", path(id), { markdown }),
+    settle: (id) => client.json("POST", path(id) + "/settle", {}),
+    remove: async (id) => { await client.json("POST", path(id) + "/delete", {}); },
+    undoSorting: (id) => client.json("POST", path(id) + "/sorting/undo", {}),
+  };
+}
+
 export function electronDesktopData(options: ElectronDesktopOptions): DesktopData {
   const { signIn, shell, clipboard } = options;
 
@@ -310,8 +328,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     return options.client;
   }
   // Each file goes up as its own body; the message then names the pending attachments.
-  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file }) =>
-    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType }), file, undefined, "application/octet-stream")));
+  const upload = (items: ChatUpload[] = []) => Promise.all(items.map(({ type, name, mimeType, file, pasted }) =>
+    daemon().upload<ChatAttachment>("/v3/chat/attachments?" + new URLSearchParams({ type, name, mimeType, ...(pasted ? { pasted: "1" } : {}) }), file, undefined, "application/octet-stream")));
   // Welcome, Settings and the picker share one catalog read. While the window is
   // hidden, keep their outstanding refresh pending until the user returns.
   const providers = new Map<boolean, Promise<ReturnType<typeof normalizeCatalog>>>();
@@ -352,7 +370,24 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     readMeeting: () => Promise.resolve(scopedOffline({ kind: "offline" } satisfies MeetingRead)),
     listChatThreads: () => options.client?.json<ChatThread[]>("GET", base) ?? Promise.resolve([]),
     answerQuestion: (thread, request, answers) => daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request), { answers }),
+    dismissQuestion: async (thread, request) => { await daemon().json("POST", threadPath(thread) + "/questions/" + encodeURIComponent(request) + "/dismiss", {}); },
+    mcpSignIn: (thread, step, server, callbackUrl) => daemon().json("POST", threadPath(thread) + "/mcp-sign-in/" + step, { server, ...(callbackUrl ? { callbackUrl } : {}) }),
+    respondApproval: async (thread, request, decision, child) => { await daemon().json("POST", threadPath(thread) + "/approvals/" + encodeURIComponent(request), { decision, ...(child ? { threadId: child } : {}) }); },
+    answerSecret: (thread, item, answer) => daemon().json("POST", threadPath(thread) + "/secrets/" + encodeURIComponent(item), answer),
+    ...(options.client ? { admin: electronAdmin(options.client), memoryImport: electronMemoryImport(options.client) } : {}),
+    ...(shell.system ? { system: shell.system } : {}),
     chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
+    ...(options.client ? { actions: electronActions(daemon) } : {}),
+    ...(options.client ? { myNotes: electronMyNotes(options.client) } : {}),
+    worldAgents: async () => (await daemon().json<{ departments: import("../../../desktop/src/data/contract").WorldDepartment[] }>("GET", "/v3/chat/world")).departments,
+    threadMap: () => daemon().json("GET", "/v3/chat/map"),
+    sendThreadNote: (id, text, from) => daemon().json("POST", threadPath(id) + "/notes", { text, ...(from ? { from } : {}) }),
+    moveThreadToWorktree: (id) => daemon().json("POST", threadPath(id) + "/move-to-worktree", {}),
+    startCaptainSplit: (split) => daemon().json("POST", "/v3/chat/captain/runs", split),
+    captainSettings: {
+      read: () => daemon().json("GET", "/v3/chat/captain/settings"),
+      save: (on) => daemon().json("POST", "/v3/chat/captain/settings", { worktreeWhenBusy: on }),
+    },
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
     listChatProviders,
@@ -365,8 +400,14 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     },
     ...(options.baseUrl ? { attachmentUrl: (threadId: string, attachmentId: string) =>
       `${options.baseUrl}${threadPath(threadId)}/attachments/${encodeURIComponent(attachmentId)}` } : {}),
+    // A visual reply is fetched as text and shown with srcdoc: its address would carry the proxy's secret path.
+    renderHtml: (threadId: string, renderId: string) => daemon().text(threadPath(threadId) + "/renders/" + encodeURIComponent(renderId)),
     updateQueued: (id, run, action) => daemon().json("POST", threadPath(id) + "/queue/" + encodeURIComponent(run), action),
     stopChatRun: (id) => daemon().json("POST", threadPath(id) + "/stop", {}),
+    forceStopChatRun: (id, runId) => daemon().json("POST", threadPath(id) + "/force-stop", runId ? { runId } : {}),
+    stopSubagent: (id, child) => daemon().json<void>("POST", threadPath(id) + "/subagents/" + encodeURIComponent(child) + "/stop", {}),
+    resumeChatQueue: (id) => daemon().json<void>("POST", threadPath(id) + "/queue-resume", {}),
+    forkChatThread: (id, runId) => daemon().json("POST", threadPath(id) + "/fork", { runId }),
     deleteChatThread: (id) => daemon().json("POST", threadPath(id) + "/delete", {}),
     manageChatThread: (id, action) => daemon().json("POST", threadPath(id) + "/manage", action),
     listArchivedChatThreads: () => daemon().json("GET", "/v3/chat/archived"),
@@ -376,19 +417,68 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const path = await shell.pickFolder!();
       return path ? daemon().json<ChatProject>("POST", "/v3/chat/projects", { path }) : null;
     } } : {}),
+    editProject: (id, change) => daemon().json<void>("POST", "/v3/chat/projects/" + encodeURIComponent(id), change),
+    listArchivedProjects: () => daemon().json("GET", "/v3/chat/projects?archived=1"),
+    createProject: (name) => daemon().json("POST", "/v3/chat/projects/new", { name }),
+    projectFromThread: (id) => daemon().json("POST", threadPath(id) + "/to-project", {}),
+    ...(shell.pickFolder ? { cloneProject: async (url: string) => {
+      const parent = await shell.pickFolder!();
+      return parent ? daemon().json<ChatProject>("POST", "/v3/chat/projects/clone", { url, parent }) : null;
+    } } : {}),
+    ...(shell.pickFolder ? { moveProject: async (id: string) => {
+      const path = await shell.pickFolder!();
+      if (!path) return false;
+      await daemon().json<void>("POST", "/v3/chat/projects/" + encodeURIComponent(id), { path });
+      return true;
+    } } : {}),
+    ...(shell.revealProject ? { revealProject: (id: string) => shell.revealProject!(id) } : {}),
     threadGit: (id, signal) => daemon().json("GET", threadPath(id) + "/git", undefined, signal),
     runGit: (id, action) => daemon().json("POST", threadPath(id) + "/git", action),
+    threadPullRequest: (id) => daemon().json("GET", threadPath(id) + "/pr"),
+    watchThreadGit: (id, onStatus) => {
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          const response = await daemon().openEvents(threadPath(id) + "/git/live", null, controller.signal);
+          const reader = response.body?.getReader();
+          if (!reader) return;
+          const parser = createSseParser((event) => {
+            if (event.name !== "status" || controller.signal.aborted) return;
+            // "null" means the folder is no longer a Git checkout; anything unreadable is skipped.
+            if (event.data.trim() === "null") { onStatus(null); return; }
+            const status = parseJson<import("../../../desktop/src/data/contract").GitStatus>(event.data);
+            if (status && typeof status === "object") onStatus(status);
+          });
+          for (;;) { const part = await reader.read(); if (part.done) break; parser.push(part.value); }
+        } catch { /* The card keeps its last read; the next turn reads again. */ }
+      })();
+      return () => controller.abort();
+    },
+    cleanupWorktrees: (id) => daemon().json("POST", "/v3/chat/projects/" + encodeURIComponent(id) + "/worktrees/cleanup", {}),
     projectBranches: (id, signal) => daemon().json("GET", "/v3/chat/projects/" + encodeURIComponent(id) + "/branches", undefined, signal),
     threadBranches: (id, signal) => daemon().json("GET", threadPath(id) + "/git/branches", undefined, signal),
-    threadDiff: (id) => daemon().json("GET", threadPath(id) + "/diff"),
-    turnDiff: (id, run) => daemon().json("GET", runPath(id, run) + "/diff"),
+    threadDiff: (id, options) => daemon().json("GET", threadPath(id) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    turnDiff: (id, run, options) => daemon().json("GET", runPath(id, run) + "/diff" + (options?.ignoreWhitespace ? "?ignoreWhitespace=true" : "")),
+    reviewDiff: (id, source, options) => {
+      const q = new URLSearchParams({ source: source.kind });
+      if (source.kind === "commit") q.set("commit", source.sha);
+      if (options?.ignoreWhitespace) q.set("ignoreWhitespace", "true");
+      return daemon().json("GET", threadPath(id) + "/review?" + q);
+    },
+    branchCommits: (id) => daemon().json("GET", threadPath(id) + "/review/commits"),
     workOutput: (id, item) => daemon().json("GET", threadPath(id) + "/work/" + encodeURIComponent(item)),
     previewRevert: (id, run) => daemon().json("GET", runPath(id, run) + "/revert"),
     revertTurn: (id, run, preview) => daemon().json("POST", runPath(id, run) + "/revert", preview),
+    keepTurn: (id, run) => daemon().json("POST", runPath(id, run) + "/rewind", {}),
     revertStatus: (id, run, request) => daemon().json("GET", runPath(id, run) + "/revert/" + encodeURIComponent(request)),
     openInEditor: async (id) => { await daemon().json("POST", threadPath(id) + "/open-editor", {}); },
     ...(shell.revealPath ? { revealInFinder: (threadId: string) => shell.revealPath!(threadId) } : {}),
     closeTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/close", { slot }),
+    localServers: () => daemon().json("GET", "/v3/chat/preview/servers"),
+    clearTerminal: (id, slot) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/clear", { slot }),
+    projectActions: (id) => daemon().json("GET", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions"),
+    importProjectActions: (id) => daemon().json("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/actions/import", {}),
+    runProjectAction: (id, slot, action) => daemon().json<void>("POST", "/v3/chat/terminal/" + encodeURIComponent(id) + "/run", { slot, action }),
     openTerminal: (id, size, onOutput, onEnd, onFolder) => {
       const path = "/v3/chat/terminal/" + encodeURIComponent(id);
       const slot = size.slot ?? 0;
@@ -410,6 +500,8 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
             const frame = parseJson<{ type: string; data?: string; snapshot?: { history?: string; cwd?: string; status?: string } }>(event.data);
             if (frame?.type === "exited" || frame?.type === "closed") { finish("exit"); return; }
             if (frame?.type === "error") { finish("error"); return; }
+            // Scrollback cleared in the engine (any viewer): wipe screen and saved lines here too.
+            if (frame?.type === "cleared") { onOutput("\x1b[H\x1b[2J\x1b[3J"); return; }
             if (frame?.type === "output" && frame.data) onOutput(frame.data);
             else if (frame?.snapshot) {
               if (frame.snapshot.cwd) onFolder?.(frame.snapshot.cwd);
@@ -447,14 +539,23 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       const absolute = src.startsWith("/") ? src : dir + src.replace(/^\.\//, "");
       return `${options.baseUrl}/v3/chat/files/image?path=${encodeURIComponent(absolute)}&threadId=${encodeURIComponent(threadId)}`;
     } } : {}),
-    openFileInEditor: async (path, threadId) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId }); },
+    openFileInEditor: async (path, threadId, at) => { await daemon().json("POST", "/v3/chat/files/open-editor", { path, threadId, ...at }); },
+    listEditors: () => daemon().json("GET", "/v3/chat/editors"),
+    readWorkspaceFile: (path, scope) => daemon().json("GET", "/v3/chat/files/read?" + new URLSearchParams({ path, threadId: scope })),
+    listFiles: (scope, dir) => daemon().json("GET", "/v3/chat/files/entries?" + new URLSearchParams({ threadId: scope, dir })),
+    findFiles: (scope, q) => daemon().json("GET", "/v3/chat/files/find?" + new URLSearchParams({ threadId: scope, q })),
+    searchFileContents: (scope, search) => daemon().json("GET", "/v3/chat/files/grep?" + new URLSearchParams({ threadId: scope, q: search.query,
+      caseSensitive: String(Boolean(search.caseSensitive)), wholeWord: String(Boolean(search.wholeWord)), regex: String(Boolean(search.regex)) })),
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     brainPeople: () => daemon().json("GET", "/v3/brain/people"),
     promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
+    actOnAsk: (thread, ask, action) => daemon().json("POST", threadPath(thread) + "/asks/" + encodeURIComponent(ask), action),
+    listOpenAsks: () => daemon().json("GET", "/v3/chat/asks"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
     ...(shell.shareText ? { shareText: (text: string) => shell.shareText!(text) } : {}),
+    ...(shell.printPdf ? { printPdf: (html: string) => shell.printPdf!(html) } : {}),
     sendChatMessage: async (id, text, onDelta, selection, onActivity, onDispatched, messageId, attachments, onReply) => {
       const response = await daemon().postStream(threadPath(id) + "/messages", { text, messageId: messageId ?? crypto.randomUUID(), selection, attachments: await upload(attachments) });
       onDispatched?.();

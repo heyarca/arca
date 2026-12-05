@@ -1,7 +1,7 @@
 import type { DeviceOperation, DeviceResponse } from "./deviceRequest";
 // The only API surface the renderer sees across the context bridge; everything
 // else stays behind the isolation boundary. No Node.js APIs cross it.
-export type ArcaAppInfo = { version: string; platform: NodeJS.Platform };
+export type ArcaAppInfo = { version: string; platform: NodeJS.Platform; buildSha?: string; buildDate?: string };
 
 // The renderer calls the Harness v3 API with plain fetch against this base URL;
 // the paths after it are exactly the daemon's /v3 routes. The base URL points
@@ -46,8 +46,13 @@ export type ArcaBridge = {
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
   notes: import("../../desktop/src/data/notes").NotesData & { saveHighlight?(id: string, quote: string): Promise<void> };
   revealPath(threadId: string): Promise<void>;
+  revealProject(projectId: string): Promise<void>;
   // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
   shareText(text: string): Promise<void>;
+  // Prints one self-contained HTML document to an A4 PDF in an offscreen, script-free window.
+  printPdf(html: string): Promise<{ base64: string; pages: number; bytes: number }>;
+  // The log folder, start at login and updates (Settings).
+  system: import("../../desktop/src/data/admin").SystemData;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
 };

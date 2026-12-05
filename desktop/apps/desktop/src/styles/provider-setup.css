@@ -28,3 +28,4 @@
 .ai-advanced summary { cursor: pointer; color: var(--mute); }
 .ai-advanced p { margin: 8px 0; font-weight: 400; color: var(--mute); }
 .ai-advanced .model-segment { flex-wrap: wrap; }
+.ai-setup li.ai-manage { display:block; border-bottom:1px solid var(--line); padding-bottom:12px; }

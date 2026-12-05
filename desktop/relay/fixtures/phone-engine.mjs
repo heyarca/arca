@@ -150,13 +150,19 @@ wss.on("connection", ws => {
     if (_tag !== "Request") return;
     const success = value => send({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } });
     if (tag === "server.getConfig") return success({ providers: [{ instanceId: "fixture",
-      enabled: true, installed: true, status: "ready", models: [{ slug: "fixture" }] }, {
+      driver: "codex", enabled: true, installed: true, status: "ready",
+      auth: { type: "chatgpt", status: "authenticated", subscriptionSharing: true },
+      models: [{ slug: "fixture" }] }, {
       instanceId: "codex", driver: "codex", enabled: true, installed: true,
       auth: { type: "chatgpt", status: "authenticated", subscriptionSharing: true },
       models: [{ slug: "gpt-6-luna", capabilities: { optionDescriptors: [
         { id: "effort", options: [{ id: "low" }] }
       ] } }]
     }] });
+    if (tag === "orchestration.getTurnItem") {
+      const item = state.get(payload.threadId)?.turnItems.find(item => item.id === payload.itemId);
+      return success({ item });
+    }
     if (tag === "projects.ensureScratch") {
       // Chat detail checks the scratch ID to suppress file changes only for plain chats.
       return success({ projectId: "project-scratch" });

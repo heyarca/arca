@@ -2,11 +2,22 @@ import Foundation
 
 /// One row of the Mac chat list the relay sends. `updatedAt` is optional: older Macs do not send it.
 struct RelayThread: Codable, Identifiable, Hashable {
+    struct Diff: Codable, Hashable { let additions: Int; let deletions: Int }
     let id: String
     let title: String
     var projectId: String?
     var projectTitle: String?
     var updatedAt: String?
+    // Card fields (desktop `threadStatus` / card tier), sent by Macs with the phone-remote update.
+    var status: String?
+    var tier: Int?
+    var pinned: Bool?
+    var main: Bool?
+    var provider: String?
+    var model: String?
+    var branch: String?
+    var diff: Diff?
+    var waitingSince: String?
 }
 
 /// One list section. `title == nil` is the no-project section ("Other chats"); the view names it.

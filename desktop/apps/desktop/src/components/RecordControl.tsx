@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useRecording } from "../data/recording";
+import { matches } from "../data/shortcuts";
 import { SwiftGlyph } from "./SwiftGlyph";
 import { Icon } from "./Icon";
 import type { RecordingPhase } from "../data/recording";
@@ -40,7 +41,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
     if (variant !== "sidebar") return;
     const shortcut = (event: KeyboardEvent) => {
       // ⇧⌘N records; plain ⌘N is a new chat (App.tsx).
-      if (event.key.toLowerCase() !== "n" || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.repeat) return;
+      if (!matches(event, "record.toggle") || event.repeat) return;
       event.preventDefault();
       if (!busy) start();
     };

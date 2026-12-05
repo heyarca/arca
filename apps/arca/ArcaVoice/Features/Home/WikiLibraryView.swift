@@ -250,6 +250,139 @@ struct WikiIndexView: View {
     }
 }
 
+#if os(iOS)
+/// Memory › Wiki: the book about me, the people I've met, and my projects.
+struct MemoryWikiPane: View {
+    enum Kind: Hashable { case me, people, projects }
+    @State private var kind: Kind = .me
+    @State private var people: [BrainPerson] = []
+    @State private var pages: [BrainContext.PageCard] = []
+    @State private var loading = false
+
+    /// Brain page slugs: people/…, procs/…, objects/…, arcs/…; anything else is a topic or project.
+    private var projectPages: [BrainContext.PageCard] {
+        pages.filter { !["people/", "procs/", "objects/", "arcs/"].contains(where: $0.slug.hasPrefix) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                chip(.me, L("나", "Me"))
+                chip(.people, L("사람", "People"))
+                chip(.projects, L("프로젝트", "Projects"))
+                Spacer(minLength: 0)
+            }
+            switch kind {
+            case .me:
+                WikiIndexView()
+            case .people:
+                list(people.map { person in
+                    (person.id, person.name, [person.company, person.role].compactMap { $0 }.joined(separator: " · "),
+                     AnyView(ProfilePersonView(person: person)))
+                }, empty: L("아직 만난 사람이 없어요. 회의를 녹음하면 여기에 쌓여요.",
+                            "No people yet. They show up here after you record meetings."))
+            case .projects:
+                list(projectPages.map { page in
+                    (page.slug, page.title, page.summary, AnyView(BrainPageView(slug: page.slug, title: page.title)))
+                }, empty: L("아직 정리된 프로젝트가 없어요. 대화와 회의가 쌓이면 Arca가 정리해요.",
+                            "No projects yet. Arca writes them up as chats and meetings pile up."))
+            }
+        }
+        .task(id: kind) { await load() }
+    }
+
+    private func chip(_ value: Kind, _ title: String) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { kind = value } } label: {
+            Text(title).arcaTypography(size: 14, lineHeight: 18, weight: .semibold)
+                .foregroundStyle(kind == value ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(kind == value ? ArcaTheme.primaryButton : ArcaTheme.surface, in: Capsule())
+        }
+        .buttonStyle(.arcaPress)
+        .accessibilityAddTraits(kind == value ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func list(_ rows: [(String, String, String, AnyView)], empty: String) -> some View {
+        if rows.isEmpty {
+            Text(loading ? L("불러오는 중…", "Loading…") : empty)
+                .arcaText(.sub).foregroundStyle(ArcaTheme.mute)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16).arcaCard()
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.0) { index, row in
+                    NavigationLink { row.3 } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.1).arcaText(.headline).foregroundStyle(ArcaTheme.ink).lineLimit(1)
+                            if !row.2.isEmpty {
+                                Text(row.2).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.arcaPress)
+                    if index < rows.count - 1 { ArcaTheme.line.frame(height: 1).padding(.leading, 16) }
+                }
+            }
+            .arcaCard()
+        }
+    }
+
+    private func load() async {
+        guard !SidebarFixtureMode.isActive else { return }
+        loading = true
+        defer { loading = false }
+        switch kind {
+        case .me: break
+        case .people:
+            if let list = await PeopleClient.list(limit: 300) { people = list }
+        case .projects:
+            pages = BrainClient.cachedContext?.pages ?? []
+            if let fresh = await BrainClient.refreshContext() { pages = fresh.pages }
+        }
+    }
+}
+
+/// One brain page (a project or topic) as a paper page.
+struct BrainPageView: View {
+    let slug: String
+    let title: String
+    @State private var page: BrainClient.Page?
+    @State private var failed = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(page?.title ?? title).font(.system(size: 27, weight: .bold)).tracking(-1.2)
+                    .foregroundStyle(ArcaTheme.pInk)
+                if let page {
+                    if !page.summary.isEmpty {
+                        Text(page.summary).font(.system(size: 15)).foregroundStyle(ArcaTheme.pMute).padding(.top, 10)
+                    }
+                    WikiDocument(markdown: page.body).padding(.top, 18)
+                } else {
+                    Text(failed ? L("페이지를 불러오지 못했어요.", "Couldn't load this page.") : L("불러오는 중…", "Loading…"))
+                        .font(.system(size: 15)).foregroundStyle(ArcaTheme.pMute).padding(.top, 14)
+                }
+            }
+            .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 48)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .arcaPaperSheet()
+            .padding(.top, 8)
+        }
+        .scrollContentBackground(.hidden)
+        .background { ArcaBackground() }
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            page = await BrainClient.page(slug)
+            failed = page == nil
+        }
+    }
+}
+#endif
+
 /// One chapter as a paper page.
 struct WikiChapterPage: View {
     let chapter: WikiChapter

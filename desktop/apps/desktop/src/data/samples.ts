@@ -1,10 +1,10 @@
 import type { Language } from "../strings/catalog";
 
-// Preview content for empty places: what a filled Memory, Insights, Connect or Explore looks like.
+// Preview content for empty places: what a filled Memory, Insights or Connect looks like.
 // It is only ever rendered inside <Sample>, which tags it "Sample", dims it and makes it inert, and
 // only when the real source has nothing. Names and numbers are made up and never mixed into real lists.
 // Each place gets its own slice of one life: Memory has the core cast (Hana, Leo, Sara), Insights and
-// Connect have other people, World has other Arcas by handle. Don't reuse a name across places.
+// Connect have other people. Don't reuse a name across places.
 
 type Pair = { en: string; ko: string };
 const pick = (lang: Language, pair: Pair) => pair[lang];
@@ -69,21 +69,6 @@ const THREADS: Pair[] = [
   { en: "Draft a reply to the landlord", ko: "집주인께 보낼 답장 쓰기" },
   { en: "Sort this week’s receipts", ko: "이번 주 영수증 정리" },
 ];
-const ARCAS: { owner: Pair; color: string; level: number; building: Pair; skills: Pair[] }[] = [
-  { owner: { en: "@yuna.writes’ Arca", ko: "@yuna.writes의 Arca" }, color: "sky", level: 7,
-    building: { en: "Turning voice notes into a weekly newsletter draft", ko: "음성 메모를 주간 뉴스레터 초안으로" },
-    skills: [{ en: "Recording", ko: "녹음" }, { en: "Email drafts", ko: "메일 초안" }] },
-  { owner: { en: "@dohyun.dev’ Arca", ko: "@dohyun.dev의 Arca" }, color: "pine", level: 12,
-    building: { en: "Sorting bug reports into a Monday fix list", ko: "버그 제보를 월요일 수정 목록으로" },
-    skills: [{ en: "Web build", ko: "웹 만들기" }, { en: "Daily brief", ko: "아침 브리핑" }] },
-  { owner: { en: "@sori.cooks’ Arca", ko: "@sori.cooks의 Arca" }, color: "violet", level: 4,
-    building: { en: "A grocery list built from the recipes she saved", ko: "저장한 레시피로 만드는 장보기 목록" },
-    skills: [{ en: "Sheets", ko: "시트" }, { en: "Daily brief", ko: "아침 브리핑" }] },
-  { owner: { en: "@minji.studies’ Arca", ko: "@minji.studies의 Arca" }, color: "cream", level: 9,
-    building: { en: "A study planner that reads her lecture recordings", ko: "강의 녹음을 읽는 공부 플래너" },
-    skills: [{ en: "Recording", ko: "녹음" }, { en: "Quizzes", ko: "퀴즈" }] },
-];
-
 export function samples(lang: Language) {
   return {
     recordings: RECORDINGS.map((r) => ({ title: pick(lang, r.title), minutes: r.minutes, ready: r.ready })),
@@ -97,6 +82,5 @@ export function samples(lang: Language) {
     insights: INSIGHTS.map((i) => pick(lang, i)),
     places: PLACES.map((p) => ({ name: pick(lang, p.name), count: p.count })),
     threads: THREADS.map((t) => pick(lang, t)),
-    arcas: ARCAS.map((a) => ({ owner: pick(lang, a.owner), color: a.color, level: a.level, building: pick(lang, a.building), skills: a.skills.map((s) => pick(lang, s)) })),
   };
 }

@@ -18,6 +18,16 @@ private var profileDesktopGlass: Bool {
 }
 
 struct ProfileTabView: View {
+    /// iPhone: `.connect` is the Connect tab (my card and the people Arca met, like the Mac's Connect);
+    /// `.settings` is the screen behind the drawer's profile row (account, Mac link, voice, apps, all
+    /// settings). The Mac window shows everything.
+    enum Mode { case all, connect, settings }
+    var mode: Mode = .all
+    /// Closes the settings screen when it is presented over Chat.
+    var onClose: (() -> Void)? = nil
+    #if os(iOS)
+    @State private var macLink = PhoneMacLink.shared
+    #endif
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("ownerName") private var ownerName = ""
     @State private var profile = ArcaProfileClient.Profile()
@@ -32,6 +42,7 @@ struct ProfileTabView: View {
     @State private var peopleCount: Int?
     @State private var connect = ConnectCardModel.app()
     @State private var connectEditor: ConnectEditorRequest?
+    @State private var insightSession: RecordingSession?
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -41,14 +52,26 @@ struct ProfileTabView: View {
     var body: some View {
         NavigationStack(path: $previewPath) {
             ProfilePage {
-                ArcaFloatingHeader {
-                    ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings")) { settings = true }
-                } center: {
-                    ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
-                        ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
+                if mode == .connect {
+                    ArcaFloatingHeader { EmptyView() } center: {
+                        ArcaHeaderTitlePill(title: L("연결", "Connect"))
+                    } trailing: {
+                        ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
                     }
-                } trailing: {
-                    ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
+                } else {
+                    ArcaFloatingHeader {
+                        if let onClose {
+                            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), action: onClose)
+                        } else {
+                            ArcaHeaderRoundButton(symbol: "gearshape", label: L("설정", "Settings")) { settings = true }
+                        }
+                    } center: {
+                        ArcaHeaderIdentity(name: name.split(separator: " ").first.map(String.init) ?? name) {
+                            ProfileIdentityAvatar(name: name, photo: photo, url: profile.avatarUrl, size: 58)
+                        }
+                    } trailing: {
+                        ArcaHeaderCapsuleButton(title: L("편집", "Edit")) { editing = true }
+                    }
                 }
             } content: {
                 if !profile.headline.isEmpty || !profile.company.isEmpty {
@@ -56,6 +79,7 @@ struct ProfileTabView: View {
                         .arcaTypography(size: 12, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
                         .frame(maxWidth: .infinity)
                 }
+                if mode != .settings {
                 ArcaInfoCard {
                     ConnectProfileCard(model: connect, onEdit: { connectEditor = $0 }) { ConnectAccountPage() }
                 }
@@ -84,6 +108,34 @@ struct ProfileTabView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                #if os(iOS)
+                if mode == .settings {
+                ArcaInfoCard {
+                    ProfileCardTitle(title: L("맥 연결", "Your Mac"), symbol: "desktopcomputer")
+                    ArcaInfoFields {
+                        ArcaInfoField(label: L("상태", "Status"), value: macStatus)
+                        if !macLink.outbox.items.isEmpty {
+                            ArcaInfoField(label: L("맥이 켜지면 보낼 메시지", "Waiting for your Mac"),
+                                          value: L("\(macLink.outbox.items.count)개", "\(macLink.outbox.items.count)"))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("profile.mac")
+                ArcaListCard {
+                    ProfileCardTitle(title: L("둘러보기", "Explore"), symbol: "sparkles")
+                        .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
+                    NavigationLink { insightsScreen } label: {
+                        ProfileSettingsRow(title: L("하루 기록", "Your days"), value: "", separator: false)
+                    }
+                    .accessibilityIdentifier("profile.insights")
+                    Color.clear.frame(height: 6)
+                }
+                .buttonStyle(.plain)
+                }
+                #endif
+                if mode != .connect {
                 ArcaListCard {
                     ProfileCardTitle(title: L("설정", "Settings"), symbol: "gearshape")
                         .padding(.horizontal, 18).padding(.top, 21).padding(.bottom, 6)
@@ -134,9 +186,11 @@ struct ProfileTabView: View {
                     Color.clear.frame(height: 6)
                 }
                 .buttonStyle(.plain)
+                }
             }
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
+            .navigationDestination(item: $insightSession) { SessionDetailView(session: $0) }
             .navigationDestination(item: $connectEditor) { request in
                 ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile))
                     .onDisappear { Task { await connect.load() } }
@@ -183,6 +237,23 @@ struct ProfileTabView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var insightsScreen: some View {
+        DayLogView { insightSession = $0 }
+            .navigationTitle(L("인사이트", "Insights"))
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var macStatus: String {
+        switch macLink.state {
+        case .online: macLink.lastSeen.map { L("연결됨 · \(PhoneCard.ago(from: $0)) 전 확인", "Connected · checked \(PhoneCard.ago(from: $0)) ago") } ?? L("연결됨", "Connected")
+        case .connecting: L("연결하는 중", "Connecting")
+        case .offline: L("연결 안 됨", "Not connected")
+        case .noMac: L("맥에서 Arca에 로그인해 주세요", "Sign in to Arca on your Mac")
+        }
+    }
+    #endif
 
     private var accountLabel: String {
         guard let linkStatus else { return L("확인 필요", "Check status") }
@@ -1393,7 +1464,7 @@ enum ProfileCraftPreviews {
                 let renderer = ImageRenderer(content: view
                     .environment(\.profileSnapshot, true)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        ArcaFloatingTabBar(selection: .constant(.profile)).padding(.bottom, 21)
+                        ArcaFloatingTabBar(selection: .constant(.connect)).padding(.bottom, 21)
                             .frame(maxWidth: .infinity).background(ArcaTheme.bg)
                     }
                     .padding(.top, 60).background(ArcaTheme.bg)

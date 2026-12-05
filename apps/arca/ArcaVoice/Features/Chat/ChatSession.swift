@@ -276,6 +276,9 @@ final class ChatSession {
         let korean = ArcaLanguageResolver.isKorean
         let queued = OnDeviceChat.requiresMac(text)
         let history = messages.map { OnDeviceChat.Turn(isUser: $0.role == .user, text: $0.displayText) }
+        let memory = OnDeviceChat.memoryBlock(
+            facts: MemoryPrompt.knownFactsForDedup(memoryFacts()),
+            brain: BrainClient.cachedContext?.promptBlock(maxBuffer: 10, maxPages: 15) ?? "")
         var parts: [ChatMessage.Part] = image.map { [.image($0)] } ?? []
         if !text.isEmpty { parts.append(.text(text)) }
 
@@ -318,7 +321,7 @@ final class ChatSession {
             defer { inFlight -= 1 }
             var reply = ""
             do {
-                try await onDeviceChat.stream(text, history: history) { snapshot in
+                try await onDeviceChat.stream(text, history: history, memory: memory) { snapshot in
                     reply = snapshot
                     if let index = messages.firstIndex(where: { $0.id == id }) {
                         messages[index].parts = [.text(snapshot)]

@@ -392,6 +392,7 @@ private struct CompanionReplyCard: View {
         }
         .contextMenu {
             Button(L("답장 확인", "Review reply"), action: openReview)
+            ItemLinkCopyButton(kind: .approval, id: proposal.uid.uuidString)
         }
         .popover(isPresented: $expanded) {
             if reviewingFailure {
@@ -432,6 +433,7 @@ private struct CompanionActionProposalCard: View {
         }
         .contextMenu {
             Button(L("제안 확인", "Review action")) { reviewing = true }
+            ItemLinkCopyButton(kind: .approval, id: proposal.uid.uuidString)
         }
         .popover(isPresented: $reviewing) {
             ProposalCard(proposal: proposal)

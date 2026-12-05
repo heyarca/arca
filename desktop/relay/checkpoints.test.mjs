@@ -21,6 +21,7 @@ test("authenticated checkpoint routes restore the worktree, reject active runs, 
   git(project, "add", "."); commit(project, "baseline");
   git(project, "worktree", "add", "-b", "task", root);
   git(root, "update-ref", "refs/t3/test/0", "HEAD");
+  git(root, "update-ref", "refs/t3/test/turn1-start", "HEAD");
   writeFileSync(join(root, "one.ts"), "first turn\n");
   git(root, "add", "."); commit(root, "first");
   git(root, "update-ref", "refs/t3/test/1", "HEAD");
@@ -44,8 +45,21 @@ test("authenticated checkpoint routes restore the worktree, reject active runs, 
   const diff = await read("/runs/run2/diff");
   assert.match(diff.diff, /two.ts/); assert.doesNotMatch(diff.diff, /one.ts/);
   assert.match((await read("/diff")).diff, /one.ts/);
+  scenario({ legacy: true });
+  assert.equal((await call(revert)).status, 503);
+  assert.equal(readFileSync(join(root, "one.ts"), "utf8"), "first turn\n");
+  assert.equal(readFileSync(join(root, "two.ts"), "utf8"), "second turn\n");
+  scenario({});
   const first = await read(revert);
   assert.deepEqual(first.files, ["one.ts", "two.ts"]);
+  writeFileSync(join(root, "one.ts"), "staged contents\n");
+  git(root, "add", "one.ts");
+  writeFileSync(join(root, "one.ts"), "first turn\n");
+  assert.equal((await call(revert)).status, 503);
+  assert.equal((await call(revert, first)).status, 503);
+  assert.equal(git(root, "show", ":one.ts"), "staged contents\n");
+  assert.equal(readFileSync(join(root, "one.ts"), "utf8"), "first turn\n");
+  git(root, "reset", "--", "one.ts");
   for (const extra of [{ busy: true }, { shared: true }]) {
     scenario(extra.shared ? { ...extra, scope: project } : extra);
     assert.equal((await call(revert, first)).status, 503);

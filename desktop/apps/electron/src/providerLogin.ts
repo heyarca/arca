@@ -49,16 +49,21 @@ type Spec = {
   timeoutMs: number;
   /** The CLI's own question "am I signed in?"; true/false, never the credential. */
   status: { args: string[]; ok(exitCode: number, output: string): boolean };
+  /** Forgets the CLI's stored sign-in. */
+  logout: string[];
+  /** The variable that points the CLI at one account's folder (a second account). */
+  homeEnv: string;
 };
 
 export const LOGIN_SPECS: Record<string, Spec> = {
   codex: {
     command: "codex", args: ["login", "--device-auth"], parse: parseCodexDeviceAuth, acceptsCode: false, openUrl: true,
     timeoutMs: 15 * 60 * 1000, status: { args: ["login", "status"], ok: code => code === 0 },
+    logout: ["logout"], homeEnv: "CODEX_HOME",
   },
   claudeAgent: {
     command: "claude", args: ["auth", "login", "--claudeai"], parse: parseClaudeLogin, acceptsCode: true, openUrl: false,
-    timeoutMs: 10 * 60 * 1000,
+    timeoutMs: 10 * 60 * 1000, logout: ["auth", "logout"], homeEnv: "CLAUDE_CONFIG_DIR",
     status: { args: ["auth", "status", "--json"], ok: (code, out) => { try { return code === 0 && (JSON.parse(out) as { loggedIn?: unknown }).loggedIn === true; } catch { return false; } } },
   },
 };
@@ -97,8 +102,17 @@ export type LoginDeps = {
   keepMs?: number;
 };
 
+/** A second account's folder from the Settings page: `~/…` or absolute, inside the home folder. */
+export function accountHome(value: unknown, home = homedir()): string | null {
+  if (typeof value !== "string" || value.length > 512 || !/^[\w .@~/-]+$/.test(value) || value.includes("..")) return null;
+  const path = value.startsWith("~/") ? join(home, value.slice(2)) : value;
+  return path.startsWith(home + "/") && path.length > home.length + 1 ? path : null;
+}
+
 export type LoginController = {
-  start(driver: string): ProviderLoginState;
+  start(driver: string, home?: string): ProviderLoginState;
+  /** Runs the CLI's own sign-out; true when it exits 0. */
+  signOut(driver: string, home?: string): Promise<boolean>;
   state(): ProviderLoginState | null;
   cancel(): void;
   submitCode(code: string): boolean;
@@ -122,7 +136,16 @@ export function createLoginController(deps: LoginDeps): LoginController {
   };
   const reap = (): void => { download?.abort(); download = null; const c = child; child = null; if (c) { try { c.kill("SIGTERM"); } catch { /* already gone */ } } };
 
-  function start(driver: string): ProviderLoginState {
+  async function signOut(driver: string, home?: string): Promise<boolean> {
+    const spec = LOGIN_SPECS[driver];
+    const file = spec && deps.resolve(spec.command);
+    if (!spec || !file) return false;
+    if (current && ACTIVE_PHASES.includes(current.phase) && current.driver === driver) return false;
+    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb", ...(home ? { [spec.homeEnv]: home } : {}) };
+    try { return (await deps.run(file, spec.logout, env)).code === 0; } catch { return false; }
+  }
+
+  function start(driver: string, home?: string): ProviderLoginState {
     const id = ++seq;
     const spec = LOGIN_SPECS[driver];
     if (current && ACTIVE_PHASES.includes(current.phase)) { const old = current.id; reap(); set({ phase: "cancelled" }, old); }
@@ -136,7 +159,7 @@ export function createLoginController(deps: LoginDeps): LoginController {
     }
     current = { id, driver, phase: "starting", acceptsCode: spec.acceptsCode };
     if (file) {
-      launch(file, spec, id);
+      launch(file, spec, id, home);
     } else if (deps.installCodex) {
       const controller = new AbortController();
       download = controller;
@@ -151,7 +174,7 @@ export function createLoginController(deps: LoginDeps): LoginController {
           if (controller.signal.aborted) return;
           download = null;
           clearTimeout(timer);
-          launch(installed, spec, id);
+          launch(installed, spec, id, home);
         },
         error => {
           if (controller.signal.aborted) return;
@@ -163,9 +186,9 @@ export function createLoginController(deps: LoginDeps): LoginController {
     return current;
   }
 
-  function launch(file: string, spec: Spec, id: number): void {
+  function launch(file: string, spec: Spec, id: number, home?: string): void {
     set({ phase: "starting", expiresAt: now() + spec.timeoutMs, downloadPercent: undefined }, id);
-    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb" };
+    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb", ...(home ? { [spec.homeEnv]: home } : {}) };
     let output = "";
     let opened = false;
     let proc: ChildLike;
@@ -196,6 +219,7 @@ export function createLoginController(deps: LoginDeps): LoginController {
 
   return {
     start,
+    signOut,
     state() {
       if (current && !ACTIVE_PHASES.includes(current.phase) && now() - endedAt > keepMs) current = null;
       return current;

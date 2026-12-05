@@ -1,16 +1,30 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 import type { ComposerAttachment } from "../data/attachments";
+import { stepRecall, type Recall } from "../data/promptDrafts";
 import { BUILTIN_ORDER, detectTrigger, hasMention, isNavigationCommand, isStandaloneSlash, mentionToken, removeMention, replaceTrigger, serializeMentions, type ComposerTrigger } from "../data/composerMenu";
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
 import { Icon } from "./Icon";
+import { SeasonalEdge } from "./SeasonalEdge";
 
-export function Composer({ onSend, initialDraft = "", disabled = false, followUp = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu }: {
-  onSend: (text: string, steer?: boolean) => void | boolean | Promise<void | boolean>;
+/** Pasted text this long becomes a file (T3 folds long pastes the same way). */
+export const FOLD_PASTE_CHARS = 32 * 1024;
+
+export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
+  onSend: (text: string, queue?: boolean) => void | boolean | Promise<void | boolean>;
+  /** Earlier prompts of this chat, oldest first; ↑ and ↓ step through them when the caret is at the edge. */
+  history?: string[];
+  /** ⌘S sets the draft aside. */
+  onStash?: (text: string) => void;
+  /** ⇧Tab flips Plan mode. */
+  onToggleMode?: () => void;
   initialDraft?: string;
+  onDraftChange?: (text: string) => void;
+  onDetachedDraft?: (text: string) => void;
   followUp?: boolean;
+  clearOnSubmit?: boolean;
   disabled?: boolean;
   voiceDraft?: string;
   /** Controls in the lower toolbar, before and after the flexible spacer. */
@@ -20,7 +34,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   stop?: () => void;
   /** Files above the field; the owner keeps them so a drop anywhere on the chat lands here too. */
   attachments?: ComposerAttachment[];
-  onAttach?: (files: File[]) => void;
+  onAttach?: (files: File[], pasted?: boolean) => void;
   onRemoveAttachment?: (key: string) => void;
   /** `@` files and `/` commands; without it the field is plain text. */
   menu?: ComposerMenuSource;
@@ -81,6 +95,7 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     editRevision.current++;
     field.value = value;
+    onDraftChange?.(value);
     grow(field);
     field.setSelectionRange(cursor, cursor);
     field.focus();
@@ -117,10 +132,11 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     }
   }
 
+  const recalling = useRef<Recall | null>(null);
   const submitting = useRef(false);
-  function send(steer = false) {
+  const [unsent, setUnsent] = useState<{ id: number; text: string }[]>([]);
+  function send(queue = false) {
     const field = editor.current;
-    // One submit at a time: the draft stays in the field until the server accepts it.
     if (!field || disabled || submitting.current) return;
     if (composing.current) field.blur();
     const raw = field.value;
@@ -137,15 +153,33 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
     }
     const revision = editRevision.current;
     const text = serializeMentions(raw, mentions);
+    recalling.current = null;
     const clear = (accepted: void | boolean) => {
       if (accepted === false || editRevision.current !== revision || field.value !== raw) return;
       field.value = "";
+      onDraftChange?.("");
       grow(field);
       setHasDraft(false);
       setMentions([]);
       setTrigger(null);
     };
-    const accepted = steer ? onSend(text, true) : onSend(text);
+    const accepted = queue ? onSend(text, true) : onSend(text);
+    if (clearOnSubmit && accepted instanceof Promise) {
+      clear(true);
+      const clearedRevision = ++editRevision.current;
+      const restore = () => {
+        if (!raw) return;
+        if (editor.current !== field) { onDetachedDraft?.(text); return; }
+        if (editRevision.current === clearedRevision && !field.value) {
+          write(field, raw, raw.length);
+          setMentions(picked);
+        } else {
+          setUnsent(items => [...items, { id: clearedRevision, text }]);
+        }
+      };
+      void accepted.then(result => { if (result === false) restore(); }, restore);
+      return;
+    }
     if (accepted instanceof Promise) {
       submitting.current = true;
       void accepted.then(clear, () => {}).finally(() => { submitting.current = false; });
@@ -176,6 +210,27 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         return;
       }
     }
+    const field = event.currentTarget;
+    if (!ime && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const up = event.key === "ArrowUp";
+      // Only at the edge of the text, so moving the caret inside a long draft keeps working.
+      const atEdge = field.selectionStart === field.selectionEnd && (up ? !field.value.slice(0, field.selectionStart).includes("\n") : !field.value.slice(field.selectionStart).includes("\n"));
+      const step = history?.length && atEdge && (field.value === "" || recalling.current || field.selectionStart === (up ? 0 : field.value.length))
+        ? stepRecall(history, recalling.current, field.value, up ? "back" : "forward") : null;
+      if (step) {
+        event.preventDefault();
+        recalling.current = step.position;
+        write(field, step.text, step.position ? 0 : step.text.length);
+        if (step.position) field.setSelectionRange(step.text.length, step.text.length);
+        return;
+      }
+    }
+    if (!ime && event.key.toLowerCase() === "s" && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && onStash) {
+      event.preventDefault();
+      if (field.value.trim()) { onStash(field.value); write(field, "", 0); }
+      return;
+    }
+    if (!ime && event.key === "Tab" && event.shiftKey && onToggleMode && !open) { event.preventDefault(); onToggleMode(); return; }
     if (event.key !== "Enter") return;
     if (ime || commitFrame.current !== null) return;
     if (event.shiftKey || event.altKey || event.ctrlKey || (event.metaKey && !followUp) || event.repeat) return;
@@ -186,6 +241,13 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
   // ⌘V of a screenshot or copied file attaches it; plain text pastes as usual.
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = [...event.clipboardData.files];
+    // Long text goes up as a file, so the message stays readable and the agent opens it only if it needs to.
+    const text = files.length === 0 ? event.clipboardData.getData?.("text/plain") ?? "" : "";
+    if (onAttach && files.length === 0 && text.length >= FOLD_PASTE_CHARS) {
+      event.preventDefault();
+      onAttach([new File([text], "Pasted text.txt", { type: "text/plain" })], true);
+      return;
+    }
     if (!onAttach || files.length === 0) return;
     event.preventDefault();
     onAttach(files);
@@ -203,14 +265,18 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         }}><Icon name="close" /></button>
       </li>)}
     </ul>}
-    {(stop || (followUp && canSend && voiceDraft === undefined)) && <div className="composer-status-row" role="group" aria-label={t("chatTaskActions")}>
-      {stop && <button type="button" className="composer-stop-task" onClick={stop}><Icon name="stop" />{t("chatStopTask")}</button>}
-      {followUp && canSend && voiceDraft === undefined && <div className="composer-follow-up">
-        <button type="button" disabled={disabled} onClick={() => send()}>{t("queueSend")}</button>
-        <button type="button" disabled={disabled} onClick={() => send(true)}>{t("queueSendNow")}</button>
-      </div>}
-    </div>}
+    {unsent.map(item => <div className="composer-unsent" key={item.id}>
+      <span>{item.text}</span>
+      <button type="button" className="text-button" onClick={() => {
+        const field = editor.current;
+        if (!field) return;
+        const value = field.value ? `${field.value}\n${item.text}` : item.text;
+        write(field, value, value.length);
+        setUnsent(items => items.filter(failed => failed.id !== item.id));
+      }}>{t("restoreUnsent")}</button>
+    </div>)}
     <div className="composer">
+      <SeasonalEdge />
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
       <div className="composer-writing-row">
@@ -226,6 +292,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
         onInput={(event) => {
           const field = event.currentTarget;
           editRevision.current++;
+          recalling.current = null;
+          onDraftChange?.(field.value);
           setHasDraft(field.value.trim().length > 0);
           grow(field);
           if (picked.length) setMentions((list) => list.filter((m) => hasMention(field.value, m.path)));
@@ -256,7 +324,8 @@ export function Composer({ onSend, initialDraft = "", disabled = false, followUp
       <div className="composer-tools">
         <div className="composer-tools-left">{leading}</div>
         <div className="composer-tools-right">{trailing}
-          {!followUp && !stop && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()}>
+          {stop && <button type="button" className="composer-stop-task" onClick={stop} title={t("chatStopTask")} aria-label={t("chatStopTask")}><Icon name="stop" /></button>}
+          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
             <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
           </button>}
         </div>

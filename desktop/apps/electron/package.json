@@ -2,7 +2,7 @@
   "name": "@arca/electron",
   "private": true,
   "author": "Junho Yeo <i@junho.io>",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Electron shell of the Arca desktop app: hosts the shared React UI and runs arca-harnessd as a sidecar.",
   "main": "dist/electron/main.js",
@@ -15,7 +15,7 @@
     "package:dir": "pnpm build && electron-builder --dir",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "test": "node --test scripts/installed-app-check.mjs && vitest run"
+    "test": "node --test scripts/installed-app-check.mjs scripts/engine-patch-set.test.mjs && vitest run"
   },
   "dependencies": {
     "@arca/markdown": "workspace:*",

@@ -12,6 +12,8 @@
 	<string>automatic</string>
 	<key>teamID</key>
 	<string>Q85V836Q45</string>
+	<key>testFlightInternalTestingOnly</key>
+	<true/>
 	<key>uploadSymbols</key>
 	<true/>
 </dict>

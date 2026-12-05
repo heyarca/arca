@@ -20,24 +20,18 @@ it("grows the writing row with multiline input and keeps tools in a separate low
   expect(within(tools as HTMLElement).getByRole("button", { name: "Record" })).toBeTruthy();
 });
 
-it("shows only Send when idle, then a separate persistent Stop task and explicit queue/steer actions with a draft", () => {
+it("keeps one Send control and a separate Stop task while a turn runs", () => {
   const send = vi.fn();
   const stop = vi.fn();
   const view = render(<Composer onSend={send} />);
   expect(screen.getByRole("button", { name: t.send })).toBeTruthy();
   expect(screen.queryByRole("button", { name: t.chatStopTask })).toBeNull();
   view.rerender(<Composer onSend={send} followUp stop={stop} />);
-  const status = screen.getByRole("group", { name: t.chatTaskActions });
-  expect(status.compareDocumentPosition(field().closest(".composer")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(within(status).getByRole("button", { name: t.chatStopTask })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t.queueSend })).toBeNull();
-  fireEvent.input(field(), { target: { value: "later" } });
-  expect(screen.getByRole("button", { name: t.chatStopTask })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: t.queueSend }));
-  expect(send).toHaveBeenCalledWith("later");
   fireEvent.input(field(), { target: { value: "now" } });
-  fireEvent.click(screen.getByRole("button", { name: t.queueSendNow }));
-  expect(send).toHaveBeenCalledWith("now", true);
+  expect(screen.queryByRole("button", { name: t.queueSend })).toBeNull();
+  expect(screen.queryByRole("button", { name: t.queueSendNow })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+  expect(send).toHaveBeenCalledExactlyOnceWith("now");
   fireEvent.click(screen.getByRole("button", { name: t.chatStopTask }));
   expect(stop).toHaveBeenCalledOnce();
 });
@@ -53,15 +47,12 @@ it("keeps an async accepted draft after the user edits away and returns to the s
   expect(field().value).toBe("Original");
 });
 
-it("offers follow-up actions without inventing Stop when stopping is unavailable", () => {
+it("keeps Send usable when the transport supports follow-ups without Stop", () => {
   const send = vi.fn();
-  render(<Composer onSend={send} followUp initialDraft="Queue this" />);
+  render(<Composer onSend={send} followUp initialDraft="Follow up" />);
   expect(screen.queryByRole("button", { name: t.chatStopTask })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: t.queueSend }));
-  expect(send).toHaveBeenCalledWith("Queue this");
-  fireEvent.input(field(), { target: { value: "Steer this" } });
-  fireEvent.click(screen.getByRole("button", { name: t.queueSendNow }));
-  expect(send).toHaveBeenCalledWith("Steer this", true);
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+  expect(send).toHaveBeenCalledExactlyOnceWith("Follow up");
 });
 
 it("keeps Stop task visible without follow-up support and hides unavailable Send", () => {
