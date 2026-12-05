@@ -65,7 +65,8 @@ export function App({ data = desktopData, harness, recording, localViews }: {
   return <LanguageProvider><AppearanceProvider><Shell data={data} harness={harness} recording={recording} localViews={localViews} /></AppearanceProvider></LanguageProvider>;
 }
 
-type Sheet = { section: "profile" | "settings"; entry: number } | null;
+/** `skillProjectId`: only when `/agent-skills` opened Settings, the chat's project to preview. */
+type Sheet = { section: "profile" | "settings"; entry: number; skillProjectId?: string } | null;
 
 function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
   const [place, setPlace] = useState<Place>("chat");
@@ -123,10 +124,13 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   // Settings imported sessions: the sidebar reads the engine's threads and projects again.
   useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  // `/agent-skills` opens Settings on Agent Skills for the chat's project.
-  const [skillLinks, setSkillLinks] = useState<{ projectId?: string } | null>(null);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); setSkillLinks(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
-  const openAgentSkills = useCallback((projectId: string | undefined) => { setSkillLinks({ projectId }); requestSettingsSection("skills"); openSettings(); }, [openSettings]);
+  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  // `/agent-skills` opens Settings on Agent Skills for the chat's project. The project rides on
+  // this one sheet, so Settings opened any other way starts with no project chosen.
+  const openAgentSkills = useCallback((projectId: string | undefined) => {
+    requestSettingsSection("skills");
+    setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1, skillProjectId: projectId }));
+  }, []);
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
   const startNote = useCallback(() => {
     if (!data.myNotes) return;
@@ -348,14 +352,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
-            skillLinks={skillLinks} onAgentSkills={openAgentSkills} />
+            onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
               newNote={newNote} onNewNoteTaken={takeNewNote}
-              skillLinks={skillLinks} onAgentSkills={openAgentSkills} />}
+              onAgentSkills={openAgentSkills} />}
         </main>
         {recaps.fresh && place !== "insights" && <RecapToast doc={recaps.fresh} onDismiss={recaps.dismissFresh}
           onWatch={() => { const id = recaps.fresh!.id; recaps.dismissFresh(); selectPlace("insights"); setRecapToOpen(id); }} />}
@@ -389,8 +393,6 @@ type WorkspaceProps = {
   onAskAbout: (text: string) => void;
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
-  /** Set when `/agent-skills` opened Settings: the chat's project to preview. */
-  skillLinks: { projectId?: string } | null;
   onAgentSkills: (projectId: string | undefined) => void;
   recaps: import("./data/recaps").Recaps; openRecap: string | null; onOpenedRecap: () => void;
   /** ⌘I: a pending new note for Memory (0: none). */
@@ -425,6 +427,6 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
                   : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={props.skillLinks?.projectId} />}
+      onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
   </>;
 }
