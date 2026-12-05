@@ -15,12 +15,18 @@ type Preview = { projectId: string; result: AgentSkillLinks | "error" };
 /** Settings → Agent Skills: loads the projects, then shows one project's skills. */
 export function AgentSkillsPage({ data, initialProjectId }: { data: DesktopData; initialProjectId?: string }) {
   const { t } = useLanguage();
-  const [projects, setProjects] = useState<ChatProject[]>();
+  const [projects, setProjects] = useState<ChatProject[] | "error">();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    void data.listProjects?.().then((list) => { if (current) setProjects(list); }, () => { if (current) setProjects([]); });
+    void Promise.resolve().then(() => data.listProjects?.() ?? []).then(
+      (list) => { if (current) setProjects(list); },
+      () => { if (current) setProjects("error"); },
+    );
     return () => { current = false; };
-  }, [data]);
+  }, [data, attempt]);
+  if (projects === "error") return <section className="sa-section"><p className="sa-note" role="alert">{t("agentSkillsProjectsFailed")}</p>
+    <button className="button" type="button" onClick={() => { setProjects(undefined); setAttempt(value => value + 1); }}>{t("tryAgain")}</button></section>;
   if (!projects) return <section className="sa-section"><p className="sa-note" role="status">{t("loading")}</p></section>;
   return <AgentSkills api={data.agentSkillLinks} projects={projects} initialProjectId={initialProjectId} />;
 }

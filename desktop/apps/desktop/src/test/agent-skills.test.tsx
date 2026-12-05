@@ -131,6 +131,21 @@ describe("Agent Skills", () => {
     expect(link.mock.calls).toHaveLength(2);
   });
 
+  it("offers retry when the project list fails without attempting a link", async () => {
+    const listProjects = vi.fn(async () => projects).mockRejectedValueOnce(new Error("offline"));
+    const preview = vi.fn(async () => ({ skills: [skill("format")] }));
+    const link = vi.fn();
+    render(<AgentSkillsPage data={fixtureData({ listProjects, agentSkillLinks: { preview, link } })} initialProjectId="ink" />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(t.agentSkillsNoProjects)).toBeNull();
+    expect(preview).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: t.tryAgain }));
+    expect(await screen.findByRole("button", { name: "Link format" })).toBeTruthy();
+    expect(preview).toHaveBeenCalledExactlyOnceWith("ink");
+    expect(link).not.toHaveBeenCalled();
+  });
+
   it("offers no picker or actions on a host that cannot link skills", () => {
     render(<AgentSkills api={undefined} projects={projects} />);
     expect(section().getByText(t.agentSkillsUnavailable)).toBeTruthy();

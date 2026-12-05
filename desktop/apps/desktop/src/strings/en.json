@@ -1121,6 +1121,7 @@
   "agentSkillsNoProjects": "Add a project in Chat to preview its skills.",
   "agentSkillsLoading": "Checking project skills…",
   "agentSkillsPreviewFailed": "Could not check skills for this project.",
+  "agentSkillsProjectsFailed": "Could not load projects.",
   "agentSkillsPartial": "Could not refresh all skills. Some displayed rows may be out of date.",
   "agentSkillsTruncated": "The preview is limited to 500 skills, so some skills may not be shown.",
   "agentSkillsEmpty": "No Codex project skills found in .agents/skills.",
