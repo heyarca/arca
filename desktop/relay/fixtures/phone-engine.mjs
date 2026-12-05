@@ -182,15 +182,13 @@ wss.on("connection", ws => {
     }] });
     if (tag === "orchestration.forceStopThread") {
       const { threadId, runId } = payload;
+      const reject = fields => send({ _tag: "Exit", requestId: id, exit: { _tag: "Failure",
+        cause: [{ _tag: "Fail", error: { _tag: "OrchestrationV2ForceStopThreadError", threadId, ...fields } }] } });
       const projection = state.get(threadId);
-      const active = projection?.runs.findLast(run => run.status === "running");
-      const target = active ?? projection?.runs.findLast(run => run.status !== "queued");
-      const superseded = runId !== undefined && runId !== target?.id;
-      if (superseded || !target) {
-        return send({ _tag: "Exit", requestId: id, exit: { _tag: "Failure",
-          cause: [{ _tag: "Fail", error: { _tag: "OrchestrationV2ForceStopThreadError", threadId,
-            ...(superseded ? { reason: "superseded" } : {}) } }] } });
-      }
+      if (!projection) return reject({});
+      const active = projection.runs.findLast(run => run.status === "running");
+      const target = active ?? projection.runs.findLast(run => run.status !== "queued");
+      if (runId !== undefined && runId !== target?.id) return reject({ reason: "superseded" });
       if (active) interruptRun(threadId, projection, active);
       return success({ outcome: "released", sharedWithThreadIds: [] });
     }
@@ -248,4 +246,6 @@ wss.on("connection", ws => {
     throw new Error("Unexpected fixture RPC: " + tag);
   });
 });
-server.listen(boot.port, "127.0.0.1");
+server.listen(boot.port, "127.0.0.1", () => {
+  if (boot.port === 0) console.log(server.address().port);
+});
