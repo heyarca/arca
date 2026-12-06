@@ -227,6 +227,7 @@ final class RelaySync {
                 let remoteDigest = try digest(wire)
                 if let local = localByUID[uid] {
                     if wire.updatedAt > local.updatedAt { wire.apply(to: local, context: context) }
+                    else { wire.adoptShare(into: local) }
                 } else {
                     let session = RecordingSession(
                         title: wire.title, source: SessionSource(rawValue: wire.sourceRaw) ?? .voiceMemo,
@@ -541,4 +542,53 @@ final class RelaySync {
         return "iphone"
         #endif
     }
+
+    // MARK: - Meeting share claim
+
+    /// "Approve and send" asks the relay right before sending: re-pull this
+    /// meeting's record (stop if another device already shared it), then push
+    /// our claim against the sha we just saw, so a concurrent writer makes the
+    /// push conflict instead of both devices mailing. nil when no relay is set
+    /// up on this device — then the local claim is all there is.
+    func shareGate(for session: RecordingSession) -> MeetingShare.RelayGate? {
+        let center = SyncCenter.shared
+        guard SyncRecordingID.isValid(session.directoryName),
+              let access = center.relayAccess(allowOffline: true) else { return nil }
+        let relay = access.relay
+        let path = "sessions/\(session.directoryName).json"
+        let state = ShareClaimState(session: session)
+        return MeetingShare.RelayGate(
+            latest: {
+                let remote = try await relay.pull(SessionWire.self, path: path)
+                guard center.isCurrent(access) else { throw CancellationError() }
+                state.sha = remote.sha
+                state.remote = remote.value
+                return remote.value.map {
+                    .init(sharedAt: $0.sharedAt, sharedTo: $0.sharedTo,
+                          sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts)
+                }
+            },
+            pushClaim: {
+                guard center.isCurrent(access) else { throw CancellationError() }
+                // Only the claim is ours to write: keep the other device's
+                // copy (it may be newer than ours) and add the share fields.
+                // The regular sync still decides the rest by its own rules.
+                let note = state.session.note
+                var wire = state.remote ?? SessionWire(state.session)
+                wire.sharedAt = note?.sharedAt
+                wire.sharedTo = note?.sharedTo
+                wire.sharedSlackChannel = note?.sharedSlackChannel
+                wire.sharedReceipts = note?.sharedReceipts
+                try await relay.push(wire, path: path, sha: state.sha,
+                                     message: "share claim from \(Self.deviceName)")
+            })
+    }
+}
+
+/// The record `shareGate` re-pulled, so the claim push is a compare-and-swap.
+@MainActor private final class ShareClaimState {
+    let session: RecordingSession
+    var sha: String?
+    var remote: SessionWire?
+    init(session: RecordingSession) { self.session = session }
 }

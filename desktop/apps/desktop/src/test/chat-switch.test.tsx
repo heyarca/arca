@@ -39,6 +39,23 @@ it("keeps the conversation painted while the next thread loads, with no welcome 
   expect(screen.queryByText("First conversation body")).toBeNull();
 });
 
+it("disables the painted thread's choices until the selected thread loads", async () => {
+  const second = deferred<ChatThread>();
+  const choice = { ...threadA, messages: [{ ...threadA.messages[0]!, markdown: '```arca-choice\n{"kind":"choices","title":"Choose","options":[{"label":"Yes"},{"label":"No"}]}\n```' }] };
+  const sendChatMessage = vi.fn();
+  const data = fixtureData({ listChatThreads: async () => [choice, threadB], readChatThread: async (id) => id === "a" ? choice : second.promise, sendChatMessage });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "First chat" }));
+  const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Yes" });
+  fireEvent.click(screen.getByRole("button", { name: "Second chat" }));
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(sendChatMessage).not.toHaveBeenCalled();
+  expect(button.closest("[inert]")).not.toBeNull();
+  await act(async () => { second.done(threadB); });
+  expect(await screen.findByText("Second conversation body")).toBeTruthy();
+});
+
 it("still shows the welcome screen for a new chat", async () => {
   const data = fixtureData({
     listChatThreads: async () => [threadA, threadB],

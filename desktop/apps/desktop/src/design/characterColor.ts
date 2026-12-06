@@ -7,6 +7,8 @@ import { swatchById } from "./chatColor";
 export const CHARACTER_STORAGE_KEY = "arcaCharacterColor";
 export const DEFAULT_CHARACTER_ID = "arca";
 
+export const characterHue = (id: string) => swatchById(id).hex;
+
 // Body luminance of arca-character-body.png (Rec. 709 on sRGB values): median of the opaque pixels.
 const BODY_MID = 0.4264;
 const STOPS = 16;

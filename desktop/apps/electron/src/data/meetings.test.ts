@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DaemonClient } from "./daemon";
-import { localCapture } from "./meetings";
+import { localCapture, localMeetings } from "./meetings";
 
 it("shares the idle status poll and switches cadence as soon as recording starts", async () => {
   vi.useFakeTimers();
@@ -43,4 +43,16 @@ it("asks for the microphone before the daemon records and never starts without i
   const allowed = localCapture(client, () => 0, async () => true);
   await expect(allowed.start(false)).resolves.toMatchObject({ phase: "recording" });
   expect(request).toHaveBeenCalledOnce();
+});
+
+it("serves meeting snapshots through the proxy address and deletes them with the meeting's route", async () => {
+  const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({ deleted: true }));
+  const meetings = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request }), "http://127.0.0.1:9/p");
+  expect(meetings.snapshotUrl!("0f8fad5b-d9cb-469f-a165-70867728950e", 65000.7))
+    .toBe("http://127.0.0.1:9/p/v3/meetings/0f8fad5b-d9cb-469f-a165-70867728950e/snapshots/65000");
+  await meetings.deleteSnapshots!("0f8fad5b-d9cb-469f-a165-70867728950e");
+  expect(String(request.mock.calls[0]![0])).toBe("http://127.0.0.1:9/p/v3/meetings/0f8fad5b-d9cb-469f-a165-70867728950e/snapshots/delete");
+  expect(request.mock.calls[0]![1]!.method).toBe("POST");
+  // Without a proxy address there is nothing to load the images from: no gallery.
+  expect(localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request })).snapshotUrl).toBeUndefined();
 });

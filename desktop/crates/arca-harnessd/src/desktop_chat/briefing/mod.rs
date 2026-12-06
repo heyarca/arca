@@ -20,6 +20,7 @@
 pub mod evidence;
 
 mod records;
+pub(super) use records::due_instant;
 pub(super) mod routes;
 mod runner;
 mod schedule;
@@ -293,6 +294,7 @@ pub(super) fn list_row(b: &BriefingApp) -> Result<Option<Value>, Failure> {
         "worktreePath": Value::Null,
         "id": RESERVED_THREAD,
         "briefing": true,
+        "nextScheduledAt": runner::next_scheduled_at(b,&mut store,&settings,now),
         "title": title_for(&settings),
         "createdAt": schedule::iso(first),
         "updatedAt": schedule::iso(last),
@@ -335,6 +337,7 @@ pub(super) fn detail_view(b: &BriefingApp) -> Result<Value, Failure> {
         "worktreePath": Value::Null,
         "id": RESERVED_THREAD,
         "briefing": true,
+        "nextScheduledAt": runner::next_scheduled_at(b,&mut store,&settings,now),
         "title": title_for(&settings),
         "createdAt": schedule::iso(first),
         "updatedAt": schedule::iso(last),

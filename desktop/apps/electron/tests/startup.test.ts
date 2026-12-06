@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 
-const { loadFile, waitForEndpoint, contents, handlers, popup } = vi.hoisted(() => ({
+const { loadFile, waitForEndpoint, contents, handlers, popup, windows } = vi.hoisted(() => ({
+  windows: [] as { once: ReturnType<typeof vi.fn>; show: ReturnType<typeof vi.fn> }[],
   loadFile: vi.fn(),
   contents: { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn() }, on: vi.fn(), setWindowOpenHandler: vi.fn() },
   handlers: new Map<string, (event: unknown, payload: unknown) => unknown>(),
@@ -11,16 +12,21 @@ const { loadFile, waitForEndpoint, contents, handlers, popup } = vi.hoisted(() =
 vi.mock("electron", () => ({
   app: {
     on: vi.fn(),
+    isActive: () => false,
     whenReady: () => Promise.resolve(),
     getVersion: () => "test",
+    getLoginItemSettings: () => ({ wasOpenedAtLogin: false, openAtLogin: false }),
     getPath: () => "/unused",
     getAppPath: () => "/unused",
     requestSingleInstanceLock: () => true, commandLine: { appendSwitch: vi.fn() },
     setAsDefaultProtocolClient: vi.fn(),
   },
   BrowserWindow: class {
+    constructor() { windows.push(this); }
     once = vi.fn();
     on = vi.fn();
+    show = vi.fn();
+    isDestroyed = () => false;
     loadFile = loadFile;
     webContents = contents;
   },
@@ -46,6 +52,14 @@ it("loads the window while the daemon readiness probe is pending", async () => {
   await import("../src/main");
   expect(waitForEndpoint).toHaveBeenCalledOnce();
   expect(loadFile).toHaveBeenCalledOnce();
+});
+
+it("keeps the first window hidden while macOS keeps Arca in the background", async () => {
+  await import("../src/main");
+  const window = windows[0]!;
+  const ready = window.once.mock.calls.find(([event]) => event === "ready-to-show")![1] as () => void;
+  ready();
+  expect(window.show).toHaveBeenCalledTimes(process.platform === "darwin" ? 0 : 1);
 });
 
 it("shares only bounded text from the main frame", async () => {

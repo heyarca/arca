@@ -1,0 +1,14 @@
+/* Settings → Agent Skills: a project's Codex skills and the Claude Code path each one links to. */
+.agent-skills-root { color: var(--mute); font-size: 12px; overflow-wrap: anywhere; }
+.agent-skills-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.agent-skill { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface2); }
+.agent-skill-head, .agent-skills-retry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.agent-skill h3 { margin: 0; font: 600 15px/20px var(--font); overflow-wrap: anywhere; }
+.agent-skill h3:focus { outline: none; }
+.agent-skill-status { padding: 3px 8px; border-radius: 999px; background: var(--surface3); color: var(--mute); font: 500 12px/16px var(--font); }
+.agent-skill-status[data-state="linked"] { color: var(--live); }
+.agent-skill-paths { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 8px; margin: 0; }
+.agent-skill-paths dt { color: var(--mute); font: 500 12px/16px var(--font); }
+.agent-skill-paths dd { margin: 0; color: var(--dim); }
+.agent-skill-paths code { font-size: 12px; overflow-wrap: anywhere; }
+.agent-skills .button:is(:disabled, [aria-disabled="true"]) { opacity: .6; cursor: default; }

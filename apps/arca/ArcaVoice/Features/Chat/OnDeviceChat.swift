@@ -6,8 +6,12 @@ enum PhoneChatRoute: Equatable {
     case mac(String)
     case iPhone
 
-    init(connectedHost: String?, onlineHosts: [String], canUseRelay: Bool = true) {
-        if canUseRelay, let host = connectedHost, onlineHosts.contains(host) {
+    static func shouldLookUpMac(isOnDeviceConversation: Bool, hasImage: Bool) -> Bool {
+        !isOnDeviceConversation && !hasImage
+    }
+
+    init(connectedHost: String?, onlineHosts: [String]) {
+        if let host = connectedHost, onlineHosts.contains(host) {
             self = .mac(host)
         } else {
             self = .iPhone
@@ -18,7 +22,7 @@ enum PhoneChatRoute: Equatable {
 @MainActor
 protocol OnDeviceChatModel {
     var availability: SystemLanguageModel.Availability { get }
-    func stream(_ text: String, history: [OnDeviceChat.Turn], update: (String) -> Void) async throws
+    func stream(_ text: String, history: [OnDeviceChat.Turn], memory: String, update: (String) -> Void) async throws
 }
 
 @MainActor
@@ -53,8 +57,24 @@ final class OnDeviceChat {
         }
     }
 
-    func stream(_ text: String, history: [Turn], update: (String) -> Void) async throws {
-        try await model.stream(text, history: history, update: update)
+    func stream(_ text: String, history: [Turn], memory: String = "", update: (String) -> Void) async throws {
+        try await model.stream(text, history: history, memory: memory, update: update)
+    }
+
+    /// What the small on-device model gets to know about the user: the
+    /// server brain's essentials first, then the newest local facts, clipped
+    /// to fit its ~4K-token window next to the chat history and prompt.
+    static func memoryBlock(facts: [String], brain: String, bytes: Int = 2_400) -> String {
+        var lines: [String] = []
+        let brainPart = clipped(brain.trimmingCharacters(in: .whitespacesAndNewlines), to: bytes / 2)
+        if !brainPart.isEmpty { lines.append(brainPart) }
+        lines += facts.prefix(40).map { "- " + $0 }
+        return clipped(lines.joined(separator: "\n"), to: bytes)
+    }
+
+    static func clipped(_ text: String, to bytes: Int) -> String {
+        guard text.utf8.count > bytes else { return text }
+        return String(decoding: text.utf8.prefix(bytes), as: UTF8.self)
     }
 
     static func requiresMac(_ text: String) -> Bool {
@@ -73,15 +93,19 @@ private final class AppleOnDeviceChatModel: OnDeviceChatModel {
         You are Arca, the AI model running on this iPhone. Reply briefly in the user’s language.
         You can explain, brainstorm and draft text. You cannot access files, run commands or do real work.
         Be honest about your capabilities and never claim to have taken an action.
+        You do have memory: the notes below are what Arca remembers about the user from past chats and meetings.
+        Use them naturally when relevant, never recite the list, and never say you have no memory.
         """
     private let model = SystemLanguageModel.default
     private var session: LanguageModelSession?
+    private var sessionMemory = ""
 
     var availability: SystemLanguageModel.Availability { model.availability }
 
-    func stream(_ text: String, history: [OnDeviceChat.Turn], update: (String) -> Void) async throws {
-        let prompt = Self.clipped(text, to: 2_000)
+    func stream(_ text: String, history: [OnDeviceChat.Turn], memory: String, update: (String) -> Void) async throws {
+        let prompt = OnDeviceChat.clipped(text, to: 2_000)
         let responseTokens = 384
+        if memory != sessionMemory { session = nil; sessionMemory = memory }
         var current = session ?? makeSession(history: history)
         if #available(iOS 26.4, *),
            let used = try? await model.tokenCount(for: current.transcript),
@@ -94,7 +118,7 @@ private final class AppleOnDeviceChatModel: OnDeviceChatModel {
             do {
                 try await stream(prompt, in: current, maximumTokens: responseTokens, update: update)
             } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
-                current = makeSession(history: Array(history.suffix(2)), historyBytes: 600)
+                current = makeSession(history: Array(history.suffix(2)), historyBytes: 600, memoryBytes: 800)
                 try await stream(prompt, in: current, maximumTokens: responseTokens, update: update)
             }
             session = current
@@ -111,26 +135,24 @@ private final class AppleOnDeviceChatModel: OnDeviceChatModel {
         }
     }
 
-    private func makeSession(history: [OnDeviceChat.Turn], historyBytes: Int = 1_600) -> LanguageModelSession {
+    private func makeSession(history: [OnDeviceChat.Turn], historyBytes: Int = 1_600,
+                             memoryBytes: Int = 2_400) -> LanguageModelSession {
         var entries: [Transcript.Entry] = []
         var remaining = historyBytes
         for turn in history.reversed().prefix(8) {
             guard remaining > 0 else { break }
-            let text = Self.clipped(turn.text, to: min(remaining, 500))
+            let text = OnDeviceChat.clipped(turn.text, to: min(remaining, 500))
             guard !text.isEmpty else { continue }
             let segments: [Transcript.Segment] = [.text(.init(content: text))]
             entries.append(turn.isUser ? .prompt(.init(segments: segments))
                                        : .response(.init(assetIDs: [], segments: segments)))
             remaining -= text.utf8.count + 32
         }
-        let instructions = Transcript.Entry.instructions(.init(segments: [.text(.init(content: Self.instructions))],
+        let memory = OnDeviceChat.clipped(sessionMemory, to: memoryBytes)
+        let text = memory.isEmpty ? Self.instructions : Self.instructions + "\nWhat you remember:\n" + memory
+        let instructions = Transcript.Entry.instructions(.init(segments: [.text(.init(content: text))],
                                                                toolDefinitions: []))
         return LanguageModelSession(model: model, transcript: Transcript(entries: [instructions] + entries.reversed()))
-    }
-
-    private static func clipped(_ text: String, to bytes: Int) -> String {
-        guard text.utf8.count > bytes else { return text }
-        return String(decoding: text.utf8.prefix(bytes), as: UTF8.self)
     }
 }
 #endif

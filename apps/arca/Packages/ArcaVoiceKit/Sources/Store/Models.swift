@@ -232,6 +232,18 @@ public final class SessionNote {
     /// permanently failing channel, say) re-sends the same summary email on
     /// every app launch.
     public var summaryEmailedAt: Date?
+    /// "Approve and send": set the moment the user taps, before anything goes
+    /// out, and relayed to the other devices. Once set it never clears except
+    /// when every target failed — so a retry, relaunch, or the Mac approving
+    /// the same meeting can't send it twice. Separate from `summaryEmailedAt`,
+    /// which is the Mac's own copy to the owner.
+    public var sharedAt: Date?
+    /// Who actually got it, comma-separated. nil with `sharedAt` set means the
+    /// app stopped mid-send; we don't guess and resend.
+    public var sharedTo: String?
+    public var sharedSlackChannel: String?
+    /// Composio ids per target ("gmail:a@b=<id>; slack:#c=<ts>"), for support.
+    public var sharedReceipts: String?
 
     public init(roughMarkdown: String = "") {
         self.roughMarkdown = roughMarkdown

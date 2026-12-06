@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["Q85V836Q45.com.thezone.arca.voice"],
+        "components": [
+          { "/": "/t/*", "comment": "Arca item links: /t/<thread|task|approval|note>/<id>" }
+        ]
+      }
+    ]
+  }
+}

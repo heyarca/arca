@@ -41,12 +41,18 @@ struct ParticipantsCard: View {
     var onRemoveCalendarParticipant: (Set<String>) -> Void = { _ in }
     #else
     let onAddParticipantOnly: (String, String) -> Void
+    let isFetching: Bool
+    let calendarError: String?
+    let suggestedEvent: CalendarEventInfo?
+    let onFetchCalendar: () -> Void
     #endif
 
     @State private var editRequest: SpeakerEditRequest?
+    #if os(macOS)
     @State private var isFetching = false
     @State private var calendarError: String?
     @State private var suggestedEvent: CalendarEventInfo?
+    #endif
 
     var body: some View {
         Group {
@@ -160,11 +166,7 @@ struct ParticipantsCard: View {
                     HStack(spacing: 8) {
                         ForEach(suggestedEvent.attendees, id: \.self) { attendee in
                             Button {
-                                #if os(macOS)
                                 let initialSpeaker: String? = nil
-                                #else
-                                let initialSpeaker = speakerNames.first
-                                #endif
                                 editRequest = SpeakerEditRequest(
                                     mode: .suggestion(attendee: attendee),
                                     name: attendee.displayName ?? attendee.email,
@@ -196,7 +198,11 @@ struct ParticipantsCard: View {
 
     private var calendarButton: some View {
         Button {
+            #if os(macOS)
             fetchCalendarAttendees()
+            #else
+            onFetchCalendar()
+            #endif
         } label: {
             #if os(macOS)
             ArcaInsetPill {
@@ -322,6 +328,7 @@ struct ParticipantsCard: View {
     }
     #endif
 
+    #if os(macOS)
     private func fetchCalendarAttendees() {
         calendarError = nil
         suggestedEvent = nil
@@ -336,20 +343,11 @@ struct ParticipantsCard: View {
             }
             do {
                 let events = try await reader.eventsOverlapping(start: sessionStart, end: sessionEnd)
-                #if os(macOS)
                 let selected = CalendarOverlapScorer.meetingForRecordedSession(
                     in: events, start: sessionStart, end: sessionEnd, meetingApp: meetingApp)
-                #else
-                let selected = CalendarOverlapScorer.bestEvent(overlapping: events, start: sessionStart, end: sessionEnd)
-                #endif
                 guard let best = selected else {
-                    #if os(macOS)
                     calendarError = L("이 녹음과 겹치는 일정 하나를 확실히 고르지 못했어요.",
                                       "Couldn't identify a single calendar event for this recording.")
-                    #else
-                    calendarError = L("이 녹음과 겹치는 일정을 찾지 못했어요.",
-                                      "Couldn't find a calendar event overlapping this recording.")
-                    #endif
                     return
                 }
                 suggestedEvent = best
@@ -362,6 +360,7 @@ struct ParticipantsCard: View {
             }
         }
     }
+    #endif
 
     private func save(_ request: SpeakerEditRequest) {
         let name = request.name.trimmingCharacters(in: .whitespacesAndNewlines)

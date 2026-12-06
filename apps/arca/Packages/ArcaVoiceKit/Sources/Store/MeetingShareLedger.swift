@@ -1,0 +1,126 @@
+import Foundation
+
+/// Per-target send state for "approve and send" (see `Intelligence.MeetingShare`),
+/// stored as JSON in `SessionNote.sharedReceipts` and relayed with the note.
+/// Lives in Store so the relay merge (`SessionWire`) can read it.
+public struct MeetingShareLedger: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable {
+        /// Claimed, about to go (or the app stopped before we heard back).
+        case pending
+        case sent
+        /// Definitely not delivered (bad request, auth, rejected address).
+        case failed
+        /// The request may have gone out; we never auto-resend these.
+        case unknown
+    }
+
+    public struct Target: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable { case gmail, slack }
+        public var kind: Kind
+        public var address: String
+        public var state: State
+        public var receipt: String?
+        public var error: String?
+
+        public init(kind: Kind, address: String, state: State, receipt: String? = nil, error: String? = nil) {
+            self.kind = kind
+            self.address = address
+            self.state = state
+            self.receipt = receipt
+            self.error = error
+        }
+    }
+
+    /// Same meeting + same content → same key, on every device.
+    public var key: String
+    public var targets: [Target]
+
+    public init(key: String, targets: [Target]) {
+        self.key = key
+        self.targets = targets
+    }
+
+    public func encoded() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// nil for empty or pre-ledger receipts ("gmail:a=…; slack:#c=…").
+    public static func decode(_ raw: String?) -> MeetingShareLedger? {
+        guard let data = raw?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(MeetingShareLedger.self, from: data)
+    }
+
+    /// Pending only means "in flight" inside the process that wrote it.
+    /// Read back later (relaunch, another device) it means "maybe sent".
+    public func settlingPending() -> MeetingShareLedger {
+        var copy = self
+        for index in copy.targets.indices where copy.targets[index].state == .pending {
+            copy.targets[index].state = .unknown
+        }
+        return copy
+    }
+
+    /// Per target, keep the more definite state: sent beats everything,
+    /// a settled answer beats pending. Different keys never merge.
+    public func merging(_ other: MeetingShareLedger) -> MeetingShareLedger {
+        guard other.key == key else { return self }
+        func rank(_ state: State) -> Int {
+            switch state { case .pending: 0; case .failed, .unknown: 1; case .sent: 2 }
+        }
+        var merged = self
+        for incoming in other.targets {
+            if let index = merged.targets.firstIndex(where: {
+                $0.kind == incoming.kind && $0.address.caseInsensitiveCompare(incoming.address) == .orderedSame
+            }) {
+                if rank(incoming.state) > rank(merged.targets[index].state) { merged.targets[index] = incoming }
+            } else {
+                merged.targets.append(incoming)
+            }
+        }
+        return merged
+    }
+}
+
+extension MeetingShareLedger {
+    /// Ledger → the note's display fields (who actually got it).
+    public func record(into note: SessionNote) {
+        note.sharedReceipts = encoded()
+        let sent = targets.filter { $0.state == .sent }
+        let mails = sent.filter { $0.kind == .gmail }.map(\.address)
+        note.sharedTo = mails.isEmpty ? nil : mails.joined(separator: ", ")
+        note.sharedSlackChannel = sent.first { $0.kind == .slack }?.address
+    }
+
+    /// Takes another device's share onto this note. "Shared" only ever
+    /// spreads: a set `sharedAt` is never cleared by a payload without one,
+    /// and per target the more definite state wins.
+    @discardableResult
+    public static func adopt(sharedAt: Date?, sharedTo: String?, sharedSlackChannel: String?,
+                             sharedReceipts: String?, into note: SessionNote) -> Bool {
+        guard let sharedAt else { return false }
+        let local = decode(note.sharedReceipts)
+        let incoming = decode(sharedReceipts)
+        if note.sharedAt == nil {
+            note.sharedAt = sharedAt
+            note.sharedTo = sharedTo
+            note.sharedSlackChannel = sharedSlackChannel
+            note.sharedReceipts = sharedReceipts
+            return true
+        }
+        if let local, let incoming, local.key == incoming.key {
+            let merged = local.merging(incoming)
+            guard merged != local else { return false }
+            merged.record(into: note)
+            return true
+        }
+        if local == nil, note.sharedTo == nil, sharedTo != nil || incoming != nil {
+            note.sharedTo = sharedTo
+            note.sharedSlackChannel = sharedSlackChannel
+            note.sharedReceipts = sharedReceipts
+            return true
+        }
+        return false
+    }
+}

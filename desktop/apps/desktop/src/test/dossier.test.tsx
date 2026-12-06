@@ -100,12 +100,16 @@ describe("Dossier", () => {
   });
 
   it("separates promise directions and marks overdue deadlines", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T12:00:00Z"));
     renderDossier("person-hana");
     await screen.findByRole("heading", { name: "Hana Kim" });
     const promises = screen.getByRole("heading", { name: en("sectionPromises") }).closest("section") as HTMLElement;
     expect(within(promises).getAllByText(en("owedByMe")).length).toBeGreaterThan(0);
     expect(within(promises).getAllByText(en("owedToMe")).length).toBeGreaterThan(0);
-    expect(within(promises).getByText(en("overdue"))).toBeTruthy();
+    const row = (action: string) => within(within(promises).getByText(action).closest("li")!);
+    expect(row("Feedback on the pilot brief").getByText(en("overdue"))).toBeTruthy();
+    expect(row("Send the pilot estimate").queryByText(en("overdue"))).toBeNull();
     expect(within(promises).getByText(en("promiseDone"))).toBeTruthy();
   });
 

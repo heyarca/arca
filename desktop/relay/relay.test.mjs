@@ -71,6 +71,40 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
     send(mac,{ ...frame, type: reply, text: "synthetic reply" });
     assert.equal((await returned).type, reply);
   }
+  // Mac-remote frames: create and the approvals list need no thread; approve names its request and decision.
+  for (const [ask, reply, forwarded] of [
+    [{ type: "create", title: "From phone" }, "created", { title: "From phone" }],
+    [{ type: "approvals" }, "approvals", {}],
+    [{ type: "approve", thread: "thread1", approval: "request:provider:codex:1", decision: "accept" }, "approved",
+      { thread: "thread1", approval: "request:provider:codex:1", decision: "accept" }],
+    [{ type: "send", thread: "thread1", text: "queued on the phone", approvalCards: true }, "accepted", { thread: "thread1", approvalCards: true }],
+  ]) {
+    const received = read(mac);
+    send(phone, { request: "req2", ...ask, channel: "forged" });
+    const frame = await received;
+    assert.notEqual(frame.channel, "forged");
+    for (const [key, value] of Object.entries(forwarded)) assert.equal(frame[key], value);
+    const returned = read(phone);
+    send(mac, { channel: frame.channel, request: "req2", type: reply });
+    assert.equal((await returned).type, reply);
+  }
+  for (const collection of ["meetings", "chats", "notes"]) {
+    const next = read(mac);
+    send(phone, {type:"librarySync", collection, request:"page", body:{op:"list"}, channel:"forged", owner:"B"});
+    const frame = await next;
+    assert.notEqual(frame.channel, "forged");
+    assert.deepEqual(frame, {channel:frame.channel, type:"librarySync", collection, request:"page", body:{op:"list"}});
+    const response = read(phone);
+    send(mac, {channel:frame.channel, type:"libraryResult", request:"page", body:{rows:[]}});
+    assert.deepEqual((await response).body, {rows:[]});
+  }
+  // Malformed approve/create frames close only the sending phone socket.
+  for (const bad of [{ type: "approve", thread: "thread1", approval: "x", decision: "accept; rm" }, { type: "create", title: 7 }]) {
+    const probe = await ws("/phone?host=mac", "phone");
+    const closed = once(probe, "close");
+    send(probe, { request: "req3", ...bad });
+    assert.equal((await closed)[0].code, 1003);
+  }
   for (const token of ["ab".repeat(32),"cd".repeat(32)]) assert.equal((await req("/push","phone",{
     method: "PUT", body: JSON.stringify({token,sandbox:false})
   })).status,200);

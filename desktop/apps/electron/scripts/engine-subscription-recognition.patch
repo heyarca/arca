@@ -1,0 +1,139 @@
+diff --git a/apps/server/src/provider/ClaudeProvider.ts b/apps/server/src/provider/ClaudeProvider.ts
+--- a/apps/server/src/provider/ClaudeProvider.ts
++++ b/apps/server/src/provider/ClaudeProvider.ts
+@@ -285,4 +285,7 @@
+     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
+-    // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
+-    settings: { disableAllHooks: true },
++    // Passing SDK settings adds a second --settings, replacing the account wrapper's
++    // endpoint and credentials. Safe mode suppresses user hooks while preserving auth.
++    ...(input.executablePath.split(/[\\/]/).at(-1)?.match(/^claude(?:\.exe)?$/)
++      ? { settings: { disableAllHooks: true } }
++      : { extraArgs: { "safe-mode": null } }),
+     allowedTools: [],
+@@ -313,6 +316,7 @@
+ 
+ export type ClaudeCapabilitiesProbe = {
+   readonly email: string | undefined;
++  readonly effectiveBaseUrl?: string;
+   readonly workspaceId?: string | undefined;
+   readonly subscriptionType: string | undefined;
+   readonly tokenSource: string | undefined;
+@@ -593,6 +594,17 @@
+             }
+           | undefined;
+         return {
++          ...(settingsResult &&
++          Result.isSuccess(settingsResult) &&
++          typeof settingsResult.success.effective === "object" &&
++          settingsResult.success.effective !== null &&
++          "env" in settingsResult.success.effective &&
++          typeof settingsResult.success.effective.env === "object" &&
++          settingsResult.success.effective.env !== null &&
++          "ANTHROPIC_BASE_URL" in settingsResult.success.effective.env &&
++          typeof settingsResult.success.effective.env.ANTHROPIC_BASE_URL === "string"
++            ? { effectiveBaseUrl: settingsResult.success.effective.env.ANTHROPIC_BASE_URL }
++            : {}),
+           email: account?.email,
+           subscriptionType: account?.subscriptionType,
+           tokenSource: account?.tokenSource,
+@@ -828,6 +840,7 @@
+ 
+   // First-party account fields cannot verify custom endpoint credentials.
+   const baseUrl =
++    capabilities.effectiveBaseUrl ??
+     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
+     resolvedEnvironment.ANTHROPIC_BASE_URL;
+   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
+diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
+--- a/apps/server/src/provider/ProviderRegistry.test.ts
++++ b/apps/server/src/provider/ProviderRegistry.test.ts
+@@ -322,2 +322,3 @@
+ type TestClaudeCapabilities = {
++  readonly effectiveBaseUrl?: string;
+   readonly email: string | undefined;
+@@ -5122,6 +5123,26 @@
+           {},
+         );
+         assert.strictEqual(state.auth.claudeSubscriptionRoute, route);
++        assert.strictEqual(state.status, "ready");
++      }).pipe(Effect.provide(layerMockSpawner(() => ({ stdout: "2.1.332", stderr: "", code: 0 })))),
++    );
++
++    it.effect("uses the effective CLI endpoint instead of ambient gateway settings", () =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const homePath = yield* fs.makeTempDirectoryScoped();
++        yield* fs.writeFileString(
++          (yield* Path.Path).join(homePath, "settings.json"),
++          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } }),
++        );
++        const state = yield* checkClaudeProviderStatus(
++          { ...defaultClaudeSettings, binaryPath: "claude-max", homePath },
++          claudeCapabilities({ apiProvider: "firstParty", subscriptionType: "Claude Ultra", tokenSource: undefined,
++            effectiveBaseUrl: "https://api.anthropic.com" }),
++          {},
++        );
++        assert.strictEqual(state.auth.claudeSubscriptionRoute, "subscription");
++        assert.strictEqual(state.auth.endpoint, undefined);
+         assert.strictEqual(state.status, "ready");
+       }).pipe(Effect.provide(layerMockSpawner(() => ({ stdout: "2.1.332", stderr: "", code: 0 })))),
+     );
+diff --git a/apps/server/src/textGeneration/ToollessTurn.ts b/apps/server/src/textGeneration/ToollessTurn.ts
+--- a/apps/server/src/textGeneration/ToollessTurn.ts
++++ b/apps/server/src/textGeneration/ToollessTurn.ts
+@@ -184,15 +184,19 @@
+ }
+ 
+ export function claudeSubscription(account: ClaudeAccount) {
++  const plan = (account.subscriptionType ?? "").toLowerCase().replace(/[\s_-]+/g, "");
++  const paid =
++    /^(?:pro|max(?:5|20)?|ultra|team|enterprise|claude(?:pro|max(?:5x|20x)?|ultra|team|enterprise)(?:subscription)?)$/.test(plan);
++  const source = account.tokenSource;
++  // Recent CLI initialization omits tokenSource for its saved subscription.
++  const oauth =
++    source === undefined ||
++    /^(?:oauth|oauth[_-]?token|claude[._-]?ai|claude[_-]?code[_-]?oauth[_-]?token)$/i.test(source);
+   return (
+     account.apiProvider === "firstParty" &&
+-    /^(?:oauth|oauth[_-]?token|claude[._-]?ai|claude[_-]?code[_-]?oauth[_-]?token)$/i.test(
+-      account.tokenSource ?? "",
+-    ) &&
+-    (!account.apiKeySource || account.apiKeySource === "none") &&
+-    /^(?:pro|max(?:5|20)?|team|enterprise|claude_(?:pro|max(?:_5x|_20x)?|team|enterprise)_subscription)$/i.test(
+-      account.subscriptionType ?? "",
+-    )
++    paid &&
++    oauth &&
++    (!account.apiKeySource || account.apiKeySource === "none")
+   );
+ }
+ 
+diff --git a/apps/server/src/textGeneration/ToollessTurn.test.ts b/apps/server/src/textGeneration/ToollessTurn.test.ts
+--- a/apps/server/src/textGeneration/ToollessTurn.test.ts
++++ b/apps/server/src/textGeneration/ToollessTurn.test.ts
+@@ -143,12 +143,23 @@
+     { apiKeySource: "apiKeyHelper" },
+     { apiProvider: "bedrock" },
+     { apiProvider: "vertex" },
+-    { tokenSource: undefined },
++    { tokenSource: "none" },
++    { subscriptionType: "free", tokenSource: undefined },
++    { subscriptionType: undefined, tokenSource: undefined },
+   ])("refuses non-subscription auth on the official endpoint: %o", (overrides) => {
+     expect(claudeSubscriptionRoute("https://api.anthropic.com", {
+       apiProvider: "firstParty", tokenSource: "oauth", subscriptionType: "max", ...overrides,
+     })).toBe("other");
+   });
++  it.each(["Claude Ultra", "max", "claude_max_20x_subscription"])(
++    "accepts the current CLI first-party subscription %s without tokenSource",
++    (subscriptionType) => {
++      const account = { apiProvider: "firstParty", subscriptionType };
++      expect(claudeSubscription(account)).toBe(true);
++      expect(claudeSubscription({ ...account, apiKeySource: "apiKeyHelper" })).toBe(false);
++      expect(claudeSubscriptionRoute("https://proxy.invalid", account)).toBe("customServer");
++    },
++  );
+   it("Claude disables built-ins, user and cloud MCP, hooks and ambient API routes", () => {
+     const options = claudeOptions("model", "/tmp/example", "claude", {
+       ANTHROPIC_API_KEY: "fixture",

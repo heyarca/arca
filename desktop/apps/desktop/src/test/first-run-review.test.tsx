@@ -8,6 +8,7 @@ import type { ChatMessage, ChatProvider, ChatSelection, ChatThread, DesktopData 
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 // The fix-before-beta findings on the first chat in 60 seconds (PR #149 review).
 const labels = catalogs.en;
@@ -61,16 +62,37 @@ describe("first message before an AI is connected", () => {
     expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
   });
 
-  it("connects by itself to an AI the Mac already uses through an API key or gateway, like T3", async () => {
+  it("keeps the first message waiting until a metered route is selected", async () => {
+    const sendChatMessage = reply();
+    render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
+      listChatProviders: async () => [ai("codex", "ready", { subscription: false })] })} />);
+    await screen.findByText(labels.chatPickBilling);
+    type("waiting for a route");
+    expect(await card().findByText("waiting for a route")).toBeTruthy();
+    expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit model selection before using a usage-billed provider", async () => {
     const sendChatMessage = reply();
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage,
       listChatProviders: async () => [ai("codex", "ready", { subscription: false })] })} />);
     const chip = await screen.findByRole<HTMLButtonElement>("button", { name: labels.firstChipPlan });
-    await waitFor(() => expect(chip.disabled).toBe(false));
-    expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
+    expect(chip.disabled).toBe(true);
     fireEvent.click(chip);
-    await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
-    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject({ provider: "codex" });
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(await screen.findByText(labels.chatPickBilling)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`codex model.*${labels.modelBillingMeteredShort}`, "i") }));
+    await screen.findByText(labels.modelBillingMeteredShort);
+    type("send this");
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    const selected = { provider: "codex", model: "codex-m", allowMetered: true };
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![3]).toMatchObject(selected);
+    await waitFor(() => expect(composer().value).toBe(""));
+    await screen.findByText(labels.modelBillingMeteredShort);
+    type("send a follow-up");
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(sendChatMessage).mock.calls[1]![3]).toMatchObject(selected);
   });
 
   it("goes out only in the project it was typed in, never in the folder open when the AI connects", async () => {
@@ -78,24 +100,24 @@ describe("first message before an AI is connected", () => {
     const createChatThread = vi.fn<(s?: ChatSelection) => Promise<ChatThread>>(async () => ({ id: "t1", title: "", createdAt: at, updatedAt: at, messages: [] }) as ChatThread);
     render(<App data={fixtureData({ providerAction: async () => null, sendChatMessage: reply(), createChatThread, listChatProviders: async () => rows,
       listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a" }, { id: "b", title: "Beta", workspaceRoot: "/b" }, { id: "c", title: "Gamma", workspaceRoot: "/c" }] })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     await screen.findByRole("region", { name: labels.firstRunTitle });
     type("fix alpha");
     expect(await card().findByText("fix alpha")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Beta" }));
+    await newChatInProject("Beta");
     expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
     type("fix beta");
     expect(await card().findByText("fix beta")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     expect(await card().findByText("fix alpha")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Gamma" }));
+    await newChatInProject("Gamma");
     expect(screen.queryByRole("group", { name: labels.queuedTitle })).toBeNull();
     rows = [ai("codex", "ready")];
     await act(async () => window.dispatchEvent(new Event("focus")));
     await screen.findByRole("button", { name: labels.firstChipPlan });
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(createChatThread).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in Alpha" }));
+    await newChatInProject("Alpha");
     await waitFor(() => expect(createChatThread).toHaveBeenCalledTimes(1));
     expect(createChatThread.mock.calls[0]![0]).toMatchObject({ projectId: "a", title: "fix alpha" });
   });

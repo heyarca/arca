@@ -11,8 +11,8 @@ pnpm -C "$workspace" install --frozen-lockfile
 
 if [[ -n "${ARCA_ENGINE_DIR:-}" ]]; then
   engine="$(cd "$ARCA_ENGINE_DIR" && pwd)"
-elif [[ -s resources/engine/binMain.mjs && -f resources/engine/ARCA_TOOLLESS && "$(cat resources/engine/ARCA_TOOLLESS)" == 2 &&
-        -f resources/engine/ARCA_CODEX_FOLLOW_THROUGH && "$(cat resources/engine/ARCA_CODEX_FOLLOW_THROUGH)" == 1 ]]; then
+  node scripts/engine-patch-set.mjs check "$engine"
+elif node scripts/engine-patch-set.mjs check resources/engine 2>/dev/null; then
   engine="$PWD/resources/engine"
 else
   # The upstream engine pins its own Node and pnpm versions.
@@ -26,6 +26,11 @@ if [[ ! -x resources/whisper/whisper-cli || ! -x resources/whisper/talk-decoder 
 fi
 cargo build --release --locked --manifest-path "$workspace/Cargo.toml" --target-dir "$workspace/target" -p arca-harnessd
 install -m755 "$workspace/target/release/arca-harnessd" resources/harnessd/arca-harnessd
+# Arca in the notch: the Swift helper and the character art it draws. electron-builder signs it with the app.
+swift build -c release --package-path "$workspace/apps/notch"
+mkdir -p resources/notch
+install -m755 "$workspace/apps/notch/.build/release/arca-notch" resources/notch/arca-notch
+install -m644 "$workspace/apps/desktop/src/assets/character/arca-character-body.png" resources/notch/arca-character-body.png
 pnpm build:renderer
 pnpm build:main
 

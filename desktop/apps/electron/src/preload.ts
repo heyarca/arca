@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld(
     chatAlerts: {
       enabled: () => ipcRenderer.invoke("arca:chat-alerts"),
       setEnabled: value => ipcRenderer.invoke("arca:chat-alerts", value),
+      setAttention: count => ipcRenderer.invoke("arca:attention", count),
       onOpen: listener => {
         let active = true;
         const forward = () => { void ipcRenderer.invoke("arca:take-open-chat").then(thread => {
@@ -52,7 +53,8 @@ contextBridge.exposeInMainWorld(
     deviceRequest: (operation, token) => ipcRenderer.invoke("arca:device-request", operation, token),
     loginInTerminal: (driver) => ipcRenderer.invoke("arca:provider-login", driver),
     providerLogin: {
-      start: driver => ipcRenderer.invoke("arca:provider-login:start", driver),
+      start: (driver, home) => ipcRenderer.invoke("arca:provider-login:start", driver, home),
+      signOut: (driver, home) => ipcRenderer.invoke("arca:provider-login:sign-out", driver, home),
       state: () => ipcRenderer.invoke("arca:provider-login:state"),
       cancel: () => ipcRenderer.invoke("arca:provider-login:cancel"),
       submitCode: code => ipcRenderer.invoke("arca:provider-login:code", code),
@@ -68,13 +70,59 @@ contextBridge.exposeInMainWorld(
     microphoneAccess: () => ipcRenderer.invoke("arca:microphone-access"),
     notes: {
       snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
+      openFolder: () => ipcRenderer.invoke("arca:notes", "open-folder"),
+      saveHighlight: (id: string, quote: string) => ipcRenderer.invoke("arca:notes", "save-highlight", { id, quote }),
       connect: (vaultId?: string) => ipcRenderer.invoke("arca:notes", "connect", vaultId),
       disconnect: () => ipcRenderer.invoke("arca:notes", "disconnect"),
       search: (query: string) => ipcRenderer.invoke("arca:notes", "search", query),
       read: (id: string) => ipcRenderer.invoke("arca:notes", "read", id),
     },
     revealPath: (threadId: string) => ipcRenderer.invoke("arca:reveal-path", threadId),
+    revealProject: (projectId: string) => ipcRenderer.invoke("arca:reveal-project", projectId),
     shareText: (text: string) => ipcRenderer.invoke("arca:share-text", text),
+    printPdf: (html: string) => ipcRenderer.invoke("arca:print-pdf", html),
+    system: {
+      openLogs: () => ipcRenderer.invoke("arca:system", "open-logs"),
+      loginItem: () => ipcRenderer.invoke("arca:system", "login-item"),
+      setLoginItem: open => ipcRenderer.invoke("arca:system", "set-login-item", open),
+      updates: {
+        status: () => ipcRenderer.invoke("arca:system", "updates"),
+        check: () => ipcRenderer.invoke("arca:system", "check-updates"),
+        setAuto: auto => ipcRenderer.invoke("arca:system", "set-auto-updates", auto),
+      },
+      notch: {
+        enabled: () => ipcRenderer.invoke("arca:notch"),
+        setEnabled: on => ipcRenderer.invoke("arca:notch", on),
+        meetingPrompt: () => ipcRenderer.invoke("arca:notch-meeting-prompt"),
+        setMeetingPrompt: on => ipcRenderer.invoke("arca:notch-meeting-prompt", on),
+        setCharacter: hex => { void ipcRenderer.invoke("arca:notch-character", hex); },
+        onOpenMeeting: listener => {
+          const forward = (_event: IpcRendererEvent, id: unknown) => { if (typeof id === "string") listener(id); };
+          ipcRenderer.on("arca:notch-open-meeting", forward);
+          return () => ipcRenderer.removeListener("arca:notch-open-meeting", forward);
+        },
+        onAttach: listener => {
+          const forward = (_event: IpcRendererEvent, files: unknown) => {
+            if (!Array.isArray(files)) return;
+            listener(files.filter(f => f && typeof f.name === "string" && f.bytes instanceof Uint8Array));
+          };
+          ipcRenderer.on("arca:notch-attach", forward);
+          return () => ipcRenderer.removeListener("arca:notch-attach", forward);
+        },
+        setMain: id => { void ipcRenderer.invoke("arca:notch-main", id).catch(() => {}); },
+        setTalkPhase: phase => { void ipcRenderer.invoke("arca:notch-talk-phase", phase).catch(() => {}); },
+        onTalk: listener => {
+          const forward = (_event: IpcRendererEvent, on: unknown) => { if (typeof on === "boolean") listener(on); };
+          ipcRenderer.on("arca:notch-talk", forward);
+          return () => ipcRenderer.removeListener("arca:notch-talk", forward);
+        },
+        onOpenActions: listener => {
+          const forward = () => listener();
+          ipcRenderer.on("arca:notch-open-actions", forward);
+          return () => ipcRenderer.removeListener("arca:notch-open-actions", forward);
+        },
+      },
+    },
     browserOpenUrl: (url: string) => ipcRenderer.invoke("arca:browser-open", url),
     onBrowserEvent: (listener: (event: BrowserWindowEvent) => void) => {
       const forward = (_event: IpcRendererEvent, payload: BrowserWindowEvent): void =>

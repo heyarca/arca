@@ -1,5 +1,6 @@
 #if os(iOS)
 import AppIntents
+import ArcaVoiceKit
 import Foundation
 
 extension Notification.Name {
@@ -23,8 +24,8 @@ enum ArcaIntentCommand: Sendable {
 /// released and the Live Activity has ended, instead of firing a notification
 /// and returning while the stop was still in flight.
 ///
-/// The handler returns false when the work could not happen in the background
-/// (iOS refused the microphone) and the app has to come forward to do it.
+/// The handler returns false when it cannot complete the command. Each
+/// intent decides how to surface that failure.
 ///
 /// The type compiles in the widget extension too, without app code.
 @MainActor
@@ -80,19 +81,25 @@ struct ArcaStartRecordingIntent: LiveActivityIntent {
 /// Control. Starts a recording without opening the app, or stops the one
 /// running. An AudioRecordingIntent may open the microphone from the
 /// background as long as a Live Activity shows it; the recording face is
-/// that activity. If iOS still refuses the microphone, the app comes forward
-/// and starts it there instead of failing silently.
+/// that activity. Report a failed start without changing which app is visible.
 struct ArcaRecordIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Arca Record"
     static let description = IntentDescription("Start recording with Arca without opening the app. Press again to stop.")
-    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+    static let supportedModes: IntentModes = .background
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        if await RecordingIntentBridge.run(.toggle) { return .result() }
-        try await continueInForeground(IntentDialog("Open Arca to start recording."), alwaysConfirm: false)
-        await RecordingIntentBridge.run(.toggle)
+        guard await RecordingIntentBridge.run(.toggle) else {
+            throw RecordingUnavailable()
+        }
         return .result()
+    }
+
+    private struct RecordingUnavailable: LocalizedError {
+        var errorDescription: String? {
+            L("녹음을 시작하지 못했어요. 마이크 권한을 확인한 뒤 다시 눌러 주세요.",
+              "Recording couldn't start. Check microphone access and try again.")
+        }
     }
 }
 

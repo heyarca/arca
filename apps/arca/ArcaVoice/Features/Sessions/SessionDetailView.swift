@@ -5,6 +5,7 @@ import ArcaVoiceKit
 import AppKit
 #elseif os(iOS)
 import UIKit
+import ContactsUI
 #endif
 
 struct SessionDetailView: View {
@@ -25,6 +26,9 @@ struct SessionDetailView: View {
     #endif
     #if os(iOS)
     @State private var participantOnlyAttendees: [CalendarAttendeeInfo] = []
+    @State private var calendarEvent: CalendarEventInfo?
+    @State private var calendarIsLoading = false
+    @State private var calendarError: String?
     #endif
     @State private var showingEmailSheet = false
     @State private var showingMeetingChat = false
@@ -651,6 +655,17 @@ struct SessionDetailView: View {
 
                     // Nothing was captured: one line above says so, nothing else to read.
                     if !isSilent {
+                    if meetingNotes != nil || !session.segments.isEmpty { actionRow }
+                    if let notes = meetingNotes {
+                        // Name-matched speakers, planned names and calendar invitees are
+                        // only suggestions: iPhone keeps no per-meeting proof that an
+                        // address belongs to someone who was in this meeting.
+                        ApproveSendCard(
+                            session: session, notes: notes,
+                            suggestedEmails: participants(names: model.speakerNames, emails: model.emailsByName)
+                                .compactMap(\.email) + (calendarEvent?.attendees.map(\.email) ?? []))
+                            .id("preview-share")
+                    }
                     notesSection {
                         withAnimation { proxy.scrollTo("transcript", anchor: .top) }
                     }
@@ -665,14 +680,17 @@ struct SessionDetailView: View {
                         .buttonStyle(.plain)
                     }
 
-                    actionRow
                     ParticipantsCard(
                         participants: participants(names: model.speakerNames, emails: model.emailsByName),
                         speakerNames: model.speakerNames,
                         sessionStart: session.createdAt,
                         sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                         onSaveSpeaker: saveSpeaker(oldName:newName:email:),
-                        onAddParticipantOnly: addParticipantOnly(name:email:)
+                        onAddParticipantOnly: addParticipantOnly(name:email:),
+                        isFetching: calendarIsLoading,
+                        calendarError: calendarError,
+                        suggestedEvent: calendarEvent,
+                        onFetchCalendar: { Task { await loadCalendarAttendees() } }
                     )
                     #if DEBUG && targetEnvironment(simulator)
                     .id("preview-participants")
@@ -747,6 +765,10 @@ struct SessionDetailView: View {
             .background(ArcaTheme.bg)
         }
         .navigationTitle(displayTitle)
+        .task(id: session.id) {
+            guard !SidebarFixtureMode.isActive, ComposioCalendarReader.fromArcaConfig() != nil else { return }
+            await loadCalendarAttendees()
+        }
         .sheet(item: $draftToReview) { reference in
             SessionDraftReview(taskID: reference.id) { draftToReview = nil }
         }
@@ -780,9 +802,42 @@ struct SessionDetailView: View {
                     notes: notes,
                     participants: participants(names: sheetModel.speakerNames,
                                                emails: sheetModel.emailsByName),
-                    fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? ""
+                    fallbackRecipient: AccountDefaults.string("summaryEmailRecipient") ?? "",
+                    calendarCandidates: calendarEvent?.attendees ?? [],
+                    calendarIsLoading: calendarIsLoading,
+                    calendarError: calendarError
                 )
             }
+        }
+    }
+
+    private func loadCalendarAttendees() async {
+        guard !calendarIsLoading else { return }
+        calendarEvent = nil
+        calendarError = nil
+        guard let reader = ComposioCalendarReader.fromArcaConfig() else {
+            calendarError = L("커넥터에서 Google Calendar를 연결해 주세요.",
+                              "Connect Google Calendar in Connectors.")
+            return
+        }
+        calendarIsLoading = true
+        defer { calendarIsLoading = false }
+        let start = session.createdAt
+        let end = start.addingTimeInterval(max(session.duration, 60))
+        do {
+            let events = try await reader.eventsOverlapping(start: start, end: end)
+            guard !Task.isCancelled else { return }
+            let matches = events.filter {
+                !$0.attendees.isEmpty && CalendarOverlapScorer.overlapSeconds(event: $0, start: start, end: end) > 0
+            }
+            if matches.count == 1 {
+                calendarEvent = matches.first
+            } else {
+                calendarError = L("녹음과 겹치는 일정에서 참석자를 특정하지 못했어요.",
+                                  "Couldn't identify attendees from a single overlapping event.")
+            }
+        } catch {
+            if !Task.isCancelled { calendarError = error.localizedDescription }
         }
     }
 
@@ -849,27 +904,34 @@ struct SessionDetailView: View {
 
     #if os(iOS)
     @ViewBuilder private var actionChips: some View {
-            // Phones paste into messengers and mail, which show markdown symbols literally.
-            CopyButton(text: { SessionClipboardText.text(for: session, as: .plain) },
-                       title: L("회의록 복사", "Copy notes"))
-                .actionChip()
-            CopyButton(text: { SessionClipboardText.transcript(for: session) },
-                       title: L("받아쓰기 복사", "Copy transcript"), symbolName: "text.alignleft")
-                .actionChip()
-                .disabled(session.segments.isEmpty)
-
+        if meetingNotes != nil {
             ShareLink(item: SessionClipboardText.text(for: session, as: .plain)) {
-                Label(L("공유하기", "Share"), systemImage: "square.and.arrow.up")
+                Label(L("회의록 공유", "Share notes"), systemImage: "square.and.arrow.up")
             }
             .actionChip()
-            .disabled(meetingNotes == nil)
             if let pdf = exportCache.pdf(for: session) {
                 ShareLink(item: pdf) {
                     Label("PDF", systemImage: "doc.richtext")
                 }
                 .actionChip()
             }
-
+            Button { showingEmailSheet = true } label: {
+                Label(L("받는 사람", "Recipients"), systemImage: "person.crop.circle")
+            }
+            .actionChip()
+            CopyButton(text: { SessionClipboardText.text(for: session, as: .plain) },
+                       title: L("회의록 복사", "Copy notes"))
+                .actionChip()
+        }
+        if !session.segments.isEmpty {
+            ShareLink(item: session.transcriptPlainText()) {
+                Label(L("전사 공유", "Share transcript"), systemImage: "text.alignleft")
+            }
+            .actionChip()
+            CopyButton(text: { SessionClipboardText.transcript(for: session) },
+                       title: L("전사 복사", "Copy transcript"), symbolName: "doc.on.doc")
+                .actionChip()
+        }
     }
 
     #endif
@@ -883,30 +945,32 @@ struct SessionDetailView: View {
         }
     }
 
-    /// One tap: the finished note to the owner's own inbox through the ARCA
-    /// Gmail connection — the same path the automatic post-meeting send uses.
+    /// One tap: the finished note to the owner's own inbox. Same approve
+    /// path as everything else (`MeetingShareSend`), so a meeting already
+    /// shared from the iPhone isn't mailed again from here.
     private func sendNow() {
         guard let notes = meetingNotes else { return }
-        let recipient = AccountDefaults.string("summaryEmailRecipient") ?? ""
-        guard !recipient.isEmpty else {
-            quickSend = .failed(L("설정에서 받을 메일 주소를 넣어주세요", "Add a recipient address in Settings"))
-            return
-        }
-        guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            quickSend = .failed(L("Gmail을 먼저 연결해주세요", "Connect Gmail first"))
+        guard let recipient = MeetingShareSend.ownerEmail else {
+            quickSend = .failed(L("설정에서 내 메일 주소를 넣어 주세요", "Add your email in Settings"))
             return
         }
         quickSend = .sending
         Task { @MainActor in
-            do {
-                try await sender.sendSummary(to: recipient, sessionTitle: session.title,
-                                             notes: notes, date: session.createdAt)
+            let outcome = await MeetingShareSend.approve(
+                session: session, notes: notes, recipients: [recipient], slackChannel: nil, context: modelContext)
+            if outcome.alreadySent {
+                quickSend = .failed(L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once."))
+            } else if let reason = outcome.blocked ?? outcome.saveError {
+                quickSend = .failed(reason)
+            } else if let receipt = outcome.receipts.first, !receipt.ok {
+                quickSend = .failed(receipt.state == .unknown
+                    ? L("갔는지 확인이 필요해요. 받은편지함을 먼저 확인해 주세요.", "Couldn't confirm it arrived. Check the inbox first.")
+                    : (receipt.error ?? L("보내지 못했어요", "Couldn't send")))
+            } else {
                 quickSend = .sent
-            } catch {
-                quickSend = .failed(error.localizedDescription)
             }
             try? await Task.sleep(for: .seconds(2.5))
-            quickSend = .idle
+            if quickSend == .sent { quickSend = .idle }
         }
     }
 
@@ -1608,6 +1672,7 @@ private struct EmailMinutesSheet: View {
     let session: RecordingSession
     let notes: MeetingNotes
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var selected: Set<String>
     @State private var extraEmails = ""
     @State private var isSending = false
@@ -1615,6 +1680,14 @@ private struct EmailMinutesSheet: View {
     @State private var errorMessage: String?
 
     private let options: [EmailRecipientOption]
+    #if os(iOS)
+    @State private var showingContactPicker = false
+    @State private var contactEmails: [String] = []
+    @State private var contactPhones: [String] = []
+    private let calendarIsLoading: Bool
+    private let calendarError: String?
+    @Environment(\.openURL) private var openURL
+    #endif
 
     #if os(macOS)
     init(session: RecordingSession, notes: MeetingNotes, planned: [MeetingParticipant],
@@ -1628,13 +1701,24 @@ private struct EmailMinutesSheet: View {
     }
     #else
     init(session: RecordingSession, notes: MeetingNotes,
-         participants: [SessionParticipant], fallbackRecipient: String) {
+         participants: [SessionParticipant], fallbackRecipient: String,
+         calendarCandidates: [CalendarAttendeeInfo], calendarIsLoading: Bool,
+         calendarError: String?) {
         self.session = session
         self.notes = notes
+        self.calendarIsLoading = calendarIsLoading
+        self.calendarError = calendarError
+        var seen = Set<String>()
         var options = participants.compactMap { participant -> EmailRecipientOption? in
             guard let email = participant.email?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !email.isEmpty else { return nil }
+                  !email.isEmpty, seen.insert(email.lowercased()).inserted else { return nil }
             return EmailRecipientOption(name: participant.name, email: email, isFallback: false)
+        }
+        for attendee in calendarCandidates {
+            let email = attendee.email.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !email.isEmpty, seen.insert(email.lowercased()).inserted else { continue }
+            options.append(EmailRecipientOption(
+                name: attendee.displayName ?? email, email: email, isFallback: false, isCalendar: true))
         }
         let fallback = fallbackRecipient.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fallback.isEmpty,
@@ -1643,7 +1727,7 @@ private struct EmailMinutesSheet: View {
                                                email: fallback, isFallback: true))
         }
         self.options = options
-        _selected = State(initialValue: Set(options.map(\.email)))
+        _selected = State(initialValue: [])
     }
     #endif
 
@@ -1781,95 +1865,142 @@ private struct EmailMinutesSheet: View {
     }
     #else
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(L("회의록 보내기", "Email the notes"), systemImage: "envelope.fill")
-                    .font(.headline)
-                Spacer()
-                Button(L("닫기", "Close")) { dismiss() }
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label(L("회의록 보내기", "Email the notes"), systemImage: "envelope.fill")
+                        .font(.headline)
+                    Spacer()
+                    Button(L("닫기", "Close")) { dismiss() }
+                }
 
-            if options.isEmpty {
-                Text(L("메일 주소가 있는 참가자가 없어요. 아래에 직접 넣을 수 있어요.",
-                       "No participants have an email. Add one below."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(options) { option in
-                        Toggle(isOn: Binding(
-                            get: { selected.contains(option.email) },
-                            set: { isOn in
-                                if isOn { selected.insert(option.email) }
-                                else { selected.remove(option.email) }
-                            }
-                        )) {
-                            HStack(spacing: 8) {
-                                Text(option.name)
-                                Text(option.email)
-                                    .foregroundStyle(.secondary)
-                                if option.isFallback {
-                                    Text(L("기본", "Default"))
-                                        .font(.caption)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary, in: Capsule())
+                if calendarIsLoading {
+                    ProgressView(L("캘린더 참석자 찾는 중", "Finding calendar attendees"))
+                        .font(.callout)
+                } else if let calendarError {
+                    Text(calendarError)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                if options.isEmpty {
+                    Text(L("메일 주소가 있는 참가자가 없어요. 아래에 직접 넣을 수 있어요.",
+                           "No participants have an email. Add one below."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(options) { option in
+                            Toggle(isOn: Binding(
+                                get: { selected.contains(option.email) },
+                                set: { isOn in
+                                    if isOn { selected.insert(option.email) }
+                                    else { selected.remove(option.email) }
+                                }
+                            )) {
+                                HStack(spacing: 8) {
+                                    Text(option.name)
+                                    Text(option.email)
+                                        .foregroundStyle(.secondary)
+                                    if option.isCalendar {
+                                        Image(systemName: "calendar")
+                                            .accessibilityLabel(L("캘린더 초대", "Calendar invite"))
+                                    }
+                                    if option.isFallback {
+                                        Text(L("기본", "Default"))
+                                            .font(.caption)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(.quaternary, in: Capsule())
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            TextField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"),
-                      text: $extraEmails)
-                .textFieldStyle(.roundedBorder)
+                Button {
+                    showingContactPicker = true
+                } label: {
+                    Label(L("연락처에서 고르기", "Choose from Contacts"), systemImage: "person.crop.circle")
+                }
+                ForEach(contactPhones, id: \.self) { phone in
+                    if let url = URL(string: "tel:" + phone) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label(L("\(phone)에 전화", "Call \(phone)"), systemImage: "phone")
+                        }
+                    }
+                }
+                ForEach(contactEmails, id: \.self) { email in
+                    Button(email) {
+                        let separator = extraEmails.isEmpty ? "" : ", "
+                        extraEmails += separator + email
+                        contactEmails = []
+                    }
+                }
 
-            if !results.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(results) { result in
-                        HStack(spacing: 8) {
-                            Image(systemName: result.success ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(result.success ? .green : .orange)
-                            Text(result.recipient)
-                                .font(.caption)
-                            if let error = result.errorDescription, !result.success {
-                                Text(error)
+                TextField(L("메일 주소 더 넣기 (쉼표로 구분)", "More emails (separate with commas)"),
+                          text: $extraEmails)
+                    .textFieldStyle(.roundedBorder)
+
+                if !results.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(results) { result in
+                            HStack(spacing: 8) {
+                                Image(systemName: result.success ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .foregroundStyle(result.success ? .green : .orange)
+                                Text(result.recipient)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
+                                if let error = result.errorDescription, !result.success {
+                                    Text(error)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-
-            HStack {
-                Spacer()
-                Button(L("취소", "Cancel")) { dismiss() }
-                    .disabled(isSending)
-                Button {
-                    send()
-                } label: {
-                    if isSending {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text(L("보내기", "Send"))
-                    }
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(isSending || recipients.isEmpty)
+
+                HStack {
+                    Spacer()
+                    Button(L("취소", "Cancel")) { dismiss() }
+                        .disabled(isSending)
+                    Button {
+                        send()
+                    } label: {
+                        if isSending {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(L("보내기", "Send"))
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isSending || recipients.isEmpty)
+                }
             }
+            .padding()
         }
-        .padding()
-        .frame(minWidth: 420)
+        .sheet(isPresented: $showingContactPicker) {
+            MeetingContactPicker(onPick: { contact in
+                contactEmails = Array(Set(contact.emailAddresses.map { $0.value as String })).sorted()
+                let phones = contact.phoneNumbers.map { entry in
+                    entry.value.stringValue.filter { $0 == "+" || ("0"..."9").contains($0) }
+                }
+                contactPhones = Array(Set(phones.filter { $0.contains(where: \.isNumber) })).sorted()
+            }, onFinish: {
+                showingContactPicker = false
+            })
+        }
     }
     #endif
 
@@ -1880,20 +2011,27 @@ private struct EmailMinutesSheet: View {
         return ComposioEmailSender.normalizedRecipients(Array(selected) + extra)
     }
 
+    /// Same claim, ledger and relay check as the approve card: a meeting
+    /// goes out once, whichever screen or device sends it.
     private func send() {
         errorMessage = nil
         results = []
-        guard let sender = ComposioEmailSender.fromArcaConfig() else {
-            errorMessage = L("Gmail이 연결돼 있지 않아요. 커넥터에서 연결해주세요.", "Gmail isn't connected. Connect it in Connectors.")
-            return
-        }
         isSending = true
-        let title = session.title
-        let date = session.createdAt
         let targetRecipients = recipients
         Task { @MainActor in
-            results = await sender.sendSummary(to: targetRecipients, sessionTitle: title, notes: notes, date: date)
+            let outcome = await MeetingShareSend.approve(
+                session: session, notes: notes, recipients: targetRecipients, slackChannel: nil, context: modelContext)
             isSending = false
+            errorMessage = outcome.alreadySent
+                ? L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once.")
+                : outcome.blocked ?? outcome.saveError
+            results = outcome.receipts.map { receipt in
+                EmailSendResult(
+                    recipient: receipt.target, success: receipt.ok,
+                    errorDescription: receipt.state == .unknown
+                        ? L("갔는지 확인이 필요해요. 받은편지함을 먼저 확인해 주세요.", "Couldn't confirm it arrived. Check the inbox first.")
+                        : receipt.error)
+            }
         }
     }
 }
@@ -1906,6 +2044,40 @@ private struct EmailRecipientOption: Identifiable {
     var name: String
     var email: String
     var isFallback: Bool
+    var isCalendar = false
+}
+
+private struct MeetingContactPicker: UIViewControllerRepresentable {
+    let onPick: (CNContact) -> Void
+    let onFinish: () -> Void
+
+    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+        let picker = CNContactPickerViewController()
+        picker.delegate = context.coordinator
+        picker.predicateForEnablingContact = NSPredicate(
+            format: "emailAddresses.@count > 0 OR phoneNumbers.@count > 0")
+        return picker
+    }
+
+    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(picker: self) }
+
+    @MainActor
+    final class Coordinator: NSObject, @preconcurrency CNContactPickerDelegate {
+        let picker: MeetingContactPicker
+
+        init(picker: MeetingContactPicker) { self.picker = picker }
+
+        func contactPicker(_ controller: CNContactPickerViewController, didSelect contact: CNContact) {
+            picker.onPick(contact)
+            picker.onFinish()
+        }
+
+        func contactPickerDidCancel(_ controller: CNContactPickerViewController) {
+            picker.onFinish()
+        }
+    }
 }
 #endif
 

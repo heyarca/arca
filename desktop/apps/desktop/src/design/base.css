@@ -142,3 +142,9 @@ a { color: var(--link); }
   .sidebar { padding-inline: var(--space-xs); }
   .pane-header { padding-inline: var(--space-lg); }
 }
+
+/* Settings > Appearance > Reduce motion: the same effect as the system setting, chosen inside Arca. */
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
+  animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important; transition-delay: 0s !important; scroll-behavior: auto !important;
+}

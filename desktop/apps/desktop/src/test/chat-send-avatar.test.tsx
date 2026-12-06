@@ -180,7 +180,8 @@ it("uses the persisted character color for Working and updates on a live color c
   current.status = "running";
   const view = renderChat(fixtureData({ listChatThreads: async () => [current], readChatThread: async () => current }));
   fireEvent.click(await screen.findByRole("button", { name: "Synthetic" }));
-  const working = (await screen.findByText(labels.chatWorking)).closest(".working-row")!;
+  // The sidebar card says Working too; this is the chat's own Working row.
+  const working = await waitFor(() => { const row = document.querySelector(".working-row"); if (!row) throw new Error("no Working row"); return row; });
   const workingCharacter = () => working.querySelector<HTMLElement>(".typing-eyes .arca-pet");
   expect(workingCharacter()?.dataset.character).toBe("cream");
   expect(workingCharacter()?.querySelectorAll(".arca-pet-art > img")).toHaveLength(1);

@@ -3,9 +3,11 @@ import type { ChatAnswers, PendingQuestion } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import "../styles/question-card.css";
 
-export function QuestionCard({ request, onAnswer }: {
+export function QuestionCard({ request, onAnswer, onDismiss }: {
   request: PendingQuestion;
   onAnswer: (answers: ChatAnswers) => Promise<void>;
+  /** Sets the question aside; the agent goes on without an answer. */
+  onDismiss?: () => Promise<void>;
 }) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState<ChatAnswers>(() => Object.fromEntries(request.questions.map(q =>
@@ -55,5 +57,9 @@ export function QuestionCard({ request, onAnswer }: {
     })}
     {status === "error" && <p role="alert">{t("questionAnswerFailed")}</p>}
     <button type="submit" disabled={busy || !complete}>{t(status === "sent" ? "questionAnswered" : "questionSend")}</button>
+    {onDismiss && <button type="button" className="question-dismiss" disabled={busy} onClick={async () => {
+      setStatus("saving");
+      try { await onDismiss(); setStatus("sent"); } catch { setStatus("error"); }
+    }}>{t("questionDismiss")}</button>}
   </form>;
 }

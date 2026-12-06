@@ -50,7 +50,7 @@ body { overflow: hidden; }
 .swift-shell .card { border: 0; border-radius: 26px; background: var(--surface); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) { --panel-shadow: 0 1px 8px rgb(0 0 0 / 26%); --icon-filter: invert(1); } }
 :root[data-appearance="dark"] { --panel-shadow: 0 1px 8px rgb(0 0 0 / 26%); --icon-filter: invert(1); }
-@media (max-width: 1100px) {
+@media (max-width: 799px) {
   .window-drag-strip { width: 76px; }
   .shell.swift-shell { grid-template-columns: 76px minmax(0, 1fr); }
   .swift-shell .sidebar { padding-top: 50px; padding-inline: 8px; }
@@ -73,3 +73,8 @@ body { overflow: hidden; }
 .workspace-loading { flex: 1; }
 .chat-stage { display: flex; flex: 1; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .swift-shell .nav-button:active { transform: none; } }
+
+/* ⌘B hides the sidebar entirely; a small button brings it back. */
+.shell.swift-shell[data-sidebar-hidden] { grid-template-columns: minmax(0, 1fr); }
+.shell.swift-shell[data-sidebar-hidden] > .sidebar, .shell.swift-shell[data-sidebar-hidden] > .window-drag-strip { display: none; }
+.sidebar-reveal { position: absolute; top: 10px; left: 10px; z-index: 3; }

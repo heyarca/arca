@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
+import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
+import { catalogs } from "../strings/catalog";
+
+const labels = catalogs.en;
+const meeting: LocalMeeting = {
+  id: "synthetic-meeting", createdAt: 0, phase: "complete", provider: null, model: null,
+  segments: [], durationMs: 0, transcriptionMs: 0, notesMs: 0, error: null,
+  notes: { title: "Juniper review", tldr: "Ship on Friday.", topics: [], decisions: ["We decided to ship."], promises: [] },
+};
+const fresh: ShareState = {
+  shared: null, recipients: ["owner@example.com", "guest@example.com"], slackChannel: null,
+  autoSend: true, gmail: true, slack: false,
+};
+function api(state: ShareState, approve: MeetingSharing["approve"] = vi.fn()): MeetingSharing {
+  return {
+    state: vi.fn().mockResolvedValue(state), approve,
+    settings: vi.fn(), setSettings: vi.fn(),
+    slack: vi.fn().mockResolvedValue({ connected: false, me: null, channels: [] }),
+    adopt: vi.fn(),
+  };
+}
+const delivery = (to: string, fields: Partial<SharedNotes["emails"][number]> = {}) =>
+  ({ to, startedAt: 1, sentAt: null, error: null, receipt: null, ...fields });
+
+it("sends nothing until the approval click, then sends the edited summary to the chosen recipients", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "Edited.", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: Date.UTC(2026, 11, 4, 9) })],
+  });
+  const sharing = api(fresh, approve);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(summary.value).toContain("Ship on Friday.");
+  expect(summary.value).toContain("- We decided to ship.");
+  expect(screen.getByText(labels.meetingShareConnectSlack)).toBeTruthy();
+  expect(approve).not.toHaveBeenCalled();
+  fireEvent.change(summary, { target: { value: "Edited." } });
+  fireEvent.click(screen.getByRole("button", { name: labels.meetingShareRemove.replace("{email}", "guest@example.com") }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareApprove })); });
+  expect(approve).toHaveBeenCalledOnce();
+  expect(approve).toHaveBeenCalledWith("synthetic-meeting", {
+    subject: "Juniper review", summary: "Edited.", recipients: ["owner@example.com"], slackChannel: null, send: true,
+  });
+  expect(screen.getByRole("status").textContent).toMatch(/^Sent to 1 · /);
+  expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});
+
+it("shows past deliveries instead of a second send, and retries only the failed recipient", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("bad@example.com", { sentAt: 6 })],
+  });
+  const sharing = api({ ...fresh, shared: {
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("bad@example.com", { error: "synthetic rejection" })],
+  } }, approve);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  expect(await screen.findByText(labels.meetingShareFailed.replace("{reason}", "synthetic rejection"))).toBeTruthy();
+  expect(screen.queryByLabelText(labels.meetingShareSummary)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareRetry })); });
+  expect(approve).toHaveBeenCalledWith("synthetic-meeting", expect.objectContaining({ recipients: ["bad@example.com"], send: true }));
+  expect(screen.getByText(/^Sent to 2 · /)).toBeTruthy();
+});
+
+it("approves without sending when automatic send is off, and the settings save the rule", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [{ to: "owner@example.com", startedAt: null, sentAt: null, error: null, receipt: null }],
+  });
+  const sharing = api({ ...fresh, autoSend: false }, approve);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const approveOnly = await screen.findByRole("button", { name: labels.meetingShareApproveOnly });
+  await act(async () => { fireEvent.click(approveOnly); });
+  expect(approve.mock.calls[0]?.[1].send).toBe(false);
+  expect(screen.getByText(labels.meetingShareApproved)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.meetingShareSendNow })).toBeTruthy();
+
+  const settings = { autoSend: true, recipients: "attendees" as const, slackChannel: null };
+  const prefs = api(fresh);
+  prefs.settings = vi.fn().mockResolvedValue(settings);
+  prefs.setSettings = vi.fn().mockImplementation(async (next) => next);
+  render(<SharePreferences api={prefs} />);
+  const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: labels.meetingShareAuto });
+  expect(toggle.checked).toBe(true);
+  await act(async () => { fireEvent.change(screen.getByLabelText(labels.meetingShareDefault), { target: { value: "me" } }); });
+  expect(prefs.setSettings).toHaveBeenCalledWith({ ...settings, recipients: "me" });
+});
+
+it("marks an unconfirmed send as needing a check and sends it again only after an explicit confirm", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("lost@example.com", { error: "unknown" }),
+      delivery("bad@example.com", { sentAt: 7 })],
+  });
+  const sharing = api({ ...fresh, shared: {
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+    emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("lost@example.com", { error: "unknown" }),
+      delivery("bad@example.com", { error: "GMAIL refused the message (HTTP 200)" })],
+  } }, approve);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  expect(await screen.findByText("Needs checking")).toBeTruthy();
+  expect(screen.getByText(labels.meetingShareUnconfirmed)).toBeTruthy();
+  // "Retry the unsent ones" covers only the recipient that definitely failed.
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareRetry })); });
+  expect(approve).toHaveBeenLastCalledWith("synthetic-meeting", {
+    subject: "Juniper review", summary: "x", recipients: ["bad@example.com"], slackChannel: null, send: true,
+  });
+  // The unknown one needs its own button and a second, explicit confirm.
+  fireEvent.click(screen.getByRole("button", { name: "Send again (may duplicate)" }));
+  expect(approve).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toMatch(/duplicate/);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send again anyway" })); });
+  expect(approve).toHaveBeenLastCalledWith("synthetic-meeting", expect.objectContaining({
+    recipients: ["lost@example.com"], send: true, resendUnknown: true,
+  }));
+});
+
+it("after a failed send, shows what the daemon recorded instead of the compose form", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockRejectedValue(new Error("connection reset"));
+  const sharing = api(fresh, approve);
+  sharing.state = vi.fn<MeetingSharing["state"]>()
+    .mockResolvedValueOnce(fresh)
+    .mockResolvedValueOnce({ ...fresh, shared: {
+      approvedAt: 1, subject: "Juniper review", summary: "x", slack: null,
+      emails: [delivery("owner@example.com", { sentAt: 5 }), delivery("guest@example.com", { error: "unknown" })],
+    } });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const send = await screen.findByRole("button", { name: labels.meetingShareApprove });
+  await act(async () => { fireEvent.click(send); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("alert").textContent).toBe(labels.meetingShareError);
+  expect(screen.getByText(/^Sent to 1 · /)).toBeTruthy();
+  expect(screen.getByText("Needs checking")).toBeTruthy();
+  expect(screen.queryByLabelText(labels.meetingShareSummary)).toBeNull();
+});
+
+it("offers attendees of an uncertain calendar match as unselected suggestions", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper review", summary: "x", slack: null, emails: [],
+  });
+  const state = { ...fresh, recipients: ["owner@example.com"], suggestion: { title: "Juniper sync", emails: ["guest@example.com"] } };
+  render(<MeetingShareCard api={api(state, approve)} meeting={meeting} />);
+  expect(await screen.findByText("Invited to Juniper sync on your calendar")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareRemove.replace("{email}", "guest@example.com") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add guest@example.com" }));
+  expect(screen.queryByText("Invited to Juniper sync on your calendar")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareApprove })); });
+  expect(approve).toHaveBeenCalledWith("synthetic-meeting", expect.objectContaining({
+    recipients: ["owner@example.com", "guest@example.com"],
+  }));
+});
+
+it("shows a send claimed by another device and offers no second send", async () => {
+  const sharing = api({ ...fresh, elsewhere: { sharedAt: "2026-12-04T01:02:03Z", sharedTo: "owner@example.com" } } as ShareState);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  expect(await screen.findByText("Already sent from another device.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});

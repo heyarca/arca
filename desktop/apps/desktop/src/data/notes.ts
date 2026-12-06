@@ -34,6 +34,7 @@ export type NoteDoc = { path: string; markdown: string; mtimeMs: number };
 
 export interface NotesData {
   snapshot(): Promise<NotesSnapshot>;
+  openFolder?(): Promise<void>;
   /** Connects a detected vault by id; without an id the system folder picker chooses one. */
   connect(vaultId?: string): Promise<NotesSnapshot>;
   disconnect(): Promise<NotesSnapshot>;

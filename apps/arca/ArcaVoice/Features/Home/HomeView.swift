@@ -3,20 +3,27 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
+/// The three places in Memory.
+enum MemoryPane: String { case meetings, notes, wiki }
+
 /// Library's companion hero and recording index. A tap records and a hold talks.
 struct HomeView: View {
     @Binding var selection: RecordingSession?
-    private enum Pane: Hashable { case meetings, wiki }
-    @State private var pane: Pane = .meetings
+    @Binding var pane: MemoryPane
+    var openNote: (String) -> Void = { _ in }
 
     let searchText: String
     let isSearching: Bool
-    @State private var warningInputs: LibraryRecordingWarnings.Inputs?
+    @State private var visibleRecordingCount = 50
+    @State private var warningRevision = 0
 
-    init(selection: Binding<RecordingSession?>, searchText: String, isSearching: Bool) {
+    init(selection: Binding<RecordingSession?>, pane: Binding<MemoryPane> = .constant(.meetings),
+         searchText: String, isSearching: Bool, openNote: @escaping (String) -> Void = { _ in }) {
         _selection = selection
+        _pane = pane
         self.searchText = searchText
         self.isSearching = isSearching
+        self.openNote = openNote
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -31,9 +38,15 @@ struct HomeView: View {
     /// Brief happy bounce after a recording is wrapped up.
     @State private var doneUntil: Date?
     @Query(Self.recentSessions) private var recentSessions: [RecordingSession]
-    @Query(filter: #Predicate<TodoTask> { $0.stateRaw == "done" },
-           sort: \TodoTask.updatedAt, order: .reverse)
+    @Query(Self.recentDoneTasks)
     private var doneTasks: [TodoTask]
+
+    private static var recentDoneTasks: FetchDescriptor<TodoTask> {
+        var request = FetchDescriptor<TodoTask>(predicate: #Predicate { $0.stateRaw == "done" },
+                                               sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        request.fetchLimit = 50
+        return request
+    }
 
     private static var recentSessions: FetchDescriptor<RecordingSession> {
         var d = FetchDescriptor<RecordingSession>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
@@ -142,40 +155,21 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 18) {
                 if !isSearching {
-                    VStack(spacing: 12) {
-                        ArcaPet(size: 176, mood: petMood, level: services.coordinator.micLevel,
-                                onTap: tapFace, onLongPress: holdFace)
-                            .frame(width: 240, height: 196)
-                            .background {
-                                Circle().fill(Color(hex: 0xFF8A3D).opacity(0.22))
-                                    .frame(width: 180, height: 180).blur(radius: 44)
-                                    .accessibilityHidden(true)
-                            }
-                            .accessibilityElement()
-                            .accessibilityLabel(L("Arca", "Arca"))
-                            .accessibilityHint(phase == .recording
-                                ? L("누르면 녹음을 끝내요", "Tap to stop recording")
-                                : L("누르면 녹음해요. 길게 누르면 대화해요.", "Tap to record. Hold to talk."))
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { tapFace() }
-                            .accessibilityAction(named: Text(L("대화하기", "Talk"))) { holdFace() }
-                        LibraryProgressPill()
-                        statusLine
-                    }
-                    if !askingTasks.isEmpty { delegationCard }
-                    conditionCard
                     ArcaSegmented(selection: $pane, options: [
-                        (.meetings, L("회의록", "Recordings")), (.wiki, L("위키", "Wiki"))
+                        (.meetings, L("녹음", "Recordings")), (.notes, L("메모", "Notes")), (.wiki, L("위키", "Wiki"))
                     ])
                 }
-                if isSearching || pane == .meetings {
+                if pane == .notes {
+                    NotesPane(searchText: isSearching ? searchText : "", open: openNote)
+                } else if isSearching || pane == .meetings {
                     VStack(alignment: .leading, spacing: 0) {
-                        LibraryRecordingWarnings(inputs: warningInputs).equatable()
-                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching)
+                        LibraryRecordingWarnings(revision: warningRevision).equatable()
+                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching,
+                                        pageSize: visibleRecordingCount, loadMore: { visibleRecordingCount += 50 })
                             .padding(.top, isSearching ? 0 : -8)
                     }
                 } else {
-                    WikiIndexView()
+                    MemoryWikiPane()
                 }
                 #if DEBUG && targetEnvironment(simulator)
                 if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {
@@ -221,9 +215,7 @@ struct HomeView: View {
     }
 
     private func refreshWarnings() {
-        warningInputs = .init(engine: EngineFactory.transcriptionEngine,
-                              hasFinalPassKey: EngineFactory.hasFinalPassKey,
-                              revision: (warningInputs?.revision ?? 0) + 1)
+        warningRevision += 1
     }
 
     var body: some View {
@@ -231,7 +223,7 @@ struct HomeView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ArcaTheme.bg)
         .onChange(of: searchText) { _, text in
-            if !text.isEmpty { pane = .meetings }
+            if !text.isEmpty, pane == .wiki { pane = .meetings }
         }
         .sheet(item: $openSection) { section in
             NavigationStack {

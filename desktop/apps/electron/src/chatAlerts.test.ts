@@ -18,6 +18,15 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"finished","thread":"short","id":"run-1"}`)).toBeNull();
   });
 
+  it("reads failed runs and approvals as their own alerts", () => {
+    expect(readChatSignal(`chat-event {"kind":"failed","thread":"${hex}","id":"run-2"}`)?.kind).toBe("failed");
+    expect(readChatSignal(`chat-event {"kind":"approval","thread":"${hex}","id":"req-1"}`)?.kind).toBe("approval");
+    expect(readChatSignal(`chat-event {"kind":"approval","thread":"short","id":"req-1"}`)).toBeNull();
+    // A past-due ask alerts like any chat event, keyed by its ask id so it never alerts twice.
+    expect(readChatSignal(`chat-event {"kind":"overdue","thread":"${hex}","id":"ask-1"}`)?.kind).toBe("overdue");
+    expect(readChatSignal(`chat-event {"kind":"overdue","thread":"short","id":"ask-1"}`)).toBeNull();
+  });
+
   it("accepts the briefing event only with the reserved thread id", () => {
     expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-1"}`))
       .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-1" });
@@ -100,6 +109,15 @@ describe("chatAlertCoordinator", () => {
     expect(calls.show).toEqual([]);
     expect(calls.open).toEqual([]);
     expect(calls.refresh).toEqual([BRIEFING_THREAD_ID, BRIEFING_THREAD_ID]);
+  });
+
+  it("hands failed and approval alerts to the shell as their own kinds", () => {
+    const { h, calls } = host();
+    const alerts = chatAlertCoordinator(h);
+    alerts.receive({ kind: "failed", thread: hex, id: "run-9" });
+    alerts.receive({ kind: "approval", thread: hex, id: "req-9" });
+    expect(calls.show).toEqual(["failed", "approval"]);
+    expect(calls.refresh).toEqual([hex, hex]);
   });
 
   it("hands the briefing kind to the shell so it picks the fixed briefing copy", () => {

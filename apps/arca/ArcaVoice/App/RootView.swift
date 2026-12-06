@@ -17,7 +17,11 @@ struct RootView: View {
     @State private var phoneRelay = PhoneRelay.shared
     @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
-    @State private var selectedTab: ArcaPhoneTab = .chat
+    /// Cold launch reopens the tab left last; the first launch is Chat (PhoneLastSpot).
+    @State private var selectedTab: ArcaPhoneTab = PhoneLaunch.restoreTab()
+    @State private var macLink = PhoneMacLink.shared
+    @State private var showWorld = false
+    @State private var showSettings = false
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
     @State private var toasts: [ArcaToast] = []
@@ -32,25 +36,26 @@ struct RootView: View {
         GeometryReader { geometry in
             TabView(selection: $selectedTab) {
                 Tab(value: ArcaPhoneTab.chat) {
-                    ChatTabView(fallbackDraft: $iPhoneChatDraft).analyticsScreen("채팅")
+                    ChatTabView(fallbackDraft: $iPhoneChatDraft, onWorld: { showWorld = true },
+                                onSettings: { showSettings = true }).analyticsScreen("채팅")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
-                Tab(value: ArcaPhoneTab.library) {
+                Tab(value: ArcaPhoneTab.memory) {
                     LibraryTabView().analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("라이브러리", "Library"), image: "TabLibrary") }
+                } label: { Label(ArcaPhoneTab.memory.title, image: "TabMemory") }
                 Tab(value: ArcaPhoneTab.actions) {
                     TaskListView().analyticsScreen("할 일")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("액션", "Actions"), image: "TabTasks") }
-                Tab(value: ArcaPhoneTab.profile) {
-                    ProfileTabView().analyticsScreen("프로필")
+                } label: { Label(ArcaPhoneTab.actions.title, image: "TabActions") }
+                Tab(value: ArcaPhoneTab.connect) {
+                    ProfileTabView(mode: .connect).analyticsScreen("연결")
                         .toolbar(.hidden, for: .tabBar)
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
-                } label: { Label(L("프로필", "Profile"), image: "TabProfile") }
+                } label: { Label(ArcaPhoneTab.connect.title, image: "TabConnect") }
             }
             .overlay(alignment: .bottom) {
                 GeometryReader { _ in
@@ -71,24 +76,58 @@ struct RootView: View {
         }
         .background(ArcaTheme.bg).tint(ArcaTheme.o1)
         .environment(\.isReadingScreenshot, readingShot)
-        .sheet(item: $phoneRelay.destination) { route in
-            PhoneRelayChat(route: route) { draft in
-                selectedTab = .chat
-                iPhoneChatDraft = draft
+        // World sits under the drawer's nav like on the Mac; its prompts go to the open chat.
+        .sheet(isPresented: $showWorld) {
+            NavigationStack {
+                SkillsView { prompt in
+                    showWorld = false
+                    selectedTab = .chat
+                    iPhoneChatDraft = prompt
+                }
+                .navigationTitle(L("월드", "World"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("닫기", "Close")) { showWorld = false } } }
             }
-            .id(route.id)
         }
-        .task(id: relayAccount) { if !SidebarFixtureMode.isActive { await phoneRelay.refresh() } }
+        // Settings opens from the drawer's profile row (the Mac's bottom-left account row).
+        .fullScreenCover(isPresented: $showSettings) {
+            ProfileTabView(mode: .settings, onClose: { showSettings = false })
+        }
+        .task(id: relayAccount) {
+            if !SidebarFixtureMode.isActive { await phoneRelay.refresh() }
+        }
+        .onChange(of: relayAccount) { _, _ in macLink.reset(); macLink.start() }
+        .onChange(of: selectedTab) { _, tab in PhoneLastSpot.update { $0.tab = tab.rawValue } }
+        // A tapped notification opens that Mac thread in Chat.
+        .onChange(of: phoneRelay.destination) { _, route in
+            guard let route, let thread = route.thread else { return }
+            phoneRelay.destination = nil
+            selectedTab = .chat
+            macLink.open(macLink.threads.first { $0.id == thread } ?? RelayThread(id: thread, title: route.title ?? L("맥 대화", "Mac chat")))
+        }
+        // First launch lands on the Mac's main chat; later the Mac thread left open, unless the
+        // phone's own chat was. Offline, the last thread shows under the "not connected" banner.
+        .task(id: onboarded) {
+            guard onboarded, !SidebarFixtureMode.isActive else { return }
+            macLink.start()
+            let opensMac = PhoneLaunch.opensMac
+            await macLink.refresh()
+            guard opensMac, macLink.isLinked, !macLink.showsMac, phoneRelay.destination == nil, !phoneRelay.hasPendingRoute else { return }
+            macLink.openDefault()
+        }
         .fullScreenCover(isPresented: Binding(get: { !SidebarFixtureMode.isActive && !onboarded }, set: { _ in })) {
             OnboardingView { onboarded = true }
         }
         .task {
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-arcaOpenSettings") {
+                try? await Task.sleep(for: .seconds(1))
+                showSettings = true
+            }
             // `-arcaStartTab chat|tasks|library|profile` — Simulator screenshots.
             if let tab = UserDefaults.standard.string(forKey: "arcaStartTab") {
                 try? await Task.sleep(for: .seconds(2))
-                selectedTab = ["chat": .chat, "tasks": .actions, "actions": .actions,
-                               "profile": .profile, "library": .library, "home": .library][tab] ?? .chat
+                openPhonePlace(tab)
             }
             #endif
             #if DEBUG && targetEnvironment(simulator)
@@ -108,11 +147,16 @@ struct RootView: View {
             await AmbientOps.shared.harvest(context: modelContext)
         }
         .task(id: scenePhase) {
-            guard !SidebarFixtureMode.isActive, scenePhase == .active else { return }
+            guard !SidebarFixtureMode.isActive else { return }
+            guard scenePhase == .active else { if scenePhase == .background { macLink.stop() }; return }
+            if onboarded { macLink.start() }
+            NoteCenter.shared.scheduleSync()
             await NowCardSync.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
-            if !SidebarFixtureMode.isActive { Task { await phoneRelay.refresh(); await NowCardSync.refresh(reset: true) } }
+            if !SidebarFixtureMode.isActive {
+                Task { await phoneRelay.refresh(); await macLink.refresh(); await NowCardSync.refresh(reset: true) }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.userDidTakeScreenshotNotification)) { _ in
@@ -168,8 +212,13 @@ struct RootView: View {
         }
         .onOpenURL { url in
             if SyncCenter.shared.handlePairing(url) { return }
+            if ItemLinkRouter.shared.open(url) { return }
             services.pendingRoute = url.host ?? url.lastPathComponent
         }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = ItemLinkRouter.shared.open(url) }
+        }
+        .itemLinkHost()
         .syncSetupPresenter()
         .onChange(of: services.pendingRoute, initial: true) { _, route in
             guard let route else { return }
@@ -180,18 +229,17 @@ struct RootView: View {
                 selectedTab = .chat
                 services.voiceTurnRequested = true
             case "record":
-                selectedTab = .library
+                selectedTab = .memory
                 if coordinator.phase == .idle { services.startRecording() }
             case "stop":
                 services.stopRecording()
             case "chat":
                 selectedTab = .chat
-            case "home", "library":
-                selectedTab = .library
-            case "tasks", "actions":
-                selectedTab = .actions
-            case "profile":
-                selectedTab = .profile
+            case "newnote":
+                selectedTab = .memory
+                NoteCenter.shared.newNote()
+            case "home", "library", "memory", "tasks", "actions", "profile", "settings", "insights", "connect", "world":
+                openPhonePlace(route)
             case "context":
                 // The share extension just deep-linked us open — present the
                 // shared item's action sheet immediately.
@@ -218,8 +266,13 @@ struct RootView: View {
             // Shortcuts/Raycast and the ARCA Test verification harness drive
             // the core loop without touching the UI.
             .syncSetupPresenter()
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL { _ = ItemLinkRouter.shared.open(url) }
+            }
+            .itemLinkHost()
             .onOpenURL { url in
                 if SyncCenter.shared.handlePairing(url) { return }
+                if ItemLinkRouter.shared.open(url) { return }
                 switch url.host ?? url.lastPathComponent {
                 case "record":
                     if coordinator.phase == .idle { services.startRecording() }
@@ -247,6 +300,19 @@ struct RootView: View {
 
     #if os(iOS)
     // MARK: - Screenshot flow
+
+    /// The four tabs, World (from the drawer) and Settings (from the profile row).
+    private func openPhonePlace(_ route: String) {
+        switch PhoneRoute.resolve(route) {
+        case .tab(let tab):
+            selectedTab = ArcaPhoneTab(rawValue: tab.rawValue) ?? .chat
+        case .world:
+            selectedTab = .chat
+            showWorld = true
+        case .settings:
+            showSettings = true
+        }
+    }
 
     private func toastBottomPadding(in geometry: GeometryProxy,
                                     composerBounds: Anchor<CGRect>?) -> CGFloat {

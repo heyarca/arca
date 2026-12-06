@@ -71,12 +71,16 @@ final class ArcaTapSweepTests: XCTestCase {
 
     func testEmptyChatOpensEnglishActionButtonGuide() {
         tap(app.buttons["action-button-setup"])
-        XCTAssertTrue(app.staticTexts["Call Arca with the Action Button"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Get the shortcut"].exists)
+        XCTAssertTrue(app.staticTexts["Record with the Action Button"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Open Settings"].exists)
-        let voiceOverGuide = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Swipe to Shortcut, then tap Choose a Shortcut")).firstMatch
-        XCTAssertTrue(voiceOverGuide.exists)
+        let guide = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                        "Swipe to Shortcut, then tap Choose a Shortcut", "choose Arca Record")).firstMatch
+        XCTAssertTrue(guide.exists)
+        XCTAssertFalse(app.buttons["Get the shortcut"].exists)
+        app.buttons["I’ve set it up"].tap()
+        XCTAssertTrue(app.staticTexts["Record with the Action Button"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["action-button-setup"].exists)
     }
 
     func testRepliesNoticeOpensActions() {
@@ -195,8 +199,8 @@ final class ArcaTapSweepTests: XCTestCase {
         XCTAssertFalse(Self.macOnlyRecordingMarkers.contains(where: message.contains), message)
     }
 
-    func testProfileAndActionsTabsReturnToChat() {
-        tap(app.buttons["tab-profile"])
+    func testConnectAndActionsTabsReturnToChat() {
+        tap(app.buttons["tab-connect"])
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
         tap(app.buttons["tab-actions"])
         tap(app.buttons["Add a task"])
@@ -208,6 +212,28 @@ final class ArcaTapSweepTests: XCTestCase {
 }
 
 final class ArcaLibrarySearchUITests: XCTestCase {
+    func testLargeLibraryOpensFirstPageAndFindsOldestRecording() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaFixtureLargeLibrary"]
+        app.launch()
+        let memory = app.buttons["tab-library"]
+        XCTAssertTrue(memory.waitForExistence(timeout: 8))
+        let newest = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "#1999#")).firstMatch
+        let clock = ContinuousClock.now
+        memory.tap()
+        XCTAssertTrue(newest.waitForExistence(timeout: 5))
+        let measurement = XCTAttachment(string: "Memory tap to first recording in accessibility tree: \(clock.duration(to: .now))")
+        measurement.lifetime = .keepAlways
+        add(measurement)
+        let oldest = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "#0#")).firstMatch
+        XCTAssertFalse(oldest.exists)
+        app.buttons["Search recordings"].tap()
+        app.textFields["Search recordings"].typeText("#0#")
+        XCTAssertTrue(oldest.waitForExistence(timeout: 5))
+        oldest.tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
+    }
+
     func testSummaryMatchAndClearingSearch() {
         let app = XCUIApplication()
         app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english", "-arcaLibraryPreview", "list"]
@@ -290,7 +316,10 @@ final class ArcaLibrarySearchUITests: XCTestCase {
 
         app.textFields["Search recordings"].typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        app.buttons["tab-profile"].tap()
+        // Settings: the drawer's profile row.
+        app.buttons["tab-chat"].tap()
+        app.buttons["Conversations"].tap()
+        app.buttons["drawer-settings"].tap()
         let voice = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Your voice")).firstMatch
         for _ in 0..<6 where !voice.isHittable { app.swipeUp() }
         XCTAssertTrue(voice.isHittable)

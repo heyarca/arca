@@ -18,22 +18,22 @@ const DEVICE: &str = "desktop-memory";
 const ORIGIN: &str = "desktop";
 const EXTRACTOR: &str = "desktop-chat-extract-v1";
 
-fn hash(text: &str) -> String {
+pub(super) fn hash(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn commit(op: &str, key: &str) -> Commit {
+pub(super) fn commit(op: &str, key: &str) -> Commit {
     let id = hash(key);
     Commit::new(DEVICE, format!("{op}:{id}"), id)
 }
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
-fn local_timezone() -> String {
+pub(super) fn local_timezone() -> String {
     std::fs::read_link("/etc/localtime")
         .ok()
         .and_then(|p| {
@@ -42,7 +42,7 @@ fn local_timezone() -> String {
         })
         .unwrap_or_else(|| "UTC".into())
 }
-fn brain_err(e: BrainError) -> Failure {
+pub(super) fn brain_err(e: BrainError) -> Failure {
     eprintln!("Arca memory: {e}");
     Failure("memory store failed")
 }
@@ -50,13 +50,18 @@ fn brain_err(e: BrainError) -> Failure {
 pub(super) struct Memory {
     pub store: BrainStore,
     pub owner: String,
+    /// The entity that owes the user every ask they give in chat (`asks.rs`).
+    pub arca: String,
+    pub asks: super::asks::Notebook,
     /// Local meetings (`<profile>/meetings/<id>/meeting.json`), for episode titles.
     meetings: PathBuf,
     biography: PathBuf,
     /// Serialize extraction and day-summary requests on the selected subscription.
-    extracting: Mutex<()>,
+    pub(super) extracting: Mutex<()>,
     executing: Mutex<()>,
     thread_file: PathBuf,
+    /// Notes written in Memory waiting to be sorted (`notes.rs`).
+    pub(super) notes: Arc<super::notes::Queue>,
 }
 
 /// What the extraction pass returns for one chat turn.
@@ -137,7 +142,7 @@ pub(super) enum GestureOutcome {
     NeedsRun,
 }
 
-fn span_of(body: &str, quote: &str) -> SourceSpan {
+pub(super) fn span_of(body: &str, quote: &str) -> SourceSpan {
     match (!quote.trim().is_empty())
         .then(|| body.find(quote))
         .flatten()
@@ -173,15 +178,32 @@ impl Memory {
             .create_entity(&commit("owner", "me"), EntityKind::Person, "Me")?
             .value
             .id;
+        // A topic, not a person: Arca never shows up among the people you met.
+        let arca = store
+            .create_entity(
+                &commit("entity", "agent\u{1f}arca"),
+                EntityKind::Topic,
+                "Arca",
+            )?
+            .value
+            .id;
         let profile = thread_file.parent().map(PathBuf::from).unwrap_or_default();
+        // A profile at the file system root (tests) keeps its notebook in memory only.
+        let notebook = match profile.file_name() {
+            Some(_) => profile.join("asks.json"),
+            None => PathBuf::new(),
+        };
         Ok(Self {
             store,
             owner,
+            arca,
+            asks: super::asks::Notebook::open(notebook),
             meetings: profile.join("meetings"),
             biography: profile.join("biography"),
             extracting: Mutex::new(()),
             executing: Mutex::new(()),
             thread_file,
+            notes: Default::default(),
         })
     }
 
@@ -734,18 +756,82 @@ TURN>>>"#,
                "quote": quote, "before": before, "after": after})
     }
 
-    fn promise_json(&self, p: &Promise) -> Value {
-        let projects: Vec<String> = self
+    pub(super) fn promise_json(&self, p: &Promise) -> Value {
+        self.promise_json_cached(p, &mut std::collections::HashMap::new())
+    }
+
+    /// Promises as page rows. Meeting transcripts are read once per call.
+    fn promises_json<'a>(&self, ps: impl IntoIterator<Item = &'a Promise>) -> Vec<Value> {
+        let mut transcripts = std::collections::HashMap::new();
+        ps.into_iter()
+            .map(|p| self.promise_json_cached(p, &mut transcripts))
+            .collect()
+    }
+
+    fn promise_json_cached(
+        &self,
+        p: &Promise,
+        transcripts: &mut std::collections::HashMap<String, Option<Value>>,
+    ) -> Value {
+        let mut projects: Vec<Entity> = self
             .store
             .event_entities(&p.source_event_id)
             .unwrap_or_default()
             .into_iter()
             .filter(|e| e.kind == EntityKind::Project)
-            .map(|e| e.id)
             .collect();
+        // A meeting is linked to every project said anywhere in it, but a
+        // promise belongs only to the projects said where it was made. Keep
+        // the ones named in the cited transcript span; if that span cannot
+        // be read, keep none rather than guess.
+        if let SourceSpan::Audio { start_ms, end_ms } = p.source_span
+            && !projects.is_empty()
+        {
+            let said = self.meeting_words(&p.source_event_id, start_ms, end_ms, transcripts);
+            projects.retain(|e| said.as_deref().is_some_and(|t| says(t, &e.display_name)));
+        }
+        let projects: Vec<String> = projects.into_iter().map(|e| e.id).collect();
         json!({"id": p.id, "projectIds": projects, "promisorId": p.promisor_id, "beneficiaryId": p.beneficiary_id, "action": p.action,
-               "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone,
+               "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone, "snoozeUntil": p.snooze_until,
                "source": self.source(&p.source_event_id, &p.source_span)})
+    }
+
+    /// The words of the one transcript segment cited by `start_ms..=end_ms`
+    /// in a local meeting. A meeting promise cites exactly the segment it was
+    /// said in; if any other segment overlaps that span, none is chosen. The
+    /// saved transcript is parsed once per meeting.
+    fn meeting_words(
+        &self,
+        event_id: &str,
+        start_ms: i64,
+        end_ms: i64,
+        transcripts: &mut std::collections::HashMap<String, Option<Value>>,
+    ) -> Option<String> {
+        let event = self.store.get_event(event_id).ok()?;
+        let id = event.source_ref["meetingId"].as_str()?.to_owned();
+        let m = transcripts
+            .entry(id)
+            .or_insert_with_key(|id| {
+                let path = self.meetings.join(id).join("meeting.json");
+                serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+            })
+            .as_ref()?;
+        // Every segment that shares any time with the span. Exactly one, lying
+        // within it, is the cited one; when another channel talks over it the
+        // promise cannot be tied to either one's words, so none is chosen.
+        let mut heard = m["segments"].as_array()?.iter().filter(|s| {
+            s["startMs"].as_i64().is_some_and(|s| s < end_ms)
+                && s["endMs"].as_i64().is_some_and(|e| e > start_ms)
+        });
+        match (heard.next(), heard.next()) {
+            (Some(only), None)
+                if only["startMs"].as_i64().is_some_and(|s| s >= start_ms)
+                    && only["endMs"].as_i64().is_some_and(|e| e <= end_ms) =>
+            {
+                only["text"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        }
     }
 
     fn claim_source(&self, c: &Claim) -> Vec<Value> {
@@ -786,7 +872,7 @@ TURN>>>"#,
         let entries: Vec<Value> = index
             .entries
             .iter()
-            .filter(|e| e.entity.id != self.owner)
+            .filter(|e| e.entity.id != self.owner && e.entity.id != self.arca)
             .map(|e| json!({"id": e.entity.id, "kind": e.entity.kind.as_str(), "name": e.entity.display_name,
                             "lastAt": e.last_interaction_at, "role": e.role,
                             "org": e.org.as_ref().map(|o| json!({"id": o.id, "name": o.display_name}))}))
@@ -800,9 +886,13 @@ TURN>>>"#,
                 v
             })
             .collect();
+        // Chat asks Arca owes live in the chat checklist and Quests, not among people's promises.
+        let promises =
+            self.promises_json(index.promises.iter().filter(|p| p.promisor_id != self.arca));
         Ok(json!({"ownerId": self.owner, "entries": entries,
-                  "memoryCount": index.claim_count + index.promises.len() as i64,
-                  "promises": index.promises.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
+                  "memoryCount": index.claim_count + promises.len() as i64,
+                  "promises": promises,
+
                   "decisions": decisions}))
     }
 
@@ -832,8 +922,8 @@ TURN>>>"#,
             json!({"entity": {"id": d.entity.id, "kind": d.entity.kind.as_str(), "name": d.entity.display_name},
                   "facts": d.facts.iter().map(|c| self.claim_json(c)).collect::<Vec<_>>(),
                   "history": history,
-                  "owedBy": d.open_promises_as_promisor.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
-                  "owedTo": d.open_promises_as_beneficiary.iter().map(|p| self.promise_json(p)).collect::<Vec<_>>(),
+                  "owedBy": self.promises_json(&d.open_promises_as_promisor),
+                  "owedTo": self.promises_json(&d.open_promises_as_beneficiary),
                   "events": events, "links": links}),
         )
     }
@@ -860,7 +950,7 @@ TURN>>>"#,
             ),
         };
         json!({"eventId": e.id, "channel": e.channel.as_str(), "occurredAt": e.occurred_at,
-               "threadId": e.source_ref["threadId"], "meetingId": meeting_id, "title": title,
+               "threadId": e.source_ref["threadId"], "meetingId": meeting_id, "noteId": e.source_ref["noteId"], "title": title,
                "durationMs": duration, "tldr": tldr})
     }
 
@@ -899,7 +989,8 @@ TURN>>>"#,
         limit: i64,
     ) -> std::result::Result<Value, BrainError> {
         let index = self.store.memory_index()?;
-        let ledger = self.store.list_promises(None)?;
+        let mut ledger = self.store.list_promises(None)?;
+        ledger.retain(|p| p.promisor_id != self.arca);
         let mut days = Vec::new();
         let page = self.store.activity_days(offset, timezone, before, limit)?;
         let event_ids = page
@@ -907,7 +998,11 @@ TURN>>>"#,
             .flat_map(|(_, events)| events.iter().map(|e| e.id.as_str()))
             .collect::<Vec<_>>();
         let links = self.store.activity_links(&event_ids)?;
-        for (day, events) in page {
+        for (day, mut events) in page {
+            events.retain(|e| !super::asks::bookkeeping(e));
+            if events.is_empty() {
+                continue;
+            }
             let ids: std::collections::BTreeSet<&str> =
                 events.iter().map(|e| e.id.as_str()).collect();
             let mut people = std::collections::BTreeMap::new();
@@ -928,15 +1023,15 @@ TURN>>>"#,
                     person(linked);
                 }
             }
-            let promises: Vec<Value> = ledger
-                .iter()
-                .filter(|p| ids.contains(p.source_event_id.as_str()))
-                .inspect(|p| {
-                    person(&p.promisor_id);
-                    person(&p.beneficiary_id);
-                })
-                .map(|p| self.promise_json(p))
-                .collect();
+            let promises: Vec<Value> = self.promises_json(
+                ledger
+                    .iter()
+                    .filter(|p| ids.contains(p.source_event_id.as_str()))
+                    .inspect(|p| {
+                        person(&p.promisor_id);
+                        person(&p.beneficiary_id);
+                    }),
+            );
             let decision_ids: std::collections::HashSet<&String> = ids
                 .iter()
                 .filter_map(|id| links.claims.get(*id))
@@ -977,7 +1072,7 @@ TURN>>>"#,
         lang: &str,
     ) -> std::result::Result<Option<(String, String)>, BrainError> {
         let next = next_day(day);
-        let Some((_, events)) = self
+        let Some((_, mut events)) = self
             .store
             .activity_days(offset, timezone, next.as_deref(), 1)?
             .into_iter()
@@ -985,6 +1080,10 @@ TURN>>>"#,
         else {
             return Ok(None);
         };
+        events.retain(|e| !super::asks::bookkeeping(e));
+        if events.is_empty() {
+            return Ok(None);
+        }
         let episodes: Vec<_> = events.iter().map(|e| self.episode_json(e)).collect();
         let key = day_key(&events, &episodes);
         let current = std::fs::read(self.day_file(day, lang))
@@ -1035,9 +1134,19 @@ TURN>>>"#,
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
-        let claims: Vec<Value> = self
-            .store
-            .search_claims(q)?
+        let indexed = self.store.search(q)?.claims;
+        let substring = self.store.search_claims(q)?;
+        let mut claims = indexed;
+        let mut seen = claims
+            .iter()
+            .map(|claim| claim.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        claims.extend(
+            substring
+                .into_iter()
+                .filter(|claim| seen.insert(claim.id.clone())),
+        );
+        let claims: Vec<Value> = claims
             .iter()
             .filter(|c| {
                 matches!(
@@ -1109,6 +1218,106 @@ mod clip_tests {
     }
 }
 
+/// Korean particles and copula endings that may follow a name with no space
+/// ("파일럿에서", "파일럿이에요"). After a Hangul name the rest of the word must
+/// be one of these, optionally followed by one of `THEN` ("파일럿에서도").
+/// Anything else makes a longer word ("파일럿프로젝트", "파일럿가요"), which is
+/// not the name.
+// Particles that attach to a noun. Only ones that do not also end common
+// longer words are kept: a one-syllable suffix such as 이, 가, 로, 과, 와, 도,
+// 만 or 랑 is often part of another noun (고양이, 전문가, 전기로 "furnace",
+// 전기과 "department", 기도, 기만), so a name followed by one of those is not
+// counted. That misses some real mentions ("파일럿이", "파일럿도") but never
+// invents one. 에 and 의 also end nouns (아틀리에, 전문의). The one-syllable
+// case markers kept (은 는 을 를) and the
+// multi-syllable particles are grammatical endings, not noun syllables.
+const PARTICLES: &[&str] = &[
+    "입니다",
+    "에서",
+    "에게",
+    "한테",
+    "께서",
+    "으로",
+    "하고",
+    "까지",
+    "부터",
+    "처럼",
+    "보다",
+    "은",
+    "는",
+    "을",
+    "를",
+];
+const THEN: &[&str] = &["도", "는", "은", "만", "의"];
+
+/// Whether `c` continues a word. Only whitespace and punctuation end one;
+/// anything else (a letter, a digit, a combining mark in any script such as
+/// a decomposed "e\u{301}" or the Devanagari vowel sign in "रामा", conjoining
+/// jamo, a joiner) belongs to the word, so an unknown character never lets a
+/// name match inside a longer word.
+fn word_char(c: char) -> bool {
+    !(c.is_whitespace()
+        || c.is_ascii_punctuation()
+        || matches!(c,
+            '\u{2010}'..='\u{2027}'
+            | '\u{2030}'..='\u{205e}'
+            | '\u{3001}'..='\u{3003}'
+            | '\u{3008}'..='\u{3011}'
+            | '\u{3014}'..='\u{301f}'
+            | '\u{ff01}'..='\u{ff0f}'
+            | '\u{ff1a}'..='\u{ff20}'
+            | '\u{ff3b}'..='\u{ff40}'
+            | '\u{ff5b}'..='\u{ff65}'
+            | '\u{00a1}'..='\u{00bf}'
+            | '\u{0964}'..='\u{0965}'
+            | '\u{00d7}'
+            | '\u{00f7}'))
+}
+
+/// Whether the word `rest` begins (up to the next non-Hangul character, which
+/// must not be a letter or digit) is a particle, optionally followed by one
+/// of `THEN`.
+fn particles_only(rest: &str) -> bool {
+    let hangul = |c: char| ('\u{ac00}'..='\u{d7a3}').contains(&c);
+    let word = rest.split(|c: char| !hangul(c)).next().unwrap_or("");
+    // The word must end after the particle ("파일럿에서2" is not the name).
+    if rest[word.len()..].chars().next().is_some_and(word_char) {
+        return false;
+    }
+    PARTICLES.iter().any(|p| {
+        word.strip_prefix(p)
+            .is_some_and(|r| r.is_empty() || THEN.contains(&r))
+    })
+}
+
+/// Whether `name` is said in `text` as a word: not inside a longer word
+/// ("Pilot" is not in "autopilot" or "pilots"). A Hangul name may be followed
+/// by Korean particles, since they attach to the noun ("파일럿에서").
+pub(super) fn says(text: &str, name: &str) -> bool {
+    said(&text.to_lowercase(), &name.trim().to_lowercase())
+}
+
+/// `says` for text and name already lowercased and trimmed.
+pub(super) fn said(text: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let hangul = |c: char| ('\u{ac00}'..='\u{d7a3}').contains(&c);
+    let last = name.chars().last().unwrap_or(' ');
+    // A name of one or two characters ("X", "봄", "전문") counts only as a
+    // standalone token: Korean builds longer nouns by adding one syllable to a
+    // two-syllable one (전문의, 전문가, 전기로, 고양이), so what follows it is
+    // too often part of another word rather than a particle.
+    let short = name.chars().count() < 3;
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let rest = &text[at + name.len()..];
+        before.is_none_or(|c| !word_char(c))
+            && rest.chars().next().is_none_or(|c| {
+                !word_char(c) || (!short && hangul(last) && hangul(c) && particles_only(rest))
+            })
+    })
+}
 fn head(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
@@ -1339,7 +1548,8 @@ async fn execute(s: &App, g: &Gesture, context: &str) -> Result<GestureOutcome> 
         if let Ok(mut stream) = rpc
             .subscribe_thread(arca_t3::ThreadId::new(&id), Some(0), true)
             .await
-            && let Ok(last) = turns::follow(&rpc, &mut stream, &id, &mid, None, true, true).await
+            && let Ok(last) =
+                turns::follow(&rpc, &mut stream, &id, &mid, None, true, true, false).await
         {
             after_turn(
                 app,
@@ -1705,6 +1915,12 @@ mod tests {
         assert_eq!(
             m.search_json("evening").unwrap()["claims"][0]["value"],
             "Hana Kim prefers evening calls"
+        );
+        let korean = highlight("remember", "cmd-ko", "민성은 저녁 회의를 선호한다");
+        done(m.gesture(&korean).unwrap());
+        assert_eq!(
+            m.search_json("저녁 회의에서").unwrap()["claims"][0]["value"],
+            "민성은 저녁 회의를 선호한다"
         );
     }
 

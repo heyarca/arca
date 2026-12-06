@@ -89,8 +89,18 @@ pub(super) async fn request(State(s): State<App>, request: Request, next: Next) 
     next.run(request).await
 }
 
-pub(super) async fn relay_request(State(s): State<App>, request: Request, next: Next) -> Response {
+/// Marks a request as come from the phone relay. An extension, not a header: only this layer,
+/// which wraps the in-process relay router, can set it.
+#[derive(Clone, Copy)]
+pub(super) struct FromPhone;
+
+pub(super) async fn relay_request(
+    State(s): State<App>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let _activity = s.idle.track();
+    request.extensions_mut().insert(FromPhone);
     next.run(request).await
 }
 
@@ -116,10 +126,10 @@ async fn stop_if_idle(s: &Service, timeout: Duration) -> Result<()> {
     let Ok(mut slot) = s.engine.try_lock() else {
         return Ok(());
     };
-    let Some(engine) = slot.as_mut() else {
+    let Some(engine) = slot.as_ref() else {
         return Ok(());
     };
-    if !engine.alive() {
+    if !s.engine_child.alive().await {
         *slot = None;
         return Ok(());
     }
@@ -145,16 +155,16 @@ async fn stop_if_idle(s: &Service, timeout: Duration) -> Result<()> {
     if s.idle.catalog().is_none() {
         s.idle.save_catalog(&catalog(&engine.rpc).await?);
     }
-    let stopped = {
+    {
         // Requests can arrive during the checks above. Commit the stop under the
         // same lock used to admit them, then keep the engine slot locked until exit.
         let usage = s.idle.state.lock().unwrap();
         if !usage.should_check(timeout) {
             return Ok(());
         }
-        slot.take().unwrap()
-    };
-    stopped.stop().await?;
+        *slot = None;
+    }
+    s.engine_child.stop().await?;
     eprintln!("Arca engine stopped after chat idle timeout");
     Ok(())
 }

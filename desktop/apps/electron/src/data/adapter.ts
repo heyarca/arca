@@ -16,9 +16,8 @@ import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
-import { electronBriefings } from "./electronData";
 import { electronBrowserData } from "./electronBrowser";
-import { electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
+import { electronAgentSkillLinks, electronBriefings, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
 
@@ -32,6 +31,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// device credential the main process stores under userData; it crosses only
 /// as an opaque string.
 export interface ArcaElectronBridge {
+  appInfo?: ArcaBridge["appInfo"];
   snapshots?: ArcaBridge["snapshots"];
   chatAlerts?: ArcaBridge["chatAlerts"];
   speak?: ArcaBridge["speak"];
@@ -52,7 +52,10 @@ export interface ArcaElectronBridge {
   microphoneAccess?: ArcaBridge["microphoneAccess"];
   notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
+  revealProject?: ArcaBridge["revealProject"];
   shareText?: ArcaBridge["shareText"];
+  printPdf?: ArcaBridge["printPdf"];
+  system?: ArcaBridge["system"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -92,6 +95,7 @@ export async function createElectronRuntime(
   config?: { cloudOrigin?: string },
 ): Promise<ElectronRuntime> {
   const resolved = bridgeOf(bridge);
+  const appInfo = await resolved.appInfo?.().catch(() => undefined);
   const snapshots = resolved.snapshots;
   const snapshotStatus = snapshots?.status().catch(() => null);
   const endpoint = await resolved.harnessEndpoint();
@@ -136,17 +140,28 @@ export async function createElectronRuntime(
   });
   const client = createClient(daemonBaseUrl);
   const local = endpoint.chatBaseUrl ? createClient(endpoint.chatBaseUrl) : null;
+  const desktop = electronDesktopData({
+    client: local ?? client,
+    baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
+    signIn,
+    shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
+    clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
+  });
   const built: ElectronRuntime = {
     signIn,
     data: {
-      ...electronDesktopData({
-        client: local ?? client,
-        baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
-        signIn,
-        shell: { loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, shareText: resolved.shareText },
-        clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
-      }),
+      ...desktop,
+      // The Settings routes exist only on the bundled private-chat daemon.
+      ...(local ? {} : { admin: undefined }),
+      ...(appInfo ? { appInfo } : {}),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
+      async dispatchGesture(request) {
+        const receipt = await desktop.dispatchGesture!(request);
+        if (request.kind === "highlight" && request.action !== "execute" && receipt.status !== "rejected" && receipt.memoryRef) {
+          await resolved.notes?.saveHighlight?.(receipt.memoryRef, request.target.quote);
+        }
+        return receipt;
+      },
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
@@ -177,11 +192,13 @@ export async function createElectronRuntime(
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
-      ...(local ? { localMeetings: localMeetings(local) } : {}),
-      // Briefings live in the bundled private-chat daemon's own store: the
-      // capability attaches only when that endpoint exists, and a configured
-      // general daemon without it answers real errors (no 404 probing).
-      ...(local ? { briefings: electronBriefings(local) } : {}),
+      ...(local ? { localMeetings: localMeetings(local, endpoint.chatBaseUrl),
+        importT3Providers: () => local.json<{ imported: string[]; attention?: { name: string; reason: string }[] }>("POST", "/v3/chat/providers/t3/import", {}),
+      } : {}),
+      // Briefings and project skill links are private-chat routes. Do not
+      // advertise the capabilities on a configured-only daemon or probe it.
+      ...(local ? { briefings: electronBriefings(local), agentSkillLinks: electronAgentSkillLinks(local) } : {}),
+
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
     recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess) : electronRecordingData,

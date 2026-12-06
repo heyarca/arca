@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { ChatProvider, DesktopData } from "../data/contract";
+import type { ChatAsk, ChatProvider, DesktopData } from "../data/contract";
 import { nativeHarnessData } from "../data/harness";
 import type { HarnessData, RunListItem, RunState } from "../data/harness";
 import { hasMemory, isOverdue, openOwnerPromises } from "../data/memory";
@@ -53,6 +53,7 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [runs, setRuns] = useState<RunListItem[] | "error" | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [asks, setAsks] = useState<ChatAsk[]>([]);
   const { loadThreads } = chat;
   useEffect(() => {
     if (!open) return;
@@ -78,6 +79,16 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
     const stop = pollWhileVisible(() => { void load(); }, 10000);
     return () => { current = false; stop(); };
   }, [open, harness, attempt]);
+  // What the person asked Arca in chat and is still open, a due date first.
+  useEffect(() => {
+    const read = data.listOpenAsks;
+    if (!open || !read) return;
+    let current = true;
+    const stop = pollWhileVisible(() => {
+      void read().then(rows => { if (current) setAsks(rows); }, () => { if (current) console.warn("Arca Quests could not read the open asks."); });
+    }, 10000);
+    return () => { current = false; stop(); };
+  }, [data, open]);
   useEffect(() => {
     const list = data.listChatProviders;
     if (!open || !list) return;
@@ -127,7 +138,7 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
   if (!open) {
     return <section className="quest-panel" data-open="false" aria-label={t("quests")}>
       <button type="button" className="quest-toggle" onClick={toggle} aria-expanded="false" aria-label={t("questShow")} title={t("questShow")}>
-        <Icon name="sidebarRight" />{count > 0 && <span className="quest-count">{count}</span>}
+        <Icon name="sidebarRight" />{count + asks.length > 0 && <span className="quest-count">{count + asks.length}</span>}
       </button>
     </section>;
   }
@@ -172,6 +183,15 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
         {memoryFailed && <p className="quest-note">{t("memoryUnavailable")}</p>}
         {runs === "error" && <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button>}
       </QuestSection>
+      {asks.length > 0 && <QuestSection title={t("questAsks")} count={asks.length}>
+        <ul className="quest-items">{asks.slice(0, 6).map(ask => <li key={ask.id}>
+          <button type="button" className="quest-item" onClick={() => onOpenChat(ask.threadId)}>
+            <span className="quest-check"><SwiftGlyph name={ask.overdue ? "alert" : "checklist"} /></span>
+            <span className="quest-item-text"><span className="quest-item-title">{ask.action}</span>
+              <span className="quest-item-meta" data-overdue={ask.overdue || undefined}>{t(ask.overdue ? "memoryOverdue" : "questAsksMeta")}</span></span>
+          </button>
+        </li>)}</ul>
+      </QuestSection>}
       <QuestSection title={t("questWorkers")} count={workers.length + threads.length}>
         {workers.length + threads.length === 0 ? runs === "error" ? null : <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>
           : <ul className="quest-items">

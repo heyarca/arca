@@ -4,7 +4,7 @@ import type { DaemonClient } from "./daemon";
 
 function choice() {
   const today = new Date();
-  const result = {
+  return {
     date: [
       today.getFullYear(),
       String(today.getMonth() + 1).padStart(2, "0"),
@@ -12,34 +12,33 @@ function choice() {
     ].join("-"),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  try {
-    const selected: unknown = JSON.parse(localStorage.getItem("arcaThreadModel:new") ?? "null");
-    if (
-      selected &&
-      typeof selected === "object" &&
-      "provider" in selected &&
-      typeof selected.provider === "string" &&
-      "model" in selected &&
-      typeof selected.model === "string"
-    )
-      return { ...result, provider: selected.provider, model: selected.model };
-  } catch {
-    /* A missing preference uses the engine's signed-in subscription. */
-  }
-  return result;
 }
-export function localMeetings(client: DaemonClient): LocalMeetings {
+export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeetings {
   const base = "/v3/meetings";
   return {
+    model: () => client.json("GET", base + "/model"),
+    setModel: (choice) => client.json("POST", base + "/model", choice),
     list: () => client.json("GET", base),
+    library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
+    redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
+    ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),
+    deleteSnapshots: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/snapshots/delete", {}); },
     import: (file) => client.upload(base + "/import?" + new URLSearchParams(Object.entries(choice())), file),
     automatic: async () => !(await client.json<{ disabled: boolean }>("GET", base + "/settings")).disabled,
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    share: {
+      state: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/share"),
+      approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),
+      settings: () => client.json("GET", base + "/sharing"),
+      setSettings: (settings) => client.json("POST", base + "/sharing", settings),
+      adopt: () => client.json("POST", base + "/sharing/adopt", {}),
+      slack: () => client.json("GET", base + "/sharing/slack"),
+    },
   };
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {

@@ -3,9 +3,9 @@
    flashes, wrench turns, flame flickers, face bounces or wobbles, pupils glance). It plays once
    for a fresh message and again on hover. Reduced motion shows the still glyph. */
 
-.arca-reaction { justify-self: end; margin-top: -20px; margin-inline-end: 10px; display: inline-grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); z-index: 1; }
-.reaction-glyph { width: 21px; height: 21px; overflow: visible; --reaction-light: #ffae8a; --reaction-ink: var(--dim); }
-.reaction-glyph .o { fill: var(--accent); }
+.arca-reaction { justify-self: end; margin-top: -6px; margin-inline-end: 10px; display: inline-grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); z-index: 1; }
+.reaction-glyph { width: 21px; height: 21px; overflow: visible; --reaction-light: color-mix(in srgb, var(--character-glow, var(--agent)), white 38%); --reaction-ink: var(--dim); }
+.reaction-glyph .o { fill: var(--character-glow, var(--agent)); }
 .reaction-glyph .l { fill: var(--reaction-light); }
 .reaction-glyph .w { fill: #fff; }
 .reaction-glyph .n { fill: var(--reaction-ink); }

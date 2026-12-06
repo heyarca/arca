@@ -45,6 +45,22 @@ pub(super) fn can_run(p: &Value) -> bool {
 }
 
 pub(super) fn subscription(p: &Value) -> bool {
+    let headers = std::env::var("ANTHROPIC_CUSTOM_HEADERS").ok();
+    let settings = headers.is_none().then(read_claude_custom_headers).flatten();
+    subscription_with_gateway_header(p, headers.as_deref().or(settings.as_deref()))
+}
+
+/// The Claude agent inherits this environment from its settings file. The harness daemon does
+/// not, so read only this one allow-list header from that file and never print its contents.
+fn read_claude_custom_headers() -> Option<String> {
+    let path = std::env::home_dir()?.join(".claude/settings.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    settings["env"]["ANTHROPIC_CUSTOM_HEADERS"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn subscription_with_gateway_header(p: &Value, custom_headers: Option<&str>) -> bool {
     if p["enabled"] != true
         || p["installed"] != true
         || p["auth"]["status"] != "authenticated"
@@ -66,9 +82,14 @@ pub(super) fn subscription(p: &Value) -> bool {
                         && p["usageLimits"]["unavailable"]["reason"] != "unsupported"))
         }
         Some("claudeAgent") if !p["auth"]["claudeSubscriptionRoute"].is_null() => {
-            p["auth"]["claudeSubscriptionRoute"] == "subscription"
-                && (p["auth"]["endpoint"].is_null()
-                    || p["auth"]["endpoint"] == "https://api.anthropic.com")
+            let route = p["auth"]["claudeSubscriptionRoute"].as_str().unwrap_or("");
+            let endpoint = p["auth"]["endpoint"].as_str();
+            let native = route == "subscription"
+                && (endpoint.is_none() || endpoint == Some("https://api.anthropic.com"));
+            let gateway = route == "customServer"
+                && endpoint.is_some_and(loopback_endpoint)
+                && custom_headers.is_some_and(gateway_subscription_header);
+            native || gateway
         }
         // Older engine catalogs only report a plan name. Keep their display behavior;
         // the toolless RPC requires a current engine and verifies its own snapshot.
@@ -101,7 +122,42 @@ pub(super) fn subscription(p: &Value) -> bool {
     }
 }
 
-/// The catalog rows with `subscription` set, so the first-run UI never queues a turn for an API-key route.
+fn loopback_endpoint(endpoint: &str) -> bool {
+    url::Url::parse(endpoint).ok().is_some_and(|url| {
+        url.host_str().is_some_and(|host| {
+            matches!(
+                host.trim_matches(['[', ']']),
+                "127.0.0.1" | "localhost" | "::1"
+            )
+        })
+    })
+}
+
+fn gateway_subscription_header(raw: &str) -> bool {
+    if serde_json::from_str::<Value>(raw)
+        .ok()
+        .is_some_and(|headers| headers["x-ai-gateway-subscription-only"].as_str() == Some("1"))
+    {
+        return true;
+    }
+    raw.lines().any(|line| {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        name.trim()
+            .eq_ignore_ascii_case("x-ai-gateway-subscription-only")
+            && value.trim() == "1"
+    })
+}
+
+pub(super) fn metered_model(model: &Value) -> bool {
+    model["name"]
+        .as_str()
+        .and_then(|name| name.rsplit_once('·'))
+        .is_some_and(|(_, route)| route.trim().eq_ignore_ascii_case("API"))
+}
+
+/// Adds the engine-authenticated subscription status to each provider.
 pub(super) fn mark_subscriptions(rows: &Value) -> Value {
     let mut rows = rows.clone();
     for p in rows.as_array_mut().into_iter().flatten() {
@@ -195,6 +251,48 @@ mod tests {
             assert_eq!(subscription(&p), allowed);
             assert!(can_run(&p));
         }
+    }
+
+    #[test]
+    fn loopback_custom_server_is_subscription_only_only_with_gateway_header() {
+        let p = json!({"driver":"claudeAgent","enabled":true,"installed":true,
+            "auth":{"status":"authenticated","type":"customEndpoint",
+                "claudeSubscriptionRoute":"customServer","endpoint":"http://127.0.0.1:8787"}});
+        assert!(!subscription_with_gateway_header(&p, None));
+        assert!(!subscription_with_gateway_header(&p, Some("{}")));
+        assert!(!subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"0"}"#)
+        ));
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1","authorization":"secret"}"#)
+        ));
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some("x-ai-gateway-token: redacted\nx-ai-gateway-subscription-only: 1")
+        ));
+    }
+
+    #[test]
+    fn gateway_subscription_requires_a_loopback_endpoint() {
+        let mut p = json!({"driver":"claudeAgent","enabled":true,"installed":true,
+            "auth":{"status":"authenticated","type":"customEndpoint",
+                "claudeSubscriptionRoute":"customServer","endpoint":"https://proxy.example"}});
+        assert!(!subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
+        p["auth"]["endpoint"] = json!("http://localhost:8787");
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
+        p["auth"]["endpoint"] = json!("http://[::1]:8787");
+        assert!(subscription_with_gateway_header(
+            &p,
+            Some(r#"{"x-ai-gateway-subscription-only":"1"}"#)
+        ));
     }
 
     #[test]

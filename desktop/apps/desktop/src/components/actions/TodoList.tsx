@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { locale } from "../../strings/catalog";
+import { useLanguage } from "../../strings/language";
+import { addDays, dueChip, GROUPS, groupTodos, localDay, snoozeTargets, weekEnd, type Todo, type TodoGroup } from "../../data/todos";
+import { ArcaPet } from "../ArcaPet";
+import { Icon } from "../Icon";
+
+/** How long a checked row waits, with Undo, before it is written. */
+export const UNDO_MS = 4000;
+const groupTitle = { overdue: "todoGroupOverdue", today: "todoGroupToday", week: "todoGroupWeek", later: "todoGroupLater", snoozed: "todoGroupSnoozed" } as const;
+
+type RowState = "checking" | "leaving";
+const dropKey = (rows: Record<string, RowState>, key: string) => Object.fromEntries(Object.entries(rows).filter(([k]) => k !== key));
+
+export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen }: {
+  todos: Todo[]; now: Date; loaded: boolean; unavailable: boolean; canAdd: boolean;
+  onComplete: (todo: Todo) => Promise<void>;
+  onSnooze: (todo: Todo, until: number | null) => Promise<void>;
+  onAdd: (text: string, dueLocalDate: string | null) => Promise<void>;
+  onOpen: (todo: Todo) => void;
+}) {
+  const { lang, t } = useLanguage();
+  const [rows, setRows] = useState<Record<string, RowState>>({});
+  const [failed, setFailed] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const timers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; todo: Todo }>());
+  const finish = useRef<(todo: Todo) => void>(() => {});
+  const grouped = useMemo(() => groupTodos(todos, now), [todos, now]);
+  const stateOf = useCallback((key: string) => rows[key], [rows]);
+
+  const commit = useCallback(async (todo: Todo) => {
+    timers.current.delete(todo.key);
+    setRows((r) => ({ ...r, [todo.key]: "leaving" }));
+    try { await onComplete(todo); }
+    catch {
+      setFailed(true);
+      setRows((r) => dropKey(r, todo.key));
+    }
+  }, [onComplete]);
+  finish.current = (todo) => { void commit(todo); };
+
+  const check = (todo: Todo) => {
+    setFailed(false);
+    setRows((r) => ({ ...r, [todo.key]: "checking" }));
+    const timer = setTimeout(() => finish.current(todo), UNDO_MS);
+    timers.current.set(todo.key, { timer, todo });
+  };
+  const undo = (todo: Todo) => {
+    const pending = timers.current.get(todo.key);
+    if (pending) clearTimeout(pending.timer);
+    timers.current.delete(todo.key);
+    setRows((r) => dropKey(r, todo.key));
+  };
+  // Leaving the screen with a check still waiting writes it now rather than dropping it.
+  useEffect(() => () => {
+    for (const { timer, todo } of timers.current.values()) { clearTimeout(timer); void onComplete(todo).catch(() => undefined); }
+    timers.current.clear();
+  }, [onComplete]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => { if (!(event.target as HTMLElement | null)?.closest?.(".todo-menu, .todo-more")) setMenu(null); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
+  }, [menu]);
+
+  const dateText = (day: string) => new Intl.DateTimeFormat(locale[lang], { month: "short", day: "numeric", weekday: "short" }).format(new Date(`${day}T00:00`));
+  const when = (time: number) => new Intl.DateTimeFormat(locale[lang], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(time));
+
+  const snooze = async (todo: Todo, until: number | null) => {
+    setMenu(null);
+    setFailed(false);
+    try { await onSnooze(todo, until); } catch { setFailed(true); }
+  };
+
+  function chips(todo: Todo) {
+    const chip = dueChip(todo, now);
+    const out: { key: string; text: string; tone?: "late" }[] = [];
+    if (todo.snoozeUntil !== null && todo.snoozeUntil > now.getTime()) out.push({ key: "snooze", text: t("todoSnoozedUntil").replace("{when}", when(todo.snoozeUntil)) });
+    else if (chip) {
+      const text = chip.kind === "late" ? (chip.days > 0 ? t("todoLateDays").replace("{count}", String(chip.days)) : t("todoLate"))
+        : chip.kind === "today" ? t("todoDueToday") : chip.kind === "tomorrow" ? t("todoDueTomorrow") : dateText(chip.day);
+      out.push({ key: "due", text, ...(chip.kind === "late" ? { tone: "late" as const } : {}) });
+    }
+    if (todo.kind === "ask") out.push({ key: "ask", text: t("todoFromArca") });
+    if (todo.person) out.push({ key: "person", text: t("todoForPerson").replace("{name}", todo.person) });
+    if (todo.note) out.push({ key: "note", text: todo.note });
+    return out;
+  }
+
+  const targets = snoozeTargets(now);
+  const total = todos.length;
+  const visibleGroups = GROUPS.filter((g) => grouped[g].length > 0);
+  return (
+    <div className="todos">
+      <header className="actions-head"><h2>{t("todosTitle")}</h2></header>
+      {canAdd && <QuickAdd now={now} onAdd={async (text, due) => { setFailed(false); try { await onAdd(text, due); return true; } catch { setFailed(true); return false; } }} />}
+      {failed && <p className="todo-error" role="alert">{t("todoFailed")}</p>}
+      {unavailable && <p className="todo-note" role="status">{t("todoUnavailable")}</p>}
+      {!loaded && !unavailable && <p className="todo-note" role="status">{t("loading")}</p>}
+      {loaded && !unavailable && total === 0 && <div className="todo-empty">
+        <ArcaPet size="empty" /><h3>{t("todoEmptyTitle")}</h3><p>{t("todoEmptyHint")}</p>
+      </div>}
+      {visibleGroups.map((group: TodoGroup) => {
+        const list = grouped[group];
+        const collapsed = group === "snoozed" && !showSnoozed;
+        const title = t(groupTitle[group]);
+        return <section key={group} className="todo-group" data-group={group} aria-label={t("todoListLabel").replace("{group}", title).replace("{count}", String(list.length))}>
+          {group === "snoozed"
+            ? <button type="button" className="todo-group-head todo-group-toggle" aria-expanded={showSnoozed} onClick={() => setShowSnoozed((v) => !v)}>
+              <span>{title}</span><span className="todo-count">{list.length}</span><Icon name="chevron" /></button>
+            : <h3 className="todo-group-head"><span>{title}</span><span className="todo-count">{list.length}</span></h3>}
+          {!collapsed && <ul className="todo-list">
+            {list.map((todo) => {
+              const state = stateOf(todo.key);
+              const canCheck = todo.kind !== "run";
+              return <li key={todo.key} className="todo-row" data-state={state} data-kind={todo.kind}>
+                <div className="todo-row-inner">
+                  {canCheck ? <button type="button" className="todo-check" aria-label={t("todoCheck").replace("{title}", todo.title)} aria-pressed={state === "checking" || undefined}
+                    disabled={state === "leaving"} onClick={() => (state === "checking" ? undo(todo) : check(todo))}>
+                    <span className="todo-ring" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6.5 12.5 3.8 3.8 7.2-8" /></svg></span>
+                  </button> : <span className="todo-run" aria-hidden="true"><Icon name="bolt" /></span>}
+                  <button type="button" className="todo-body" aria-label={t("todoOpenSource")} title={todo.quote ?? t("todoOpenSource")} onClick={() => onOpen(todo)}>
+                    <span className="todo-title">{todo.title}</span>
+                    {state === "checking" ? <span className="todo-meta"><span className="todo-chip" data-tone="done">{t("todoDoneNote")}</span></span>
+                      : <span className="todo-meta">{chips(todo).map((chip) => <span key={chip.key} className="todo-chip" data-tone={chip.tone}>{chip.text}</span>)}</span>}
+                  </button>
+                  {state === "checking" ? <button type="button" className="todo-undo" onClick={() => undo(todo)}>{t("todoUndo")}</button>
+                    : <button type="button" className="todo-more" aria-label={`${t("todoSnooze")}: ${todo.title}`} aria-haspopup="menu" aria-expanded={menu === todo.key}
+                      onClick={() => setMenu(menu === todo.key ? null : todo.key)}><Icon name="more" /></button>}
+                  {menu === todo.key && <div className="todo-menu" role="menu">
+                    {group === "snoozed" ? <button type="button" role="menuitem" onClick={() => void snooze(todo, null)}>{t("todoWake")}</button> : <>
+                      <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.tomorrow)}>{t("todoSnoozeTomorrow")}</button>
+                      <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.nextWeek)}>{t("todoSnoozeWeek")}</button>
+                      <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.nextMonth)}>{t("todoSnoozeMonth")}</button></>}
+                  </div>}
+                </div>
+              </li>;
+            })}
+          </ul>}
+        </section>;
+      })}
+    </div>
+  );
+}
+
+function QuickAdd({ now, onAdd }: { now: Date; onAdd: (text: string, due: string | null) => Promise<boolean> }) {
+  const { t } = useLanguage();
+  const [text, setText] = useState("");
+  const [due, setDue] = useState<"today" | "tomorrow" | "week" | "none">("none");
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = text.trim();
+    if (!value || busy) return;
+    const today = localDay(now);
+    const day = due === "today" ? today : due === "tomorrow" ? addDays(today, 1) : due === "week" ? weekEnd(today) : null;
+    setBusy(true);
+    const ok = await onAdd(value, day);
+    setBusy(false);
+    if (ok) setText("");
+  };
+  return <form className="todo-add" onSubmit={(event) => void submit(event)}>
+    <input value={text} maxLength={300} placeholder={t("todoAddPlaceholder")} aria-label={t("todoAddPlaceholder")} onChange={(event) => setText(event.target.value)} />
+    <select value={due} aria-label={t("todoDueLabel")} onChange={(event) => setDue(event.target.value as typeof due)}>
+      <option value="none">{t("todoDueNone")}</option><option value="today">{t("todoDueToday")}</option>
+      <option value="tomorrow">{t("todoDueTomorrow")}</option><option value="week">{t("todoDueWeek")}</option>
+    </select>
+    <button type="submit" className="todo-add-button" disabled={!text.trim() || busy}>{t("todoAdd")}</button>
+  </form>;
+}

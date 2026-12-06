@@ -9,7 +9,7 @@ import "../styles/account-sheet.css";
 
 // Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
 // This is the only way into Settings.
-export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenPeople }: {
+export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenPeople, skillProjectId }: {
   data: DesktopData;
   section: "profile" | "settings";
   signIn: ReturnType<typeof useSignIn>;
@@ -17,6 +17,7 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClo
   cloudProfile?: CloudProfile | null;
   onClose: () => void;
   onOpenPeople: () => void;
+  skillProjectId?: string;
 }) {
   const { t } = useLanguage();
   const panel = useRef<HTMLDivElement>(null);
@@ -35,7 +36,7 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClo
         <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <div className="account-sheet-body">
           <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
-            onOpenPeople={onOpenPeople} />
+            onOpenPeople={onOpenPeople} skillProjectId={skillProjectId} />
         </div>
       </div>
     </div>

@@ -5,14 +5,22 @@ from hashlib import sha1, sha256
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import struct
 import sys
+from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
 bootstrap = json.loads(sys.stdin.readline())
 profile = Path(bootstrap["t3Home"]).parent
 thread = "a" * 64
+
+
+def stall(phase):
+    if (profile / ("stall-" + phase)).exists():
+        (profile / ("waiting-" + phase)).write_text(str(os.getpid()))
+        Event().wait()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -32,6 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Upgrade") == "websocket":
             self.websocket()
         elif url.path == "/.well-known/t3/desktop-readiness":
+            stall("readiness")
             challenge = parse_qs(url.query)["challenge"][0]
             self.output(hmac.new(bootstrap["desktopReadinessSecret"].encode(),
                                  ("t3-desktop-readiness:" + challenge).encode(), sha256).hexdigest().encode())
@@ -63,7 +72,11 @@ class Handler(BaseHTTPRequestHandler):
                 terminals = [{"status": "running"}] if (profile / "pty").exists() else []
                 frame = {"_tag": "Chunk", "requestId": request["id"],
                          "values": [{"type": "snapshot", "terminals": terminals}]}
+            elif tag == "projects.ensureScratch":
+                frame = {"_tag": "Exit", "requestId": request["id"],
+                         "exit": {"_tag": "Success", "value": {"projectId": "scratch"}}}
             elif tag == "server.getConfig":
+                stall("catalog")
                 frame = {"_tag": "Exit", "requestId": request["id"],
                          "exit": {"_tag": "Success", "value": {"providers": [], "settings": {}}}}
             else:

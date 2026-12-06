@@ -1,9 +1,13 @@
 // The composer's `@` and `/` menus (T3 composerTrigger.ts, path and slash-command kinds).
 
-export type ComposerTrigger = { kind: "path" | "slash"; query: string; start: number; end: number };
+export type ComposerTrigger = { kind: "path" | "slash" | "skill"; query: string; start: number; end: number };
 /** Arca's own `/` commands. A command shows only where the chat gives it a handler. */
-export type BuiltinCommand = "new" | "clear-queue" | "terminal" | "diff" | "commit";
-export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear-queue", "terminal", "diff", "commit"];
+export type BuiltinCommand = "new" | "clear" | "model" | "usage-limits" | "clear-queue" | "terminal" | "diff" | "commit" | "agent-skills";
+export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear", "model", "usage-limits", "clear-queue", "terminal", "diff", "commit", "agent-skills"];
+/** `/new` leaves the chat, so it runs only when it is the whole draft. */
+export const isNavigationCommand = (id: BuiltinCommand) => id === "new";
+export const isStandaloneSlash = (text: string, trigger: ComposerTrigger) =>
+  trigger.kind === "slash" && text.slice(trigger.start, trigger.end) === text.trim();
 
 const space = (char: string | undefined) => char !== undefined && /\s/.test(char);
 
@@ -19,6 +23,8 @@ export function detectTrigger(text: string, cursor: number): ComposerTrigger | n
     if (/[/\\]/.test(text.slice(start + 1, wordEnd))) return null;
     return { kind: "slash", query: token.slice(1), start, end };
   }
+  // `$name` picks a skill; a price like "$5" has no letters first and stays text.
+  if (/^\$[A-Za-z_-]*$/.test(token) && !/\S/.test(text.slice(end, end + 1))) return { kind: "skill", query: token.slice(1), start, end };
   if (token.startsWith("@")) return { kind: "path", query: token.slice(1).replace(/^"/, ""), start, end };
   return null;
 }
@@ -66,6 +72,18 @@ export function matchScore(label: string, query: string) {
   let i = 0;
   for (const char of l) if (char === q[i]) i += 1;
   return i === q.length ? 1 : 0;
+}
+
+/** Before a `/` query, searches only skills; skill rows read the same way. */
+export const SKILL_PREFIX = "skill:";
+
+/** What `/` skills match (T3 composerSlashCommandSearch): `skill` lists every skill and `skill:<query>`
+ * searches only skills, leaving the other kinds (such as `/agent-skills`) out. */
+export function skillQuery(query: string) {
+  const lower = query.toLowerCase();
+  if (lower === "skill") return { only: true, query: "" };
+  const only = lower.startsWith(SKILL_PREFIX);
+  return { only, query: only ? query.slice(SKILL_PREFIX.length) : query };
 }
 
 export function rank<T>(rows: T[], query: string, labels: (row: T) => string[]) {

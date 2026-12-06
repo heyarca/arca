@@ -7,11 +7,12 @@ import { execFile, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { codexDirectory, CodexInstallError, installCodex } from "./codexInstall";
 import type { LoginPhase, ProviderLoginState } from "../../desktop/src/data/contract";
 
 export type { LoginPhase, ProviderLoginState };
 
-export const ACTIVE_PHASES: readonly LoginPhase[] = ["starting", "waiting", "verifying"];
+export const ACTIVE_PHASES: readonly LoginPhase[] = ["starting", "downloading", "waiting", "verifying"];
 
 // eslint-disable-next-line no-control-regex -- terminal escape sequences are the point
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
@@ -48,16 +49,21 @@ type Spec = {
   timeoutMs: number;
   /** The CLI's own question "am I signed in?"; true/false, never the credential. */
   status: { args: string[]; ok(exitCode: number, output: string): boolean };
+  /** Forgets the CLI's stored sign-in. */
+  logout: string[];
+  /** The variable that points the CLI at one account's folder (a second account). */
+  homeEnv: string;
 };
 
 export const LOGIN_SPECS: Record<string, Spec> = {
   codex: {
     command: "codex", args: ["login", "--device-auth"], parse: parseCodexDeviceAuth, acceptsCode: false, openUrl: true,
     timeoutMs: 15 * 60 * 1000, status: { args: ["login", "status"], ok: code => code === 0 },
+    logout: ["logout"], homeEnv: "CODEX_HOME",
   },
   claudeAgent: {
     command: "claude", args: ["auth", "login", "--claudeai"], parse: parseClaudeLogin, acceptsCode: true, openUrl: false,
-    timeoutMs: 10 * 60 * 1000,
+    timeoutMs: 10 * 60 * 1000, logout: ["auth", "logout"], homeEnv: "CLAUDE_CONFIG_DIR",
     status: { args: ["auth", "status", "--json"], ok: (code, out) => { try { return code === 0 && (JSON.parse(out) as { loggedIn?: unknown }).loggedIn === true; } catch { return false; } } },
   },
 };
@@ -85,6 +91,7 @@ export type ChildLike = {
 };
 export type LoginDeps = {
   resolve(command: string): string | null;
+  installCodex?(signal: AbortSignal, progress: (percent: number) => void): Promise<string>;
   spawn(file: string, args: string[], env: NodeJS.ProcessEnv): ChildLike;
   /** Runs a short status command and resolves with its exit code and stdout. */
   run(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string }>;
@@ -95,8 +102,17 @@ export type LoginDeps = {
   keepMs?: number;
 };
 
+/** A second account's folder from the Settings page: `~/…` or absolute, inside the home folder. */
+export function accountHome(value: unknown, home = homedir()): string | null {
+  if (typeof value !== "string" || value.length > 512 || !/^[\w .@~/-]+$/.test(value) || value.includes("..")) return null;
+  const path = value.startsWith("~/") ? join(home, value.slice(2)) : value;
+  return path.startsWith(home + "/") && path.length > home.length + 1 ? path : null;
+}
+
 export type LoginController = {
-  start(driver: string): ProviderLoginState;
+  start(driver: string, home?: string): ProviderLoginState;
+  /** Runs the CLI's own sign-out; true when it exits 0. */
+  signOut(driver: string, home?: string): Promise<boolean>;
   state(): ProviderLoginState | null;
   cancel(): void;
   submitCode(code: string): boolean;
@@ -108,31 +124,75 @@ export function createLoginController(deps: LoginDeps): LoginController {
   let seq = 0;
   let current: ProviderLoginState | null = null;
   let child: ChildLike | null = null;
+  let download: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let endedAt = 0;
   let stdin: ChildLike["stdin"] = null;
 
   const set = (patch: Partial<ProviderLoginState>, id: number): void => {
-    if (!current || current.id !== id) return;
+    if (!current || current.id !== id || !ACTIVE_PHASES.includes(current.phase)) return;
     current = { ...current, ...patch };
     if (!ACTIVE_PHASES.includes(current.phase)) { endedAt = now(); clearTimeout(timer); child = null; stdin = null; }
   };
-  const reap = (): void => { const c = child; child = null; if (c) { try { c.kill("SIGTERM"); } catch { /* already gone */ } } };
+  const reap = (): void => { download?.abort(); download = null; const c = child; child = null; if (c) { try { c.kill("SIGTERM"); } catch { /* already gone */ } } };
 
-  function start(driver: string): ProviderLoginState {
+  async function signOut(driver: string, home?: string): Promise<boolean> {
+    const spec = LOGIN_SPECS[driver];
+    const file = spec && deps.resolve(spec.command);
+    if (!spec || !file) return false;
+    if (current && ACTIVE_PHASES.includes(current.phase) && current.driver === driver) return false;
+    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb", ...(home ? { [spec.homeEnv]: home } : {}) };
+    try { return (await deps.run(file, spec.logout, env)).code === 0; } catch { return false; }
+  }
+
+  function start(driver: string, home?: string): ProviderLoginState {
     const id = ++seq;
     const spec = LOGIN_SPECS[driver];
     if (current && ACTIVE_PHASES.includes(current.phase)) { const old = current.id; reap(); set({ phase: "cancelled" }, old); }
     clearTimeout(timer);
     if (!spec) { current = { id, driver, phase: "failed", reason: "unsupported" }; endedAt = now(); return current; }
-    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb" };
     const file = deps.resolve(spec.command);
-    if (!file) { current = { id, driver, phase: "failed", reason: "notInstalled" }; endedAt = now(); return current; }
-    current = { id, driver, phase: "starting", acceptsCode: spec.acceptsCode, expiresAt: now() + spec.timeoutMs };
+    if (!file && (driver !== "codex" || !deps.installCodex)) {
+      current = { id, driver, phase: "failed", reason: "notInstalled" };
+      endedAt = now();
+      return current;
+    }
+    current = { id, driver, phase: "starting", acceptsCode: spec.acceptsCode };
+    if (file) {
+      launch(file, spec, id, home);
+    } else if (deps.installCodex) {
+      const controller = new AbortController();
+      download = controller;
+      const downloadTimeout = 5 * 60_000;
+      set({ phase: "downloading", downloadPercent: 0, expiresAt: now() + downloadTimeout }, id);
+      timer = setTimeout(() => {
+        reap();
+        set({ phase: "failed", reason: "downloadFailed" }, id);
+      }, downloadTimeout);
+      void deps.installCodex(controller.signal, percent => set({ downloadPercent: percent }, id)).then(
+        installed => {
+          if (controller.signal.aborted) return;
+          download = null;
+          clearTimeout(timer);
+          launch(installed, spec, id, home);
+        },
+        error => {
+          if (controller.signal.aborted) return;
+          download = null;
+          set({ phase: "failed", reason: error instanceof CodexInstallError ? error.reason : "installFailed" }, id);
+        },
+      );
+    }
+    return current;
+  }
+
+  function launch(file: string, spec: Spec, id: number, home?: string): void {
+    set({ phase: "starting", expiresAt: now() + spec.timeoutMs, downloadPercent: undefined }, id);
+    const env = { ...deps.env, PATH: searchDirs(deps.env).join(delimiter), NO_COLOR: "1", TERM: "dumb", ...(home ? { [spec.homeEnv]: home } : {}) };
     let output = "";
     let opened = false;
     let proc: ChildLike;
-    try { proc = deps.spawn(file, spec.args, env); } catch { current = { ...current, phase: "failed", reason: "notInstalled" }; endedAt = now(); return current; }
+    try { proc = deps.spawn(file, spec.args, env); } catch { set({ phase: "failed", reason: "notInstalled" }, id); return; }
     child = proc; stdin = proc.stdin;
     timer = setTimeout(() => { reap(); set({ phase: "timedOut" }, id); }, spec.timeoutMs);
     const feed = (chunk: Buffer | string): void => {
@@ -155,11 +215,11 @@ export function createLoginController(deps: LoginDeps): LoginController {
         result => set(spec.status.ok(result.code, result.stdout) ? { phase: "succeeded" } : { phase: "failed", reason: "notSignedIn" }, id),
         () => set({ phase: "failed", reason: "notSignedIn" }, id));
     });
-    return current;
   }
 
   return {
     start,
+    signOut,
     state() {
       if (current && !ACTIVE_PHASES.includes(current.phase) && now() - endedAt > keepMs) current = null;
       return current;
@@ -179,15 +239,19 @@ export function createLoginController(deps: LoginDeps): LoginController {
 }
 
 /** The real thing: spawn the CLI, open the system browser for Codex. */
-export function createSystemLogin(openUrl: (url: string) => Promise<void>, resources?: string): LoginController {
+export function createSystemLogin(openUrl: (url: string) => Promise<void>, profile?: string): LoginController {
+  const directory = profile && process.platform === "darwin" && process.arch === "arm64" ? codexDirectory(profile) : null;
+  const managed = directory ? join(directory, "bin", "codex") : null;
   return createLoginController({
     env: process.env, openUrl,
-    resolve: command => {
-      const installed = findBinary(command, process.env);
-      if (installed || command !== "codex" || !resources) return installed;
-      const bundled = join(resources, "codex", "bin", command);
-      return isExecutable(bundled) ? bundled : null;
-    },
+    resolve: command => findBinary(command, process.env) ??
+      (command === "codex" && managed && isExecutable(managed) ? managed : null),
+    ...(directory && managed ? {
+      installCodex: async (signal, progress) => {
+        await installCodex(directory, signal, progress);
+        return findBinary("codex", process.env) ?? managed;
+      },
+    } : {}),
     spawn: (file, args, env) => spawn(file, args, { env, stdio: ["pipe", "pipe", "pipe"] }) as unknown as ChildLike,
     run: (file, args, env) => new Promise(resolve => {
       execFile(file, args, { env, timeout: 15_000 }, (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: String(stdout) }));

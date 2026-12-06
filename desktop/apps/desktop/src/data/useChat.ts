@@ -1,8 +1,13 @@
 import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, QueueAction, ThreadAction } from "./contract";
+import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
+import { dropFiles } from "./sidebarDrafts";
+import { setSidebarPrefs } from "./sidebarPrefs";
+import { findProjectLogo } from "./threadCards";
+import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
+const LIST_POLL_MS = 4000;
 export type ChatThreadMessages = ChatMessage[] | "error" | null;
 
 export type PendingReply = {
@@ -27,17 +32,18 @@ export function useChat(data: DesktopData) {
   const [detail, setDetail] = useState<ChatThread | null>(null);
   const [projects, setProjects] = useState<ChatProject[]>([]);
   /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
-  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
+  const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null; worktreePath?: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
   const targetRef = useRef(target);
   targetRef.current = target;
   const mounted = useRef(true);
   const selectedRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
   const viewGeneration = useRef(0);
-  const dispatchReady = useRef<Promise<boolean> | null>(null);
+  const dispatchReady = useRef<Promise<string | null> | null>(null);
+  const followUps = useRef(new Map<string, Promise<boolean>>());
+  const [outgoing, setOutgoing] = useState<{ generation: number; message: ChatMessage }[]>([]);
   const snapshotRequest = useRef(0);
-  /** Why the last follow-up did not go out: it failed, or the turn it was to steer had ended. */
-  const [followUpError, setFollowUpError] = useState<false | "failed" | "ended">(false);
+  const [followUpError, setFollowUpError] = useState(false);
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [following, setFollowing] = useState(false);
@@ -66,13 +72,17 @@ export function useChat(data: DesktopData) {
   const loadThreads = useCallback(async () => {
     try {
       const value = await data.listChatThreads();
-      if (mounted.current) setThreads(value);
+      // The list is polled: an unchanged answer leaves the sidebar alone.
+      if (mounted.current) setThreads((current) => Array.isArray(current) && JSON.stringify(current) === JSON.stringify(value) ? current : value);
     } catch {
-      if (mounted.current) setThreads("error");
+      // A failed poll keeps the list the person is looking at.
+      if (mounted.current) setThreads((current) => Array.isArray(current) ? current : "error");
     }
   }, [data]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
+  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
+  useEffect(() => pollWhileVisible(() => { void loadThreads(); }, LIST_POLL_MS, false), [loadThreads]);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   const loadProjects = useCallback(() => {
     if (!data.listProjects) return Promise.resolve();
@@ -124,6 +134,41 @@ export function useChat(data: DesktopData) {
     return added;
   }, [data, loadProjects]);
 
+  /// Rename, move or remove a project; the project list and threads reload from the engine after.
+  const changeProject = useCallback(async (id: string, change: () => Promise<unknown>, leaves = false) => {
+    setActionFailed(false);
+    try { if ((await change()) === false) return false; } catch { if (mounted.current) setActionFailed(true); return false; }
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
+    if (leaves && targetRef.current.projectId === id) {
+      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+      if (mounted.current) setTarget(targetRef.current);
+    }
+    await Promise.all([loadProjects(), loadThreads()]);
+    return true;
+  }, [loadProjects, loadThreads]);
+
+  const [archivedProjects, setArchivedProjects] = useState<ChatProject[] | null>(null);
+  const loadArchivedProjects = useCallback(async () => {
+    if (!data.listArchivedProjects) return;
+    try { const value = await data.listArchivedProjects(); if (mounted.current) setArchivedProjects(value); }
+    catch { if (mounted.current) setArchivedProjects([]); }
+  }, [data]);
+  /** Pin, icon, restore and the like; both project lists reload from the engine after. */
+  const updateProject = useCallback(async (id: string, change: ProjectChange) => {
+    const done = await changeProject(id, () => data.editProject!(id, change), change.remove === true);
+    if (done && (change.remove || change.restore)) await loadArchivedProjects();
+    return done;
+  }, [data, changeProject, loadArchivedProjects]);
+  /** Clone a repository, make a new repo, or turn a chat's folder into a project; the project list reloads after. */
+  const projectAdded = useCallback(async (made: { id: string } | null) => {
+    if (!made) return null;
+    projectRequest.current?.controller.abort();
+    projectRequest.current = null;
+    await Promise.all([loadProjects(), loadThreads()]);
+    return made;
+  }, [loadProjects, loadThreads]);
+
   const reloadThreads = useCallback(() => {
     setThreads(null);
     projectRequest.current?.controller.abort();
@@ -134,7 +179,17 @@ export function useChat(data: DesktopData) {
     void loadThreads();
   }, [loadThreads, loadProjects]);
 
+  /** Marks a thread as seen (T3 `thread.visit`); the reserved Briefings thread and phone-only chats have no engine record. */
+  const visit = useCallback(async (id: string, opened: boolean) => {
+    if (!data.manageChatThread || id === "arca-briefings" || !/^[0-9a-f]{64}$/i.test(id)) return;
+    try { await data.manageChatThread(id, { action: "visit", opened }); } catch { return; }
+    await loadThreads();
+  }, [data, loadThreads]);
+
+  const startingMain = useRef(false);
   const openThread = useCallback(async (id: string) => {
+    startingMain.current = false;
+    void visit(id, true);
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -152,9 +207,10 @@ export function useChat(data: DesktopData) {
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
-  }, [data]);
+  }, [data, visit]);
 
   const newChat = useCallback(() => {
+    startingMain.current = false;
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -186,7 +242,7 @@ export function useChat(data: DesktopData) {
     return true;
   }, [loadThreads, loadArchived, archived, newChat]);
   const manage = useCallback((id: string, action: ThreadAction) =>
-    changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive"), [data, changeThread]);
+    changeThread(id, () => data.manageChatThread!(id, action), action.action === "archive" || action.action === "settle" || action.action === "snooze"), [data, changeThread]);
   const remove = useCallback((id: string) => {
     setKeptWorktree(null);
     return changeThread(id, async () => {
@@ -227,56 +283,71 @@ export function useChat(data: DesktopData) {
     const messageId = options?.messageId ?? crypto.randomUUID();
     if (options?.followUp && data.sendFollowUp) {
       setFollowUpError(false);
-      // ⌘Enter steers the run on screen when it was pressed, never a run that starts later.
-      const pinned = options.followUp === "steer" ? detailRef.current?.activeRunId ?? null : null;
-      let id: string | null = null;
-      try {
-        // A user can type the next instruction before creation or the first dispatch acknowledges.
-        if (dispatchReady.current && !await dispatchReady.current) return false;
-        id = selectedRef.current;
-        if (!id || !currentView()) return false;
-        let target: string | null = null;
-        if (options.followUp === "steer") {
-          const live = (await data.readChatThread(id)).activeRunId ?? null;
-          if (!currentView()) return false;
-          // Nothing on screen had a run id yet: the turn in flight is the one being viewed.
-          target = pinned ?? live;
-          if (!target || live !== target) { setFollowUpError("ended"); return false; }
+      const sendFollowUp = data.sendFollowUp;
+      const firstDispatch = dispatchReady.current;
+      const selected = selectedRef.current;
+      if (!firstDispatch && !selected) return false;
+      const shouldSteer = options.followUp === "steer";
+      const pinnedRun = shouldSteer ? detailRef.current?.activeRunId : null;
+      setOutgoing(items => [...items, { generation, message: outgoingMessage(messageId, trimmed, uploads) }]);
+      // Serialize storage of rapid follow-ups, independently of when the model finishes.
+      const id = firstDispatch ? await firstDispatch : selected;
+      const sendToThread = async (id: string) => {
+        try {
+          const targetRunId = shouldSteer && (pinnedRun ?? (await data.readChatThread(id)).activeRunId);
+          await sendFollowUp(id, trimmed, targetRunId
+            ? { type: "steer_active", targetRunId }
+            : { type: "queue_after_active" }, selection, uploads.length ? uploads : undefined, messageId);
+        } catch {
+          if (!await wasStored(id, messageId)) return false;
         }
-        await data.sendFollowUp(id, trimmed, target ? { type: "steer_active", targetRunId: target } : { type: "queue_after_active" }, selection,
-          uploads.length ? uploads : undefined, messageId);
-      } catch {
-        if (!id || !await wasStored(id, messageId)) {
-          if (currentView()) setFollowUpError("failed");
-          return false;
+        options.onAccepted?.();
+        if (currentView()) {
+          setFollowing(true);
         }
+        return true;
+      };
+      let sent = false;
+      if (id) {
+        const previous = followUps.current.get(id);
+        const dispatch = (async () => { await previous; return sendToThread(id); })();
+        followUps.current.set(id, dispatch);
+        sent = await dispatch;
+        if (followUps.current.get(id) === dispatch) followUps.current.delete(id);
       }
-      options.onAccepted?.();
-      if (currentView()) {
-        setFollowing(true);
-        await refresh(id).catch(() => {});
-      }
-      return true;
+      if (sent && id && currentView()) await refresh(id).catch(() => {});
+      setOutgoing(items => items.filter(item => item.message.id !== messageId));
+      if (!sent && currentView()) setFollowUpError(true);
+      return sent;
     }
     if (sendingRef.current) return false;
     setFollowUpError(false);
-    let dispatched!: (ok: boolean) => void;
-    dispatchReady.current = new Promise<boolean>((resolve) => { dispatched = resolve; });
+    let dispatched!: (threadId: string | null) => void;
+    dispatchReady.current = new Promise<string | null>((resolve) => { dispatched = resolve; });
     sendingRef.current = true;
     setPending({ markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: false });
     const fixed = options?.where;
     let creating = !(fixed ? fixed.threadId : selectedRef.current);
     let saved = false;
-    // The composer keeps the text and files until the server has the message.
-    const save = () => { dispatched(true); if (!saved) { saved = true; options?.onSaved?.(); options?.onAccepted?.(); } };
-    const bubble = `sending-${messageId}`;
     let sentIn: string | null = null;
+    const save = () => {
+      dispatched(sentIn);
+      if (saved) return;
+      saved = true;
+      // The server took it: "Sending…" ends here, not when the whole reply is done.
+      if (currentView()) setMessages((existing) => Array.isArray(existing) ? existing.map((m) => m.id === messageId && m.delivery === "sending" ? delivered(m) : m) : existing);
+      options?.onSaved?.();
+      options?.onAccepted?.();
+    };
     try {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}) });
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
+          ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
+        // The first message of "Main chat" makes the thread that stays the main chat.
+        if (startingMain.current) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;
@@ -289,13 +360,7 @@ export function useChat(data: DesktopData) {
       const threadId = open;
       sentIn = open;
       if (currentView()) {
-        setMessages((existing) => [...(Array.isArray(existing) ? existing : []), {
-          id: bubble,
-          role: "user",
-          markdown: trimmed,
-          createdAt: new Date().toISOString(),
-          ...(uploads.length ? { attachments: uploads.map((u, i) => ({ id: `sending-${i}`, type: u.type, name: u.name, mimeType: u.mimeType, sizeBytes: u.file.size, previewUrl: u.previewUrl })) } : {}),
-        }]);
+        setMessages((existing) => upsert(Array.isArray(existing) ? existing : [], outgoingMessage(messageId, trimmed, uploads)));
       }
       const onReply = selection?.talkTurn || onDelta ? undefined : (message: ChatMessage) => {
         save();
@@ -336,7 +401,7 @@ export function useChat(data: DesktopData) {
       // An unclear result: the server may hold it anyway; otherwise the draft stays for a retry.
       // The reply failed either way; only a message the server never took goes back to the composer.
       if (!saved && sentIn && await wasStored(sentIn, messageId)) save();
-      if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== bubble) : existing);
+      if (!saved && currentView()) setMessages((existing) => Array.isArray(existing) ? existing.filter((m) => m.id !== messageId) : existing);
       // Creation failures leave the composer and the source thread available for retry.
       if (currentView()) {
         setPending((current) => (current ? { ...current, failed: true, creationFailed: creating } : { markdown: "", replies: [], activity: [], createdAt: new Date().toISOString(), failed: true }));
@@ -345,13 +410,24 @@ export function useChat(data: DesktopData) {
       if (creating) void loadProjects();
       return false;
     } finally {
-      dispatched(false);
+      dispatched(null);
       if (currentView()) {
         dispatchReady.current = null;
         sendingRef.current = false;
       }
     }
   }, [data, loadThreads, loadProjects, refresh, wasStored]);
+
+  // A run that finishes in the thread being read is seen: mark it visited once per result.
+  const seenResult = useRef("");
+  useEffect(() => {
+    const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
+    if (!open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    const key = `${open.id}:${open.latestRun?.completedAt}`;
+    if (seenResult.current === key) return;
+    seenResult.current = key;
+    void visit(open.id, false);
+  }, [threads, selectedId, visit]);
 
   // Chat-event pipe: a committed message (a question, or a published briefing)
   // refreshes the open thread's stored messages in place and the thread list,
@@ -418,26 +494,97 @@ export function useChat(data: DesktopData) {
     detail,
     projects,
     addProject: data.addProject ? addProject : undefined,
+    cloneProject: data.cloneProject ? async (url: string) => projectAdded(await data.cloneProject!(url)) : undefined,
+    createProject: data.createProject ? async (name: string) => projectAdded(await data.createProject!(name)) : undefined,
+    projectFromThread: data.projectFromThread ? async (id: string) => { const made = await projectAdded(await data.projectFromThread!(id)); return made; } : undefined,
+    /// Files dropped on a sidebar row (the row has just opened that chat): hand them to its composer once it shows.
+    attachFiles: data.attachmentUrl ? (id: string, files: File[]) => {
+      const started = Date.now();
+      const deliver = () => {
+        if (selectedRef.current !== id || Date.now() - started > 5000) { if (selectedRef.current === id) dropFiles(id, files); return; }
+        if (detailRef.current?.id === id) { requestAnimationFrame(() => dropFiles(id, files)); return; }
+        setTimeout(deliver, 50);
+      };
+      deliver();
+    } : undefined,
+    archivedProjects, loadArchivedProjects, listArchivedProjects: Boolean(data.listArchivedProjects),
+    updateProject: data.editProject ? updateProject : undefined,
+    renameProject: data.editProject ? (id: string, title: string) => changeProject(id, () => data.editProject!(id, { title })) : undefined,
+    removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
+    moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
+    revealProject: data.revealProject,
+    /** A logo image found in the project folder (favicon, app icon, logo), as a loadable URL; null when there is none. */
+    projectLogo: data.listFiles && data.markdownImageUrl ? (project: ChatProject) => projectLogo(data, project) : undefined,
     target,
+    /** "Main chat" before there is one: a plain new chat whose first message becomes the main chat. */
+    startMain: () => {
+      newChat();
+      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+      setTarget(targetRef.current);
+      startingMain.current = true;
+    },
     /// Opens a new chat in this project (null: Scratch).
-    newChatIn: (projectId: string | null) => { setTarget({ projectId, workspace: "folder", baseRef: null }); },
-    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null })),
+    newChatIn: (projectId: string | null) => {
+      // A project's settings choose where its new chats start, and with which model (the picker reads it on the next open).
+      const project = projects.find((p) => p.id === projectId);
+      const workspace = project?.defaultThreadEnvMode === "worktree" && project.canWorktree ? "worktree" : "folder";
+      setTarget({ projectId, workspace, baseRef: null });
+      if (project?.defaultModelSelection) {
+        try { localStorage.setItem("arcaThreadModel:new", JSON.stringify({ provider: project.defaultModelSelection.instanceId, model: project.defaultModelSelection.model })); } catch { /* per-viewer only */ }
+        window.dispatchEvent(new Event("arca:new-chat-model"));
+      }
+    },
+    setWorkspace: (workspace: "folder" | "worktree") => setTarget((current) => ({ ...current, workspace, baseRef: null, worktreePath: null })),
     /// The branch a new worktree starts from (null: the project's current branch).
-    setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef })),
+    setBaseRef: (baseRef: string | null) => setTarget((current) => ({ ...current, baseRef, worktreePath: null })),
+    /// Reuse this existing worktree of the project instead of making a new one (null: make one).
+    setWorktreePath: (worktreePath: string | null) => setTarget((current) => ({ ...current, worktreePath, baseRef: null })),
     /// The worktree a deleted chat left behind because it held unsaved changes.
     keptWorktree, dismissKeptWorktree: () => setKeptWorktree(null),
     pending,
     following, followUpError, updateQueued,
+    outgoing: outgoing.filter(item => item.generation === viewGeneration.current).map(item => item.message),
     send,
     stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
-    /// One turn at a time; a failed turn still accepts a retry.
+    /// A running turn accepts follow-ups; a failed turn accepts a new send.
     busy: running || (pending !== null && !pending.failed),
   };
+}
+
+// One lookup per project folder for the app's lifetime; a failed lookup reads as "no logo".
+const logos = new WeakMap<DesktopData, Map<string, Promise<string | null>>>();
+function projectLogo(data: DesktopData, project: ChatProject) {
+  let cache = logos.get(data);
+  if (!cache) logos.set(data, cache = new Map());
+  const key = `${project.id}\u0000${project.workspaceRoot}`;
+  let found = cache.get(key);
+  if (!found) {
+    const scope = `project:${project.id}`;
+    found = findProjectLogo((dir) => data.listFiles!(scope, dir))
+      .then((path) => path ? data.markdownImageUrl!(path, "", scope) : null, () => null);
+    cache.set(key, found);
+  }
+  return found;
 }
 
 // Turn states used by arca-harnessd desktop_chat::turns::in_progress.
 export function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
+}
+
+function outgoingMessage(id: string, text: string, files: (ChatUpload & { previewUrl?: string })[]): ChatMessage {
+  return {
+    id, role: "user", markdown: text, createdAt: new Date().toISOString(), delivery: "sending",
+    ...(files.length ? { attachments: files.map((file, i) => ({
+      id: `sending-${i}`, type: file.type, name: file.name, mimeType: file.mimeType, sizeBytes: file.file.size, previewUrl: file.previewUrl,
+    })) } : {}),
+  };
+}
+
+function delivered(message: ChatMessage): ChatMessage {
+  const rest = { ...message };
+  delete rest.delivery;
+  return rest;
 }
 
 function upsert<Row extends { id: string }>(rows: Row[], row: Row): Row[] {

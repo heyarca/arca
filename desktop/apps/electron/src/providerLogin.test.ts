@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
+import { CodexInstallError } from "./codexInstall";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLoginController, findBinary, parseClaudeLogin, parseCodexDeviceAuth, safeDetail, stripAnsi, type ChildLike, type LoginDeps } from "./providerLogin";
+import { accountHome, createLoginController, findBinary, parseClaudeLogin, parseCodexDeviceAuth, safeDetail, stripAnsi, type ChildLike, type LoginDeps } from "./providerLogin";
 
 // Output captured from the real CLIs on 2026-12-01 (codex-cli 0.172.0, claude 2.1.311), ANSI included.
 const CODEX = "\nWelcome to Codex [v\u001b[90m0.172.0\u001b[0m]\n\u001b[90mOpenAI's command-line coding agent\u001b[0m\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n"
@@ -78,6 +79,41 @@ describe("login state machine", () => {
     await flush();
     expect(run).toHaveBeenCalledWith("/bin/codex", ["login", "status"], expect.anything());
     expect(controller.state()?.phase).toBe("succeeded");
+  });
+
+  it("downloads a missing Codex before starting the same device sign-in", async () => {
+    const installer = vi.fn(async (_signal: AbortSignal, progress: (percent: number) => void) => {
+      progress(42);
+      return "/managed/bin/codex";
+    });
+    const { child, controller, spawn } = harness({ resolve: () => null, installCodex: installer });
+
+    expect(controller.start("codex")).toMatchObject({ phase: "downloading", downloadPercent: 42 });
+    expect(spawn).not.toHaveBeenCalled();
+    await flush();
+    expect(spawn).toHaveBeenCalledWith("/managed/bin/codex", ["login", "--device-auth"], expect.anything());
+    child.say(CODEX);
+    expect(controller.state()).toMatchObject({ phase: "waiting", code: "CVTG-PJH02" });
+    controller.cancel();
+  });
+
+  it("can retry a download error, and cancel before a late download starts sign-in", async () => {
+    let finish: ((file: string) => void) | undefined;
+    const installer = vi.fn<NonNullable<LoginDeps["installCodex"]>>()
+      .mockRejectedValueOnce(new CodexInstallError("downloadFailed"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { controller, spawn } = harness({ resolve: () => null, installCodex: installer });
+
+    controller.start("codex");
+    await flush();
+    expect(controller.state()).toMatchObject({ phase: "failed", reason: "downloadFailed" });
+    controller.start("codex");
+    controller.cancel();
+    expect(installer.mock.calls[1]?.[0].aborted).toBe(true);
+    finish?.("/managed/bin/codex");
+    await flush();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(controller.state()).toMatchObject({ phase: "cancelled" });
   });
 
   it("Claude: the CLI opens the browser itself; Arca shows the link and takes a pasted code", async () => {
@@ -167,5 +203,45 @@ describe("login state machine", () => {
     expect(controller.state()?.phase).toBe("failed");
     t += 31_000;
     expect(controller.state()).toBeNull();
+  });
+});
+
+describe("a second account and signing out", () => {
+  it("signs in against the account's own folder and never touches the main account's", async () => {
+    const { child, spawn, run, controller } = harness();
+    controller.start("claudeAgent", "/Users/u/.claude-arca/work");
+    expect(spawn).toHaveBeenCalledWith("/bin/claude", ["auth", "login", "--claudeai"], expect.objectContaining({ CLAUDE_CONFIG_DIR: "/Users/u/.claude-arca/work" }));
+    child.exit(0);
+    await flush();
+    expect(run).toHaveBeenCalledWith("/bin/claude", ["auth", "status", "--json"], expect.objectContaining({ CLAUDE_CONFIG_DIR: "/Users/u/.claude-arca/work" }));
+    controller.start("codex");
+    expect(spawn).toHaveBeenLastCalledWith("/bin/codex", expect.anything(), expect.not.objectContaining({ CODEX_HOME: expect.anything() }));
+  });
+
+  it("runs the CLI's own sign-out, with the account folder when there is one, and reports the exit", async () => {
+    const run = vi.fn(async () => ({ code: 0, stdout: "" }));
+    const { controller } = harness({ run });
+    expect(await controller.signOut("codex")).toBe(true);
+    expect(run).toHaveBeenCalledWith("/bin/codex", ["logout"], expect.not.objectContaining({ CODEX_HOME: expect.anything() }));
+    expect(await controller.signOut("claudeAgent", "/Users/u/.claude-arca/work")).toBe(true);
+    expect(run).toHaveBeenLastCalledWith("/bin/claude", ["auth", "logout"], expect.objectContaining({ CLAUDE_CONFIG_DIR: "/Users/u/.claude-arca/work" }));
+    run.mockResolvedValueOnce({ code: 1, stdout: "" });
+    expect(await controller.signOut("codex")).toBe(false);
+    expect(await controller.signOut("grok")).toBe(false);
+    expect(await harness({ resolve: () => null }).controller.signOut("codex")).toBe(false);
+  });
+
+  it("does not sign out while that provider is mid sign-in", async () => {
+    const { controller, run } = harness();
+    controller.start("codex");
+    expect(await controller.signOut("codex")).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    controller.cancel();
+  });
+
+  it("accepts only folders inside the home folder", () => {
+    expect(accountHome("~/.claude-arca/work", "/Users/u")).toBe("/Users/u/.claude-arca/work");
+    expect(accountHome("/Users/u/Work Accounts/a", "/Users/u")).toBe("/Users/u/Work Accounts/a");
+    for (const bad of ["/etc", "/Users/u", "~/", "~/../x", "/Users/u/../v", "/Users/uu/x", "~/a;b", "~/$HOME", 5, undefined]) expect(accountHome(bad, "/Users/u")).toBeNull();
   });
 });

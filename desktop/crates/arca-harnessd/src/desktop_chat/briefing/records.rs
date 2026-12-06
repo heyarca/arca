@@ -34,7 +34,7 @@ fn due_revision(p: &Promise) -> String {
 }
 
 /// The instant a promise falls due, in epoch ms, or None when undated.
-fn due_instant(p: &Promise) -> Option<i64> {
+pub(in crate::desktop_chat) fn due_instant(p: &Promise) -> Option<i64> {
     if let Some(at) = p.due_at {
         return Some(at);
     }

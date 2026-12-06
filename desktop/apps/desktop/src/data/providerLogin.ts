@@ -4,7 +4,7 @@ import type { DesktopData, ProviderLoginState } from "./contract";
 
 /** A sign-in that is still running: the code or link is on screen, or Arca is checking the result. */
 export const loginActive = (state: ProviderLoginState | null | undefined): boolean =>
-  !!state && (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
+  !!state && (state.phase === "starting" || state.phase === "downloading" || state.phase === "waiting" || state.phase === "verifying");
 
 export type ProviderErrorKind = "signedOut" | "expired" | "notInstalled" | "limit" | "network" | "other";
 
@@ -35,7 +35,8 @@ export type ProviderLogin = {
   state: ProviderLoginState | null;
   /** The in-app sign-in is available on this host. */
   available: boolean;
-  start(driver: string): Promise<void>;
+  /** `home`: a second account's folder. */
+  start(driver: string, home?: string): Promise<void>;
   cancel(): Promise<void>;
   submitCode(code: string): Promise<boolean>;
   /** Forgets a finished sign-in (cancelled, timed out, failed) once it has been read. */
@@ -74,10 +75,10 @@ export function useProviderLogin(data: DesktopData, onFinished?: (state: Provide
     }, POLL_MS);
     return () => { current = false; clearInterval(timer); };
   }, [id, api, apply]);
-  const start = useCallback(async (driver: string) => {
+  const start = useCallback(async (driver: string, home?: string) => {
     if (!api) return;
     setState({ id: -1, driver, phase: "starting" });
-    try { apply(await api.start(driver)); } catch { apply({ id: -2, driver, phase: "failed", reason: "exited" }); }
+    try { apply(await (home === undefined ? api.start(driver) : api.start(driver, home))); } catch { apply({ id: -2, driver, phase: "failed", reason: "exited" }); }
   }, [api, apply]);
   const live = useRef(state);
   live.current = state;
