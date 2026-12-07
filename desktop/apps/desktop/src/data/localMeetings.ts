@@ -31,7 +31,7 @@ export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcri
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
-  segments: { startMs: number; endMs: number; text: string; channel: string | null }[];
+  segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
 }
@@ -47,6 +47,10 @@ export interface DiagramSpec {
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean; snapshots?: MeetingSnapshot[] };
+
+export type RecordingText = Pick<LocalMeeting, "createdAt" | "notes" | "segments">;
+export type RecordingExport = { format: "md" | "txt"; title: string; text: string };
+export type RecordingDeleteResult = "deleted" | "cleanupPending";
 
 export type MeetingModel = { provider: string; model: string };
 export type LocalMeetingAudio = {
@@ -67,6 +71,10 @@ export interface LocalMeetings {
   detail(id: string): Promise<LocalDetail>;
   /** Null if no local recording is playable. Independent of transcript and note status. */
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
+  /** Side-effect-free note and transcript read for the row context menu. */
+  recordingText?(id: string): Promise<RecordingText>;
+  saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
+  deleteRecording?(id: string): Promise<RecordingDeleteResult>;
   import(file: File): Promise<string>;
   retry(id: string): Promise<string>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */

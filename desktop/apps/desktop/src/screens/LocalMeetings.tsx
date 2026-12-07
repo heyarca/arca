@@ -23,6 +23,7 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
 const diagramCopy = {
   en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
@@ -180,7 +181,12 @@ export function LocalLibrary({
   const { value, error } = useRead(readRows, true);
   const [history, navigate] = useState<RecordingPage[]>(initial ? [{ kind: "recording", id: initial }] : []);
   const [failed, setFailed] = useState(false);
-  const rows = value ?? [];
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const rows = (value ?? []).filter(row => !removed.has(row.id));
+  const rowTools = useRecordingRowTools(api, data, (id) => {
+    setRemoved(previous => new Set(previous).add(id));
+    navigate(pages => pages.filter(page => page.kind !== "recording" || page.id !== id));
+  });
   const needle = query.trim().toLocaleLowerCase();
   const [hits, setHits] = useState<{ needle: string; rows: MeetingRow[] }>();
   const [searchError, setSearchError] = useState("");
@@ -195,7 +201,7 @@ export function LocalLibrary({
     }, 180);
     return () => { active = false; clearTimeout(timer); };
   }, [api, needle, value]);
-  const filtered = needle && hits?.needle === needle ? hits.rows : rows.filter((r) =>
+  const filtered = needle && hits?.needle === needle ? hits.rows.filter(row => !removed.has(row.id)) : rows.filter((r) =>
     [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
       .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
@@ -226,12 +232,13 @@ export function LocalLibrary({
           />
         </label>
         {failed && <p role="alert">{t("meetingImportError")}</p>}
+        {rowTools.overlay}
         {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
         {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
         <div className="meeting-list">
           {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
           {filtered.map((row) => (
-            <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)}>
+            <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)} {...rowTools.rowProps(row)}>
               <strong>{row.title || t("meetingUntitled")}</strong>
               <small>
                 {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
@@ -251,7 +258,7 @@ export function LocalLibrary({
               <h2>{page.name}</h2>
               <h3>{t("meetingRecordings")}</h3>
               <div className="meeting-list">{rows.filter((r) => r[page.kind]?.includes(page.name)).map((r) =>
-                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })}>
+                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })} {...rowTools.rowProps(r)}>
                   <strong>{r.title || t("meetingUntitled")}</strong><small>{new Date(r.createdAt).toLocaleDateString(lang)}</small>
                 </button>)}</div>
             </article>
@@ -303,6 +310,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
         </section>
       ) : null)}
+      <RecordingDetailTools api={api} data={data} meeting={m} />
       <div className="swiftLib-tabs swiftLib-glass" role="tablist">
         {(["notes", "transcript"] as const).map((item) => (
           <button

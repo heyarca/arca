@@ -1,0 +1,15 @@
+.recording-tools-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); }
+.recording-tools-menu { max-width: calc(100vw - 16px); }
+.recording-tools-menu [aria-disabled="true"] { opacity: .45; cursor: default; }
+.recording-tools-menu [data-danger], .recording-tools-delete [data-danger], .recording-tools-notice[role="alert"] { color: var(--o1); }
+.recording-tools-notice { display: block; color: var(--mute); }
+.recording-tools-delete {
+  max-width: min(440px, calc(100vw - 32px)); color: var(--ink); background: var(--surface2); padding: var(--space-lg);
+  border: 1px solid var(--line2); border-radius: var(--radius-md); box-shadow: var(--panel-shadow);
+}
+.recording-tools-delete::backdrop { background: rgb(0 0 0 / 25%); }
+.recording-tools-delete h3 { margin: 0; font: 600 16px/20px var(--font); }
+.recording-tools-delete p { font: 400 15px/20px var(--font); color: var(--dim); overflow-wrap: anywhere; }
+.recording-tools-delete [role="alert"] { color: var(--o1); }
+.recording-tools-delete .recording-tools-delete-name { font-weight: 600; color: var(--ink); }
+.recording-tools-delete .recording-tools-actions { justify-content: end; }

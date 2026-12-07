@@ -13,7 +13,7 @@ function choice() {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 }
-export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeetings {
+export function localMeetings(client: DaemonClient, baseUrl?: string, saveTranscript?: LocalMeetings["saveTranscript"]): LocalMeetings {
   const base = "/v3/meetings";
   return {
     model: () => client.json("GET", base + "/model"),
@@ -27,6 +27,9 @@ export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeet
       const audio = await client.json<Omit<LocalMeetingAudio, "url"> | null>("GET", path, undefined, signal);
       return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
     } } : {}),
+    recordingText: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/recording-text"),
+    saveTranscript,
+    deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),

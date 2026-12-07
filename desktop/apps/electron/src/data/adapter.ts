@@ -55,6 +55,7 @@ export interface ArcaElectronBridge {
   revealProject?: ArcaBridge["revealProject"];
   shareText?: ArcaBridge["shareText"];
   printPdf?: ArcaBridge["printPdf"];
+  saveRecordingTranscript?: ArcaBridge["saveRecordingTranscript"];
   system?: ArcaBridge["system"];
 }
 
@@ -192,7 +193,7 @@ export async function createElectronRuntime(
         recognize: (audio: File, signal: AbortSignal) => local.upload<{ text: string; language: string }>("/v3/talk/transcribe", audio, signal),
         speak: resolved.speak, stopVoice: resolved.stopVoice, onSpeaking: resolved.onSpeaking,
       } } : {}),
-      ...(local ? { localMeetings: localMeetings(local, endpoint.chatBaseUrl),
+      ...(local ? { localMeetings: localMeetings(local, endpoint.chatBaseUrl, resolved.saveRecordingTranscript),
         importT3Providers: () => local.json<{ imported: string[]; attention?: { name: string; reason: string }[] }>("POST", "/v3/chat/providers/t3/import", {}),
       } : {}),
       // Briefings and project skill links are private-chat routes. Do not
