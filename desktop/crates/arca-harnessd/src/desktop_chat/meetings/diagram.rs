@@ -77,7 +77,7 @@ pub(super) fn before_resummarize(s: &Meetings, id: Uuid, notes: &Notes) -> Resul
     write(&path, &stored)
 }
 
-pub(super) fn for_detail(s: &Meetings, m: &Meeting) -> (Option<Spec>, bool, bool) {
+pub(super) fn for_detail(s: &Meetings, m: &Meeting) -> (Option<Spec>, bool, bool, bool) {
     let stored = read::<Stored>(&path(s, m.id)).ok();
     let drawing = s.drawing.lock().is_ok_and(|set| set.contains(&m.id));
     let stale = stored
@@ -88,13 +88,16 @@ pub(super) fn for_detail(s: &Meetings, m: &Meeting) -> (Option<Spec>, bool, bool
                 .is_ok_and(|digest| digest != previous),
             _ => false,
         });
+    let needs_draw = stored
+        .as_ref()
+        .is_some_and(|d| d.manual_redraw && d.spec.is_none());
     let mut spec = stored.and_then(|stored| stored.spec);
     if stale && let Some(spec) = spec.as_mut() {
         for node in &mut spec.nodes {
             node.target = None;
         }
     }
-    (spec, drawing, stale)
+    (spec, drawing, stale, needs_draw)
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -273,17 +276,25 @@ pub(super) async fn foreground_busy(s: &Meetings) -> bool {
 
 /// `step` is how long to wait between checks while a chat run streams.
 async fn draw(s: &MeetingsApp, id: Uuid, redraw: bool, step: Duration) -> Result<()> {
-    let notes = s
-        .get(id)?
-        .notes
-        .ok_or(Failure("meeting notes are not ready"))?;
     let started = tokio::time::Instant::now();
-    let reply = loop {
+    let (_recording, notes, reply) = loop {
         {
-            // One background model call at a time, like memory extraction and recaps.
             let _one = s.chat.memory.extracting.lock().await;
-            if !foreground_busy(s).await {
-                break s.call(&prompt(&notes)).await;
+            if !foreground_busy(s).await
+                // Read only after acquiring the same gate as delete and explicit note edits.
+                // A queued job must neither retain nor send a deleted recording's text.
+                && let Ok(guard) = s.recording_action.try_lock()
+            {
+                let current = s.get(id)?;
+                if !redraw && read::<Stored>(&path(s, id)).is_ok_and(|stored| stored.manual_redraw)
+                {
+                    return Ok(());
+                }
+                let notes = current
+                    .notes
+                    .ok_or(Failure("meeting notes are not ready"))?;
+                let reply = s.call(&prompt(&notes)).await;
+                break (guard, notes, reply);
             }
         }
         if started.elapsed() >= WAIT_LIMIT {
@@ -418,6 +429,27 @@ mod tests {
             {"id":"mina","label":"Mina"},{"id":"alex","label":"Alex"}],
             "edges":[{"from":"mina","to":"alex","label":"report"}]})
         .to_string()
+    }
+
+    #[tokio::test]
+    async fn queued_draw_does_not_send_notes_after_a_local_deletion() {
+        let dir = tempdir().unwrap();
+        let app = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        app.set_model_call(|_| panic!("a deleted recording must never reach the model"));
+        let mut m = fixture(&app);
+        m.phase = Phase::Complete;
+        app.save(&m).unwrap();
+        let extracting = app.chat.memory.extracting.lock().await;
+        let pending = draw(&app, m.id, false, Duration::ZERO);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        let result = super::super::recording_tools::delete(State(app.clone()), Path(m.id))
+            .await
+            .unwrap();
+        assert_eq!(result.0, "deleted");
+        drop(extracting);
+        assert!(pending.await.is_err());
+        assert!(!app.folder(m.id).exists());
     }
 
     #[tokio::test]

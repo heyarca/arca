@@ -623,7 +623,7 @@ mod tests {
         );
         assert_eq!(latest.transcription_ms, m.transcription_ms);
         assert!(!s.folder(m.id).join("import.wav").exists());
-        let (diagram, drawing, stale) = diagram::for_detail(&s, &latest);
+        let (diagram, drawing, stale, _) = diagram::for_detail(&s, &latest);
         let diagram = diagram.unwrap();
         assert_eq!(diagram.title, "Existing diagram");
         assert!(stale && !drawing && diagram.nodes.iter().all(|node| node.target.is_none()));
@@ -858,7 +858,8 @@ mod tests {
             );
             assert_eq!(s.brain().list_promises(None).unwrap().len(), 1);
             diagram::ensure(&s, &after, false);
-            assert!(!diagram::for_detail(&s, &after).1);
+            let (_, drawing, _, needs_draw) = diagram::for_detail(&s, &after);
+            assert!(!drawing && needs_draw);
             assert_eq!(count.load(Ordering::SeqCst), 1);
         }
     }

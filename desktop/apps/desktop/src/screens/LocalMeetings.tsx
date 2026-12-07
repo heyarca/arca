@@ -30,8 +30,8 @@ import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingA
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
 const diagramCopy = {
-  en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
-  ko: { title: "한눈에 보기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
+  en: { title: "At a glance", draw: "Draw diagram", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
+  ko: { title: "한눈에 보기", draw: "그림 만들기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
 type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText">;
 
@@ -295,10 +295,11 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const words = diagramCopy[lang];
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? value.meeting : null;
-  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, value?.diagram ?? null, lang]) : "";
+  const pdfDiagram = value?.diagramStale ? null : value?.diagram;
+  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, pdfDiagram ?? null, lang]) : "";
   const pdf = useMemo<MeetingPdf | undefined>(() => {
     if (!pdfKey || !data.printPdf || !done) return undefined;
-    const meeting = done, diagram = value?.diagram, print = data.printPdf;
+    const meeting = done, diagram = pdfDiagram, print = data.printPdf;
     return { make: async () => print(await meetingPdfHtml(meeting, diagram, {
       summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), noDue: t("meetingNoDue"), footer: words.footer,
     }, lang, t("meetingUntitled"))) };
@@ -404,7 +405,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
               <h3>{t("summary")}</h3>
               <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
             </section>
-            {diagram && (
+            {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
                   <h3>{words.title}</h3>
@@ -414,12 +415,12 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                         setRedrawing(true);
                         try { await api.redrawDiagram!(m.id); } catch { /* the current diagram stays */ } finally { setRedrawing(false); }
                       }}>
-                      {redrawing || value.drawing ? words.drawing : words.redraw}
+                      {redrawing || value.drawing ? words.drawing : diagram ? words.redraw : words.draw}
                     </button>
                   )}
                 </div>
                 {value.diagramStale && <p className="meeting-actions-status">{t("meetingActionsStaleDiagram")}</p>}
-                <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
+                {diagram && <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>}
               </section>
             )}
             {api.snapshotUrl && !cleared && value.snapshots?.length ? (

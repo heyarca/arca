@@ -25,6 +25,19 @@ function api(state: ShareState, approve: MeetingSharing["approve"] = vi.fn()): M
 const delivery = (to: string, fields: Partial<SharedNotes["emails"][number]> = {}) =>
   ({ to, startedAt: 1, sentAt: null, error: null, receipt: null, ...fields });
 
+it("refreshes an untouched outgoing summary without overwriting a person's draft", async () => {
+  const sharing = api(fresh);
+  const view = render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  const update = (tldr: string) => view.rerender(<MeetingShareCard api={sharing} meeting={{ ...meeting, notes: { ...meeting.notes!, tldr } }} />);
+  update("Updated summary.");
+  expect(summary.value).toContain("Updated summary.");
+  fireEvent.change(summary, { target: { value: "Personal outgoing draft" } });
+  update("Another update.");
+  expect(summary.value).toBe("Personal outgoing draft");
+  expect(sharing.approve).not.toHaveBeenCalled();
+});
+
 it("sends nothing until the approval click, then sends the edited summary to the chosen recipients", async () => {
   const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
     approvedAt: 1, subject: "Juniper review", summary: "Edited.", slack: null,

@@ -511,7 +511,7 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
-    let (diagram, drawing, diagram_stale) = diagram::for_detail(&s, &m);
+    let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
     let speakers = speakers::detail(&s, &m).ok();
     let action_revision = actions::revision(&m)?;
     let mut meeting = json!(m);
@@ -519,7 +519,7 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
         meeting["segments"] = view.segments(&m);
     }
     Ok(Json(
-        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
     ))
 }
 async fn import(

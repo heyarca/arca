@@ -177,6 +177,29 @@ it("shows no diagram box when there is no diagram (failed or not drawn)", async 
   expect(screen.queryByRole("button", { name: "Redraw" })).toBeNull();
 });
 
+it("offers a first diagram for an explicitly generated note without drawing on render", async () => {
+  const meetings = api({ diagram: null, diagramNeedsDraw: true });
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  const draw = await screen.findByRole("button", { name: "Draw diagram" });
+  expect(meetings.redrawDiagram).not.toHaveBeenCalled();
+  fireEvent.click(draw);
+  expect(meetings.redrawDiagram).toHaveBeenCalledWith("m1");
+});
+
+it("keeps a stale diagram visible in the note but omits it from the PDF", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:arca/pdf");
+  URL.revokeObjectURL = vi.fn();
+  const printPdf = vi.fn<(html: string) => Promise<PrintedPdf>>().mockResolvedValue(printed);
+  const local = { ...api({ diagram: spec, diagramStale: true }), share: sharing(vi.fn()) };
+  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" liveStage={null} />);
+  expect(await screen.findByRole("group", { name: "Release" })).toBeTruthy();
+  await screen.findByRole("button", { name: "Open Juniper review.pdf" });
+  expect(printPdf).toHaveBeenCalledOnce();
+  const [html] = printPdf.mock.calls[0]!;
+  expect(html).toContain("Ship on Friday.");
+  expect(html).not.toContain("<svg");
+});
+
 it("prints one self-contained document with the note and the diagram", async () => {
   const html = await meetingPdfHtml(meeting, spec, { summary: "Summary", decisions: "Decisions", promises: "Promises", noDue: "No due date", footer: "By Arca" }, "en", "Untitled");
   expect(html.startsWith("<!doctype html>")).toBe(true);
