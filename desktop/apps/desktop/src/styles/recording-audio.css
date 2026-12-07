@@ -1,0 +1,87 @@
+/* Mac SessionAudioBar: 52pt glass capsule, 36pt transport and 44pt seek area. */
+.recording-audio-bar {
+  --recording-wave-muted: #c3c6ce;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding-inline: 8px 18px;
+  border-radius: 26px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .recording-audio-bar { --recording-wave-muted: #4a4d55; }
+}
+:root[data-appearance="dark"] .recording-audio-bar { --recording-wave-muted: #4a4d55; }
+
+.recording-audio-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+}
+.recording-audio-toggle .icon { width: 18px; height: 18px; }
+.recording-audio-toggle:hover { background: var(--dim); }
+
+.recording-audio-seek {
+  position: relative;
+  display: grid;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 6px;
+}
+.recording-audio-seek input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: inherit;
+  accent-color: var(--ink);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.recording-audio-seek[data-waveform="true"] input {
+  appearance: none;
+  border: none;
+  background: transparent;
+}
+.recording-audio-seek[data-waveform="true"] input::-webkit-slider-thumb {
+  appearance: none;
+  width: 0;
+  height: 0;
+}
+.recording-audio-wave { display: block; width: 100%; pointer-events: none; }
+.recording-audio-wave rect { fill: var(--recording-wave-muted); }
+.recording-audio-wave rect[data-played="true"] { fill: var(--ink); }
+.recording-audio-time {
+  color: var(--mute);
+  font: 500 .75rem/1.3333 var(--font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recording-audio-status { color: var(--mute); font: 400 .8125rem/1.2308 var(--font); }
+.recording-audio-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.recording-audio-segment .icon { width: 12px; height: 12px; }
+.recording-audio-segment:hover { text-decoration: underline; }
+.recording-audio-segment-text { cursor: pointer; user-select: text; }
+.recording-audio-toggle:focus-visible,
+.recording-audio-seek input:focus-visible,
+.recording-audio-segment:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
