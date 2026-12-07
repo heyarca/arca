@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 
 const source = fileURLToPath(new URL("../../speaker-diarizer", import.meta.url));
 const pins = JSON.parse(await readFile(new URL("./speaker-models.json", import.meta.url), "utf8"));
