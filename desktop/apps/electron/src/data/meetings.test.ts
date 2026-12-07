@@ -56,3 +56,20 @@ it("serves meeting snapshots through the proxy address and deletes them with the
   // Without a proxy address there is nothing to load the images from: no gallery.
   expect(localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request })).snapshotUrl).toBeUndefined();
 });
+
+
+it("returns a local WAV URL only when listening metadata is available", async () => {
+  const base = "http://127.0.0.1:9/p";
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const envelope = { durationSeconds: 12.5, channelRangesSeconds: { mic: [{ start: 0, end: 12.5 }] }, peaks: [0, 0.1] };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(envelope))
+    .mockResolvedValueOnce(Response.json(null));
+  const client = new DaemonClient({ baseUrl: base, fetch: request });
+  const audio = localMeetings(client, base).getAudio!;
+  const { signal } = new AbortController();
+  await expect(audio(id, signal)).resolves.toEqual({ ...envelope, url: `${base}/v3/meetings/${id}/audio.wav` });
+  expect(request).toHaveBeenCalledWith(`${base}/v3/meetings/${id}/audio`, expect.objectContaining({ signal }));
+  await expect(audio(id)).resolves.toBeNull();
+  expect(localMeetings(client).getAudio).toBeUndefined();
+});

@@ -1,7 +1,7 @@
 import { readChatSignal, type ChatSignal } from "./chatAlerts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
@@ -9,7 +9,9 @@ import { createInterface } from "node:readline";
 
 export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
-  const state = join(profile, "chat", scope);
+  // Resolve the OS-provided app data anchor, not the account-specific children.
+  await mkdir(profile, { recursive: true, mode: 0o700 });
+  const state = join(await realpath(profile), "chat", scope);
   await mkdir(state, { recursive: true, mode: 0o700 });
   const bearer = randomBytes(32).toString("hex");
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [

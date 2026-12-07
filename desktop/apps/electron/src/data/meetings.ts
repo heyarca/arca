@@ -1,5 +1,5 @@
 import type { RecordingData, RecordingStatus } from "../../../desktop/src/data/recording";
-import type { LocalMeetings } from "../../../desktop/src/data/localMeetings";
+import type { LocalMeetingAudio, LocalMeetings } from "../../../desktop/src/data/localMeetings";
 import type { DaemonClient } from "./daemon";
 
 function choice() {
@@ -22,6 +22,11 @@ export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeet
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
+    ...(baseUrl ? { getAudio: async (id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null> => {
+      const path = `${base}/${encodeURIComponent(id)}/audio`;
+      const audio = await client.json<Omit<LocalMeetingAudio, "url"> | null>("GET", path, undefined, signal);
+      return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
+    } } : {}),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),

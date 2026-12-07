@@ -15,6 +15,8 @@ import type { HarnessTarget } from "./harnessEndpoint";
 export type HarnessProxyOptions = {
   target: HarnessTarget;
   bearer: string | null;
+  // Only the bundled private daemon serves recording media.
+  recordingMedia?: boolean;
   // Ephemeral by default; the bound port is on the returned proxy.
   port?: number;
   // How long the proxy waits for the daemon to accept a connection before it
@@ -32,6 +34,15 @@ const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Last-Event-ID, Accept",
   "access-control-max-age": "600",
+};
+
+const RECORDING_MEDIA_PATH = /^\/v3\/meetings\/[^/?]+\/audio(?:\.wav)?(?:\?|$)/;
+const RECORDING_CORS_HEADERS = {
+  "access-control-allow-origin": "null",
+  "access-control-allow-methods": "GET, HEAD, OPTIONS",
+  "access-control-allow-headers": "Range",
+  "access-control-expose-headers": "Accept-Ranges, Content-Range, Content-Length",
+  "cache-control": "private, no-store",
 };
 
 // Headers that describe this hop, not the caller's intent, and must not be
@@ -54,6 +65,13 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       return;
     }
     clientRequest.url = path.slice(prefix.length) || "/";
+    const recording = RECORDING_MEDIA_PATH.test(clientRequest.url);
+    if (recording && (!options.recordingMedia || options.target.host !== "127.0.0.1" || clientRequest.headers.origin !== "null")) {
+      clientResponse.writeHead(404, { "cache-control": "private, no-store" }).end();
+      return;
+    }
+    const responseHeaders = recording ? RECORDING_CORS_HEADERS : CORS_HEADERS;
+    for (const [name, value] of Object.entries(responseHeaders)) clientResponse.setHeader(name, value);
     forward(clientRequest, clientResponse, options).catch(() => {
       if (!clientResponse.headersSent) {
         answerUnavailable(clientResponse);
@@ -89,8 +107,6 @@ async function forward(
   clientResponse: ServerResponse,
   options: HarnessProxyOptions,
 ): Promise<void> {
-  for (const [name, value] of Object.entries(CORS_HEADERS)) clientResponse.setHeader(name, value);
-
   if (clientRequest.method === "OPTIONS") {
     clientResponse.writeHead(204);
     clientResponse.end();
@@ -174,7 +190,6 @@ function pumpResponse(
 // The JSON error body shape of the daemon's own gate, so renderer error
 // handling stays uniform whether the failure happens in the daemon or before it.
 function answerUnavailable(clientResponse: ServerResponse): void {
-  for (const [name, value] of Object.entries(CORS_HEADERS)) clientResponse.setHeader(name, value);
   clientResponse.writeHead(503, { "content-type": "application/json" });
   clientResponse.end(
     JSON.stringify({ code: "unavailable", message: "the harness daemon is not reachable" }),
