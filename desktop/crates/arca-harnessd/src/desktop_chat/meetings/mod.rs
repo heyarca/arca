@@ -16,6 +16,7 @@ mod notes;
 mod recording_tools;
 mod share;
 mod snapshots;
+mod speakers;
 mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -112,6 +113,7 @@ struct Meetings {
     /// A manual recording action must not dispatch twice while its provider call is in flight.
     recording_action: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
+    speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
     share: share::Share,
     /// Meetings whose diagram is being drawn right now.
@@ -305,6 +307,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         worker: Mutex::new(()),
         recording_action: Mutex::new(()),
         talk_worker: Mutex::new(None),
+        speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
         share: share::Share::composio(),
         drawing: Default::default(),
@@ -380,6 +383,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route(
             "/v3/meetings/{id}/resummarize",
             post(actions::resummarize).layer(DefaultBodyLimit::max(512)),
+        )
+        .route("/v3/meetings/{id}/speakers/rename", post(speakers::rename))
+        .route(
+            "/v3/meetings/{id}/speakers/resplit",
+            post(speakers::resplit),
         )
         .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
         .route(
@@ -504,13 +512,14 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
     let (diagram, drawing, diagram_stale) = diagram::for_detail(&s, &m);
+    let speakers = speakers::detail(&s, &m).ok();
     let action_revision = actions::revision(&m)?;
     let mut meeting = json!(m);
     if m.relay.is_some() {
         meeting["segments"] = recording_tools::displayed_segments(&m);
     }
     Ok(Json(
-        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"drawing":drawing,"snapshots":snapshots::list(&s, id),"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
     ))
 }
 async fn import(
@@ -625,6 +634,7 @@ mod tests {
             worker: Mutex::new(()),
             recording_action: Mutex::new(()),
             talk_worker: Mutex::new(None),
+            speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
             share,
             drawing: Default::default(),
