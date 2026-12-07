@@ -543,6 +543,11 @@ async fn retry(
     Path(id): Path<Uuid>,
     Json(choice): Json<Choice>,
 ) -> Result<Json<Uuid>> {
+    // The explicit saved-transcript action holds this gate while its model is running.
+    let _action = s
+        .recording_action
+        .try_lock()
+        .map_err(|_| Failure("a recording action is already running"))?;
     let _guard = s
         .worker
         .try_lock()
