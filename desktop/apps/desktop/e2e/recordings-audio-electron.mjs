@@ -104,12 +104,12 @@ async function proof(theme) {
     await click(".recording-audio-toggle");
     await wait('!document.querySelector("audio").paused');
     await js('window.oldFixtureAudio = document.querySelector("audio"); true');
-    await click(".meeting-list button:nth-child(2)");
+    await click(".meeting-list li:nth-child(2) button");
     await wait('document.querySelector(".recording-audio-status")?.textContent.includes("not available")');
     assert.equal(await js('window.oldFixtureAudio.paused && !window.oldFixtureAudio.hasAttribute("src") && !document.querySelector("audio")'), true);
     await screenshot("recording-audio-missing");
 
-    await click(".meeting-list button:nth-child(3)");
+    await click(".meeting-list li:nth-child(3) button");
     await wait('document.querySelector(".recording-audio-seek")?.dataset.waveform === "false"');
     assert.equal(await js('document.querySelector("audio").duration'), 16);
     await screenshot("recording-audio-fallback");
@@ -120,6 +120,7 @@ async function proof(theme) {
 }
 
 // Keep the process alive between the two isolated fixture windows.
+app.setActivationPolicy("accessory");
 app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
   app.dock?.hide();

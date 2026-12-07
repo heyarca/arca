@@ -10,6 +10,7 @@ import { LanguageProvider } from "../src/strings/language";
 import { Library } from "../src/screens/Library";
 import { fixtureData } from "../src/test/fixtures";
 import { recordingAudioFixture } from "./recordings-audio-fixture";
+import { recordingToolsFixture } from "./recording-tools-fixture";
 import "../src/design/fonts.css";
 import "../src/design/tokens.css";
 import "../src/design/base.css";
@@ -70,7 +71,8 @@ const api: LocalMeetings = {
   redrawDiagram: async () => {}, share,
 };
 const print = (window as unknown as { arcaPrintPdf?: (html: string) => Promise<PrintedPdf> }).arcaPrintPdf;
-const data = fixtureData({ localMeetings: api, ...(print ? { printPdf: print } : {}) });
+const tools = params.has("tools") ? recordingToolsFixture(meeting) : null;
+const data = fixtureData({ localMeetings: tools?.api ?? api, ...tools?.data, ...(print ? { printPdf: print } : {}) });
 createRoot(document.getElementById("root")!).render(
   <AppearanceProvider><LanguageProvider><Library data={data} relay={null} openProfile={() => {}} startWiki={params.has("wiki")} /></LanguageProvider></AppearanceProvider>,
 );

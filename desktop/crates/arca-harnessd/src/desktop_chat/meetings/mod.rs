@@ -8,12 +8,15 @@ use std::{
 };
 use uuid::Uuid;
 
+mod actions;
 mod capture;
 mod diagram;
 mod inference;
 mod notes;
+mod recording_tools;
 mod share;
 mod snapshots;
+mod speakers;
 mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -107,7 +110,10 @@ struct Meetings {
     recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), IndexedMeeting>>,
     unreadable: std::sync::atomic::AtomicBool,
     worker: Mutex<()>,
+    /// A manual recording action must not dispatch twice while its provider call is in flight.
+    recording_action: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
+    speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
     share: share::Share,
     /// Meetings whose diagram is being drawn right now.
@@ -299,12 +305,20 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         recent: Default::default(),
         unreadable: Default::default(),
         worker: Mutex::new(()),
+        recording_action: Mutex::new(()),
         talk_worker: Mutex::new(None),
+        speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
         share: share::Share::composio(),
         drawing: Default::default(),
         model_call: Default::default(),
     });
+    if let Err(e) = recording_tools::resume_deletions(&app) {
+        eprintln!(
+            "Arca meetings: could not resume recording cleanup ({})",
+            e.0
+        );
+    }
     if let Ok(ids) = app.ids() {
         for id in ids {
             if !app.folder(id).join("meeting.json").is_file() {
@@ -354,7 +368,27 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
+        .route(
+            "/v3/meetings/{id}/recording-text",
+            get(recording_tools::text),
+        )
+        .route("/v3/meetings/{id}/delete", post(recording_tools::delete))
         .route("/v3/meetings/{id}/retry", post(retry))
+        .route(
+            "/v3/meetings/{id}/conversation",
+            get(actions::conversation)
+                .post(actions::ask)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/resummarize",
+            post(actions::resummarize).layer(DefaultBodyLimit::max(512)),
+        )
+        .route("/v3/meetings/{id}/speakers/rename", post(speakers::rename))
+        .route(
+            "/v3/meetings/{id}/speakers/resplit",
+            post(speakers::resplit),
+        )
         .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
         .route(
             "/v3/meetings/sharing",
@@ -477,9 +511,15 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
-    let (diagram, drawing) = diagram::cached(&s, id);
+    let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
+    let speakers = speakers::detail(&s, &m).ok();
+    let action_revision = actions::revision(&m)?;
+    let mut meeting = json!(m);
+    if let Some(view) = &speakers {
+        meeting["segments"] = view.segments(&m);
+    }
     Ok(Json(
-        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
     ))
 }
 async fn import(
@@ -503,6 +543,11 @@ async fn retry(
     Path(id): Path<Uuid>,
     Json(choice): Json<Choice>,
 ) -> Result<Json<Uuid>> {
+    // The explicit saved-transcript action holds this gate while its model is running.
+    let _action = s
+        .recording_action
+        .try_lock()
+        .map_err(|_| Failure("a recording action is already running"))?;
     let _guard = s
         .worker
         .try_lock()
@@ -592,7 +637,9 @@ mod tests {
             recent: Default::default(),
             unreadable: Default::default(),
             worker: Mutex::new(()),
+            recording_action: Mutex::new(()),
             talk_worker: Mutex::new(None),
+            speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
             share,
             drawing: Default::default(),

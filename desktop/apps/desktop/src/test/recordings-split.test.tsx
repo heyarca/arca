@@ -42,7 +42,7 @@ const spec: DiagramSpec = {
 
 function api(detail: Partial<LocalDetail> = {}): LocalMeetings {
   return {
-    list: vi.fn(),
+    list: vi.fn().mockResolvedValue({ meetings: [], promises: [] }),
     library: vi.fn().mockResolvedValue([{ id: "m1", title: notes.title, tldr: notes.tldr, createdAt: meeting.createdAt, phase: "complete", provider: null, model: null }]),
     detail: vi.fn().mockResolvedValue({ meeting, downloaded: 0, total: 0, ...detail }),
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),
@@ -175,6 +175,29 @@ it("shows no diagram box when there is no diagram (failed or not drawn)", async 
   expect(document.querySelector(".meeting-diagram-card")).toBeNull();
   expect(document.querySelector(".meeting-diagram")).toBeNull();
   expect(screen.queryByRole("button", { name: "Redraw" })).toBeNull();
+});
+
+it("offers a first diagram for an explicitly generated note without drawing on render", async () => {
+  const meetings = api({ diagram: null, diagramNeedsDraw: true });
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  const draw = await screen.findByRole("button", { name: "Draw diagram" });
+  expect(meetings.redrawDiagram).not.toHaveBeenCalled();
+  fireEvent.click(draw);
+  expect(meetings.redrawDiagram).toHaveBeenCalledWith("m1");
+});
+
+it("keeps a stale diagram visible in the note but omits it from the PDF", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:arca/pdf");
+  URL.revokeObjectURL = vi.fn();
+  const printPdf = vi.fn<(html: string) => Promise<PrintedPdf>>().mockResolvedValue(printed);
+  const local = { ...api({ diagram: spec, diagramStale: true }), share: sharing(vi.fn()) };
+  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" liveStage={null} />);
+  expect(await screen.findByRole("group", { name: "Release" })).toBeTruthy();
+  await screen.findByRole("button", { name: "Open Juniper review.pdf" });
+  expect(printPdf).toHaveBeenCalledOnce();
+  const [html] = printPdf.mock.calls[0]!;
+  expect(html).toContain("Ship on Friday.");
+  expect(html).not.toContain("<svg");
 });
 
 it("prints one self-contained document with the note and the diagram", async () => {

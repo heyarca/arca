@@ -11,7 +11,7 @@ const SYSTEM_RANGES = [{ start: 0, end: 5 }, { start: 12, end: 14 }];
 
 // Generate stereo PCM and peak bins from the same samples. The left channel
 // covers the full timeline; the right channel has a gap so seek can be tested.
-function recordingAudio(): LocalMeetingAudio {
+export function recordingAudio(): LocalMeetingAudio {
   const dataSize = DURATION * SAMPLE_RATE * CHANNELS * SAMPLE_BYTES;
   const bytes = new Uint8Array(WAV_HEADER_BYTES + dataSize);
   const wav = new DataView(bytes.buffer);

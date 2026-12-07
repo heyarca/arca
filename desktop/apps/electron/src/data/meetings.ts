@@ -13,7 +13,7 @@ function choice() {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 }
-export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeetings {
+export function localMeetings(client: DaemonClient, baseUrl?: string, saveTranscript?: LocalMeetings["saveTranscript"]): LocalMeetings {
   const base = "/v3/meetings";
   return {
     model: () => client.json("GET", base + "/model"),
@@ -27,7 +27,17 @@ export function localMeetings(client: DaemonClient, baseUrl?: string): LocalMeet
       const audio = await client.json<Omit<LocalMeetingAudio, "url"> | null>("GET", path, undefined, signal);
       return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
     } } : {}),
+    recordingText: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/recording-text"),
+    saveTranscript,
+    deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
+    conversation: {
+      read: (id, signal) => client.json("GET", base + "/" + encodeURIComponent(id) + "/conversation", undefined, signal),
+      ask: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/conversation", input),
+    },
+    resummarize: (id, expectedRevision) => client.json("POST", base + "/" + encodeURIComponent(id) + "/resummarize", { expectedRevision }),
+    renameSpeaker: (id, revision, speakerId, name) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name }),
+    resplitSpeakers: (id, revision) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/resplit", { revision }),
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),
     deleteSnapshots: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/snapshots/delete", {}); },

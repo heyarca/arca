@@ -68,15 +68,9 @@ pub(super) async fn command(
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
-            let c = recoverable_sessions(&sessions)?
+            let c = recoverable_sessions(&s, &sessions)?
                 .into_iter()
-                .find(|c| {
-                    !c.finished
-                        || !s
-                            .folder(Uuid::parse_str(&c.session_id).unwrap_or_default())
-                            .join("meeting.json")
-                            .exists()
-                })
+                .next()
                 .ok_or(Failure("no recoverable recording"))?;
             if !c.finished {
                 let mut r = recorder(false);
@@ -106,18 +100,24 @@ pub(super) async fn command(
         let snap = a.recording.snapshot();
         json!({"phase":format!("{:?}",snap.phase).to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false})
     } else {
-        let recoverable = recoverable_sessions(&sessions)?
-            .iter()
-            .any(|c| !c.finished || !s.dir.join(&c.session_id).join("meeting.json").exists());
+        let recoverable = !recoverable_sessions(&s, &sessions)?.is_empty();
         json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable})
     };
     Ok(Json(state))
 }
 
-fn recoverable_sessions(sessions: &OwnerSessions) -> Result<Vec<arca_audio::SessionCandidate>> {
+fn recoverable_sessions(
+    s: &Meetings,
+    sessions: &OwnerSessions,
+) -> Result<Vec<arca_audio::SessionCandidate>> {
     let mut recoverable = Vec::new();
     for candidate in sessions.candidates()? {
-        if !sessions.remove_empty_session(&candidate.session_id)? {
+        let id =
+            Uuid::parse_str(&candidate.session_id).map_err(|_| Failure("invalid capture id"))?;
+        if !recording_tools::is_deleted(s, id)?
+            && !sessions.remove_empty_session(&candidate.session_id)?
+            && (!candidate.finished || !s.folder(id).join("meeting.json").try_exists()?)
+        {
             recoverable.push(candidate);
         }
     }
@@ -134,7 +134,11 @@ mod tests {
         let sessions = OwnerSessions::open(temp.path(), "desktop").unwrap();
         let id = Uuid::new_v4().to_string();
         sessions.create(&id).unwrap();
-        assert!(recoverable_sessions(&sessions).unwrap().is_empty());
+        let s = super::super::tests::service_with(
+            temp.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        assert!(recoverable_sessions(&s, &sessions).unwrap().is_empty());
         assert!(sessions.candidates().unwrap().is_empty());
     }
 }

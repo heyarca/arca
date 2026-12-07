@@ -360,6 +360,7 @@ dependencies = [
  "arca-harness-api",
  "arca-harness-http",
  "arca-harness-t3",
+ "arca-hashline",
  "arca-relay-link",
  "arca-skills",
  "arca-t3",

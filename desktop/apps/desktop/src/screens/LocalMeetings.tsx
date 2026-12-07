@@ -10,8 +10,11 @@ import {
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
-import { RecordingAudioBar, recordingChannel, useRecordingPlayback } from "../components/RecordingAudioBar";
+import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
 import { Icon } from "../components/Icon";
+import { recordingDays } from "../data/recordingDays";
+import { duration } from "../strings/format";
+import { SpeakerLabel, useSpeakerControls } from "../components/MeetingSpeakers";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
@@ -23,12 +26,14 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
+import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
 const diagramCopy = {
-  en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
-  ko: { title: "한눈에 보기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
+  en: { title: "At a glance", draw: "Draw diagram", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
+  ko: { title: "한눈에 보기", draw: "그림 만들기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
-type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf">;
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText">;
 
 /** Scrolls to the part of the note a diagram node points at and marks it briefly. */
 function showNoteRef(ref: string) {
@@ -53,7 +58,7 @@ const phases: Record<MeetingPhase, StringKey> = {
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
+function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0, preserve = false) {
   const [state, set] = useState<{ value?: T; error?: boolean }>({});
   useEffect(() => {
     let active = true;
@@ -67,13 +72,13 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
       }
       if (active && repeat) timer = setTimeout(() => void update(), 1500);
     }
-    set({});
+    if (!preserve) set({});
     void update();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [read, repeat, revision]);
+  }, [read, repeat, revision, preserve]);
   return state;
 }
 function MeetingModelSetting({ read, save, providers }: {
@@ -180,7 +185,12 @@ export function LocalLibrary({
   const { value, error } = useRead(readRows, true);
   const [history, navigate] = useState<RecordingPage[]>(initial ? [{ kind: "recording", id: initial }] : []);
   const [failed, setFailed] = useState(false);
-  const rows = value ?? [];
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const rows = (value ?? []).filter(row => !removed.has(row.id));
+  const rowTools = useRecordingRowTools(api, data, (id) => {
+    setRemoved(previous => new Set(previous).add(id));
+    navigate(pages => pages.filter(page => page.kind !== "recording" || page.id !== id));
+  });
   const needle = query.trim().toLocaleLowerCase();
   const [hits, setHits] = useState<{ needle: string; rows: MeetingRow[] }>();
   const [searchError, setSearchError] = useState("");
@@ -195,7 +205,7 @@ export function LocalLibrary({
     }, 180);
     return () => { active = false; clearTimeout(timer); };
   }, [api, needle, value]);
-  const filtered = needle && hits?.needle === needle ? hits.rows : rows.filter((r) =>
+  const filtered = needle && hits?.needle === needle ? hits.rows.filter(row => !removed.has(row.id)) : rows.filter((r) =>
     [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
       .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
@@ -226,18 +236,24 @@ export function LocalLibrary({
           />
         </label>
         {failed && <p role="alert">{t("meetingImportError")}</p>}
+        {rowTools.overlay}
         {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
         {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
-        <div className="meeting-list">
+        <div className="meeting-list swiftLib-listScroll">
           {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
-          {filtered.map((row) => (
-            <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)}>
-              <strong>{row.title || t("meetingUntitled")}</strong>
-              <small>
-                {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
-              </small>
-            </button>
-          ))}
+          {recordingDays(filtered, lang, t).map(day => <section key={day.key} className="swiftLib-day">
+            <h3 className="swiftLib-dayHeading"><span>{day.label}</span><span>{day.meetings.length}</span></h3>
+            <ul className="swiftLib-cards">{day.meetings.map(row => <li key={row.id}>
+              <button type="button" className="swiftLib-row" aria-current={id === row.id} onClick={() => select(row.id)} {...rowTools.rowProps(row)}>
+                <span className="swiftLib-tile" aria-hidden="true"><Icon name="wave" /></span>
+                <span className="swiftLib-rowMain"><span className="swiftLib-rowTitle">{row.title || t("meetingUntitled")}</span>
+                  {row.tldr && <span className="recording-row-lead">{row.tldr}</span>}
+                  <span className="swiftLib-rowMeta">{[new Date(row.createdAt).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" }),
+                    row.durationMs ? duration(row.durationMs / 1000, lang) : null, t(phases[row.phase])].filter(Boolean).join(t("actionsUi.separator"))}</span>
+                </span>
+              </button>
+            </li>)}</ul>
+          </section>)}
         </div>
       </aside>
       <section className="swiftLib-detail">
@@ -251,7 +267,7 @@ export function LocalLibrary({
               <h2>{page.name}</h2>
               <h3>{t("meetingRecordings")}</h3>
               <div className="meeting-list">{rows.filter((r) => r[page.kind]?.includes(page.name)).map((r) =>
-                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })}>
+                <button key={r.id} onClick={() => open({ kind: "recording", id: r.id })} {...rowTools.rowProps(r)}>
                   <strong>{r.title || t("meetingUntitled")}</strong><small>{new Date(r.createdAt).toLocaleDateString(lang)}</small>
                 </button>)}</div>
             </article>
@@ -267,7 +283,11 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
   const read = useCallback(() => api.detail(id), [api, id]);
-  const { value, error } = useRead<LocalDetail>(read, true);
+  const [speakerRevision, refreshSpeakers] = useState(0);
+  const refreshSpeakerDetail = useCallback(() => refreshSpeakers((previous) => previous + 1), []);
+  const { value, error } = useRead<LocalDetail>(read, true, speakerRevision, true);
+  const speakers = useSpeakerControls(api, id, value?.speakers, refreshSpeakerDetail);
+  const action = useMeetingResummarize({ api, detail: value });
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
   const [redrawing, setRedrawing] = useState(false);
@@ -275,10 +295,11 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const words = diagramCopy[lang];
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? value.meeting : null;
-  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, value?.diagram ?? null, lang]) : "";
+  const pdfDiagram = value?.diagramStale ? null : value?.diagram;
+  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, pdfDiagram ?? null, lang]) : "";
   const pdf = useMemo<MeetingPdf | undefined>(() => {
     if (!pdfKey || !data.printPdf || !done) return undefined;
-    const meeting = done, diagram = value?.diagram, print = data.printPdf;
+    const meeting = done, diagram = pdfDiagram, print = data.printPdf;
     return { make: async () => print(await meetingPdfHtml(meeting, diagram, {
       summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), noDue: t("meetingNoDue"), footer: words.footer,
     }, lang, t("meetingUntitled"))) };
@@ -288,10 +309,14 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const m = value.meeting;
   const notes = m.notes;
   const diagram = m.phase === "complete" ? value.diagram : null;
+  const title = notes?.title || row?.title || t("meetingUntitled");
   return (
-    <article className="swiftLib-noteInner meeting-document">
+    <RecordingDetailTools api={api} data={data} meeting={m} title={title}
+      ask={<MeetingChatButton api={api} data={data} meeting={m} />}
+      summarize={action.item} redoSpeakers={speakers.redo}>
+      {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
-        <h2 className="swiftLib-noteTitle">{notes?.title || row?.title || t("meetingUntitled")}</h2>
+        <h2 className="swiftLib-noteTitle">{title}</h2>
         <p className="swiftLib-noteDate">
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
@@ -303,19 +328,17 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
         </section>
       ) : null)}
-      <div className="swiftLib-tabs swiftLib-glass" role="tablist">
-        {(["notes", "transcript"] as const).map((item) => (
-          <button
-            key={item}
-            role="tab"
-            aria-selected={tab === item}
-            className="swiftLib-segment"
-            onClick={() => setTab(item)}
-          >
-            {t(item === "notes" ? "libraryUiNotes" : "transcript")}
-          </button>
-        ))}
+      <div className="recording-tools-tabs">
+        <div className="swiftLib-tabs swiftLib-glass" role="tablist">
+          {(["notes", "transcript"] as const).map((item) => (
+            <button key={item} type="button" role="tab" aria-selected={tab === item} className="swiftLib-segment"
+              onClick={() => setTab(item)}>{t(item === "notes" ? "libraryUiNotes" : "transcript")}</button>
+          ))}
+        </div>
+        {transcriptAction}
       </div>
+      {action.status}
+      {feedback}
       {m.phase !== "complete" && (
         <section role="status">
           <p>{t(phases[m.phase])}</p>
@@ -353,23 +376,26 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
       )}
       {tab === "transcript" ? (
         <section className="swiftLib-card">
-          {m.segments.map((s, i) => {
-            const canSeek = playback.canSeekSegment(s.startMs, s.channel);
-            const channel = recordingChannel(s.channel);
-            const seek = () => playback.seek(s.startMs / 1000);
-            const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
-            return <p key={i} id={"segment-" + i}>
-              <small>
-                {canSeek ? <button type="button" className="recording-audio-segment"
-                    aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))}
-                    onClick={seek}><Icon name="wave" />{time}</button> : time}{" "}
-                {channel === "mic" ? t("meetingMic") : channel === "system" ? t("meetingSystem") : null}
-              </small>
-              <br />
-              {canSeek ? <span className="recording-audio-segment-text"
-                onClick={() => { if (document.getSelection()?.isCollapsed !== false) seek(); }}>{s.text}</span> : s.text}
-            </p>;
-          })}
+          {speakers.header}
+          <ol className="swiftLib-transcriptList">
+            {m.segments.map((s, i) => {
+              const speaker = value.speakers?.turns[i];
+              const canSeek = playback.canSeekSegment(s.startMs, s.channel);
+              const seek = () => playback.seek(s.startMs / 1000);
+              const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
+              return <li className="swiftLib-turn" key={i} id={"segment-" + i}>
+                <div className="swiftLib-segmentHead">
+                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker) : undefined} />
+                  {canSeek ? <button type="button" className="swiftLib-segmentTime recording-audio-segment"
+                    aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))} onClick={seek}><Icon name="wave" />{time}</button>
+                    : <span className="swiftLib-segmentTime">{time}</span>}
+                </div>
+                <p>{canSeek ? <span className="recording-audio-segment-text"
+                  onClick={() => { if (document.getSelection()?.isCollapsed !== false) seek(); }}>{s.text}</span> : s.text}</p>
+              </li>;
+            })}
+          </ol>
+          {speakers.dialog}
         </section>
       ) : (
         notes && (
@@ -379,7 +405,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
               <h3>{t("summary")}</h3>
               <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
             </section>
-            {diagram && (
+            {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
                   <h3>{words.title}</h3>
@@ -389,11 +415,12 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                         setRedrawing(true);
                         try { await api.redrawDiagram!(m.id); } catch { /* the current diagram stays */ } finally { setRedrawing(false); }
                       }}>
-                      {redrawing || value.drawing ? words.drawing : words.redraw}
+                      {redrawing || value.drawing ? words.drawing : diagram ? words.redraw : words.draw}
                     </button>
                   )}
                 </div>
-                <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
+                {value.diagramStale && <p className="meeting-actions-status">{t("meetingActionsStaleDiagram")}</p>}
+                {diagram && <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>}
               </section>
             )}
             {api.snapshotUrl && !cleared && value.snapshots?.length ? (
@@ -451,7 +478,8 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           </>
         )
       )}
-    </article>
+    </article>}
+    </RecordingDetailTools>
   );
 }
 export function LocalInsights({ api }: { api: LocalMeetings }) {

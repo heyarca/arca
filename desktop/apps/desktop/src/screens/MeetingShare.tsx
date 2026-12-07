@@ -163,7 +163,8 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
   const fileName = pdfName(notes?.title || t("meetingUntitled"));
   const [state, setState] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
-  const [summary, setSummary] = useState(() => (notes ? shareSummary(notes, t) : ""));
+  const [summaryDraft, setSummary] = useState<string>();
+  const summary = summaryDraft ?? (notes ? shareSummary(notes, t) : "");
   const [recipients, setRecipients] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [slack, setSlack] = useState<string | null>(null);

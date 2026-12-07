@@ -47,6 +47,7 @@ const members = [
   "revealProject",
   "shareText",
   "printPdf",
+  "saveRecordingTranscript",
   "system",
   "loadSignInRecord",
   "saveSignInRecord",
@@ -98,6 +99,12 @@ describe("the window.arca preload surface", () => {
   it("prints a meeting PDF over its own channel", () => {
     void (exposed.api!.printPdf as (html: string) => Promise<unknown>)("<!doctype html><p>x</p>");
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:print-pdf", "<!doctype html><p>x</p>");
+  });
+
+  it("asks main to save a transcript without giving it a path", () => {
+    const request = { format: "txt", title: "Review", text: "Me (00:00:00): Hello" };
+    void (exposed.api!.saveRecordingTranscript as (value: typeof request) => Promise<unknown>)(request);
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:save-recording-transcript", request);
   });
 
   it("reports the sidebar's attention count over its own channel", () => {

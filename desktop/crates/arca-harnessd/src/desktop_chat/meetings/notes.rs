@@ -25,7 +25,7 @@ fn date_ok(date: &str) -> bool {
     )
     .is_ok()
 }
-fn prompt(segments: &[Segment], offset: usize, date: &str, screens: &str) -> String {
+pub(super) fn prompt(segments: &[Segment], offset: usize, date: &str, screens: &str) -> String {
     let transcript = segments
         .iter()
         .enumerate()
@@ -127,8 +127,12 @@ pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
 fn parse_notes(reply: &Value, indices: std::ops::Range<usize>) -> Result<Notes> {
     let raw = reply["markdown"]
         .as_str()
-        .ok_or(Failure("no assistant reply"))?
-        .trim();
+        .ok_or(Failure("no assistant reply"))?;
+    parse_note_text(raw, indices)
+}
+
+pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Result<Notes> {
+    let raw = raw.trim();
     let raw = raw
         .strip_prefix("```json")
         .or_else(|| raw.strip_prefix("```"))
