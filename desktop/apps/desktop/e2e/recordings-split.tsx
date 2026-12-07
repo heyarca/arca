@@ -1,6 +1,6 @@
 // Visual proof for Memory → Library → Recordings: the shared resizable split, a meeting note with
 // a table (theme ink, no fade) and its diagram, and the PDF attachment chip and preview. Synthetic
-// data only. Params: theme=light|dark, wiki (open the Wiki tab), lang=en|ko. The page prints the PDF
+// data only. Params: theme=light|dark, wiki, lang=en|ko, audio (synthetic PCM playback). The page prints the PDF
 // through window.arcaPrintPdf when the capture script exposes it (Chromium's printToPDF, as Electron).
 import { createRoot } from "react-dom/client";
 import type { DiagramSpec, LocalDetail, LocalMeeting, LocalMeetings, MeetingSharing } from "../src/data/localMeetings";
@@ -9,6 +9,7 @@ import { AppearanceProvider } from "../src/design/appearance";
 import { LanguageProvider } from "../src/strings/language";
 import { Library } from "../src/screens/Library";
 import { fixtureData } from "../src/test/fixtures";
+import { recordingAudioFixture } from "./recordings-audio-fixture";
 import "../src/design/fonts.css";
 import "../src/design/tokens.css";
 import "../src/design/base.css";
@@ -50,18 +51,20 @@ const diagram: DiagramSpec = {
     { from: "adam", to: "intro" }, { from: "rule", to: "diag" }, { from: "intro", to: "meet" },
   ],
 };
-const rows = [meeting, ...["Meeting recording", "Recording Dec 2, 14:18", "하루 정리 · 12월 1일", "12월 1일 AX 운영·가격 논의"].map((title, i) => ({ ...meeting, id: "r" + i, createdAt: at - (i + 1) * 3_600_000, notes: { ...meeting.notes!, title } }))];
+const audio = params.has("audio") ? recordingAudioFixture(at) : null;
+const rows: (LocalMeeting & { fixtureTitle?: string })[] = audio?.rows ?? [meeting, ...["Meeting recording", "Recording Dec 2, 14:18", "하루 정리 · 12월 1일", "12월 1일 AX 운영·가격 논의"].map((title, i) => ({ ...meeting, id: "r" + i, createdAt: at - (i + 1) * 3_600_000, notes: { ...meeting.notes!, title } }))];
 const share: MeetingSharing = {
   state: async () => ({ shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true }),
   approve: async () => { throw new Error("fixture: nothing is sent"); },
   settings: async () => ({ autoSend: true, recipients: "me", slackChannel: null }),
   setSettings: async (s) => s, slack: async () => ({ connected: true, me: "U0SELF", channels: [] }),
 };
-const meetingRows = rows.map((m) => ({ id: m.id, title: m.notes!.title, tldr: m.notes!.tldr, createdAt: m.createdAt,
+const meetingRows = rows.map((m) => ({ id: m.id, title: m.fixtureTitle ?? m.notes?.title ?? null, tldr: m.notes?.tldr ?? null, createdAt: m.createdAt,
   durationMs: m.durationMs, phase: m.phase, provider: m.provider, model: m.model }));
 const api: LocalMeetings = {
   list: async () => ({ meetings: meetingRows, promises: [] }),
   library: async () => meetingRows,
+  ...(audio ? { getAudio: audio.getAudio } : {}),
   detail: async (id): Promise<LocalDetail> => ({ meeting: rows.find((m) => m.id === id) ?? meeting, downloaded: 0, total: 0, diagram: id === meeting.id ? diagram : null }),
   import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v) => v,
   redrawDiagram: async () => {}, share,
