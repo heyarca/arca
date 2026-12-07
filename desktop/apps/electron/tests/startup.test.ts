@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 const { loadFile, waitForEndpoint, contents, handlers, popup, windows } = vi.hoisted(() => ({
   windows: [] as { once: ReturnType<typeof vi.fn>; show: ReturnType<typeof vi.fn> }[],
   loadFile: vi.fn(),
-  contents: { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn() }, on: vi.fn(), setWindowOpenHandler: vi.fn() },
+  contents: { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() } }, on: vi.fn(), setWindowOpenHandler: vi.fn() },
   handlers: new Map<string, (event: unknown, payload: unknown) => unknown>(),
   popup: vi.fn(),
   waitForEndpoint: vi.fn(() => new Promise<boolean>(() => {})),
