@@ -4,7 +4,7 @@ import { copyRecordingNotes, copyRecordingTranscript, recordingExport } from "..
 import type { LocalMeeting, LocalMeetings, MeetingRow } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
 
-const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", me: "Me", other: "Other", numbered: "Speaker {number}" };
+const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", mic: "Microphone", system: "Computer audio", mixed: "Speaker", numbered: "Speaker {number}" };
 const meeting: LocalMeeting = {
   id: "one", createdAt: Date.UTC(2026, 11, 4, 9), phase: "complete", provider: null, model: null,
   segments: [
@@ -40,11 +40,23 @@ function mount(m: LocalMeeting = meeting, other: LocalMeeting = blank, actions =
 
 it("renders nonempty turns in stable chronological order, with speaker labels, and distinct saved formats", () => {
   const copy = copyRecordingTranscript(meeting, labels);
-  expect(copy).toBe("# Project Cedar\n\n**Me**: First\n**Other**: Second\n**Mina**: Third");
-  expect(recordingExport(meeting, labels, "en", "md")?.text).toContain("**Me** _(00:00:00)_: First\n\n**Other** _(00:00:03)_: Second\n\n**Mina** _(00:01:03)_: Third");
-  expect(recordingExport(meeting, labels, "en", "txt")?.text).toContain("Me (00:00:00): First\nOther (00:00:03): Second\nMina (00:01:03): Third");
+  expect(copy).toBe("# Project Cedar\n\n**Microphone**: First\n**Computer audio**: Second\n**Mina**: Third");
+  expect(recordingExport(meeting, labels, "en", "md")?.text).toContain("**Microphone** _(00:00:00)_: First\n\n**Computer audio** _(00:00:03)_: Second\n\n**Mina** _(00:01:03)_: Third");
+  expect(recordingExport(meeting, labels, "en", "txt")?.text).toContain("Microphone (00:00:00): First\nComputer audio (00:00:03): Second\nMina (00:01:03): Third");
   expect(copyRecordingTranscript(blank, labels)).toBe("");
   expect(recordingExport(blank, labels, "en", "md")).toBeNull();
+});
+
+it("keeps unknown and mixed sources anonymous when copying or exporting", () => {
+  const source = { ...meeting, segments: [
+    { startMs: 0, endMs: 100, channel: null, text: "Imported voice" },
+    { startMs: 100, endMs: 200, channel: "unknown", text: "Unknown input" },
+    { startMs: 200, endMs: 300, channel: "mic", speakerNumber: 2, text: "Separated voice" },
+  ] };
+  expect(copyRecordingTranscript(source, labels)).toContain("**Speaker**: Imported voice");
+  const text = recordingExport(source, labels, "en", "txt")!.text;
+  expect(text).toContain("Speaker (00:00:00): Unknown input");
+  expect(text).toContain("Speaker 2 (00:00:00): Separated voice");
 });
 
 it("formats a full note for Markdown, plain text and Slack", () => {

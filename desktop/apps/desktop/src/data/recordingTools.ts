@@ -2,7 +2,7 @@ import { parse, type BlockNode, type InlineNode } from "@arca/markdown/core";
 import type { RecordingExport, RecordingText } from "./localMeetings";
 
 export type NoteFormat = "markdown" | "slack" | "plain";
-export type RecordingLabels = { untitled: string; summary: string; decisions: string; promises: string; me: string; other: string; numbered: string };
+export type RecordingLabels = { untitled: string; summary: string; decisions: string; promises: string; mic: string; system: string; mixed: string; numbered: string };
 type Segment = RecordingText["segments"][number];
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 const inlineMarkdown = (value: string) => oneLine(value).replace(/[\\`*_{}[\]<>#]/g, "\\$&");
@@ -94,7 +94,9 @@ function turns(recording: RecordingText) {
 function speaker(segment: Segment, labels: RecordingLabels) {
   if (segment.speaker) return oneLine(segment.speaker);
   if (segment.speakerNumber) return labels.numbered.replace("{number}", String(segment.speakerNumber));
-  return (segment.channel === null || ["mic", "microphone"].includes(segment.channel) ? labels.me : labels.other);
+  if (segment.channel === "mic" || segment.channel === "microphone") return labels.mic;
+  if (segment.channel === "system" || segment.channel === "systemAudio") return labels.system;
+  return labels.mixed;
 }
 
 export function copyRecordingTranscript(recording: RecordingText, labels: RecordingLabels): string {
