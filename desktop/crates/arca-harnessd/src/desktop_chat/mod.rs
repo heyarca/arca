@@ -12,6 +12,8 @@ mod engine;
 mod git;
 mod idle;
 #[cfg(target_os = "macos")]
+mod meeting_media;
+#[cfg(target_os = "macos")]
 mod meetings;
 mod memory_import;
 mod notes;
@@ -222,6 +224,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         idle::relay_request,
     ));
     let routes = routes.merge(arca_relay_link::routes(relay_chat, uid.0.clone()));
+    // The relay has no routes for local raw recording bytes or waveforms.
+    #[cfg(target_os = "macos")]
+    let routes = routes.merge(meeting_media::router(&state));
     // The phone relay only receives the public router above. The shell holds this
     // HTTP response open while Squirrel stages a restart; disconnect releases it.
     let routes = routes.route(

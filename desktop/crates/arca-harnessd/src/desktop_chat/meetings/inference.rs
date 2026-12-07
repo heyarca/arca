@@ -75,29 +75,9 @@ pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
 }
 
 fn wav_pcm(bytes: &[u8]) -> Result<&[u8]> {
-    let bad = || Failure("Import a mono, 16 kHz PCM16 WAV file");
-    if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
-        return Err(bad());
-    }
-    let mut pos = 12;
-    let mut fmt = false;
-    while pos + 8 <= bytes.len() {
-        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        let start = pos + 8;
-        let chunk = bytes.get(start..start + size).ok_or_else(bad)?;
-        match &bytes[pos..pos + 4] {
-            b"fmt " => {
-                fmt = chunk.len() >= 16
-                    && chunk[..4] == [1, 0, 1, 0]
-                    && chunk[4..8] == 16000u32.to_le_bytes()
-                    && chunk[14..16] == [16, 0];
-            }
-            b"data" if fmt && size.is_multiple_of(2) => return Ok(chunk),
-            _ => {}
-        }
-        pos = start + size + (size % 2);
-    }
-    Err(bad())
+    let data = arca_audio::playback::wav_pcm_range(std::io::Cursor::new(bytes), bytes.len() as u64)
+        .map_err(|_| Failure("Import a mono, 16 kHz PCM16 WAV file"))?;
+    Ok(&bytes[data.start as usize..data.end as usize])
 }
 #[derive(Deserialize)]
 struct Whisper {

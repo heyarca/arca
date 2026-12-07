@@ -53,17 +53,23 @@ pub(crate) fn is_empty(mut file: &File) -> io::Result<bool> {
 }
 
 /// Returns the number of complete PCM frames. Recovery can drop an incomplete tail.
-pub(crate) fn frames(mut file: &File, repair: bool) -> io::Result<u64> {
+pub(crate) fn frames(file: &File, repair: bool) -> io::Result<u64> {
+    Ok(pcm(file, repair)?.1)
+}
+
+/// File offset and frame count of the capture PCM.
+pub(crate) fn pcm(mut file: &File, repair: bool) -> io::Result<(u64, u64)> {
     let len = file.metadata()?.len();
     if len == 0 {
-        return Ok(0);
+        return Ok((0, 0));
     }
     // Our writer emits the entire header before accepting any PCM.
     if repair && len < HEADER_LEN as u64 {
         file.set_len(0)?;
         file.sync_all()?;
-        return Ok(0);
+        return Ok((0, 0));
     }
+    file.seek(SeekFrom::Start(0))?;
     if read::<8>(&mut file)? != FILE_HEADER {
         return Err(invalid_caf());
     }
@@ -105,7 +111,7 @@ pub(crate) fn frames(mut file: &File, repair: bool) -> io::Result<u64> {
                     file.set_len(len - trailing)?;
                     file.sync_all()?;
                 }
-                return Ok(bytes / BYTES_PER_FRAME);
+                return Ok((body + 4, bytes / BYTES_PER_FRAME));
             }
             _ => {}
         }

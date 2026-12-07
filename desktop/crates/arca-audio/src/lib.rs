@@ -4,6 +4,7 @@ mod caf;
 mod lifecycle;
 mod parts;
 mod pcm;
+pub mod playback;
 mod recording;
 mod session_fs;
 mod source;
