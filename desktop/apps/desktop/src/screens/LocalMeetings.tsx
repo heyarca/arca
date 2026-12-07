@@ -401,6 +401,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                     </button>
                   )}
                 </div>
+                {value.diagramStale && <p className="meeting-actions-status">{t("meetingActionsStaleDiagram")}</p>}
                 <div className="meeting-diagram-scroll"><MeetingDiagram spec={diagram} onSelect={showNoteRef} /></div>
               </section>
             )}
