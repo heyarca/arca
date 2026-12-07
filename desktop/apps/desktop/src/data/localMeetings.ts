@@ -46,7 +46,7 @@ export interface DiagramSpec {
 }
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; actionRevision?: string; canResummarize?: boolean };
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; canResummarize?: boolean };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -57,6 +57,22 @@ export interface MeetingChat {
 export type RecordingText = Pick<LocalMeeting, "createdAt" | "notes" | "segments">;
 export type RecordingExport = { format: "md" | "txt"; title: string; text: string };
 export type RecordingDeleteResult = "deleted" | "cleanupPending";
+export type MeetingSpeaker = {
+  id: string;
+  name: string | null;
+  edited: boolean;
+  fallback: "microphone" | "system" | "mixed" | "numbered";
+  number: number | null;
+};
+export type MeetingSpeakers = {
+  revision: string;
+  turns: MeetingSpeaker[];
+  editable: boolean;
+  resplit: "ready" | "processing" | "noAudio" | "noEngine" | "noTranscript";
+};
+export type SpeakerSplit =
+  | { status: "split"; count: number }
+  | { status: "noVoices" | "namesConflict" };
 
 export type MeetingModel = { provider: string; model: string };
 export type LocalMeetingAudio = {
@@ -86,6 +102,8 @@ export interface LocalMeetings {
   conversation?: MeetingChat;
   /** Refresh the note from stored text, without ASR or sending anything. */
   resummarize?(id: string, expectedRevision: string): Promise<boolean>;
+  renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
+  resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;
   /** The image address of one meeting snapshot (local, through the shell's proxy). */

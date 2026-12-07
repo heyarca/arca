@@ -10,8 +10,9 @@ import {
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
-import { RecordingAudioBar, recordingChannel, useRecordingPlayback } from "../components/RecordingAudioBar";
+import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
 import { Icon } from "../components/Icon";
+import { SpeakerLabel, useSpeakerControls } from "../components/MeetingSpeakers";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
@@ -54,7 +55,7 @@ const phases: Record<MeetingPhase, StringKey> = {
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
+function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0, preserve = false) {
   const [state, set] = useState<{ value?: T; error?: boolean }>({});
   useEffect(() => {
     let active = true;
@@ -68,13 +69,13 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0) {
       }
       if (active && repeat) timer = setTimeout(() => void update(), 1500);
     }
-    set({});
+    if (!preserve) set({});
     void update();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [read, repeat, revision]);
+  }, [read, repeat, revision, preserve]);
   return state;
 }
 function MeetingModelSetting({ read, save, providers }: {
@@ -274,7 +275,10 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
   const read = useCallback(() => api.detail(id), [api, id]);
-  const { value, error } = useRead<LocalDetail>(read, true);
+  const [speakerRevision, refreshSpeakers] = useState(0);
+  const refreshSpeakerDetail = useCallback(() => refreshSpeakers((previous) => previous + 1), []);
+  const { value, error } = useRead<LocalDetail>(read, true, speakerRevision, true);
+  const speakers = useSpeakerControls(api, id, value?.speakers, refreshSpeakerDetail);
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
   const [redrawing, setRedrawing] = useState(false);
@@ -361,23 +365,26 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
       )}
       {tab === "transcript" ? (
         <section className="swiftLib-card">
-          {m.segments.map((s, i) => {
-            const canSeek = playback.canSeekSegment(s.startMs, s.channel);
-            const channel = recordingChannel(s.channel);
-            const seek = () => playback.seek(s.startMs / 1000);
-            const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
-            return <p key={i} id={"segment-" + i}>
-              <small>
-                {canSeek ? <button type="button" className="recording-audio-segment"
-                    aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))}
-                    onClick={seek}><Icon name="wave" />{time}</button> : time}{" "}
-                {channel === "mic" ? t("meetingMic") : channel === "system" ? t("meetingSystem") : null}
-              </small>
-              <br />
-              {canSeek ? <span className="recording-audio-segment-text"
-                onClick={() => { if (document.getSelection()?.isCollapsed !== false) seek(); }}>{s.text}</span> : s.text}
-            </p>;
-          })}
+          {speakers.header}
+          <ol className="swiftLib-transcriptList">
+            {m.segments.map((s, i) => {
+              const speaker = value.speakers?.turns[i];
+              const canSeek = playback.canSeekSegment(s.startMs, s.channel);
+              const seek = () => playback.seek(s.startMs / 1000);
+              const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
+              return <li className="swiftLib-turn" key={i} id={"segment-" + i}>
+                <div className="swiftLib-segmentHead">
+                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker) : undefined} />
+                  {canSeek ? <button type="button" className="swiftLib-segmentTime recording-audio-segment"
+                    aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))} onClick={seek}><Icon name="wave" />{time}</button>
+                    : <span className="swiftLib-segmentTime">{time}</span>}
+                </div>
+                <p>{canSeek ? <span className="recording-audio-segment-text"
+                  onClick={() => { if (document.getSelection()?.isCollapsed !== false) seek(); }}>{s.text}</span> : s.text}</p>
+              </li>;
+            })}
+          </ol>
+          {speakers.dialog}
         </section>
       ) : (
         notes && (

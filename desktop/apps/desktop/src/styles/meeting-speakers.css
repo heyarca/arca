@@ -1,0 +1,52 @@
+.meeting-speaker-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--mute);
+}
+.meeting-speaker-name, .meeting-speaker-redo {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: start;
+}
+.meeting-speaker-name:hover, .meeting-speaker-redo:not(:disabled):hover { text-decoration: underline; }
+.meeting-speaker-redo { color: var(--link); }
+.meeting-speaker-redo:disabled { color: var(--mute); cursor: default; }
+.meeting-speaker-feedback { font-size: 13px; line-height: 18px; color: var(--dim); }
+.meeting-speaker-feedback[role="alert"], .meeting-speaker-dialog [role="alert"] { color: var(--o1); }
+.meeting-speaker-dialog {
+  width: min(394px, calc(100% - 32px));
+  padding: var(--space-lg);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  background: var(--surface2);
+  box-shadow: var(--panel-shadow);
+  font-family: var(--font);
+}
+.meeting-speaker-dialog::backdrop { background: rgb(0 0 0 / 25%); }
+.meeting-speaker-dialog h3 { margin: 0; font-size: 16px; line-height: 20px; }
+.meeting-speaker-dialog form, .meeting-speaker-dialog label { display: grid; gap: var(--space-sm); }
+.meeting-speaker-dialog form { gap: var(--space-md); }
+.meeting-speaker-dialog label, .meeting-speaker-dialog p { font-size: 13px; line-height: 18px; }
+.meeting-speaker-dialog p { margin: 0; }
+.meeting-speaker-dialog input, .meeting-speaker-dialog button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+}
+.meeting-speaker-dialog input { font-size: 15px; line-height: 20px; min-width: 0; }
+.meeting-speaker-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-sm); }
+.meeting-speaker-dialog button { cursor: pointer; font-size: 13px; line-height: 18px; }
+.meeting-speaker-dialog button:disabled { color: var(--mute); cursor: default; }
+.meeting-speaker-dialog .meeting-speaker-save:not(:disabled) { color: var(--primaryGlyph); background: var(--primaryButton); }
