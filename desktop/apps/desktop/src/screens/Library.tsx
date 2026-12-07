@@ -9,8 +9,9 @@ import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../d
 import type { RecordingPhase, RecordingStatus } from "../data/recording";
 import type { useRelay } from "../data/useRelay";
 import { locale } from "../strings/catalog";
-import type { Language, StringKey, Translate } from "../strings/catalog";
-import { duration, relativeDay, transcriptTime } from "../strings/format";
+import type { StringKey, Translate } from "../strings/catalog";
+import { recordingDays } from "../data/recordingDays";
+import { duration, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDetail, meetingSource } from "./MeetingDetail";
 import { MemoryWiki, RecentRecordings } from "./MemoryWiki";
@@ -207,33 +208,6 @@ function ScopedLibrary({ data, relay, query, onRecord, recording, stage, live, o
   );
 }
 
-type MeetingDay = { key: string; label: string; today: boolean; meetings: MeetingSummary[] };
-
-// Newest day first; the relay list already arrives newest-first, and each day
-// keeps that order like SessionListView.macGroups.
-function dayGroups(meetings: MeetingSummary[], lang: Language, t: Translate): MeetingDay[] {
-  const ordered = [...meetings].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const dayTitle = new Intl.DateTimeFormat(locale[lang], { month: "long", day: "numeric", weekday: "long" });
-  const groups: MeetingDay[] = [];
-  for (const item of ordered) {
-    const day = new Date(item.createdAt);
-    const key = `${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`;
-    const last = groups[groups.length - 1];
-    if (last && last.key === key) {
-      last.meetings.push(item);
-      continue;
-    }
-    const relative = relativeDay(item.createdAt, new Date());
-    groups.push({
-      key,
-      label: relative === null ? dayTitle.format(day) : t(relative),
-      today: relative === "today",
-      meetings: [item],
-    });
-  }
-  return groups;
-}
-
 // Local search over exactly the fields the list contract returns.
 function matchesQuery(meeting: MeetingSummary, query: string, t: Translate) {
   const needle = query.trim().toLowerCase();
@@ -298,7 +272,7 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
   const meetings = list.kind === "empty" ? [] : list.meetings ?? [];
   const offline = list.kind === "offline";
   const filtered = meetings.filter((item) => matchesQuery(item, query, t));
-  const groups = dayGroups(filtered, lang, t);
+  const groups = recordingDays(filtered, lang, t);
   if (live && groups[0]?.today !== true) {
     groups.unshift({ key: "live", label: t("today"), today: true, meetings: [] });
   }

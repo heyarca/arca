@@ -15,7 +15,7 @@ export function duration(seconds: number, lang: Language): string {
   }).format(inMinutes ? Math.floor(wholeSeconds / 60) : wholeSeconds);
 }
 
-export function relativeDay(timestamp: string, now: Date, timeZone?: string): "today" | "yesterday" | null {
+export function relativeDay(timestamp: string | number, now: Date, timeZone?: string): "today" | "yesterday" | null {
   const calendar = new Intl.DateTimeFormat("en-US", {
     year: "numeric", month: "numeric", day: "numeric", timeZone,
   });

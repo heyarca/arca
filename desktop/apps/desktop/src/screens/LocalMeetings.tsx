@@ -12,6 +12,8 @@ import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
 import { Icon } from "../components/Icon";
+import { recordingDays } from "../data/recordingDays";
+import { duration } from "../strings/format";
 import { SpeakerLabel, useSpeakerControls } from "../components/MeetingSpeakers";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
@@ -237,16 +239,21 @@ export function LocalLibrary({
         {rowTools.overlay}
         {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
         {!value && !error && <p className="loading" role="status">{t("loading")}</p>}
-        <div className="meeting-list">
+        <div className="meeting-list swiftLib-listScroll">
           {rows.length > 0 && filtered.length === 0 && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
-          {filtered.map((row) => (
-            <button type="button" aria-current={id === row.id} key={row.id} onClick={() => select(row.id)} {...rowTools.rowProps(row)}>
-              <strong>{row.title || t("meetingUntitled")}</strong>
-              <small>
-                {new Date(row.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{t(phases[row.phase])}
-              </small>
-            </button>
-          ))}
+          {recordingDays(filtered, lang, t).map(day => <section key={day.key} className="swiftLib-day">
+            <h3 className="swiftLib-dayHeading"><span>{day.label}</span><span>{day.meetings.length}</span></h3>
+            <ul className="swiftLib-cards">{day.meetings.map(row => <li key={row.id}>
+              <button type="button" className="swiftLib-row" aria-current={id === row.id} onClick={() => select(row.id)} {...rowTools.rowProps(row)}>
+                <span className="swiftLib-tile" aria-hidden="true"><Icon name="wave" /></span>
+                <span className="swiftLib-rowMain"><span className="swiftLib-rowTitle">{row.title || t("meetingUntitled")}</span>
+                  {row.tldr && <span className="recording-row-lead">{row.tldr}</span>}
+                  <span className="swiftLib-rowMeta">{[new Date(row.createdAt).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" }),
+                    row.durationMs ? duration(row.durationMs / 1000, lang) : null, t(phases[row.phase])].filter(Boolean).join(t("actionsUi.separator"))}</span>
+                </span>
+              </button>
+            </li>)}</ul>
+          </section>)}
         </div>
       </aside>
       <section className="swiftLib-detail">

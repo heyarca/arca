@@ -37,7 +37,7 @@ export function recordingToolsFixture(original: LocalMeeting) {
     list: async () => ({ meetings: rows(), promises: [] }),
     library: async () => rows(),
     detail: async (id) => ({ meeting: id === goodId ? meeting : failed, total: 0, downloaded: 0,
-      speakers: id === goodId ? speaker : null, actionRevision: revision, canResummarize: id === goodId }),
+      speakers: id === goodId ? speaker : null, actionRevision: revision, canResummarize: true }),
     getAudio: async () => audio,
     recordingText: async (id) => id === goodId ? meeting : failed,
     import: async () => { throw new Error("fixture: imports are not supported"); },

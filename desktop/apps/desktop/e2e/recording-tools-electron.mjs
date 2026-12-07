@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { app, BrowserWindow } from "electron";
 
 app.setPath("userData", mkdtempSync(join(tmpdir(), "arca-recording-tools-proof-")));
+app.setActivationPolicy("accessory");
 app.on("window-all-closed", () => {});
 const out = resolve(process.argv[2] ?? "recording-tools-proof");
 const url = "http://127.0.0.1:1431/e2e/recordings-split.html?tools";
@@ -127,10 +128,11 @@ async function proof(theme) {
     await click(confirm);
     await wait('document.querySelector(".swiftLib-noteTitle")?.textContent === "Synthetic notes failure"');
     assert.deepEqual(await measure("removes"), ["tools-ready"]);
-    assert.equal(await js(`document.querySelector('[aria-label="Ask Arca about this"], [aria-label="Share notes"]')`), null);
+    assert.equal(await js(`Boolean(document.querySelector('[aria-label="Ask Arca about this"]'))`), true);
+    assert.equal(await js(`document.querySelector('[aria-label="Share notes"]')`), null);
     await click(selectTab);
     await click(actions);
-    assert.equal(await js('document.querySelector("[role=menuitem]").getAttribute("aria-disabled")'), "true");
+    await enabled("Summarize again");
     await key("Escape", 27);
     await click(transcript);
     await enabled("Copy transcript");
