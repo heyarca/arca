@@ -26,7 +26,7 @@ function failureCopy(error: unknown, fallback: StringKey): StringKey {
 }
 
 function hasSavedTranscript(meeting: LocalMeeting) {
-  return (meeting.phase === "complete" || meeting.phase === "transcriptReady")
+  return (meeting.phase === "complete" || meeting.phase === "transcriptReady" || meeting.phase === "failed")
     && meeting.segments.some((segment) => segment.text.trim());
 }
 
@@ -162,7 +162,8 @@ export function useMeetingResummarize({ api, detail }: { api: LocalMeetings; det
   const available = !!detail && !!revision && detail.canResummarize && hasSavedTranscript(detail.meeting);
   const item = api.resummarize && detail ? {
     label: t(busy ? "meetingActionsSummarizing" : "meetingActionsSummarize"),
-    title: t(available ? "meetingActionsSummarizeHelp" : "meetingActionsSummarizeUnavailable"),
+    title: t(!available ? "meetingActionsSummarizeUnavailable"
+      : detail.meeting.notes ? "meetingActionsSummarizeHelp" : "meetingActionsSummarizeFirstHelp"),
     disabled: !available || busy || waitingForRefresh,
     onSelect: () => {
       if (!available || !api.resummarize || !revision || inFlight.current || waitingForRefresh) return;

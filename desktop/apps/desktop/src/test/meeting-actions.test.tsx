@@ -95,3 +95,27 @@ it("requires the saved transcript and revision, then sends only the chosen re-su
   expect(screen.getByRole<HTMLButtonElement>("button", { name: en.meetingActionsSummarize }).disabled).toBe(false);
   expect(api.retry).not.toHaveBeenCalled();
 });
+
+
+it("allows Ask and a first summary on a failed meeting with a saved transcript", async () => {
+  const failed = { ...detail, meeting: { ...detail.meeting, notes: null, phase: "failed" as const } };
+  const read = vi.fn<MeetingChat["read"]>(async () => ({ turns: [] }));
+  const ask = vi.fn<MeetingChat["ask"]>();
+  const resummarize = vi.fn<NonNullable<LocalMeetings["resummarize"]>>().mockResolvedValue(true);
+  const api = { ...common, resummarize, conversation: { read, ask } };
+  render(<>
+    <MeetingChatButton api={api} data={fixtureData()} meeting={failed.meeting} />
+    <Summary api={api} value={failed} />
+  </>);
+  fireEvent.click(screen.getByRole("button", { name: en.meetingActionsAsk }));
+  const dialog = within(screen.getByRole("dialog", { name: en.meetingActionsChatTitle }));
+  await dialog.findByText(en.meetingActionsChatEmpty);
+  expect(read).toHaveBeenCalledOnce();
+  expect(ask).not.toHaveBeenCalled();
+  expect(resummarize).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: en.closeSheet }));
+  fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarize }));
+  await screen.findByText(en.meetingActionsSummarized);
+  expect(resummarize).toHaveBeenCalledExactlyOnceWith(failed.meeting.id, failed.actionRevision);
+  expect(api.retry).not.toHaveBeenCalled();
+});
