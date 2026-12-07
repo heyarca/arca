@@ -486,8 +486,37 @@ pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) 
         let catalog = catalog(&rpc).await?;
         selection.provider = other_toolless(&catalog["providers"], avoid);
     }
-    let (model, _) = choose(&rpc, &selection).await?;
-    if gateway_provider(&rpc, &model).await? {
+    run_toolless(&rpc, text, &selection).await
+}
+
+/// An explicit private action may use the meeting-note model selected in Settings.
+#[cfg(target_os = "macos")]
+pub(super) async fn toolless_selected(
+    s: &App,
+    text: &str,
+    provider: String,
+    model: String,
+) -> Result<String> {
+    let _turn = s.admit_turn()?;
+    require_toolless(&s.binary)?;
+    let rpc = s.rpc().await?;
+    run_toolless(
+        &rpc,
+        text,
+        &Selection {
+            subscription_only: true,
+            toolless: true,
+            provider: Some(provider),
+            model: Some(model),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Result<String> {
+    let (model, _) = choose(rpc, selection).await?;
+    if gateway_provider(rpc, &model).await? {
         return gateway_toolless(&model, text).await;
     }
     let reply = rpc

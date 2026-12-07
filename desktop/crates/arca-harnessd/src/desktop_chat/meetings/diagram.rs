@@ -41,13 +41,60 @@ pub(super) struct Spec {
     pub(super) edges: Vec<Edge>,
 }
 /// What `diagram.json` holds: a drawn spec, or when the last attempt failed.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stored {
     #[serde(default)]
     spec: Option<Spec>,
     #[serde(default)]
     failed_at: Option<i64>,
+    #[serde(default)]
+    source_note: Option<String>,
+    #[serde(default)]
+    manual_redraw: bool,
+}
+
+fn note_digest(notes: &Notes) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    serde_json::to_vec(notes)
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .map_err(|_| Failure("could not read diagram source"))
+}
+
+/// Tag legacy diagrams with their previous source and never send updated notes to a model
+/// just because a detail pane polls after the user re-summarizes.
+pub(super) fn before_resummarize(s: &Meetings, id: Uuid, notes: &Notes) -> Result<()> {
+    let path = path(s, id);
+    let mut stored: Stored = if path.try_exists()? {
+        read(&path)?
+    } else {
+        Stored::default()
+    };
+    if stored.spec.is_some() && stored.source_note.is_none() {
+        stored.source_note = Some(note_digest(notes)?);
+    }
+    stored.manual_redraw = true;
+    write(&path, &stored)
+}
+
+pub(super) fn for_detail(s: &Meetings, m: &Meeting) -> (Option<Spec>, bool, bool) {
+    let stored = read::<Stored>(&path(s, m.id)).ok();
+    let drawing = s.drawing.lock().is_ok_and(|set| set.contains(&m.id));
+    let stale = stored
+        .as_ref()
+        .is_some_and(|stored| match (&stored.source_note, &m.notes) {
+            (Some(previous), Some(current)) => note_digest(current)
+                .as_ref()
+                .is_ok_and(|digest| digest != previous),
+            _ => false,
+        });
+    let mut spec = stored.and_then(|stored| stored.spec);
+    if stale && let Some(spec) = spec.as_mut() {
+        for node in &mut spec.nodes {
+            node.target = None;
+        }
+    }
+    (spec, drawing, stale)
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -171,8 +218,17 @@ pub(super) fn ensure(s: &MeetingsApp, m: &Meeting, redraw: bool) {
     }
     let stored = read::<Stored>(&path(s, m.id)).ok();
     if !redraw {
+        if s.recording_action.try_lock().is_err() {
+            return;
+        }
         match &stored {
-            Some(Stored { spec: Some(_), .. }) => return,
+            Some(
+                Stored { spec: Some(_), .. }
+                | Stored {
+                    manual_redraw: true,
+                    ..
+                },
+            ) => return,
             Some(Stored {
                 failed_at: Some(at),
                 ..
@@ -202,7 +258,7 @@ pub(super) fn ensure(s: &MeetingsApp, m: &Meeting, redraw: bool) {
 
 /// Whether a chat run is streaming. The toolless call shares engine fibers with chat runs, so it
 /// must never start during one (see the ask extraction in turns.rs).
-async fn foreground_busy(s: &Meetings) -> bool {
+pub(super) async fn foreground_busy(s: &Meetings) -> bool {
     let path = s.chat.state.join("engine/userdata/statev2.sqlite");
     let hidden = s.chat.memory.memory_thread();
     !matches!(
@@ -239,7 +295,8 @@ async fn draw(s: &MeetingsApp, id: Uuid, redraw: bool, step: Duration) -> Result
     let stored = match spec {
         Ok(spec) => Stored {
             spec: Some(spec),
-            failed_at: None,
+            source_note: Some(note_digest(&notes)?),
+            ..Stored::default()
         },
         // A failed redraw keeps the diagram the user already had.
         Err(e) if redraw && cached(s, id).0.is_some() => return Err(e),
@@ -249,6 +306,9 @@ async fn draw(s: &MeetingsApp, id: Uuid, redraw: bool, step: Duration) -> Result
                 &Stored {
                     spec: None,
                     failed_at: Some(now()),
+                    manual_redraw: read::<Stored>(&path(s, id))
+                        .is_ok_and(|prior| prior.manual_redraw),
+                    ..Stored::default()
                 },
             )?;
             return Err(e);

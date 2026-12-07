@@ -8,6 +8,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod actions;
 mod capture;
 mod diagram;
 mod inference;
@@ -108,6 +109,8 @@ struct Meetings {
     recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), IndexedMeeting>>,
     unreadable: std::sync::atomic::AtomicBool,
     worker: Mutex<()>,
+    /// A manual recording action must not dispatch twice while its provider call is in flight.
+    recording_action: Mutex<()>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     capture: Mutex<Option<capture::Active>>,
     share: share::Share,
@@ -300,6 +303,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         recent: Default::default(),
         unreadable: Default::default(),
         worker: Mutex::new(()),
+        recording_action: Mutex::new(()),
         talk_worker: Mutex::new(None),
         capture: Mutex::new(None),
         share: share::Share::composio(),
@@ -367,6 +371,16 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route("/v3/meetings/{id}/delete", post(recording_tools::delete))
         .route("/v3/meetings/{id}/retry", post(retry))
+        .route(
+            "/v3/meetings/{id}/conversation",
+            get(actions::conversation)
+                .post(actions::ask)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/resummarize",
+            post(actions::resummarize).layer(DefaultBodyLimit::max(512)),
+        )
         .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
         .route(
             "/v3/meetings/sharing",
@@ -489,13 +503,14 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
-    let (diagram, drawing) = diagram::cached(&s, id);
+    let (diagram, drawing, diagram_stale) = diagram::for_detail(&s, &m);
+    let action_revision = actions::revision(&m)?;
     let mut meeting = json!(m);
     if m.relay.is_some() {
         meeting["segments"] = recording_tools::displayed_segments(&m);
     }
     Ok(Json(
-        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"drawing":drawing,"snapshots":snapshots::list(&s, id),"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
     ))
 }
 async fn import(
@@ -608,6 +623,7 @@ mod tests {
             recent: Default::default(),
             unreadable: Default::default(),
             worker: Mutex::new(()),
+            recording_action: Mutex::new(()),
             talk_worker: Mutex::new(None),
             capture: Mutex::new(None),
             share,
