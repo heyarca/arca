@@ -360,6 +360,72 @@ impl OwnerSessions {
         Ok(true)
     }
 
+    /// Checks that a missing or existing capture session can be removed without touching
+    /// unrecognized files. Capture callers must hold their recording lock through removal.
+    pub fn verify_removable(&self, session_id: &str) -> io::Result<()> {
+        self.removable_session(session_id).map(|_| ())
+    }
+
+    pub fn remove_recording(&self, session_id: &str) -> io::Result<()> {
+        let Some(dir) = self.removable_session(session_id)? else {
+            return Ok(());
+        };
+        // Keep the manifest until everything else is gone so an interrupted cleanup can retry.
+        for entry in dir.entries()? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name == MANIFEST {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                dir.remove_dir_all(&name)?;
+            } else {
+                dir.remove_file(&name)?;
+            }
+        }
+        dir.remove_file(MANIFEST)?;
+        self.dir.remove_dir(session_id)?;
+        session_fs::sync_dir(&self.dir)
+    }
+
+    fn removable_session(&self, session_id: &str) -> io::Result<Option<Dir>> {
+        self.verify_held()?;
+        if !is_canonical_uuid(session_id) {
+            return Err(io::Error::other("invalid recording session"));
+        }
+        match self.dir.symlink_metadata(session_id) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
+        let dir = self.open_prepared(session_id)?.root;
+        let invalid = || io::Error::other("unrecognized file in recording session");
+        for entry in dir.entries()? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or_else(invalid)?;
+            if entry.file_type()?.is_dir() && is_part_dir(name) {
+                let part = session_fs::open_dir(&dir, Path::new(name))?;
+                for track in part.entries()? {
+                    let name = track?.file_name();
+                    let name = name.to_str().ok_or_else(invalid)?;
+                    if !is_recorded_track(name)
+                        || session_fs::open_file(&part, name, false)?.is_none()
+                    {
+                        return Err(invalid());
+                    }
+                }
+            } else if (matches!(name, MANIFEST | FINISHED | PENDING) || is_recorded_track(name))
+                && session_fs::open_file(&dir, name, false)?.is_some()
+            {
+                continue;
+            } else {
+                return Err(invalid());
+            }
+        }
+        Ok(Some(dir))
+    }
+
     fn manifest_matches(&self, dir: &Dir) -> bool {
         session_fs::open_file(dir, MANIFEST, false)
             .ok()
@@ -425,6 +491,15 @@ fn is_part_dir(name: &str) -> bool {
 
 fn is_track_name(name: &str) -> bool {
     name == Channel::Microphone.filename() || name == Channel::SystemAudio.filename()
+}
+
+fn is_recorded_track(name: &str) -> bool {
+    is_track_name(name)
+        || name.split_once(".damaged").is_some_and(|(track, attempt)| {
+            is_track_name(track)
+                && (attempt.is_empty()
+                    || (2..=DAMAGED_ATTEMPTS).any(|n| attempt == format!("-{n}")))
+        })
 }
 
 /// The verified-empty contents of a session directory: the manifest and

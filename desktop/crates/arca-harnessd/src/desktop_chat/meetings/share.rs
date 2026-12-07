@@ -206,7 +206,7 @@ impl Attachment {
 
 pub(super) struct Share {
     tools: Arc<dyn Connections>,
-    lock: Mutex<()>,
+    pub(super) lock: Mutex<()>,
     owner: std::sync::Mutex<Option<String>>,
 }
 impl Share {

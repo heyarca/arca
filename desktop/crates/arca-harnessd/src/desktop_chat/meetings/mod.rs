@@ -12,6 +12,7 @@ mod capture;
 mod diagram;
 mod inference;
 mod notes;
+mod recording_tools;
 mod share;
 mod snapshots;
 mod sync;
@@ -305,6 +306,12 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         drawing: Default::default(),
         model_call: Default::default(),
     });
+    if let Err(e) = recording_tools::resume_deletions(&app) {
+        eprintln!(
+            "Arca meetings: could not resume recording cleanup ({})",
+            e.0
+        );
+    }
     if let Ok(ids) = app.ids() {
         for id in ids {
             if !app.folder(id).join("meeting.json").is_file() {
@@ -354,6 +361,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
+        .route(
+            "/v3/meetings/{id}/recording-text",
+            get(recording_tools::text),
+        )
+        .route("/v3/meetings/{id}/delete", post(recording_tools::delete))
         .route("/v3/meetings/{id}/retry", post(retry))
         .route("/v3/meetings/{id}/diagram", post(diagram::redraw))
         .route(
@@ -478,8 +490,12 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
     let (diagram, drawing) = diagram::cached(&s, id);
+    let mut meeting = json!(m);
+    if m.relay.is_some() {
+        meeting["segments"] = recording_tools::displayed_segments(&m);
+    }
     Ok(Json(
-        json!({"meeting":m,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"drawing":drawing,"snapshots":snapshots::list(&s, id)}),
     ))
 }
 async fn import(

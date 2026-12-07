@@ -316,6 +316,11 @@ pub(super) async fn exchange(
         .as_str()
         .ok_or(Failure("missing recording identifier"))?;
     let id = stable_id(uid)?;
+    // Existing clients already handle stale get/put with this response. No remote tombstone
+    // goes out: this Mac simply declines to re-import a recording its owner deleted here.
+    if recording_tools::is_deleted(&s, id)? {
+        return Ok(Json(json!({"conflict":true})));
+    }
     let old = if s.folder(id).join("meeting.json").try_exists()? {
         Some(s.get(id)?)
     } else {
