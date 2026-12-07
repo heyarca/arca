@@ -24,7 +24,8 @@
 /* Copy and fork under a message; visible on hover or keyboard focus. */
 .message-actions { display: flex; align-items: center; gap: 10px; min-height: 18px; opacity: 0; transition: opacity .12s; color: var(--mute); font: 400 12px/18px var(--font); }
 [data-role="user"] .message-actions { justify-self: end; }
-li:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
+.chat-reaction-row .message-actions [role="status"] { order: -1; }
+.thread-messages > li:hover .message-actions, .message-actions:focus-within { opacity: 1; }
 @media (hover: none) { .message-actions { opacity: 1; } }
 .message-actions button, .run-banner button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
 .message-actions button:disabled, .run-banner button:disabled { opacity: .5; cursor: default; }

@@ -784,6 +784,11 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
       <MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} />
     </div>
   </li>;
+  const reaction = !briefingThread && message.role === "user" && !message.sender &&
+    (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
+  const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
+    ? <MessageActions text={message.markdown} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />
+    : null;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
     {work.length > 0 && <WorkLog rows={work} running={pendingReply} onOpenThread={openThread} threadId={threadId} data={data} />}
@@ -799,12 +804,14 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {split?.split && captain && <SplitCard data={data} split={split.split} cardId={`split-${message.id}`} mainId={captain.mainId} mainProject={captain.mainProject}
           projects={captain.projects} providers={captain.providers} run={captain.runs.find((r) => r.id === `split-${message.id}`)} onStarted={captain.onStarted} />}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
-        {!briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown && <MessageActions text={message.markdown} data={data}
-          onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />}
+        {!reaction && actions}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {message.sender === "arca" && <small className="queue-controls">{t("askFollowUpSent")}</small>}
-        {!briefingThread && message.role === "user" && !message.sender && (!message.delivery || message.delivery === "sending" && !message.attachments?.length) && <ArcaReaction id={arcaReaction(message.markdown)} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(arcaReaction(message.markdown))))} />}
+        {reaction && <div className="chat-reaction-row">
+          {actions}
+          <ArcaReaction id={reaction} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(reaction)))} />
+        </div>}
         {workingSince && <WorkingRow since={workingSince} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
         {checkpoint}
