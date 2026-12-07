@@ -17,40 +17,13 @@ pub(super) fn is_deleted(s: &Meetings, id: Uuid) -> Result<bool> {
     }
 }
 
-pub(super) fn displayed_segments(m: &Meeting) -> Value {
-    let mut value = json!(m.segments);
-    // The private renderer can use the phone's saved speaker labels without changing local
-    // transcription, the notes digest, or the replica wire format. Do not attach a stale label.
-    let Some(wire) = sync::wire(m).and_then(|wire| wire["segments"].as_array()) else {
-        return value;
-    };
-    for (rendered, stored) in value
-        .as_array_mut()
-        .expect("segments are serialized as an array")
-        .iter_mut()
-        .zip(wire)
-    {
-        if let (Some(start), Some(text), Some(speaker)) = (
-            stored["start"].as_f64(),
-            stored["text"].as_str(),
-            stored["speakerKey"].as_str(),
-        ) && rendered["startMs"].as_i64() == Some((start * 1000.).round() as i64)
-            && rendered["text"].as_str() == Some(text)
-            && !speaker.trim().is_empty()
-        {
-            rendered["speaker"] = json!(speaker);
-        }
-    }
-    value
-}
-
 pub(super) async fn text(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
     Ok(Json(
-        json!({"createdAt":m.created_at,"notes":m.notes,"segments":displayed_segments(&m)}),
+        json!({"createdAt":m.created_at,"notes":m.notes,"segments":speakers::export_segments(&s, &m)?}),
     ))
 }
 
@@ -102,9 +75,11 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                 "meeting.json"
                     | "diagram.json"
                     | "share.json"
+                    | "speakers.json"
+                    | "meeting-conversation.json"
                     | "import.wav"
                     | "library-upload.part"
-            ) || ["meeting", "diagram", "share"]
+            ) || ["meeting", "diagram", "share", "meeting-conversation"]
                 .iter()
                 .any(|stem| temp_for(name, stem)))
         {
@@ -187,6 +162,8 @@ pub(super) async fn delete(
     let busy = || Failure("a recording operation is in progress");
     let _worker = s.worker.try_lock().map_err(|_| busy())?;
     let _share = s.share.lock.try_lock().map_err(|_| busy())?;
+    let _action = s.recording_action.try_lock().map_err(|_| busy())?;
+    let _speakers = s.speaker_worker.try_lock().map_err(|_| busy())?;
     let capture = s.capture.try_lock().map_err(|_| busy())?;
     if capture
         .as_ref()
@@ -387,6 +364,41 @@ mod tests {
         assert!(!capture.path().exists());
         assert!(is_deleted(&reopened, id).unwrap());
         assert_eq!(fs::read_dir(retired(&reopened, id)).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn renamed_speakers_survive_export_and_local_recording_deletion() {
+        let tmp = tempdir().unwrap();
+        let app = service(tmp.path());
+        let mut m = fixture(&app);
+        m.phase = Phase::Complete;
+        app.save(&m).unwrap();
+        let detail = super::super::detail(State(app.clone()), Path(m.id))
+            .await
+            .unwrap()
+            .0;
+        let speaker = &detail["speakers"]["turns"][0];
+        let rename = serde_json::from_value(json!({"revision":detail["speakers"]["revision"],"speakerId":speaker["id"],"name":"Rae"})).unwrap();
+        let _ = speakers::rename(State(app.clone()), Path(m.id), Json(rename))
+            .await
+            .unwrap();
+        write(
+            &app.folder(m.id).join("meeting-conversation.json"),
+            &json!({"turns":[]}),
+        )
+        .unwrap();
+        let exported = text(State(app.clone()), Path(m.id)).await.unwrap().0;
+        assert_eq!(exported["segments"][0]["speaker"], "Rae");
+        let display = super::super::detail(State(app.clone()), Path(m.id))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(display["meeting"]["segments"], exported["segments"]);
+        assert_eq!(
+            delete(State(app.clone()), Path(m.id)).await.unwrap().0,
+            "deleted"
+        );
+        assert_eq!(fs::read_dir(retired(&app, m.id)).unwrap().count(), 0);
     }
 
     #[tokio::test]

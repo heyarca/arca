@@ -4,7 +4,7 @@ import { copyRecordingNotes, copyRecordingTranscript, recordingExport } from "..
 import type { LocalMeeting, LocalMeetings, MeetingRow } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
 
-const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", me: "Me", other: "Other" };
+const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", me: "Me", other: "Other", numbered: "Speaker {number}" };
 const meeting: LocalMeeting = {
   id: "one", createdAt: Date.UTC(2026, 11, 4, 9), phase: "complete", provider: null, model: null,
   segments: [

@@ -14,7 +14,7 @@ type Feedback = { key: StringKey; error?: boolean };
 
 function useRecordingLabels() {
   const { t, lang } = useLanguage();
-  return { t, lang, labels: { untitled: t("meetingUntitled"), summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), me: t("me"), other: t("other") } };
+  return { t, lang, labels: { untitled: t("meetingUntitled"), summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), me: t("me"), other: t("other"), numbered: t("meetingSpeakerNumbered") } };
 }
 
 function Notice({ feedback }: { feedback?: Feedback }) {

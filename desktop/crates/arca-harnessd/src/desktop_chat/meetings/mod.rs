@@ -515,8 +515,8 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let speakers = speakers::detail(&s, &m).ok();
     let action_revision = actions::revision(&m)?;
     let mut meeting = json!(m);
-    if m.relay.is_some() {
-        meeting["segments"] = recording_tools::displayed_segments(&m);
+    if let Some(view) = &speakers {
+        meeting["segments"] = view.segments(&m);
     }
     Ok(Json(
         json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),

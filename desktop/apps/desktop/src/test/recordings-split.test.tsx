@@ -42,7 +42,7 @@ const spec: DiagramSpec = {
 
 function api(detail: Partial<LocalDetail> = {}): LocalMeetings {
   return {
-    list: vi.fn(),
+    list: vi.fn().mockResolvedValue({ meetings: [], promises: [] }),
     library: vi.fn().mockResolvedValue([{ id: "m1", title: notes.title, tldr: notes.tldr, createdAt: meeting.createdAt, phase: "complete", provider: null, model: null }]),
     detail: vi.fn().mockResolvedValue({ meeting, downloaded: 0, total: 0, ...detail }),
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),

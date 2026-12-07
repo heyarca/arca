@@ -57,6 +57,37 @@ pub(super) struct View {
     resplit: Availability,
 }
 
+fn annotate_segments(m: &Meeting, speakers: &[Speaker]) -> Value {
+    let mut segments = json!(m.segments);
+    for (segment, speaker) in segments
+        .as_array_mut()
+        .expect("segment list")
+        .iter_mut()
+        .zip(speakers)
+    {
+        if let Some(name) = &speaker.name {
+            segment["speaker"] = json!(name);
+        } else if let Some(number) = speaker.number {
+            segment["speakerNumber"] = json!(number);
+        }
+    }
+    segments
+}
+
+impl View {
+    pub(super) fn segments(&self, m: &Meeting) -> Value {
+        annotate_segments(m, &self.turns)
+    }
+}
+
+/// Plain-text row menu reads do not load audio or check model resources.
+pub(super) fn export_segments(s: &Meetings, m: &Meeting) -> Result<Value> {
+    Ok(annotate_segments(
+        m,
+        &resolved(m, &keys(m), &load(s, m.id)?),
+    ))
+}
+
 fn digest(value: &impl Serialize) -> String {
     format!(
         "{:x}",
