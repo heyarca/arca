@@ -10,6 +10,8 @@ import {
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
+import { RecordingAudioBar, recordingChannel, useRecordingPlayback } from "../components/RecordingAudioBar";
+import { Icon } from "../components/Icon";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
@@ -263,6 +265,7 @@ export function LocalLibrary({
 function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
 
   const { t, lang } = useLanguage();
+  const playback = useRecordingPlayback(id, api.getAudio);
   const read = useCallback(() => api.detail(id), [api, id]);
   const { value, error } = useRead<LocalDetail>(read, true);
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
@@ -288,11 +291,12 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   return (
     <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
-        <h2 className="swiftLib-noteTitle">{notes?.title || t("meetingUntitled")}</h2>
+        <h2 className="swiftLib-noteTitle">{notes?.title || row?.title || t("meetingUntitled")}</h2>
         <p className="swiftLib-noteDate">
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
+      <RecordingAudioBar playback={playback} />
       {(["people", "projects"] as const).map((kind) => row?.[kind]?.length ? (
         <section className="meeting-links" key={kind}>
           <strong>{t(kind === "people" ? "memoryPeople" : "memoryProjects")}</strong>
@@ -349,16 +353,23 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
       )}
       {tab === "transcript" ? (
         <section className="swiftLib-card">
-          {m.segments.map((s, i) => (
-            <p key={i} id={"segment-" + i}>
+          {m.segments.map((s, i) => {
+            const canSeek = playback.canSeekSegment(s.startMs, s.channel);
+            const channel = recordingChannel(s.channel);
+            const seek = () => playback.seek(s.startMs / 1000);
+            const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
+            return <p key={i} id={"segment-" + i}>
               <small>
-                {stamp(s.startMs)}{t("rangeSeparator")}{stamp(s.endMs)}{" "}
-                {s.channel && t(s.channel === "mic" ? "meetingMic" : "meetingSystem")}
+                {canSeek ? <button type="button" className="recording-audio-segment"
+                    aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))}
+                    onClick={seek}><Icon name="wave" />{time}</button> : time}{" "}
+                {channel === "mic" ? t("meetingMic") : channel === "system" ? t("meetingSystem") : null}
               </small>
               <br />
-              {s.text}
-            </p>
-          ))}
+              {canSeek ? <span className="recording-audio-segment-text"
+                onClick={() => { if (document.getSelection()?.isCollapsed !== false) seek(); }}>{s.text}</span> : s.text}
+            </p>;
+          })}
         </section>
       ) : (
         notes && (

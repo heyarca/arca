@@ -49,6 +49,15 @@ export interface MeetingSnapshot { atMs: number; text: string }
 export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean; snapshots?: MeetingSnapshot[] };
 
 export type MeetingModel = { provider: string; model: string };
+export type LocalMeetingAudio = {
+  /** Private Electron stream. This URL does not refer to a file path on the device. */
+  url: string;
+  durationSeconds: number;
+  /** Source audio ranges on one timeline; ends are exclusive. */
+  channelRangesSeconds: Partial<Record<"mic" | "system" | "import", { start: number; end: number }[]>>;
+  /** Uniformly spaced peak amplitudes in [0, 1]. Empty when unavailable. */
+  peaks: number[];
+};
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
   setModel?(choice: MeetingModel): Promise<MeetingModel>;
@@ -56,6 +65,8 @@ export interface LocalMeetings {
   library?(query?: string): Promise<MeetingRow[]>;
   recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
+  /** Null if no local recording is playable. Independent of transcript and note status. */
+  getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
   import(file: File): Promise<string>;
   retry(id: string): Promise<string>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */

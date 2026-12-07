@@ -125,3 +125,51 @@ it("closes an active event stream when quitting even if the upstream stays open"
     await reader.cancel().catch(() => {});
   }
 });
+
+
+it("forwards recording byte ranges and authentication only through the bundled local proxy", async () => {
+  const seen: { range?: string; authorization?: string }[] = [];
+  const track = Buffer.from([0x34, 0x12, 0x78, 0x56]);
+  upstream = createServer((request, response) => {
+    seen.push({ range: request.headers.range, authorization: request.headers.authorization });
+    response.writeHead(206, {
+      "content-type": "audio/wav", "accept-ranges": "bytes", "content-range": "bytes 44-47/48",
+      "content-length": 4, "cache-control": "private, no-store",
+    });
+    if (request.method === "HEAD") response.end();
+    else response.end(track);
+  });
+  await once(upstream.listen(0, "127.0.0.1"), "listening");
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("missing upstream port");
+  const path = "/v3/meetings/0f8fad5b-d9cb-469f-a165-70867728950e/audio.wav";
+  const configured = await startProxy(address.port);
+  expect((await fetch(configured + path, { headers: { origin: "null" } })).status).toBe(404);
+  await proxy!.close();
+  proxy = await startHarnessProxy({ target: { host: "127.0.0.1", port: address.port }, bearer: "caller-secret", recordingMedia: true });
+  const url = proxy.url + path;
+  expect((await fetch(new URL(url).origin + path, { headers: { origin: "null" } })).status).toBe(404);
+  expect((await fetch(url, { headers: { origin: "https://example.org" } })).status).toBe(404);
+  expect((await fetch(url, { headers: { origin: "null", "sec-fetch-dest": "document" } })).status).toBe(403);
+  expect(seen).toHaveLength(0);
+
+  const preflight = await fetch(url, {
+    method: "OPTIONS",
+    headers: { origin: "null", "access-control-request-method": "GET", "access-control-request-headers": "range" },
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe("null");
+  expect(preflight.headers.get("access-control-allow-headers")).toBe("Range");
+  const headers = { origin: "null", range: "bytes=44-47", authorization: "untrusted" };
+  const response = await fetch(url, { headers });
+  expect(response.status).toBe(206);
+  expect(response.headers.get("accept-ranges")).toBe("bytes");
+  expect(response.headers.get("content-range")).toBe("bytes 44-47/48");
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(track);
+  const head = await fetch(url, { method: "HEAD", headers });
+  expect(head.status).toBe(206);
+  expect(head.headers.get("content-length")).toBe("4");
+  expect(await head.text()).toBe("");
+  expect(seen).toEqual(Array.from({ length: 2 }, () => ({ range: "bytes=44-47", authorization: "Bearer caller-secret" })));
+});

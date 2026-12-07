@@ -27,7 +27,7 @@ pub enum Channel {
 }
 
 impl Channel {
-    fn filename(self) -> &'static str {
+    pub(crate) fn filename(self) -> &'static str {
         match self {
             Self::Microphone => "microphone.caf",
             Self::SystemAudio => "systemAudio.caf",
@@ -187,6 +187,18 @@ impl OwnerSessions {
     pub fn open_existing(app_data: &Path, owner_key: &str) -> io::Result<Self> {
         check_component(owner_key)?;
         let root = session_fs::open_trusted(app_data)?;
+        Self::open_existing_at(app_data, root.into_std_file(), owner_key)
+    }
+
+    /// Opens beneath a directory held by the caller, without resolving its path again.
+    /// The path is used to reject later replacement of the sessions directory.
+    pub fn open_existing_at(
+        app_data: &Path,
+        root: std::fs::File,
+        owner_key: &str,
+    ) -> io::Result<Self> {
+        check_component(owner_key)?;
+        let root = Dir::from_std_file(root);
         let recordings = session_fs::open_private_dir(&root, RECORDINGS)?;
         let owners = session_fs::open_private_dir(&recordings, OWNERS)?;
         let owner = session_fs::open_private_dir(&owners, owner_key)?;
@@ -377,8 +389,7 @@ impl OwnerSessions {
 
 fn read_exact_string(file: &File) -> Option<String> {
     let mut contents = String::new();
-    let mut reader = file;
-    reader.read_to_string(&mut contents).ok()?;
+    file.take(1024).read_to_string(&mut contents).ok()?;
     Some(contents)
 }
 
@@ -483,7 +494,7 @@ fn read_marker(dir: &Dir) -> io::Result<bool> {
     Ok(bytes == COMPLETION)
 }
 
-pub(crate) struct PartStore(SessionDir);
+pub(crate) struct PartStore(pub(crate) SessionDir);
 
 impl PartStore {
     /// Starts capture in a prepared, held session directory. Finalized
@@ -511,7 +522,7 @@ impl PartStore {
         Ok((store, artifacts))
     }
 
-    fn is_finished(&self) -> io::Result<bool> {
+    pub(crate) fn is_finished(&self) -> io::Result<bool> {
         let Some(file) = session_fs::open_file(&self.0.root, FINISHED, false)? else {
             return Ok(false);
         };
@@ -527,7 +538,7 @@ impl PartStore {
         Ok(true)
     }
 
-    fn parts(&self) -> io::Result<Vec<(usize, PathBuf)>> {
+    pub(crate) fn parts(&self) -> io::Result<Vec<(usize, PathBuf)>> {
         let mut parts = vec![(0, PathBuf::new())];
         for entry in self.0.root.entries()? {
             let name = entry?.file_name();
