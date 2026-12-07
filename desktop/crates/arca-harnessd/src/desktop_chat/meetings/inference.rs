@@ -3,6 +3,7 @@ use arca_audio::{
     Channel, OwnerSessions, RecordingArtifacts,
     transcribe::{RecordingPcm, encode_wav},
 };
+use reqwest::multipart;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 pub(super) const MODEL_BYTES: u64 = 574041195;
@@ -94,32 +95,156 @@ struct Offsets {
     to: i64,
 }
 
-async fn run(
-    s: &MeetingsApp,
-    m: &Meeting,
-    model: &FsPath,
+#[derive(Deserialize)]
+struct ScribeResponse {
+    #[serde(default)]
+    words: Vec<ScribeWord>,
+}
+#[derive(Deserialize)]
+struct ScribeWord {
+    text: String,
+    start: f64,
+    end: f64,
+    #[serde(default)]
+    speaker_id: Option<String>,
+}
+
+fn scribe_segments(r: ScribeResponse, channel: Option<&str>, offset: i64) -> Vec<Segment> {
+    let mut out = Vec::new();
+    let mut speaker = None;
+    for w in r
+        .words
+        .into_iter()
+        .filter(|w| !w.text.trim().is_empty() && w.end > w.start)
+    {
+        let start = offset + (w.start * 1000.0) as i64;
+        let end = offset + (w.end * 1000.0) as i64;
+        if speaker == w.speaker_id && out.last().is_some_and(|s: &Segment| s.end_ms <= start) {
+            let seg = out.last_mut().unwrap();
+            seg.end_ms = end;
+            seg.text.push_str(&w.text);
+        } else {
+            speaker = w.speaker_id;
+            out.push(Segment {
+                start_ms: start,
+                end_ms: end,
+                text: w.text.trim().into(),
+                channel: channel.map(str::to_owned),
+            });
+        }
+    }
+    out
+}
+fn collapse_repeated_segments(input: Vec<Segment>) -> Vec<Segment> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < input.len() {
+        let mut j = i + 1;
+        while j < input.len() && input[j].text == input[i].text {
+            j += 1;
+        }
+        out.push(input[i].clone());
+        if j - i >= 3 {
+            out.last_mut().unwrap().end_ms = input[j - 1].end_ms;
+        } else {
+            out.extend(input[i + 1..j].iter().cloned());
+        }
+        i = j;
+    }
+    out
+}
+fn elevenlabs_api_key() -> Option<String> {
+    if let Ok(k) = std::env::var("ELEVENLABS_API_KEY")
+        && !k.trim().is_empty()
+    {
+        return Some(k);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let user = std::env::var("USER").ok()?;
+        keyring::Entry::new("com.thezone.arca.harnessd.elevenlabs", &user)
+            .ok()?
+            .get_password()
+            .ok()
+            .filter(|k| !k.trim().is_empty())
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+async fn recognize_scribe(
     audio: &FsPath,
     channel: Option<&str>,
     offset: i64,
+    key: &str,
 ) -> Result<Vec<Segment>> {
+    let file = multipart::Part::bytes(fs::read(audio)?)
+        .file_name("chunk.wav")
+        .mime_str("audio/wav")
+        .map_err(|_| Failure("invalid audio upload"))?;
+    let form = multipart::Form::new()
+        .text("model_id", "scribe_v2")
+        .text("diarize", "true")
+        .part("file", file);
+    let response = reqwest::Client::new()
+        .post("https://api.elevenlabs.io/v1/speech-to-text")
+        .header("xi-api-key", key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|_| Failure("speech provider request failed"))?;
+    if !response.status().is_success() {
+        return Err(Failure("speech provider request failed"));
+    }
+    Ok(scribe_segments(
+        response
+            .json()
+            .await
+            .map_err(|_| Failure("invalid speech provider response"))?,
+        channel,
+        offset,
+    ))
+}
+
+async fn run(
+    s: &MeetingsApp,
+    m: &Meeting,
+    model: Option<&FsPath>,
+    audio: &FsPath,
+    channel: Option<&str>,
+    offset: i64,
+    key: Option<&str>,
+) -> Result<Vec<Segment>> {
+    if let Some(key) = key
+        && let Ok(result) = recognize_scribe(audio, channel, offset, key).await
+    {
+        return Ok(result);
+    }
+    let model = model.ok_or(Failure("missing speech model"))?;
     let prefix = s.folder(m.id).join("whisper");
     let result = recognize(s, model, audio, &prefix).await?;
-    Ok(result
-        .transcription
-        .into_iter()
-        .filter(|u| !u.text.trim().is_empty() && u.offsets.to > u.offsets.from)
-        .map(|u| Segment {
-            start_ms: offset + u.offsets.from,
-            end_ms: offset + u.offsets.to,
-            text: u.text.trim().into(),
-            channel: channel.map(str::to_owned),
-        })
-        .collect())
+    Ok(collapse_repeated_segments(
+        result
+            .transcription
+            .into_iter()
+            .filter(|u| !u.text.trim().is_empty() && u.offsets.to > u.offsets.from)
+            .map(|u| Segment {
+                start_ms: offset + u.offsets.from,
+                end_ms: offset + u.offsets.to,
+                text: u.text.trim().into(),
+                channel: channel.map(str::to_owned),
+            })
+            .collect(),
+    ))
 }
 pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     m.phase = Phase::Downloading;
     s.save(m)?;
-    let model = model(&s.model_dir).await?;
+    let key = elevenlabs_api_key();
+    let model = if key.is_none() {
+        Some(model(&s.model_dir).await?)
+    } else {
+        None
+    };
     m.phase = Phase::Transcribing;
     s.save(m)?;
     let start = std::time::Instant::now();
@@ -128,7 +253,7 @@ pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let mut segments = vec![];
     if import.exists() {
         m.duration_ms = wav_duration(&fs::read(&import)?)?;
-        segments = run(s, m, &model, &import, None, 0).await?;
+        segments = run(s, m, model.as_deref(), &import, None, 0, key.as_deref()).await?;
     } else {
         let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
         let dir = sessions.open_prepared(&m.id.to_string())?;
@@ -156,10 +281,11 @@ pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                     let result = run(
                         s,
                         m,
-                        &model,
+                        model.as_deref(),
                         &wav,
                         Some(channel),
                         offset + (frame / 16) as i64,
+                        key.as_deref(),
                     )
                     .await;
                     fs::remove_file(&wav)?;
@@ -199,6 +325,7 @@ async fn recognize(
         .arg(audio)
         .args(["-l", "auto", "-oj", "-of"])
         .arg(prefix)
+        .args(["-mc", "0", "-nth", "0.6"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
