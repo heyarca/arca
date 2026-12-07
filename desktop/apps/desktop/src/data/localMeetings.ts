@@ -46,7 +46,13 @@ export interface DiagramSpec {
 }
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; drawing?: boolean; snapshots?: MeetingSnapshot[] };
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; actionRevision?: string; canResummarize?: boolean };
+
+export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
+export interface MeetingChat {
+  read(meetingId: string, signal?: AbortSignal): Promise<MeetingConversation>;
+  ask(meetingId: string, input: { id: string; after: string | null; question: string }): Promise<MeetingConversation>;
+}
 
 export type RecordingText = Pick<LocalMeeting, "createdAt" | "notes" | "segments">;
 export type RecordingExport = { format: "md" | "txt"; title: string; text: string };
@@ -77,6 +83,9 @@ export interface LocalMeetings {
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;
   import(file: File): Promise<string>;
   retry(id: string): Promise<string>;
+  conversation?: MeetingChat;
+  /** Refresh the note from stored text, without ASR or sending anything. */
+  resummarize?(id: string, expectedRevision: string): Promise<boolean>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;
   /** The image address of one meeting snapshot (local, through the shell's proxy). */

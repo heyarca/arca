@@ -73,3 +73,19 @@ it("returns a local WAV URL only when listening metadata is available", async ()
   await expect(audio(id)).resolves.toBeNull();
   expect(localMeetings(client).getAudio).toBeUndefined();
 });
+
+it("reads a meeting conversation without dispatching and uses separate explicit mutation paths", async () => {
+  const fetch = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (url) =>
+    Response.json(String(url).endsWith("/resummarize") ? true : { turns: [] }));
+  const api = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch }));
+  const id = "synthetic-id";
+  await api.conversation!.read(id);
+  const body = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", after: null, question: "A synthetic question" };
+  await api.conversation!.ask(id, body);
+  await expect(api.resummarize!(id, "prior-revision")).resolves.toBe(true);
+  expect(fetch.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
+    ["/p/v3/meetings/synthetic-id/conversation", "GET", undefined],
+    ["/p/v3/meetings/synthetic-id/conversation", "POST", JSON.stringify(body)],
+    ["/p/v3/meetings/synthetic-id/resummarize", "POST", JSON.stringify({ expectedRevision: "prior-revision" })],
+  ]);
+});
