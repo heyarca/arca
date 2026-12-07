@@ -263,7 +263,7 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }
 }
 
 /** The latest three local meetings, newest first; "See all" opens the Library search. */
-function RecentRecordings({ data, onOpenLibrary, real }: { data: DesktopData; onOpenLibrary?: (meetingId: string | null) => void; real?: boolean }) {
+export function RecentRecordings({ data, onOpenLibrary, real }: { data: DesktopData; onOpenLibrary?: (meetingId: string | null) => void; real?: boolean }) {
   const { t, lang } = useLanguage();
   const api = data.localMeetings;
   const [rows, setRows] = useState<MeetingRow[] | "error" | null>(null);

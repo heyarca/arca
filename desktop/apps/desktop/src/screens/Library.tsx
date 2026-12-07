@@ -13,7 +13,7 @@ import type { Language, StringKey, Translate } from "../strings/catalog";
 import { duration, relativeDay, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDetail, meetingSource } from "./MeetingDetail";
-import { MemoryWiki } from "./MemoryWiki";
+import { MemoryWiki, RecentRecordings } from "./MemoryWiki";
 import { useRelayNotice } from "./RelayNotice";
 import "../styles/swift-library.css";
 
@@ -70,14 +70,7 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-type LibraryProps = Parameters<typeof LibraryPanes>[0];
-
-/** Recordings and Wiki share one resizable list column (LibrarySplit). */
-export function Library(props: LibraryProps) {
-  return <LibrarySplit><LibraryPanes {...props} /></LibrarySplit>;
-}
-
-function LibraryPanes({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
   /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
@@ -146,22 +139,27 @@ function LibraryPanes({ data, relay, openProfile, onRecord, recording, recording
       </div>
     </>
   );
-  if (wiki) return <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote} onNewNoteTaken={onNewNoteTaken}
-    onOpenLibrary={(id) => { setOpened(id); setSearching(id === null); setWiki(false); }} />;
-  if (data.localMeetings) return <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
-
-  if (relay && connected) {
-    return (
-      <div className="swiftLib">
-        <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
-          data={data} relay={relay} query={query}
-          onRecord={onRecord} recording={recording} stage={stage} live={live}
-          onExitStage={() => setRecordStage(false)} chrome={chrome} />
-      </div>
-    );
+  function openRecording(id: string | null) {
+    setOpened(id);
+    setQuery("");
+    setSearching(id === null);
+    setWiki(false);
   }
-  return (
-    <div className="swiftLib">
+  let panes: ReactNode;
+  if (wiki) {
+    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote}
+      onNewNoteTaken={onNewNoteTaken} onOpenLibrary={openRecording} />;
+  } else if (data.localMeetings) {
+    panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened}
+      liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+  } else if (relay && connected) {
+    panes = <div className="swiftLib">
+      <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
+        data={data} relay={relay} query={query} onRecord={onRecord} recording={recording} stage={stage} live={live}
+        onExitStage={() => setRecordStage(false)} chrome={chrome} />
+    </div>;
+  } else {
+    panes = <div className="swiftLib">
       <aside className="swiftLib-list">
         {chrome}
         {loading ? <p className="loading" role="status">{t("loading")}</p> : (
@@ -175,8 +173,14 @@ function LibraryPanes({ data, relay, openProfile, onRecord, recording, recording
       <section className="swiftLib-detail">
         {recording && (stage || live) ? <RecordingStage status={recording} /> : <EmptyStage />}
       </section>
-    </div>
-  );
+    </div>;
+  }
+  const split = <LibrarySplit>{panes}</LibrarySplit>;
+  if (!wiki || !data.localMeetings) return split;
+  return <div className="memory">
+    <header className="memory-top"><RecentRecordings data={data} real onOpenLibrary={openRecording} /></header>
+    {split}
+  </div>;
 }
 
 function ScopedLibrary({ data, relay, query, onRecord, recording, stage, live, onExitStage, chrome }: {
