@@ -367,8 +367,21 @@ impl OwnerSessions {
     }
 
     pub fn remove_recording(&self, session_id: &str) -> io::Result<()> {
-        let Some(dir) = self.removable_session(session_id)? else {
-            return Ok(());
+        let dir = match self.removable_session(session_id) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // The delete marker already committed, and a prior cleanup may have
+                // unlinked the manifest as its last file before the process stopped.
+                self.verify_held()?;
+                let empty = session_fs::open_private_dir(&self.dir, session_id)?;
+                if empty.entries()?.next().transpose()?.is_some() {
+                    return Err(error);
+                }
+                self.dir.remove_dir(session_id)?;
+                return session_fs::sync_dir(&self.dir);
+            }
+            Err(error) => return Err(error),
         };
         // Keep the manifest until everything else is gone so an interrupted cleanup can retry.
         for entry in dir.entries()? {

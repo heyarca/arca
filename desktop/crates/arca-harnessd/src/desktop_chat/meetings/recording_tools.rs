@@ -79,9 +79,10 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "meeting-conversation.json"
                     | "import.wav"
                     | "library-upload.part"
-            ) || ["meeting", "diagram", "share", "meeting-conversation"]
-                .iter()
-                .any(|stem| temp_for(name, stem)))
+            ) || speakers::is_work_file(name)
+                || ["meeting", "diagram", "share", "meeting-conversation"]
+                    .iter()
+                    .any(|stem| temp_for(name, stem)))
         {
             return Err(invalid());
         }
@@ -223,6 +224,11 @@ mod tests {
         let id = m.id;
         let folder = app.folder(id);
         fs::write(folder.join("import.wav"), b"wav").unwrap();
+        fs::write(
+            folder.join("speaker-work-abcdefghijklmnopqrstuvwx.wav"),
+            b"interrupted speaker pass",
+        )
+        .unwrap();
         fs::write(folder.join("share.json"), b"sent receipt").unwrap();
         fs::write(folder.join("diagram.json"), b"diagram").unwrap();
         snapshots::save(&app, id, 50, &[0xff, 0xd8, 0xff, 0xe0], "synthetic").unwrap();
@@ -349,6 +355,9 @@ mod tests {
             b"interrupted capture",
         )
         .unwrap();
+        // Simulate power loss after the final manifest unlink but before rmdir.
+        fs::remove_file(capture.path().join("microphone.caf")).unwrap();
+        fs::remove_file(capture.path().join("session.json")).unwrap();
         fs::rename(app.folder(id), retired(&app, id)).unwrap();
         drop(app);
         let reopened = service(tmp.path());

@@ -344,8 +344,30 @@ pub(super) async fn rename(
     Ok(Json(view(&s, &m, &annotations)))
 }
 
+const TEMP_PREFIX: &str = "speaker-work-";
+const TEMP_LEN: usize = 24;
+
+fn work_file(folder: &FsPath, suffix: &str) -> Result<tempfile::NamedTempFile> {
+    Ok(tempfile::Builder::new()
+        .prefix(TEMP_PREFIX)
+        .rand_bytes(TEMP_LEN)
+        .suffix(suffix)
+        .tempfile_in(folder)?)
+}
+
+pub(super) fn is_work_file(name: &str) -> bool {
+    name.strip_prefix(TEMP_PREFIX)
+        .and_then(|name| {
+            name.strip_suffix(".wav")
+                .or_else(|| name.strip_suffix(".tmp"))
+        })
+        .is_some_and(|id| {
+            id.len() == TEMP_LEN && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
 fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
-    let mut output = tempfile::NamedTempFile::new_in(s.folder(id))?;
+    let mut output = work_file(&s.folder(id), ".tmp")?;
     serde_json::to_writer(output.as_file_mut(), annotations)
         .map_err(|_| Failure("could not serialize speakers"))?;
     output.as_file().sync_all()?;
@@ -454,9 +476,7 @@ fn prepare(folder: &FsPath, audio: Audio) -> Result<Prepared> {
     } else {
         Fallback::System
     };
-    let mut output = tempfile::Builder::new()
-        .suffix(".wav")
-        .tempfile_in(folder)?;
+    let mut output = work_file(folder, ".wav")?;
     let mut offset = 0;
     let mut final_frame = 0;
     let mut ranges = Vec::new();
