@@ -21,18 +21,21 @@ const meeting: LocalMeeting = {
 const blank: LocalMeeting = { ...meeting, id: "two", segments: [meeting.segments[1]!], notes: { ...meeting.notes!, title: "No saved content", tldr: " ", decisions: [], promises: [], topics: [] } };
 const row = (m: LocalMeeting): MeetingRow => ({ id: m.id, title: m.notes?.title ?? null, tldr: null, createdAt: m.createdAt, phase: m.phase, provider: null, model: null });
 
-function mount(m: LocalMeeting = meeting, other: LocalMeeting = blank) {
+function mount(m: LocalMeeting = meeting, other: LocalMeeting = blank, actions = false) {
   // Includes a stale old row in every poll, including search. Keep it hidden after a confirmed delete.
   const library = vi.fn(async () => [row(m), row(other)]);
-  const detail = vi.fn(async (id: string) => ({ meeting: id === m.id ? m : other, downloaded: 0, total: 0 }));
+  const detail = vi.fn(async (id: string) => ({ meeting: id === m.id ? m : other, downloaded: 0, total: 0, actionRevision: "note-v1", canResummarize: id === m.id }));
   const copy = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   const save = vi.fn<NonNullable<LocalMeetings["saveTranscript"]>>().mockResolvedValue("saved");
   const remove = vi.fn<NonNullable<LocalMeetings["deleteRecording"]>>().mockResolvedValue("deleted");
   const recordingText = vi.fn(async (id: string) => id === m.id ? m : other);
+  const shareText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+  const resummarize = vi.fn<NonNullable<LocalMeetings["resummarize"]>>().mockResolvedValue(true);
+  const conversation = { read: vi.fn<NonNullable<LocalMeetings["conversation"]>["read"]>().mockResolvedValue({ turns: [] }), ask: vi.fn() };
   const api = { library, detail, recordingText, saveTranscript: save, deleteRecording: remove, list: vi.fn(), import: vi.fn(), retry: vi.fn(),
-    automatic: vi.fn(), setAutomatic: vi.fn() } satisfies LocalMeetings;
-  render(<LocalLibrary api={api} data={{ copyMarkdownCode: copy, openMarkdownLink: vi.fn() }} chrome={null} liveStage={null} query="" />);
-  return { copy, save, remove, recordingText };
+    automatic: vi.fn(), setAutomatic: vi.fn(), ...(actions && { resummarize, conversation }) } satisfies LocalMeetings;
+  render(<LocalLibrary api={api} data={{ copyMarkdownCode: copy, openMarkdownLink: vi.fn(), shareText: actions ? shareText : undefined }} chrome={null} liveStage={null} query="" />);
+  return { copy, save, remove, recordingText, shareText, resummarize, conversation };
 }
 
 it("renders nonempty turns in stable chronological order, with speaker labels, and distinct saved formats", () => {
@@ -114,4 +117,19 @@ it("reports only actual copy and write results and treats save-dialog cancellati
   expect(await screen.findByText("Could not save the transcript.")).toBeTruthy();
   await select("Export as text (.txt)");
   expect(await screen.findByText("Transcript saved.")).toBeTruthy();
+});
+
+it("connects the selected recording header to chat, note sharing, and resummary", async () => {
+  const { resummarize, shareText, conversation } = mount(meeting, blank, true);
+  fireEvent.click(await screen.findByRole("button", { name: "Ask Arca about this" }));
+  const chat = await screen.findByRole("dialog", { name: "Ask about this meeting" });
+  expect(conversation.read).toHaveBeenCalledWith(meeting.id, expect.any(AbortSignal));
+  expect(conversation.ask).not.toHaveBeenCalled();
+  fireEvent.click(within(chat).getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share notes" }));
+  expect(shareText).toHaveBeenCalledWith(expect.stringContaining("Ready for review"));
+  fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Summarize again" }));
+  expect(resummarize).toHaveBeenCalledWith(meeting.id, "note-v1");
+  expect(await screen.findByText("Summary updated.")).toBeTruthy();
 });

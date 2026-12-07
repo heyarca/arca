@@ -53,6 +53,7 @@
   font: 400 15px/20px var(--font);
   letter-spacing: -.15px;
 }
+.meeting-chat-field textarea:focus-visible { outline: none; box-shadow: none; }
 .meeting-chat-field textarea::placeholder { color: var(--mute); }
 .meeting-chat-field:focus-within { outline: 1px solid var(--link); }
 .meeting-chat-field button { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; color: var(--primaryGlyph); background: var(--primaryButton); }

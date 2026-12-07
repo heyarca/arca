@@ -63,14 +63,21 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
       setSplitting(false);
     }
   }
+  const redo = api.resplitSpeakers && view?.turns.length ? {
+    label: t(splitting ? "meetingSpeakerSplitting" : "meetingSpeakerRedo"),
+    title: missing ? t(missing) : undefined,
+    disabled: splitting || !!editing || view.resplit !== "ready",
+    onSelect: () => { void split(); },
+  } : undefined;
   return {
+    redo,
     canEdit: !!view?.editable && !!api.renameSpeaker && !splitting,
     edit,
     header: view?.turns.length ? <>
       <div className="meeting-speaker-header">
         <span>{count === 0 ? t("transcript") : t(count === 1 ? "libraryUiSpeakerCountOne" : "libraryUiSpeakerCount").replace("{count}", String(count))}</span>
-        {api.resplitSpeakers && <button type="button" className="meeting-speaker-redo" disabled={splitting || !!editing || view.resplit !== "ready"}
-          onClick={split}>{t(splitting ? "meetingSpeakerSplitting" : "meetingSpeakerRedo")}</button>}
+        {redo && <button type="button" className="meeting-speaker-redo" disabled={redo.disabled}
+          onClick={redo.onSelect}>{redo.label}</button>}
       </div>
       {api.resplitSpeakers && missing && <p className="meeting-speaker-feedback">{t(missing)}</p>}
       {notice && <p className="meeting-speaker-feedback" role={notice.error ? "alert" : "status"}>

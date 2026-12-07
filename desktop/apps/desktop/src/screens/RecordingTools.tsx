@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "../components/Icon";
 import type { DesktopData } from "../data/contract";
-import type { LocalMeeting, LocalMeetings, MeetingRow, RecordingText } from "../data/localMeetings";
+import type { LocalMeeting, LocalMeetings, MeetingRow, RecordingExport, RecordingText } from "../data/localMeetings";
 import { copyRecordingNotes, copyRecordingTranscript, hasRecordingNotes, hasRecordingTranscript, recordingExport } from "../data/recordingTools";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
+import "../styles/thread-list.css";
 import "../styles/recording-tools.css";
 
 type RecordingData = Pick<DesktopData, "copyMarkdownCode">;
 export type RecordingMenuItem = { label: string; title?: string; disabled?: boolean; onSelect: () => void; danger?: boolean };
-type Anchor = { x: number; y: number; target: HTMLElement };
+type Anchor = { x: number; y: number; target: HTMLElement; alignEnd?: boolean };
 type Feedback = { key: StringKey; error?: boolean };
 
 function useRecordingLabels() {
@@ -28,7 +30,8 @@ function Menu({ anchor, onClose, label, children }: { anchor: Anchor; onClose: (
     const node = menu.current;
     if (!node) return;
     const { width, height } = node.getBoundingClientRect();
-    node.style.left = `${Math.max(8, Math.min(anchor.x, window.innerWidth - width - 8))}px`;
+    const x = anchor.alignEnd ? anchor.x - width : anchor.x;
+    node.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
     node.style.top = `${Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8))}px`;
   });
   useEffect(() => {
@@ -60,25 +63,46 @@ function MenuItem({ label, title, disabled, danger, onSelect }: RecordingMenuIte
     onClick={() => { if (!disabled) onSelect(); }}>{label}</button>;
 }
 
-const below = (target: HTMLElement): Anchor => {
+const below = (target: HTMLElement, alignEnd = false): Anchor => {
   const rect = target.getBoundingClientRect();
-  return { x: rect.left, y: rect.bottom + 4, target };
+  return { x: alignEnd ? rect.right : rect.left, y: rect.bottom + 4, target, alignEnd };
 };
 
-export function RecordingDetailTools({ api, data, meeting, ask, summarize }: {
-  api: LocalMeetings; data: RecordingData; meeting: LocalMeeting; ask?: ReactNode; summarize?: RecordingMenuItem;
+function useTranscriptExport(api: LocalMeetings, onFeedback: (value: Feedback) => void) {
+  const [busy, setBusy] = useState(false);
+  const save = (request: RecordingExport | null) => {
+    if (!request || !api.saveTranscript || busy) return;
+    setBusy(true);
+    void api.saveTranscript(request).then(result => {
+      if (result === "saved") onFeedback({ key: "recordingToolsSaved" });
+    }, () => onFeedback({ key: "recordingToolsExportFailed", error: true })).finally(() => setBusy(false));
+  };
+  return { save, busy };
+}
+
+function ShareGlyph() {
+  return <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="M8 9H5v12h14V9h-3m-4 5V2m-4 4 4-4 4 4" /></svg>;
+}
+
+export function RecordingDetailTools({ api, data, meeting, title, ask, summarize, redoSpeakers, children }: {
+  api: LocalMeetings; data: RecordingData & Pick<DesktopData, "shareText">; meeting: LocalMeeting; title: string;
+  ask?: ReactNode; summarize?: RecordingMenuItem; redoSpeakers?: RecordingMenuItem;
+  children: (tools: { transcriptAction: ReactNode; feedback: ReactNode }) => ReactNode;
 }) {
   const { t, lang, labels } = useRecordingLabels();
   const [menu, setMenu] = useState<{ kind: "notes" | "transcript"; anchor: Anchor }>();
-  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
+  const { save, busy } = useTranscriptExport(api, setFeedback);
   const close = useCallback(() => setMenu(undefined), []);
   const noteCopy = hasRecordingNotes(meeting);
   const transcript = hasRecordingTranscript(meeting);
-  if (!ask && !noteCopy && !transcript && !summarize) return null;
   const trigger = (kind: "notes" | "transcript", label: StringKey) =>
-    <button type="button" className="button" aria-haspopup="menu" aria-expanded={menu?.kind === kind}
-      onClick={event => setMenu(menu?.kind === kind ? undefined : { kind, anchor: below(event.currentTarget) })}>{t(label)}</button>;
+    <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round" aria-label={t(label)}
+      title={t(kind === "transcript" ? "recordingToolsShareTranscript" : label)} aria-haspopup="menu" aria-expanded={menu?.kind === kind}
+      onClick={event => setMenu(menu?.kind === kind ? undefined : { kind, anchor: below(event.currentTarget, true) })}>
+      {kind === "notes" ? <Icon name="more" /> : <ShareGlyph />}
+    </button>;
   const run = (action: () => void) => () => {
     menu?.anchor.target.focus();
     close();
@@ -88,37 +112,39 @@ export function RecordingDetailTools({ api, data, meeting, ask, summarize }: {
   const copy = (text: string) => {
     void data.copyMarkdownCode(text).then(() => setFeedback({ key: "copied" }), () => setFeedback({ key: "clipboardUnavailable", error: true }));
   };
-  const save = (format: "md" | "txt") => {
-    const request = recordingExport(meeting, labels, lang, format);
-    if (!request || !api.saveTranscript) return;
-    setBusy(true);
-    void api.saveTranscript(request).then(result => {
-      if (result === "saved") setFeedback({ key: "recordingToolsSaved" });
-    }, () => setFeedback({ key: "recordingToolsExportFailed", error: true })).finally(() => setBusy(false));
-  };
   return <>
-    <div className="recording-tools-actions">
-      {ask}
-      {(noteCopy || summarize) && trigger("notes", "recordingToolsNoteActions")}
-      {transcript && trigger("transcript", "recordingToolsTranscriptActions")}
-    </div>
+    <header className="swiftLib-noteHeader recording-tools-header">
+      <span className="swiftLib-titlePill swiftLib-glass" aria-hidden="true" title={title}><span>{title}</span></span>
+      <div className="recording-tools-header-actions">
+        {ask}
+        {noteCopy && data.shareText && <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round"
+          aria-label={t("recordingToolsShare")} title={t("recordingToolsShare")} onClick={() => {
+            setFeedback(undefined);
+            void data.shareText!(copyRecordingNotes(meeting, labels, lang, "plain"))
+              .catch(() => setFeedback({ key: "recordingToolsShareFailed", error: true }));
+          }}><ShareGlyph /></button>}
+        {(noteCopy || summarize || redoSpeakers) && trigger("notes", "recordingToolsNoteActions")}
+      </div>
+    </header>
+    {children({ transcriptAction: transcript ? trigger("transcript", "recordingToolsTranscriptActions") : null, feedback: <Notice feedback={feedback} /> })}
     {menu?.kind === "notes" && <Menu anchor={menu.anchor} onClose={close} label={t("recordingToolsNoteActions")}>
-      {noteCopy && <>
+      {noteCopy && <div role="group" aria-label={t("recordingToolsCopyNotes")}>
+        <div className="recording-tools-menu-label" aria-hidden="true">{t("recordingToolsCopyNotes")}</div>
         <MenuItem label={t("recordingToolsCopySlack")} onSelect={run(() => copy(copyRecordingNotes(meeting, labels, lang, "slack")))} />
         <MenuItem label={t("recordingToolsCopyPlain")} onSelect={run(() => copy(copyRecordingNotes(meeting, labels, lang, "plain")))} />
         <MenuItem label={t("recordingToolsCopyMarkdown")} onSelect={run(() => copy(copyRecordingNotes(meeting, labels, lang, "markdown")))} />
-      </>}
-      {noteCopy && summarize && <hr />}
+      </div>}
+      {noteCopy && (summarize || redoSpeakers) && <hr />}
       {summarize && <MenuItem {...summarize} onSelect={run(summarize.onSelect)} />}
+      {redoSpeakers && <MenuItem {...redoSpeakers} onSelect={run(redoSpeakers.onSelect)} />}
     </Menu>}
-    {menu?.kind === "transcript" && <Menu anchor={menu.anchor} onClose={close} label={t("recordingToolsTranscriptActions")}>
+    {menu?.kind === "transcript" && <Menu anchor={menu.anchor} onClose={close} label={t("recordingToolsShareTranscript")}>
       <MenuItem label={t("recordingToolsCopyTranscript")} onSelect={run(() => copy(copyRecordingTranscript(meeting, labels)))} />
       {api.saveTranscript && <>
-        <MenuItem label={t("recordingToolsExportMarkdown")} disabled={busy} onSelect={run(() => save("md"))} />
-        <MenuItem label={t("recordingToolsExportText")} disabled={busy} onSelect={run(() => save("txt"))} />
+        <MenuItem label={t("recordingToolsExportMarkdown")} disabled={busy} onSelect={run(() => save(recordingExport(meeting, { ...labels, untitled: title }, lang, "md")))} />
+        <MenuItem label={t("recordingToolsExportText")} disabled={busy} onSelect={run(() => save(recordingExport(meeting, { ...labels, untitled: title }, lang, "txt")))} />
       </>}
     </Menu>}
-    <Notice feedback={feedback} />
   </>;
 }
 
@@ -127,6 +153,7 @@ export function useRecordingRowTools(api: LocalMeetings, data: RecordingData, re
   const [confirm, setConfirm] = useState<{ row: MeetingRow; anchor: Anchor }>();
   const [feedback, setFeedback] = useState<Feedback>();
   const close = useCallback(() => setMenu(undefined), []);
+  const { save, busy } = useTranscriptExport(api, setFeedback);
   const enabled = !!(api.deleteRecording || api.recordingText);
   const rowProps = (row: MeetingRow) => enabled ? {
     "aria-haspopup": "menu" as const,
@@ -143,7 +170,7 @@ export function useRecordingRowTools(api: LocalMeetings, data: RecordingData, re
   } : {};
   return { rowProps, overlay: <>
     {menu && <RowMenu key={menu.row.id} entry={menu} api={api} data={data} close={close}
-      onFeedback={setFeedback} confirm={() => { close(); setFeedback(undefined); setConfirm(menu); }} />}
+      onFeedback={setFeedback} save={save} saving={busy} confirm={() => { close(); setFeedback(undefined); setConfirm(menu); }} />}
     {confirm && api.deleteRecording && <DeleteDialog entry={confirm} remove={api.deleteRecording}
       close={() => setConfirm(undefined)}
       onRemoved={(id, pending) => {
@@ -156,8 +183,9 @@ export function useRecordingRowTools(api: LocalMeetings, data: RecordingData, re
 }
 
 type RowEntry = { row: MeetingRow; anchor: Anchor };
-function RowMenu({ entry: { row, anchor }, api, data, close, confirm, onFeedback }: {
-  entry: RowEntry; api: LocalMeetings; data: RecordingData; close: () => void; confirm: () => void; onFeedback: (feedback: Feedback | undefined) => void;
+function RowMenu({ entry: { row, anchor }, api, data, close, confirm, onFeedback, save, saving }: {
+  entry: RowEntry; api: LocalMeetings; data: RecordingData; close: () => void; confirm: () => void;
+  onFeedback: (feedback: Feedback | undefined) => void; save: (request: RecordingExport | null) => void; saving: boolean;
 }) {
   const { t, lang, labels } = useRecordingLabels();
   const [recording, setRecording] = useState<RecordingText>();
@@ -181,10 +209,21 @@ function RowMenu({ entry: { row, anchor }, api, data, close, confirm, onFeedback
     onFeedback(undefined);
     void data.copyMarkdownCode(text).then(() => onFeedback({ key: "copied" }), () => onFeedback({ key: "clipboardUnavailable", error: true }));
   };
+  const exportText = (format: RecordingExport["format"]) => {
+    if (!recording) return;
+    anchor.target.focus();
+    close();
+    onFeedback(undefined);
+    save(recordingExport(recording, { ...labels, untitled: row.title || labels.untitled }, lang, format));
+  };
   return <Menu anchor={anchor} onClose={close} label={t("recordingToolsRowActions")}>
     {canCopy && <>
       <MenuItem label={t("recordingToolsCopyNotes")} disabled={!notes && !transcript} onSelect={() => copy("notes")} />
       <MenuItem label={t("recordingToolsCopyTranscript")} disabled={!transcript} onSelect={() => copy("transcript")} />
+      {api.saveTranscript && <>
+        <MenuItem label={t("recordingToolsExportMarkdown")} disabled={!transcript || saving} onSelect={() => exportText("md")} />
+        <MenuItem label={t("recordingToolsExportText")} disabled={!transcript || saving} onSelect={() => exportText("txt")} />
+      </>}
     </>}
     {canCopy && api.deleteRecording && <hr />}
     {api.deleteRecording && <MenuItem danger label={t("recordingToolsDelete")} onSelect={confirm} />}

@@ -24,13 +24,14 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
 const diagramCopy = {
   en: { title: "At a glance", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
   ko: { title: "한눈에 보기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
-type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf">;
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText">;
 
 /** Scrolls to the part of the note a diagram node points at and marks it briefly. */
 function showNoteRef(ref: string) {
@@ -279,6 +280,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const refreshSpeakerDetail = useCallback(() => refreshSpeakers((previous) => previous + 1), []);
   const { value, error } = useRead<LocalDetail>(read, true, speakerRevision, true);
   const speakers = useSpeakerControls(api, id, value?.speakers, refreshSpeakerDetail);
+  const action = useMeetingResummarize({ api, detail: value });
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
   const [redrawing, setRedrawing] = useState(false);
@@ -299,10 +301,14 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const m = value.meeting;
   const notes = m.notes;
   const diagram = m.phase === "complete" ? value.diagram : null;
+  const title = notes?.title || row?.title || t("meetingUntitled");
   return (
-    <article className="swiftLib-noteInner meeting-document">
+    <RecordingDetailTools api={api} data={data} meeting={m} title={title}
+      ask={<MeetingChatButton api={api} data={data} meeting={m} />}
+      summarize={action.item} redoSpeakers={speakers.redo}>
+      {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
-        <h2 className="swiftLib-noteTitle">{notes?.title || row?.title || t("meetingUntitled")}</h2>
+        <h2 className="swiftLib-noteTitle">{title}</h2>
         <p className="swiftLib-noteDate">
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
@@ -314,20 +320,17 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
         </section>
       ) : null)}
-      <RecordingDetailTools api={api} data={data} meeting={m} />
-      <div className="swiftLib-tabs swiftLib-glass" role="tablist">
-        {(["notes", "transcript"] as const).map((item) => (
-          <button
-            key={item}
-            role="tab"
-            aria-selected={tab === item}
-            className="swiftLib-segment"
-            onClick={() => setTab(item)}
-          >
-            {t(item === "notes" ? "libraryUiNotes" : "transcript")}
-          </button>
-        ))}
+      <div className="recording-tools-tabs">
+        <div className="swiftLib-tabs swiftLib-glass" role="tablist">
+          {(["notes", "transcript"] as const).map((item) => (
+            <button key={item} type="button" role="tab" aria-selected={tab === item} className="swiftLib-segment"
+              onClick={() => setTab(item)}>{t(item === "notes" ? "libraryUiNotes" : "transcript")}</button>
+          ))}
+        </div>
+        {transcriptAction}
       </div>
+      {action.status}
+      {feedback}
       {m.phase !== "complete" && (
         <section role="status">
           <p>{t(phases[m.phase])}</p>
@@ -467,7 +470,8 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           </>
         )
       )}
-    </article>
+    </article>}
+    </RecordingDetailTools>
   );
 }
 export function LocalInsights({ api }: { api: LocalMeetings }) {
