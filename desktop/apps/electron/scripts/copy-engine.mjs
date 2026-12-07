@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { validateEngine } from "./engine-patch-set.mjs";
+import { stageSpeakerDiarizer } from "./stage-speaker-diarizer.mjs";
 
 export default async ({ appOutDir, packager, arch }) => {
   const source = process.env.ARCA_ENGINE_DIR || path.join(packager.projectDir, "resources", "engine");
@@ -16,6 +17,7 @@ export default async ({ appOutDir, packager, arch }) => {
   await fs.access(path.join(resources, "harnessd", "arca-harnessd"), fs.constants.X_OK);
   await fs.access(path.join(resources, "notch", "arca-notch"), fs.constants.X_OK);
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
+  await stageSpeakerDiarizer(path.join(resources, "speaker-diarizer"));
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
   await fs.copyFile(path.join(packager.projectDir, "dist/electron/screen-snapshot"), path.join(resources, "screen-snapshot"));

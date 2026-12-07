@@ -1,0 +1,32 @@
+{
+  "repository": "FluidInference/speaker-diarization-coreml",
+  "revision": "7eab74f3463c736418d0eb10296261ae581146c9",
+  "files": {
+    "Embedding.mlmodelc/analytics/coremldata.bin": "8d6706436639b53830b4dbe8aaf9c9a843f7f582d63e16f3cb8bb7c6ccd58682",
+    "Embedding.mlmodelc/coremldata.bin": "4a705bac27d151d9642f37609296042a15602a42253039e0921dc9e75da7e004",
+    "Embedding.mlmodelc/metadata.json": "71c70e8c4972bbba271728ee32d9629a31498976",
+    "Embedding.mlmodelc/model.mil": "39c8175875111f64245779cecad5185968a6db34",
+    "Embedding.mlmodelc/weights/weight.bin": "99356b2985b8d43880a657024d941d450b38820451ccff903f76ed4e52d1868b",
+    "FBank.mlmodelc/analytics/coremldata.bin": "0e8bd3a8b82ac123580989f490e4d9245127c535857630b543311268accc3f0a",
+    "FBank.mlmodelc/coremldata.bin": "57ac436bb0671cbb5527a339134d695f752eb77f7a18966b93c6835335595759",
+    "FBank.mlmodelc/metadata.json": "b48f04253ef4cd5f92ef76453c57d82ccee3ba31",
+    "FBank.mlmodelc/model.mil": "0e01e8a188d4fe7ee97866948c2ee159fe505248",
+    "FBank.mlmodelc/weights/weight.bin": "9e83fdd3ea78064b078069e4d9141603c61c47a27fd19e7e3142ff7476f8db36",
+    "LICENSE": "176bb6930255c9859428728b4b5bdeb2ee40ae21",
+    "NOTICE.md": "1b6d5baabf814d90eec34902dee3ab512e522f6f",
+    "PROVENANCE.md": "f29e592d324cdf6449c866b34bcb109e7dc06314",
+    "PldaRho.mlmodelc/analytics/coremldata.bin": "8940ea6044dbcbefa22da8cc41e0b485e1fb5ed89aecaf37c6e0c483a97ddcd7",
+    "PldaRho.mlmodelc/coremldata.bin": "4d9741477f721c79b09fcdfe455110c4b7d4272e2de3496bf1729d966d3ee418",
+    "PldaRho.mlmodelc/metadata.json": "b964649416a95f0d8b3f7155a9a1ef46b79543aa",
+    "PldaRho.mlmodelc/model.mil": "30c6a1b1bfb5a5a2a9498d52c9529c15ba9e3917",
+    "PldaRho.mlmodelc/weights/weight.bin": "80f7d229202636d372428c90596f11a91545f07da77259f07153aaf225914a36",
+    "README.md": "b0dca6ad68be50573ec71da2ee8e83da9e255b97",
+    "Segmentation.mlmodelc/analytics/coremldata.bin": "64265f8e7ad41a5f68d630c15288c2499cca5892ad49e20096819cdeac004cdb",
+    "Segmentation.mlmodelc/coremldata.bin": "ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc",
+    "Segmentation.mlmodelc/metadata.json": "604d6f1f829f47120b5d291825e28a7ee01b5d18",
+    "Segmentation.mlmodelc/model.mil": "60b457187b267fd64cd00410f4165d218c4fe7d7",
+    "Segmentation.mlmodelc/weights/weight.bin": "c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2",
+    "plda-parameters.json": "104dc2572aec3eb7d606a619fa738cdc43824cff",
+    "provenance.json": "738c0ec5b83cde499afe7baebfc0ddf1d658ecaa"
+  }
+}
