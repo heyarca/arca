@@ -16,6 +16,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { bindRecordingOrigin } from "./recordingOrigin";
 import type { ChildProcess } from "node:child_process";
 import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
@@ -529,7 +531,9 @@ function createWindow(): BrowserWindow {
     void window.loadURL(devServerUrl);
     if (process.env.ARCA_DEVTOOLS === "1") window.webContents.openDevTools({ mode: "detach" });
   } else {
-    void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+    const file = join(import.meta.dirname, "../renderer/index.html");
+    bindRecordingOrigin(window, pathToFileURL(file).href, () => chatProxy?.url);
+    void window.loadFile(file);
   }
   mainWindow = window;
   return window;
