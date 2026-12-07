@@ -26,7 +26,7 @@ vi.mock("electron", () => ({
   },
   BrowserWindow: class {
     once = vi.fn(); on = vi.fn(); loadFile = loadFile;
-    webContents = { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn() }, on: vi.fn(), setWindowOpenHandler: vi.fn() };
+    webContents = { mainFrame: {}, session: { setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() } }, on: vi.fn(), setWindowOpenHandler: vi.fn() };
   },
   nativeTheme: { shouldUseDarkColors: false },
   ipcMain: { handle: vi.fn(), on: vi.fn() },
