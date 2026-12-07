@@ -57,9 +57,11 @@ const share: MeetingSharing = {
   settings: async () => ({ autoSend: true, recipients: "me", slackChannel: null }),
   setSettings: async (s) => s, slack: async () => ({ connected: true, me: "U0SELF", channels: [] }),
 };
+const meetingRows = rows.map((m) => ({ id: m.id, title: m.notes!.title, tldr: m.notes!.tldr, createdAt: m.createdAt,
+  durationMs: m.durationMs, phase: m.phase, provider: m.provider, model: m.model }));
 const api: LocalMeetings = {
-  list: async () => ({ meetings: [], promises: [] }),
-  library: async () => rows.map((m) => ({ id: m.id, title: m.notes!.title, tldr: m.notes!.tldr, createdAt: m.createdAt, phase: "complete", provider: null, model: null })),
+  list: async () => ({ meetings: meetingRows, promises: [] }),
+  library: async () => meetingRows,
   detail: async (id): Promise<LocalDetail> => ({ meeting: rows.find((m) => m.id === id) ?? meeting, downloaded: 0, total: 0, diagram: id === meeting.id ? diagram : null }),
   import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v) => v,
   redrawDiagram: async () => {}, share,

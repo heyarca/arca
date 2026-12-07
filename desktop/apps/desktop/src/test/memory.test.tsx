@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { Library } from "../screens/Library";
 import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions, specialEpisodeKind } from "../data/memory";
 import type { MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
 import { catalogs } from "../strings/catalog";
@@ -189,6 +190,20 @@ describe("Memory spec 2026-12-01", () => {
     detail: async () => { throw new Error("not used"); },
     import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
   };
+
+  it("opens a recent recording directly and See all focuses the full library search", async () => {
+    const detail = vi.fn(meetings.detail);
+    render(<Library data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, detail } }} relay={null} openProfile={() => {}} startWiki />);
+    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
+    expect(await recent.findByRole("button", { name: /Pilot planning.*32.*Ready/i })).toBeTruthy();
+    expect(recent.queryByText("Old one")).toBeNull();
+    fireEvent.click(recent.getByRole("button", { name: /Weekly sync/ }));
+    await waitFor(() => expect(detail).toHaveBeenCalledWith("m1"));
+    fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.memorySeeAll }));
+    expect(document.activeElement).toBe(screen.getByPlaceholderText(labels.libraryUiSearchLibrary));
+    expect(await screen.findByRole("button", { name: /Old one/ })).toBeTruthy();
+  });
 
   it("opens recordings from Memory with their current states", async () => {
     render(<App data={{ ...memoryData({ index: index() }), localMeetings: meetings }} />);
