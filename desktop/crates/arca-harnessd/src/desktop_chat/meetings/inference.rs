@@ -431,3 +431,80 @@ pub(super) async fn talk(
     *slot = Some(worker);
     Ok(Json(result))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scribe_words_group_by_speaker_with_offset() {
+        let segments = scribe_segments(
+            ScribeResponse {
+                words: vec![
+                    ScribeWord {
+                        text: "안녕 ".into(),
+                        start: 0.1,
+                        end: 0.4,
+                        speaker_id: Some("A".into()),
+                    },
+                    ScribeWord {
+                        text: "하세요".into(),
+                        start: 0.4,
+                        end: 0.8,
+                        speaker_id: Some("A".into()),
+                    },
+                    ScribeWord {
+                        text: "네".into(),
+                        start: 1.0,
+                        end: 1.2,
+                        speaker_id: Some("B".into()),
+                    },
+                ],
+            },
+            Some("mic"),
+            500,
+        );
+        assert_eq!(segments.len(), 2);
+        assert_eq!(
+            (
+                segments[0].start_ms,
+                segments[0].end_ms,
+                segments[0].text.as_str()
+            ),
+            (600, 1300, "안녕하세요")
+        );
+        assert_eq!(
+            (
+                segments[1].start_ms,
+                segments[1].end_ms,
+                segments[1].text.as_str()
+            ),
+            (1500, 1700, "네")
+        );
+    }
+
+    #[test]
+    fn whisper_repeated_runs_collapse_at_three() {
+        let segment = |start_ms: i64, text: &str| Segment {
+            start_ms,
+            end_ms: start_ms + 100,
+            channel: None,
+            text: text.into(),
+        };
+        let result = collapse_repeated_segments(vec![
+            segment(0, "같음"),
+            segment(100, "같음"),
+            segment(200, "같음"),
+            segment(300, "다름"),
+        ]);
+        assert_eq!(result.len(), 2);
+        assert_eq!(
+            (
+                result[0].start_ms,
+                result[0].end_ms,
+                result[0].text.as_str()
+            ),
+            (0, 300, "같음")
+        );
+    }
+}
