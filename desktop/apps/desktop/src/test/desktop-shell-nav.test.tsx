@@ -286,9 +286,11 @@ describe("desktop shell navigation", () => {
     const wiki = await screen.findByRole("button", { name: labels.libraryUiWiki });
     expect(wiki.getAttribute("aria-current")).toBe("true");
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
-    expect(screen.queryByText("Design sync")).toBeNull();
+    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
+    expect(await recent.findByRole("button", { name: /Design sync/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: labels.recordings }));
     expect(await screen.findByText("Design sync")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: labels.memoryRecentRecordings })).toBeNull();
     expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
