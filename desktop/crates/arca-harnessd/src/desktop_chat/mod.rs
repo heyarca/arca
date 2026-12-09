@@ -1006,9 +1006,33 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
     if !cfg["providers"].is_array() {
         return Err(Failure("invalid provider catalog"));
     }
-    Ok(
-        json!({"providers":picker::mark_subscriptions(&cfg["providers"]),"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
-    )
+    let mut providers = picker::mark_subscriptions(&cfg["providers"]);
+    for provider in providers.as_array_mut().into_iter().flatten() {
+        let meeting_gateway = turns::meeting_gateway_provider(provider);
+        let meeting_subscription = picker::meeting_subscription(provider);
+        let models = provider["models"].as_array().map(|rows| {
+            rows.iter()
+                .cloned()
+                .map(|mut row| {
+                    let supported = row["slug"]
+                        .as_str()
+                        .is_some_and(|slug| turns::meeting_gateway_model(provider, slug));
+                    if let Some(fields) = row.as_object_mut() {
+                        fields.insert("meetingGateway".into(), json!(supported));
+                    }
+                    row
+                })
+                .collect::<Vec<_>>()
+        });
+        if let Some(fields) = provider.as_object_mut() {
+            fields.insert("meetingGateway".into(), json!(meeting_gateway));
+            fields.insert("meetingSubscription".into(), json!(meeting_subscription));
+            if let Some(models) = models {
+                fields.insert("models".into(), json!(models));
+            }
+        }
+    }
+    Ok(json!({"providers":providers,"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}))
 }
 #[derive(Deserialize)]
 struct CatalogQuery {
@@ -1049,6 +1073,9 @@ pub(super) struct Selection {
     talk_turn: bool,
     #[serde(skip)]
     toolless: bool,
+    /// Recording notes never classify a custom endpoint as a subscription.
+    #[serde(skip)]
+    meeting_notes: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -1096,7 +1123,12 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
-                && (permits_metered || picker::subscription(p))
+                && (permits_metered
+                    || if sel.meeting_notes {
+                        picker::meeting_subscription(p)
+                    } else {
+                        picker::subscription(p)
+                    })
                 && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider
