@@ -32,7 +32,7 @@ function mount(getAudio: LocalMeetings["getAudio"]) {
     detail: async (id) => ({ meeting: rows.find((m) => m.id === id)!, downloaded: 0, total: 0 }),
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn(), setAutomatic: vi.fn(), getAudio,
   };
-  return render(<LocalLibrary api={api} data={fixtureData()} chrome={null} query="" liveStage={null} />);
+  return render(<LocalLibrary api={api} data={fixtureData()} chrome={null} query="" />);
 }
 async function decoded() {
   await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());

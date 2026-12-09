@@ -131,7 +131,7 @@ it("keeps meeting notes on the theme ink in both themes (no light paper palette,
 });
 
 it("renders a settled note's markdown with the theme variant, not a fading streaming state", async () => {
-  render(<LocalLibrary data={fixtureData()} api={api()} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={api()} chrome={null} query="" />);
   const heading = await screen.findByRole("heading", { name: "Actions before Friday" });
   const root = heading.closest(".arca-markdown")!;
   expect(root.className).toContain("arca-markdown-wiki");
@@ -155,7 +155,7 @@ it("shows the meeting's diagram, jumps to the note part a node points at, and re
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;
   const meetings = api({ diagram: spec });
-  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" />);
   const figure = await screen.findByRole("group", { name: "Release" });
   expect(within(figure).getAllByRole("button")).toHaveLength(2);
   fireEvent.click(within(figure).getByRole("button", { name: "Mina sends the report" }));
@@ -170,7 +170,7 @@ it("shows the meeting's diagram, jumps to the note part a node points at, and re
 });
 
 it("shows no diagram box when there is no diagram (failed or not drawn)", async () => {
-  render(<LocalLibrary data={fixtureData()} api={api({ diagram: null })} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={api({ diagram: null })} chrome={null} query="" />);
   await screen.findByRole("heading", { name: "Actions before Friday" });
   expect(document.querySelector(".meeting-diagram-card")).toBeNull();
   expect(document.querySelector(".meeting-diagram")).toBeNull();
@@ -179,7 +179,7 @@ it("shows no diagram box when there is no diagram (failed or not drawn)", async 
 
 it("offers a first diagram for an explicitly generated note without drawing on render", async () => {
   const meetings = api({ diagram: null, diagramNeedsDraw: true });
-  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" />);
   const draw = await screen.findByRole("button", { name: "Draw diagram" });
   expect(meetings.redrawDiagram).not.toHaveBeenCalled();
   fireEvent.click(draw);
@@ -191,7 +191,7 @@ it("keeps a stale diagram visible in the note but omits it from the PDF", async 
   URL.revokeObjectURL = vi.fn();
   const printPdf = vi.fn<(html: string) => Promise<PrintedPdf>>().mockResolvedValue(printed);
   const local = { ...api({ diagram: spec, diagramStale: true }), share: sharing(vi.fn()) };
-  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" />);
   expect(await screen.findByRole("group", { name: "Release" })).toBeTruthy();
   await screen.findByRole("button", { name: "Open Juniper review.pdf" });
   expect(printPdf).toHaveBeenCalledOnce();
