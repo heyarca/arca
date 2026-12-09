@@ -6,10 +6,11 @@ import type { StringKey } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
 import { errorKey } from "../../components/runs/labels";
 
-export function NewRunForm({ data, onCreated, initialDraft = "" }: {
+export function NewRunForm({ data, onCreated, promiseKey, initialDraft = "" }: {
   data: HarnessData;
   onCreated: (run: RunSummary, text: string) => void;
   initialDraft?: string;
+  promiseKey?: string;
 }) {
   const { t } = useLanguage();
   const [project, setProject] = useState("");
@@ -17,7 +18,7 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
   const [error, setError] = useState<StringKey | null>(null);
   const [busy, setBusy] = useState(false);
 
-  function send(text: string) {
+  async function send(text: string) {
     const projectId = project.trim();
     if (!projectId) {
       setMissingProject(true);
@@ -26,11 +27,16 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
     setMissingProject(false);
     setError(null);
     setBusy(true);
-    void data.createRun(projectId, text, newIdempotencyKey()).then(
-      (run) => onCreated(run, text),
-      (cause) => setError(errorKey(asErrorBody(cause).code)),
-    ).finally(() => setBusy(false));
-    return true;
+    try {
+      const run = await data.createRun(projectId, text, promiseKey ?? newIdempotencyKey());
+      onCreated(run, text);
+      return true;
+    } catch (cause) {
+      setError(errorKey(asErrorBody(cause).code));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -42,7 +48,8 @@ export function NewRunForm({ data, onCreated, initialDraft = "" }: {
       </label>
       {missingProject && <p role="alert">{t("projectRequired")}</p>}
       {error && <p role="alert">{t(error)}</p>}
-      <fieldset className="composer-locked" disabled={busy}>
+      {data.supportsRuns === false && <p role="status">{t("meetingRunNeedsHarness")}</p>}
+      <fieldset className="composer-locked" disabled={busy || data.supportsRuns === false}>
         <Composer onSend={send} initialDraft={initialDraft} />
       </fieldset>
     </section>
