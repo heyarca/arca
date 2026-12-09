@@ -1,5 +1,5 @@
 import { LocalLibrary } from "./LocalMeetings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { LibrarySplit } from "../components/LibrarySplit";
@@ -9,7 +9,7 @@ import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../d
 import type { RecordingPhase, RecordingStatus } from "../data/recording";
 import type { useRelay } from "../data/useRelay";
 import { locale } from "../strings/catalog";
-import type { StringKey, Translate } from "../strings/catalog";
+import type { Translate } from "../strings/catalog";
 import { recordingDays } from "../data/recordingDays";
 import { duration, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -25,17 +25,6 @@ import "../styles/swift-library.css";
 // change retires them synchronously — the previous scope's UID is never
 // re-read under the replacement scope.
 const livePhases = new Set<RecordingPhase>(["starting", "recording", "paused", "stopping", "recovering"]);
-
-const stageBadges: Record<RecordingPhase, StringKey> = {
-  idle: "recordBadgeIdle",
-  starting: "recordBadgeStarting",
-  recording: "recordBadgeRecording",
-  paused: "recordBadgePaused",
-  stopping: "recordBadgeStopping",
-  finished: "recordBadgeFinished",
-  failed: "recordBadgeFailed",
-  recovering: "recordBadgeRecovering",
-};
 
 function glyph(children: ReactNode) {
   return (
@@ -71,9 +60,9 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingRequest, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
+export function Library({ data, relay, openProfile, onRecord, recording, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
-  onRecord?: () => void; recording?: RecordingStatus; recordingRequest?: number;
+  onRecord?: () => void; recording?: RecordingStatus;
   /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
   startWiki?: boolean; promiseId?: string; onOpenChat?: (threadId: string) => void;
   /** A local recording to open first (Memory's recent recordings). */
@@ -89,32 +78,12 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   const [opened, setOpened] = useState(focus);
   const [searching, setSearching] = useState(startSearching);
   const [query, setQuery] = useState("");
-  // The shell's Record button bumps the counter; the stage then replaces the
-  // reading side until a recording is picked or the capture goes idle again.
-  const [recordStage, setRecordStage] = useState(false);
-  const lastRequest = useRef(recordingRequest);
-  const wentLive = useRef(false);
   const relayState = relay?.state;
   const connected = relayState?.status === "attached" ? relayState.connection : null;
   const unattached = useRelayNotice(relay?.issue ?? (relay?.stale ? { kind: "stale" } : null),
     relay && !relay.configured ? "relayNotConfigured" : "noRepo");
   const loading = relay?.configured && !relayState && (relay.busy || (!relay.stale && relay.issue === null));
-  useEffect(() => {
-    if (recordingRequest !== undefined && recordingRequest !== lastRequest.current) {
-      lastRequest.current = recordingRequest;
-      setRecordStage(true);
-    }
-  }, [recordingRequest]);
-  useEffect(() => {
-    if (recording && livePhases.has(recording.phase)) wentLive.current = true;
-    if (wentLive.current && (!recording || recording.phase === "idle")) {
-      wentLive.current = false;
-      setRecordStage(false);
-    }
-  }, [recording]);
   useEffect(() => { if (newNote) setWiki(true); }, [newNote]);
-  const stage = recordStage;
-  const live = recording ? livePhases.has(recording.phase) : false;
   function closeSearch() {
     setSearching(false);
     setQuery("");
@@ -151,13 +120,11 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
     panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote}
       onNewNoteTaken={onNewNoteTaken} onOpenLibrary={openRecording} />;
   } else if (data.localMeetings) {
-    panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened}
-      liveStage={live && recording ? <RecordingStage status={recording} /> : null} />;
+    panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} />;
   } else if (relay && connected) {
     panes = <div className="swiftLib">
       <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
-        data={data} relay={relay} query={query} onRecord={onRecord} recording={recording} stage={stage} live={live}
-        onExitStage={() => setRecordStage(false)} chrome={chrome} />
+        data={data} relay={relay} query={query} onRecord={onRecord} recording={recording} chrome={chrome} />
     </div>;
   } else {
     panes = <div className="swiftLib">
@@ -172,7 +139,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
         )}
       </aside>
       <section className="swiftLib-detail">
-        {recording && (stage || live) ? <RecordingStage status={recording} /> : <EmptyStage />}
+        <EmptyStage />
       </section>
     </div>;
   }
@@ -184,10 +151,9 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   </div>;
 }
 
-function ScopedLibrary({ data, relay, query, onRecord, recording, stage, live, onExitStage, chrome }: {
+function ScopedLibrary({ data, relay, query, onRecord, recording, chrome }: {
   data: DesktopData; relay: ReturnType<typeof useRelay>; query: string;
-  onRecord?: () => void; recording?: RecordingStatus; stage: boolean; live: boolean;
-  onExitStage: () => void; chrome: ReactNode;
+  onRecord?: () => void; recording?: RecordingStatus; chrome: ReactNode;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   return (
@@ -196,11 +162,10 @@ function ScopedLibrary({ data, relay, query, onRecord, recording, stage, live, o
         {chrome}
         <LibraryList data={data} relay={relay} query={query} onRecord={onRecord}
           recording={recording} selected={selected}
-          onSelect={(uid) => { onExitStage(); setSelected(uid); }} />
+          onSelect={setSelected} />
       </aside>
       <section className="swiftLib-detail">
-        {recording && (stage || (live && selected === null)) ? <RecordingStage status={recording} />
-          : selected !== null ? (
+        {selected !== null ? (
             <SelectedMeeting key={selected} uid={selected} data={data} relay={relay} onBack={() => setSelected(null)} />
           ) : <EmptyStage />}
       </section>
@@ -372,21 +337,6 @@ function EmptyStage() {
       <ArcaPet size="empty" />
       <h2 className="swiftLib-emptyTitle">{t("libraryUiPickRecording")}</h2>
       <p className="swiftLib-emptyHint">{t("libraryUiShortcutHint")}</p>
-    </div>
-  );
-}
-
-// The recorder stage during a capture: the shared recording status only —
-// the sidebar owns the controls and no local waveform or transcript exists.
-function RecordingStage({ status }: { status: RecordingStatus }) {
-  const { lang, t } = useLanguage();
-  return (
-    <div className="swiftLib-empty">
-      <span className="swiftLib-liveDot" aria-hidden="true" />
-      <h2 className="swiftLib-emptyTitle">{t(stageBadges[status.phase])}</h2>
-      <p role="timer" aria-label={t("recordElapsed")} className="swiftLib-emptyHint">
-        {transcriptTime(status.elapsedMs / 1000, lang)}
-      </p>
     </div>
   );
 }

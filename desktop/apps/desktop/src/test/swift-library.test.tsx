@@ -308,42 +308,25 @@ it("never re-reads the previous repository's UID under the replacement scope", a
   expect(readMeeting).toHaveBeenCalledTimes(1);
 });
 
-it("replaces the reading side with the recording stage on the shell request", async () => {
+it("keeps the picked recording on screen while a capture runs", async () => {
   const data = fixtureData({
     listMeetings: async () => ({ generation: 3, value: withList([designReview]) }),
     readMeeting: detailData(designReview.uid, designReview.title),
   });
   const live: RecordingStatus = { phase: "recording", elapsedMs: 3200, sessionId: "s", recoverable: false, generation: 7 };
-  const show = (request: number, status: RecordingStatus) => (
-    <Library data={data} relay={relayStub()} openProfile={() => {}} recording={status} recordingRequest={request} />
-  );
-  const view = render(show(1, live));
+  const show = (status: RecordingStatus) => <Library data={data} relay={relayStub()} openProfile={() => {}} recording={status} />;
+  const view = render(show({ ...live, phase: "idle", elapsedMs: 0 }));
   fireEvent.click(await screen.findByRole("button", { name: /Design review/ }));
   expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
-  view.rerender(show(2, live));
-  expect(await screen.findByText(labels.recordBadgeRecording)).toBeTruthy();
-  expect(screen.getByRole("timer").textContent).toBe("0:03");
-  expect(screen.queryByRole("heading", { name: /Design review/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Design review/ }));
-  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
-  view.rerender(show(2, { ...live, phase: "idle", elapsedMs: 0 }));
-  expect(await screen.findByRole("heading", { name: /Design review/ })).toBeTruthy();
+  view.rerender(show(live));
+  expect(screen.getByRole("heading", { name: /Design review/ })).toBeTruthy();
   expect(screen.queryByRole("timer")).toBeNull();
 });
 
-it("keeps the stage without sync and shows the live row in an empty repository", async () => {
+it("shows the live row in an empty repository", async () => {
   const live: RecordingStatus = { phase: "recording", elapsedMs: 1500, sessionId: "s", recoverable: false, generation: 7 };
-  render(<Library data={listData(withList(null, "empty"))} relay={relayStub()} openProfile={() => {}}
-    recording={live} recordingRequest={1} />);
-  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
+  render(<Library data={listData(withList(null, "empty"))} relay={relayStub()} openProfile={() => {}} recording={live} />);
   expect(await screen.findByText(labels.libraryUiRecordingNow)).toBeTruthy();
   expect(screen.queryByText(labels.libraryUiEmptyList)).toBeNull();
-});
-
-it("shows the recording stage without sync", () => {
-  const live: RecordingStatus = { phase: "recording", elapsedMs: 1500, sessionId: "s", recoverable: false, generation: 7 };
-  render(<Library data={fixtureData()} relay={null} openProfile={() => {}} recording={live} recordingRequest={1} />);
-  expect(screen.getByText(labels.recordBadgeRecording)).toBeTruthy();
-  expect(screen.getByRole("button", { name: labels.setUpSync })).toBeTruthy();
-  expect(screen.getByRole("timer").textContent).toBe("0:01");
+  expect(screen.queryByRole("timer")).toBeNull();
 });

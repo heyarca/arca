@@ -20,7 +20,7 @@ const turns: MeetingSpeaker[] = [
 ];
 
 function mount(api: LocalMeetings) {
-  return render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" liveStage={null} />);
+  return render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
 }
 function makeApi(speakers: MeetingSpeakers): LocalMeetings {
   return {

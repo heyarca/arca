@@ -168,7 +168,6 @@ export function LocalLibrary({
   api,
   chrome,
   query,
-  liveStage,
   data,
   initial = null,
 }: {
@@ -177,7 +176,6 @@ export function LocalLibrary({
 
   chrome: ReactNode;
   query: string;
-  liveStage: ReactNode;
   initial?: string | null;
 }) {
   const { t, lang } = useLanguage();
@@ -257,9 +255,8 @@ export function LocalLibrary({
         </div>
       </aside>
       <section className="swiftLib-detail">
-        {!liveStage && history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
-        {liveStage ||
-          (id ? (
+        {history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
+        {id ? (
             <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
           ) : page && page.kind !== "recording" ? (
             <article className="meeting-document">
@@ -273,7 +270,7 @@ export function LocalLibrary({
             </article>
           ) : value ? (
             <div className="meeting-empty">{t(rows.length ? "libraryUiNoMatch" : "meetingNoRecordings")}</div>
-          ) : null)}
+          ) : null}
       </section>
     </div>
   );

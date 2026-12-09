@@ -33,7 +33,7 @@ function api(detail: Partial<LocalDetail>, extra: Partial<LocalMeetings> = {}): 
 it("shows the meeting window at its times and opens one large", async () => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   render(<LocalLibrary data={fixtureData()} api={api({ snapshots: [{ atMs: 2_000, text: "Q3 Roadmap" }, { atMs: 65_000, text: "" }] })}
-    chrome={null} query="" liveStage={null} />);
+    chrome={null} query="" />);
   const card = await screen.findByRole("region", { name: en.meetingSnapshots });
   const shots = within(card).getAllByRole("button", { name: /Screen at/ });
   expect(shots.map((b) => b.getAttribute("aria-label"))).toEqual(["Screen at 0:02", "Screen at 1:05"]);
@@ -47,7 +47,7 @@ it("shows the meeting window at its times and opens one large", async () => {
 
 it("deletes the screens and says so when it could not", async () => {
   const meetings = api({ snapshots: [{ atMs: 2_000, text: "" }] });
-  const { unmount } = render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  const { unmount } = render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" />);
   const card = await screen.findByRole("region", { name: en.meetingSnapshots });
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: en.meetingSnapshotsDelete })); });
   expect(meetings.deleteSnapshots).toHaveBeenCalledWith("m1");
@@ -55,18 +55,18 @@ it("deletes the screens and says so when it could not", async () => {
   unmount();
 
   const failing = api({ snapshots: [{ atMs: 2_000, text: "" }] }, { deleteSnapshots: vi.fn().mockRejectedValue(new Error("no")) });
-  render(<LocalLibrary data={fixtureData()} api={failing} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={failing} chrome={null} query="" />);
   const again = await screen.findByRole("region", { name: en.meetingSnapshots });
   await act(async () => { fireEvent.click(within(again).getByRole("button", { name: en.meetingSnapshotsDelete })); });
   expect(await within(again).findByRole("alert")).toHaveProperty("textContent", en.meetingSnapshotsDeleteFailed);
 });
 
 it("shows no screens box without snapshots or without a way to load them", async () => {
-  const { unmount } = render(<LocalLibrary data={fixtureData()} api={api({ snapshots: [] })} chrome={null} query="" liveStage={null} />);
+  const { unmount } = render(<LocalLibrary data={fixtureData()} api={api({ snapshots: [] })} chrome={null} query="" />);
   await screen.findByText("Q3 plan agreed.");
   expect(screen.queryByRole("region", { name: en.meetingSnapshots })).toBeNull();
   unmount();
-  render(<LocalLibrary data={fixtureData()} api={api({ snapshots: [{ atMs: 1, text: "" }] }, { snapshotUrl: undefined })} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={api({ snapshots: [{ atMs: 1, text: "" }] }, { snapshotUrl: undefined })} chrome={null} query="" />);
   await screen.findByText("Q3 plan agreed.");
   expect(screen.queryByRole("region", { name: en.meetingSnapshots })).toBeNull();
 });

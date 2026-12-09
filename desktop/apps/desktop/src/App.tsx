@@ -79,7 +79,6 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [palette, setPalette] = useState(false);
   const [registry] = useState<CommandRegistry>(() => new Map());
   const [recordRequested, setRecordRequested] = useState(false);
-  const [recordingRequest, setRecordingRequest] = useState(0);
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
   // Memory's "See all" (no recording) lands on the search field; the Record button does not.
   const [librarySearch, setLibrarySearch] = useState(false);
@@ -191,7 +190,6 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setLibrarySearch(false);
     setPlace("library");
     setSheet(null);
-    setRecordingRequest((request) => request + 1);
   };
   const sidebarPrefs = useSidebarPrefs();
   // The notch shows the main chat, opens Actions for a to-do without a chat, and talks to the main chat.
@@ -347,14 +345,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
+            harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
             localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingRequest={recordingRequest}
+              harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
               localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
@@ -382,7 +380,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
-  onRecord: () => void; recordingState: RecordingStatus; recordingRequest: number; localViews?: LocalViewData;
+  onRecord: () => void; recordingState: RecordingStatus; localViews?: LocalViewData;
   cloudProfile?: CloudProfile | null; openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
   memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
   /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
@@ -414,9 +412,9 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          recordingRequest={props.recordingRequest} focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
+          focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
           : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
-            recording={props.recordingState} recordingRequest={props.recordingRequest} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat}
+            recording={props.recordingState} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
