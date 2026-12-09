@@ -44,11 +44,23 @@ struct CalendarRow {
     title: String,
     start: i64,
     end: i64,
+    recorder: Option<Value>,
     participants: Vec<Value>,
 }
 
 impl Source for Calendar {
     fn read(&self) -> Result<Vec<Item>, ReadError> {
+        self.read_events(false)
+    }
+}
+
+impl Calendar {
+    /// Include the calendar owner's identity only for the meeting roster's self filter.
+    pub fn for_meeting(&self) -> Result<Vec<Item>, ReadError> {
+        self.read_events(true)
+    }
+
+    fn read_events(&self, include_recorder: bool) -> Result<Vec<Item>, ReadError> {
         if !cfg!(target_os = "macos") {
             return Err(ReadError::NotAuthorized);
         }
@@ -74,7 +86,11 @@ impl Source for Calendar {
                 body: row.title,
                 participants: row.participants,
                 candidates: vec![],
-                reference: json!({"endAt": row.end}),
+                reference: if include_recorder {
+                    json!({"endAt":row.end,"recorder":row.recorder})
+                } else {
+                    json!({"endAt":row.end})
+                },
             })
             .collect())
     }

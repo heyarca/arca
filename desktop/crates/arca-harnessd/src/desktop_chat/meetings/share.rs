@@ -233,7 +233,7 @@ impl Share {
         &*self.tools
     }
     /// The Gmail account's own address; cached once known.
-    async fn owner(&self, s: &Meetings) -> Option<String> {
+    pub(super) async fn owner(&self, s: &Meetings) -> Option<String> {
         let cached = self.owner.lock().ok().and_then(|o| o.clone());
         if cached.is_some() {
             return cached;
@@ -493,11 +493,11 @@ impl Connections for Composio {
     /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
     /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
     async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        use arca_connectors::Source;
-        let local =
-            tokio::task::spawn_blocking(|| arca_connectors::Calendar.read().unwrap_or_default())
-                .await
-                .unwrap_or_default();
+        let local = tokio::task::spawn_blocking(|| {
+            arca_connectors::Calendar.for_meeting().unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
         if !local.is_empty() || !self.connected("GOOGLECALENDAR") {
             return local;
         }
@@ -555,12 +555,18 @@ fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|p| p["self"] != true)
+                .filter(|p| {
+                    p["self"] != true && p["resource"] != true && p["responseStatus"] != "declined"
+                })
                 .map(|p| {
                     let email = p["email"].as_str().unwrap_or_default();
                     json!({"name": p["displayName"].as_str().unwrap_or(email), "email": email})
                 })
                 .collect();
+            let recorder = e["attendees"]
+                .as_array()
+                .and_then(|a| a.iter().find(|p| p["self"] == true))
+                .map(|p| json!({"name":p["displayName"],"email":p["email"]}));
             Some(arca_connectors::Item {
                 account: "google".into(),
                 id: e["id"].as_str().unwrap_or_default().into(),
@@ -568,13 +574,13 @@ fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
                 body: e["summary"].as_str().unwrap_or_default().into(),
                 participants,
                 candidates: vec![],
-                reference: json!({"endAt": end}),
+                reference: json!({"endAt": end,"recorder":recorder}),
             })
         })
         .collect()
 }
 
-fn valid_email(raw: &str) -> bool {
+pub(super) fn valid_email(raw: &str) -> bool {
     let Some((local, domain)) = raw.split_once('@') else {
         return false;
     };
@@ -606,11 +612,14 @@ fn normalized(recipients: impl IntoIterator<Item = String>) -> Vec<String> {
 /// which is non-empty only when exactly one event overlaps and it starts and
 /// ends within TOLERANCE of the recording. Otherwise the most-overlapping event
 /// comes back as an unselected suggestion: (title, emails).
-fn attendees(
+fn matching_events(
     items: &[arca_connectors::Item],
     end: i64,
     duration: i64,
-) -> (Vec<String>, Option<(String, Vec<String>)>) {
+) -> (
+    Option<&arca_connectors::Item>,
+    Option<&arca_connectors::Item>,
+) {
     let start = end - duration.max(60_000);
     let overlapping: Vec<_> = items
         .iter()
@@ -621,6 +630,26 @@ fn attendees(
             (overlap > 0 && until - item.at < 12 * 3_600_000).then_some((overlap, until, item))
         })
         .collect();
+    // The one overlapping event, matched at both ends, or a guest who ran late: the recording
+    // starts inside the slot and stops when the slot does.
+    if let [(_, until, only)] = overlapping.as_slice()
+        && (end - until).abs() <= TOLERANCE
+        && ((only.at - start).abs() <= TOLERANCE || start >= only.at)
+    {
+        return (Some(only), None);
+    }
+    let suggestion = overlapping
+        .iter()
+        .max_by_key(|(overlap, _, _)| *overlap)
+        .map(|(_, _, item)| *item);
+    (None, suggestion)
+}
+
+fn attendees(
+    items: &[arca_connectors::Item],
+    end: i64,
+    duration: i64,
+) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let emails = |item: &arca_connectors::Item| -> Vec<String> {
         normalized(
             item.participants
@@ -630,20 +659,13 @@ fn attendees(
                 .map(str::to_owned),
         )
     };
-    // The one overlapping event, matched at both ends, or a guest who ran late: the recording
-    // starts inside the slot and stops when the slot does.
-    if let [(_, until, only)] = overlapping.as_slice()
-        && (end - until).abs() <= TOLERANCE
-        && ((only.at - start).abs() <= TOLERANCE || start >= only.at)
-    {
-        return (emails(only), None);
-    }
-    let suggestion = overlapping
-        .iter()
-        .max_by_key(|(overlap, _, _)| *overlap)
-        .map(|(_, _, item)| (item.body.chars().take(200).collect(), emails(item)))
-        .filter(|(_, list): &(String, Vec<String>)| !list.is_empty());
-    (vec![], suggestion)
+    let (matched, suggestion) = matching_events(items, end, duration);
+    (
+        matched.map(emails).unwrap_or_default(),
+        suggestion
+            .map(|item| (item.body.chars().take(200).collect(), emails(item)))
+            .filter(|(_, list)| !list.is_empty()),
+    )
 }
 
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
@@ -651,18 +673,11 @@ fn attendees(
 /// would pre-select, so a nearby meeting never lends its names.
 pub(super) async fn invited(s: &Meetings, end: i64, duration: i64) -> Option<Value> {
     let items = s.share.tools(s).calendar().await;
-    let (picked, _) = attendees(&items, end, duration);
-    let first = picked.first()?;
-    let event = items.iter().find(|i| {
-        i.at < end
-            && i.reference["endAt"]
-                .as_i64()
-                .is_some_and(|u| u > end - duration)
-            && i.participants
-                .iter()
-                .any(|p| p["email"].as_str() == Some(first))
-    })?;
-    Some(json!({"title": event.body, "invited": event.participants}))
+    let (matched, _) = matching_events(&items, end, duration);
+    let event = matched?;
+    Some(
+        json!({"title": event.body, "invited": event.participants, "recorder":event.reference.get("recorder")}),
+    )
 }
 
 /// Same meeting, same target, same text: same key.
@@ -1567,6 +1582,69 @@ mod tests {
             read["recipients"],
             json!(["owner@example.com", "brian@heybaro.com"])
         );
+    }
+
+    #[tokio::test]
+    async fn calendar_and_transcript_participants_survive_reload_without_speakers_or_a_topic() {
+        let dir = tempdir().unwrap();
+        let slot = 1_796_394_600_000;
+        let mut booked = event(slot, slot + 1_800_000, &[]);
+        booked.participants = vec![
+            json!({"name":"승호","email":"guest@example.invalid"}),
+            json!({"name":"승호","email":"GUEST@example.invalid"}),
+            json!({"name":"Recording Owner","email":"owner@example.com"}),
+        ];
+        booked.reference["recorder"] = json!({"name":"박민성"});
+        let s = service_with(
+            dir.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![booked],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        m.created_at = slot + 1_800_000;
+        m.duration_ms = 1_800_000;
+        m.segments[0].text = "박민성입니다. 승호님 들어오셨네요. 준호가 말합니다.".into();
+        m.notes = None;
+        write(
+            &s.dir.join("preferences.json"),
+            &Preferences { disabled: true },
+        )
+        .unwrap();
+        process_notes(&s, &mut m).await.unwrap();
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(meeting_row(&saved)["people"], json!(["승호"]));
+        assert!(saved.participants.unwrap()[0].person_id.is_some());
+        let raw = json!({"title":"Planning","tldr":"Plans for Friday.","topics":[],"decisions":[],"promises":[],
+            "participants":[{"name":"준호","segment":0},{"name":"승호","segment":0},{"name":"박민성","segment":0},{"name":"Absent","segment":0},{"name":"준호","segment":99}]}).to_string();
+        let draft = notes::parse_note_text(&raw, 0..1).unwrap();
+        participants::Context::load(&s, &m)
+            .await
+            .unwrap()
+            .collect(&mut m, draft.participants);
+        m.notes = Some(draft.notes);
+        for _ in 0..2 {
+            notes::persist(&s, &mut m).unwrap();
+            s.save(&m).unwrap();
+            m = s.get(m.id).unwrap();
+            assert_eq!(meeting_row(&m)["people"], json!(["승호", "준호"]));
+            let people = json!(m.participants);
+            assert_eq!(people[0]["source"], "calendar");
+            assert_eq!(people[0]["email"], "guest@example.invalid");
+            assert_eq!(people[1]["source"], "transcript");
+            for p in people.as_array().unwrap() {
+                let page = s
+                    .chat
+                    .memory
+                    .entity_json(p["personId"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(page["entity"]["name"], p["name"]);
+                assert_eq!(page["events"].as_array().unwrap().len(), 1);
+                assert_eq!(page["events"][0]["meetingId"], json!(m.id));
+            }
+        }
     }
 
     #[tokio::test]

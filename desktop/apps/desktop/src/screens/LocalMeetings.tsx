@@ -170,6 +170,7 @@ export function LocalLibrary({
   query,
   data,
   initial = null,
+  onOpenPerson,
 }: {
   api: LocalMeetings;
   data: NoteData;
@@ -177,6 +178,7 @@ export function LocalLibrary({
   chrome: ReactNode;
   query: string;
   initial?: string | null;
+  onOpenPerson?: (personId: string, meetingId: string) => void;
 }) {
   const { t, lang } = useLanguage();
   const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
@@ -257,7 +259,7 @@ export function LocalLibrary({
       <section className="swiftLib-detail">
         {history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
         {id ? (
-            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
+            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} onOpenPerson={onOpenPerson} />
           ) : page && page.kind !== "recording" ? (
             <article className="meeting-document">
               <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
@@ -275,7 +277,7 @@ export function LocalLibrary({
     </div>
   );
 }
-function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?: (personId: string, meetingId: string) => void; data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
 
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
@@ -305,6 +307,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
   return (
@@ -318,13 +321,21 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
-      <RecordingAudioBar playback={playback} />
-      {(["people", "projects"] as const).map((kind) => row?.[kind]?.length ? (
-        <section className="meeting-links" key={kind}>
-          <strong>{t(kind === "people" ? "memoryPeople" : "memoryProjects")}</strong>
-          {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
+      {people.length ? (
+        <section className="meeting-links">
+          <strong>{t("memoryPeople")}</strong>
+          {people.map(({ name, personId }) =>
+            <button type="button" className="meeting-citation" key={personId ?? name}
+              onClick={() => personId && onOpenPerson ? onOpenPerson(personId, id) : open({ kind: "people", name })}>{name}</button>)}
         </section>
-      ) : null)}
+      ) : null}
+      {row?.projects?.length ? (
+        <section className="meeting-links">
+          <strong>{t("memoryProjects")}</strong>
+          {row.projects.map(name => <button type="button" className="meeting-citation" key={name} onClick={() => open({ kind: "projects", name })}>{name}</button>)}
+        </section>
+      ) : null}
+      <RecordingAudioBar playback={playback} />
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">
           {(["notes", "transcript"] as const).map((item) => (
