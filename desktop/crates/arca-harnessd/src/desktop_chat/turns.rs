@@ -489,29 +489,30 @@ pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) 
     run_toolless(&rpc, text, &selection).await
 }
 
-/// An explicit private action may use the meeting-note model selected in Settings.
+/// A manual meeting summary without usage-billing permission uses only the engine's
+/// verified subscription RPC, even when an exact model was set in Settings.
 #[cfg(target_os = "macos")]
-pub(super) async fn toolless_selected(
+pub(super) async fn toolless_meeting_subscription(
     s: &App,
     text: &str,
-    provider: String,
-    model: String,
+    selection: Option<(&str, &str)>,
 ) -> Result<String> {
     let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     let rpc = s.rpc().await?;
-    run_toolless(
+    let (model, _) = choose(
         &rpc,
-        text,
         &Selection {
             subscription_only: true,
             toolless: true,
-            provider: Some(provider),
-            model: Some(model),
+            meeting_notes: true,
+            provider: selection.map(|(provider, _)| provider.to_owned()),
+            model: selection.map(|(_, model)| model.to_owned()),
             ..Default::default()
         },
     )
-    .await
+    .await?;
+    run_toolless_rpc(&rpc, text, &model).await
 }
 
 async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Result<String> {
@@ -519,8 +520,12 @@ async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Resu
     if gateway_provider(rpc, &model).await? {
         return gateway_toolless(&model, text).await;
     }
+    run_toolless_rpc(rpc, text, &model).await
+}
+
+async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<String> {
     let reply = rpc
-        .unary(TOOLLESS_RPC, &toolless_request(&model, text))
+        .unary(TOOLLESS_RPC, &toolless_request(model, text))
         .await?;
     reply["text"]
         .as_str()
@@ -528,6 +533,218 @@ async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Resu
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or(Failure("empty subscription reply"))
+}
+
+// The provider catalog proves the owner's selected instance uses this origin. The request
+// itself goes to the gateway's credential pool, not the chat runner's CLI or credentials.
+const MEETING_GATEWAY_ORIGIN: &str = "http://127.0.0.1:8787";
+#[cfg(target_os = "macos")]
+const MEETING_GATEWAY_COMPLETIONS: &str = "http://127.0.0.1:8787/v1/chat/completions";
+
+fn meeting_gateway_openai_model(model: &str) -> bool {
+    model.starts_with("gpt-")
+        || model.starts_with("codex-")
+        || model.starts_with('o') && model.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+}
+
+pub(super) fn meeting_gateway_model(provider: &Value, model: &str) -> bool {
+    let named = !model.is_empty()
+        && model.len() <= 256
+        && model
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'.'));
+    // Do not pass family aliases, routed pools such as `tokscale/free`, or provider prefixes.
+    // Only model IDs whose wire protocol on this gateway is known are supported.
+    let claude = model.starts_with("claude-") && !model.contains('.');
+    // The gateway documents Luna as Codex Responses-Lite-only. This client does not
+    // send the internal transport header or impersonate the Codex CLI.
+    let driver_model = match provider["driver"].as_str() {
+        Some("codex") => claude || (meeting_gateway_openai_model(model) && model != "gpt-5.6-luna"),
+        Some("claudeAgent") => {
+            claude && provider["auth"]["claudeSubscriptionRoute"] == "customServer"
+        }
+        _ => false,
+    };
+    named
+        && driver_model
+        && picker::can_run(provider)
+        && provider["status"] == "ready"
+        && provider["instanceId"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        && provider["auth"]["endpoint"]
+            .as_str()
+            .is_some_and(|endpoint| {
+                endpoint == MEETING_GATEWAY_ORIGIN
+                    || endpoint.strip_suffix("/v1") == Some(MEETING_GATEWAY_ORIGIN)
+            })
+        && provider["models"]
+            .as_array()
+            .is_some_and(|models| models.iter().any(|entry| entry["slug"] == model))
+}
+
+pub(super) fn meeting_gateway_provider(provider: &Value) -> bool {
+    provider["models"].as_array().is_some_and(|models| {
+        models.iter().any(|entry| {
+            entry["slug"]
+                .as_str()
+                .is_some_and(|model| meeting_gateway_model(provider, model))
+        })
+    })
+}
+
+#[cfg(target_os = "macos")]
+const MEETING_GATEWAY_NOT_READY: Failure = Failure(
+    "The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.",
+);
+#[cfg(target_os = "macos")]
+const MEETING_GATEWAY_FAILED: Failure = Failure(
+    "Could not generate notes through the selected local AI Gateway. Usage may have been billed.",
+);
+
+/// Call only after checking the owner's per-action confirmation and exact meeting selection.
+#[cfg(target_os = "macos")]
+pub(super) async fn toolless_meeting_gateway(
+    s: &App,
+    text: &str,
+    provider: &str,
+    model: &str,
+) -> Result<String> {
+    if text.is_empty() || text.len() > 128 * 1024 {
+        return Err(Failure(
+            "Meeting text exceeds the local AI Gateway input limit.",
+        ));
+    }
+    let _turn = s.admit_turn()?;
+    let rpc = s.rpc().await.map_err(|_| MEETING_GATEWAY_NOT_READY)?;
+    let ready = catalog(&rpc).await.map_err(|_| MEETING_GATEWAY_NOT_READY)?["providers"]
+        .as_array()
+        .is_some_and(|providers| {
+            providers
+                .iter()
+                .any(|p| p["instanceId"] == provider && meeting_gateway_model(p, model))
+        });
+    if !ready {
+        return Err(MEETING_GATEWAY_NOT_READY);
+    }
+    let client = meeting_gateway_client()?;
+    gateway_completion(
+        gateway_request(&client, MEETING_GATEWAY_COMPLETIONS, model, text),
+        model,
+    )
+    .await
+}
+
+#[cfg(target_os = "macos")]
+fn meeting_gateway_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|_| MEETING_GATEWAY_NOT_READY)
+}
+
+#[cfg(target_os = "macos")]
+fn gateway_request(
+    client: &reqwest::Client,
+    endpoint: &str,
+    model: &str,
+    text: &str,
+) -> reqwest::RequestBuilder {
+    client
+        .post(endpoint)
+        // This is ai-gateway's documented opt-out of cross-provider and model fallback.
+        .header("x-ai-gateway-no-fallback", "1")
+        .json(&json!({
+            "model": model,
+            "messages": [{"role": "system", "content": "Return only the requested meeting text. You have no tools or access to external resources."},
+                         {"role": "user", "content": text}],
+            "tools": [],
+            "max_completion_tokens": 4096,
+            "stream": false,
+            "store": false,
+        }))
+}
+
+#[cfg(target_os = "macos")]
+async fn gateway_completion(request: reqwest::RequestBuilder, model: &str) -> Result<String> {
+    const MAX_RESPONSE: usize = 64 * 1024;
+    let mut response = request.send().await.map_err(|_| MEETING_GATEWAY_FAILED)?;
+    if !response.status().is_success()
+        || response.headers().contains_key("x-ai-gateway-fallback")
+        || response.headers().contains_key("x-ai-gateway-route")
+        || response.headers().contains_key("x-ai-gateway-model")
+        || response
+            .content_length()
+            .is_some_and(|n| n > MAX_RESPONSE as u64)
+    {
+        return Err(MEETING_GATEWAY_FAILED);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| MEETING_GATEWAY_FAILED)? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE {
+            return Err(MEETING_GATEWAY_FAILED);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| MEETING_GATEWAY_FAILED)?;
+    gateway_text(&body, model).ok_or(MEETING_GATEWAY_FAILED)
+}
+
+#[cfg(target_os = "macos")]
+fn gateway_text(body: &Value, model: &str) -> Option<String> {
+    let reported = body["model"].as_str()?;
+    // Providers can resolve a public name to a dated snapshot of that same model.
+    let dated_snapshot = reported
+        .strip_prefix(model)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .is_some_and(|date| {
+            if model.starts_with("claude-")
+                && date.len() == 8
+                && date.bytes().all(|b| b.is_ascii_digit())
+            {
+                time::Date::parse(
+                    date,
+                    time::macros::format_description!("[year][month][day]"),
+                )
+                .is_ok()
+            } else if meeting_gateway_openai_model(model)
+                && date.len() == 10
+                && date.bytes().enumerate().all(|(i, b)| {
+                    if matches!(i, 4 | 7) {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
+            {
+                time::Date::parse(
+                    date,
+                    time::macros::format_description!("[year]-[month]-[day]"),
+                )
+                .is_ok()
+            } else {
+                false
+            }
+        });
+    let [choice] = body["choices"].as_array()?.as_slice() else {
+        return None;
+    };
+    let message = &choice["message"];
+    if (reported != model && !dated_snapshot)
+        || choice["finish_reason"] != "stop"
+        || message["role"] != "assistant"
+        || !message["function_call"].is_null()
+        || !message["refusal"].is_null()
+        || !(message["tool_calls"].is_null()
+            || message["tool_calls"].as_array().is_some_and(Vec::is_empty))
+    {
+        return None;
+    }
+    let text = message["content"].as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// The bundled engine's toolless precondition only recognizes Claude's native subscription
@@ -600,6 +817,198 @@ async fn gateway_toolless(model: &Value, text: &str) -> Result<String> {
 #[cfg(test)]
 mod toolless_tests {
     use super::*;
+
+    fn gateway_row(driver: &str, endpoint: Value) -> Value {
+        json!({"instanceId":"owner-gateway", "driver":driver, "enabled":true, "installed":true,
+            "status":"ready", "auth":{"status":"authenticated", "claudeSubscriptionRoute":"customServer",
+            "endpoint":endpoint}, "models":[{"slug":"gpt-6-astra"},{"slug":"gpt-5.6-luna"},
+            {"slug":"claude-opus-5-5"},{"slug":"default"},{"slug":"tokscale/free"},{"slug":"claude-opus-5.5"}]})
+    }
+
+    #[test]
+    fn meeting_gateway_requires_an_exact_ready_route_and_supported_exact_catalog_id() {
+        for endpoint in [MEETING_GATEWAY_ORIGIN, "http://127.0.0.1:8787/v1"] {
+            let codex = gateway_row("codex", json!(endpoint));
+            assert!(meeting_gateway_provider(&codex));
+            assert!(meeting_gateway_model(&codex, "gpt-6-astra"));
+            assert!(meeting_gateway_model(&codex, "claude-opus-5-5"));
+            for slug in [
+                "default",
+                "tokscale/free",
+                "claude-opus-5.5",
+                "gpt-6.2-sol",
+                "gpt-5.6-luna",
+            ] {
+                assert!(!meeting_gateway_model(&codex, slug), "{slug}");
+            }
+            let claude = gateway_row("claudeAgent", json!(endpoint));
+            assert!(meeting_gateway_model(&claude, "claude-opus-5-5"));
+            assert!(!meeting_gateway_model(&claude, "gpt-6-astra"));
+        }
+        for endpoint in [
+            Value::Null,
+            json!("http://127.0.0.1:8788"),
+            json!("http://127.0.0.1:8787@elsewhere.invalid"),
+            json!("http://127.0.0.1:8787/other"),
+            json!("http://127.0.0.1:8787/v1?key=fixture"),
+            json!("http://localhost:8787"),
+            json!("https://gateway.invalid"),
+        ] {
+            assert!(!meeting_gateway_provider(&gateway_row("codex", endpoint)));
+        }
+        let mut disabled = gateway_row("codex", json!(MEETING_GATEWAY_ORIGIN));
+        disabled["enabled"] = json!(false);
+        assert!(!meeting_gateway_provider(&disabled));
+        let mut unready = gateway_row("codex", json!(MEETING_GATEWAY_ORIGIN));
+        unready["status"] = json!("warning");
+        assert!(!meeting_gateway_provider(&unready));
+        let mut custom = gateway_row("claudeAgent", json!(MEETING_GATEWAY_ORIGIN));
+        custom["auth"]["claudeSubscriptionRoute"] = json!("subscription");
+        assert!(!meeting_gateway_provider(&custom));
+        assert!(!meeting_gateway_provider(&gateway_row(
+            "unknown",
+            json!(MEETING_GATEWAY_ORIGIN)
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn gateway_response(model: &str, text: &str) -> Value {
+        json!({"model":model, "choices":[{"finish_reason":"stop", "message":{
+            "role":"assistant", "content":text}}]})
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn meeting_gateway_response_never_accepts_tools_or_a_different_model() {
+        for (requested, reported, matches) in [
+            ("gpt-4.1", "gpt-4.1", true),
+            ("gpt-4.1", "gpt-4.1-2025-04-14", true),
+            ("gpt-4.1", "gpt-4.1-2024-02-29", true),
+            ("gpt-4.1", "gpt-4.1-2025-02-29", false),
+            ("gpt-4.1", "gpt-4.1-20250414", false),
+            ("gpt-4.1", "gpt-4.1-mini-2025-04-14", false),
+            ("gpt-4.1", "gpt-4.1-2025-04-14-extra", false),
+            ("claude-opus-5-5", "claude-opus-5-5-20260230", false),
+            ("claude-opus-5-5", "claude-opus-5-5-2026-12-01", false),
+        ] {
+            let response = gateway_response(reported, "Summary.");
+            assert_eq!(
+                gateway_text(&response, requested).is_some(),
+                matches,
+                "{requested} / {reported}"
+            );
+        }
+        let model = "claude-opus-5-5";
+        let mut response = gateway_response("claude-opus-5-5-20261201", "Summary.");
+        assert_eq!(gateway_text(&response, model).as_deref(), Some("Summary."));
+        assert!(gateway_text(&response, "claude-opus-5-6").is_none());
+        response["choices"][0]["message"]["tool_calls"] = json!([{"id":"tool-fixture"}]);
+        assert!(gateway_text(&response, model).is_none());
+        response["choices"][0]["message"]["tool_calls"] = json!([]);
+        response["choices"][0]["message"]["function_call"] = json!({"name":"fixture"});
+        assert!(gateway_text(&response, model).is_none());
+        response["choices"][0]["message"]["function_call"] = Value::Null;
+        response["choices"][0]["finish_reason"] = json!("length");
+        assert!(gateway_text(&response, model).is_none());
+        assert!(gateway_text(&gateway_response(model, "  "), model).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn meeting_gateway_request_is_stateless_and_never_follows_redirects() {
+        let client = meeting_gateway_client().unwrap();
+        let model = "gpt-6.2-astra";
+        let text = "synthetic meeting text";
+        let production = gateway_request(&client, MEETING_GATEWAY_COMPLETIONS, model, text)
+            .build()
+            .unwrap();
+        assert_eq!(
+            production.url().as_str(),
+            "http://127.0.0.1:8787/v1/chat/completions"
+        );
+        assert_eq!(production.headers()["x-ai-gateway-no-fallback"], "1");
+        for forbidden in [
+            "authorization",
+            "cookie",
+            "x-api-key",
+            "x-ai-gateway-token",
+            "x-ai-gateway-subscription-only",
+            "originator",
+            "x-openai-internal-codex-responses-lite",
+        ] {
+            assert!(!production.headers().contains_key(forbidden));
+        }
+        let wire: Value =
+            serde_json::from_slice(production.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "model":model,
+                "messages":[{"role":"system","content":"Return only the requested meeting text. You have no tools or access to external resources."},
+                            {"role":"user","content":text}],
+                "tools":[],"max_completion_tokens":4096,"stream":false,"store":false
+            })
+        );
+
+        // Only synthetic loopback sockets on ephemeral ports ever receive test traffic.
+        use axum::routing::post;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let fixture = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(
+                    move |headers: axum::http::HeaderMap, Json(input): Json<Value>| async move {
+                        assert_eq!(headers["x-ai-gateway-no-fallback"], "1");
+                        assert_eq!(input, wire);
+                        Json(gateway_response(model, "Fixture answer"))
+                    },
+                ),
+            )
+            .route(
+                "/redirect",
+                post(|| async { axum::response::Redirect::temporary("/never-send") }),
+            )
+            .route(
+                "/never-send",
+                post(move || async move {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    Json(gateway_response(model, "Redirected"))
+                }),
+            )
+            .route(
+                "/fallback",
+                post(move || async move {
+                    (
+                        [("x-ai-gateway-fallback", "another-provider")],
+                        Json(gateway_response(model, "Fallback")),
+                    )
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+        let complete = |path| gateway_request(&client, &format!("{origin}{path}"), model, text);
+        assert_eq!(
+            gateway_completion(complete("/v1/chat/completions"), model)
+                .await
+                .unwrap(),
+            "Fixture answer"
+        );
+        assert!(
+            gateway_completion(complete("/redirect"), model)
+                .await
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            gateway_completion(complete("/fallback"), model)
+                .await
+                .is_err()
+        );
+        server.abort();
+    }
 
     #[test]
     fn refuses_missing_and_unknown_markers() {
