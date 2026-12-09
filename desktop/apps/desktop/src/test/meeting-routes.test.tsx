@@ -155,7 +155,7 @@ it("reports a stale manual Retry without fetching a new route and trying again a
 
 it.each([
   ["The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.", "meetingActionsGatewayRouteUnavailable"],
-  ["Could not generate notes through the selected local AI Gateway.", "meetingActionsGatewayFailed"],
+  ["Could not generate notes through the selected local AI Gateway. Usage may have been billed.", "meetingActionsGatewayFailed"],
   ["The local AI Gateway returned notes Arca could not use. Usage may have been billed.", "meetingActionsGatewayInvalidNotes"],
 ] as const)("localizes the gateway failure %s", async (message, copy) => {
   const { api } = setup(metered);
