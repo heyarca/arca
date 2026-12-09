@@ -95,6 +95,7 @@ function MeetingModelSetting({ read, save, providers }: {
   const selectId = useId(), confirmId = useId(), privacyId = useId();
   const select = useRef<HTMLSelectElement>(null);
   const confirmation = useRef<HTMLDivElement>(null);
+  const restoreSelectFocus = useRef(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
   const settings = useRead(read, false);
@@ -129,6 +130,13 @@ function MeetingModelSetting({ read, save, providers }: {
   const [pending, setPending] = useState<Option>();
   useEffect(() => { if (pending) confirmation.current?.focus(); }, [pending]);
   const selected = updated === undefined ? settings.value : updated;
+  const selectDisabled = busy || selected === undefined || !catalog.value;
+  useEffect(() => {
+    if (pending || selectDisabled || !restoreSelectFocus.current) return;
+    restoreSelectFocus.current = false;
+    const input = select.current;
+    if (input && input.ownerDocument.activeElement === input.ownerDocument.body) input.focus();
+  }, [pending, selectDisabled]);
   const exact = selected && options.find(o => meetingModelId(o.choice) === meetingModelId(selected));
   const needsPermission = !!(exact && exact.choice.allowMetered && selected?.allowMetered !== true);
   const matchesSavedRoute = !!(exact && exact.choice.allowMetered === selected?.allowMetered);
@@ -141,13 +149,14 @@ function MeetingModelSetting({ read, save, providers }: {
 
   async function submit(choice: MeetingModel | null) {
     if (busy) return;
+    restoreSelectFocus.current = choice?.allowMetered === true;
     setBusy(true); setFailed(false); setPending(undefined);
     try { setUpdated(await save(choice)); } catch { setFailed(true); } finally { setBusy(false); }
   }
 
   return <div className="meeting-model-setting">
     <label htmlFor={selectId}>{t("meetingModel")}</label>
-    <select ref={select} id={selectId} disabled={busy || selected === undefined || !catalog.value}
+    <select ref={select} id={selectId} disabled={selectDisabled}
       value={selected === undefined ? "loading" : !selected ? "" : matchesSavedRoute ? meetingModelId(selected) : "saved"}
       onChange={e => {
         const value = e.currentTarget.value;

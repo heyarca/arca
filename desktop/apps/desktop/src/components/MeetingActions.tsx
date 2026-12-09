@@ -22,9 +22,10 @@ export function meetingActionFailureCopy(error: unknown, fallback: StringKey): S
     case "the recording changed; try again with its latest notes":
     case "The recording changed. Reopen it before trying again.": return "meetingActionsChanged";
     case "The meeting model changed. Review it before trying again.": return "meetingActionsRouteChanged";
-    case "The selected meeting model is not ready. Check its account in Settings and try again.":
-    case "The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.": return "meetingActionsRouteUnavailable";
+    case "The selected meeting model is not ready. Check its account in Settings and try again.": return "meetingActionsRouteUnavailable";
+    case "The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.": return "meetingActionsGatewayRouteUnavailable";
     case "Could not generate notes through the selected local AI Gateway.": return "meetingActionsGatewayFailed";
+    case "The local AI Gateway returned notes Arca could not use. Usage may have been billed.": return "meetingActionsGatewayInvalidNotes";
     case "Transcript saved. Generate notes manually to use the selected model. Usage may be billed.": return "meetingActionsManualOnly";
     case "Meeting text exceeds the local AI Gateway input limit.":
     case "saved transcript or notes exceed the model input limit": return "meetingActionsContextLimit";

@@ -36,9 +36,9 @@ function setup(initial: MeetingModel | null = null, phase: LocalDetail["meeting"
     automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
   } satisfies LocalMeetings;
   const readProviders = vi.fn(async () => catalog);
-  render(<><MeetingPreferences api={api} providers={readProviders} />
+  const view = render(<><MeetingPreferences api={api} providers={readProviders} />
     <LocalLibrary api={api} data={fixtureData()} chrome={null} liveStage={null} query="" /></>);
-  return { api, readProviders, removeGateway: () => { catalog = [provider]; } };
+  return { api, readProviders, unmount: view.unmount, removeGateway: () => { catalog = [provider]; } };
 }
 
 const picker = () => screen.getByRole<HTMLSelectElement>("combobox", { name: en.meetingModel });
@@ -90,6 +90,33 @@ it("requires fresh consent even for a saved copy of the exact metered pair, then
   } finally { vi.useRealTimers(); }
 });
 
+it.each([true, false])("returns focus to the model selector after confirmation (saved: %s)", async saved => {
+  const { api } = setup();
+  if (!saved) api.setModel.mockRejectedValueOnce(new Error("synthetic failure"));
+  await screen.findByRole("option", { name: /^Local Codex/ });
+  choose(id(apiModel));
+  allow().focus();
+  await act(async () => fireEvent.click(allow()));
+  expect(document.activeElement).toBe(picker());
+  expect(picker().value).toBe(saved ? id(apiModel) : "");
+});
+
+it("does not steal focus after the setting unmounts during a save", async () => {
+  const { api, unmount } = setup();
+  let resolve!: (value: MeetingModel) => void;
+  api.setModel.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await screen.findByRole("option", { name: /^Local Codex/ });
+  choose(id(apiModel));
+  fireEvent.click(allow());
+  unmount();
+  setup();
+  await screen.findByRole("option", { name: /^Local Codex/ });
+  const automatic = screen.getByRole("checkbox", { name: en.meetingAuto });
+  automatic.focus();
+  await act(async () => resolve(metered));
+  expect(document.activeElement).toBe(automatic);
+});
+
 it("keeps a vanished route visible and revocable without selecting a different provider with the same model", async () => {
   const { api, readProviders, removeGateway } = setup(metered);
   await retry();
@@ -124,6 +151,18 @@ it("reports a stale manual Retry without fetching a new route and trying again a
   expect(await screen.findByText(en.meetingActionsRouteChanged)).toBeTruthy();
   expect(api.retry).toHaveBeenCalledExactlyOnceWith("m", { expectedRevision: "revision-a", expectedNoteModel: metered });
   expect(api.setModel).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.", "meetingActionsGatewayRouteUnavailable"],
+  ["Could not generate notes through the selected local AI Gateway.", "meetingActionsGatewayFailed"],
+  ["The local AI Gateway returned notes Arca could not use. Usage may have been billed.", "meetingActionsGatewayInvalidNotes"],
+] as const)("localizes the gateway failure %s", async (message, copy) => {
+  const { api } = setup(metered);
+  api.retry.mockRejectedValueOnce({ message });
+  fireEvent.click(await retry());
+  expect(await screen.findByText(en[copy])).toBeTruthy();
+  expect(screen.queryByText(message)).toBeNull();
 });
 
 it("offers a manual Generate notes action on a ready transcript without requesting re-summarization", async () => {
