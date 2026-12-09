@@ -46,7 +46,7 @@ export interface DiagramSpec {
 }
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; canResummarize?: boolean };
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -74,7 +74,8 @@ export type SpeakerSplit =
   | { status: "split"; count: number }
   | { status: "noVoices" | "namesConflict" };
 
-export type MeetingModel = { provider: string; model: string };
+export type MeetingModel = { provider: string; model: string; allowMetered?: true };
+export type MeetingNotesRequest = { expectedRevision: string; expectedNoteModel: MeetingModel | null };
 export type LocalMeetingAudio = {
   /** Private Electron stream. This URL does not refer to a file path on the device. */
   url: string;
@@ -86,7 +87,7 @@ export type LocalMeetingAudio = {
 };
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
-  setModel?(choice: MeetingModel): Promise<MeetingModel>;
+  setModel?(choice: MeetingModel | null): Promise<MeetingModel | null>;
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
   recent?(): Promise<MeetingRow[]>;
@@ -98,10 +99,10 @@ export interface LocalMeetings {
   saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;
   import(file: File): Promise<string>;
-  retry(id: string): Promise<string>;
+  retry(id: string, request: MeetingNotesRequest): Promise<string>;
   conversation?: MeetingChat;
-  /** Refresh the note from stored text, without ASR or sending anything. */
-  resummarize?(id: string, expectedRevision: string): Promise<boolean>;
+  /** Generate notes from the saved transcript without rerunning ASR or sharing the notes. */
+  resummarize?(id: string, request: MeetingNotesRequest): Promise<boolean>;
   renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */

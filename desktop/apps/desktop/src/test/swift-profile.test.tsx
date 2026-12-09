@@ -141,17 +141,17 @@ describe("Settings sections", () => {
     fireEvent.click(await screen.findByRole("button", { name: labels.aiImportT3 }));
     await screen.findByText("work");
     open(labels["settingsUi.recording"]);
-    await screen.findByRole("option", { name: "work · Terra" });
+    await screen.findByRole("option", { name: "work: Terra (Subscription)" });
     const select = screen.getByRole("combobox") as HTMLSelectElement;
     expect(select.selectedOptions[0]?.textContent).toBe(labels.meetingModelDefault);
-    expect(screen.queryByRole("option", { name: "metered · Terra" })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^metered: Terra/ })).toBeNull();
     fireEvent.change(select, { target: { value: JSON.stringify(["work", "gpt-6.1-terra"]) } });
     expect(saved).toEqual({ provider: "work", model: "gpt-6.1-terra" });
     first.unmount();
     renderProfile({ data });
     open(labels["settingsUi.recording"]);
-    await screen.findByRole("option", { name: "home · Terra" });
-    expect((screen.getByRole("combobox") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("work · Terra");
+    await screen.findByRole("option", { name: "home: Terra (Subscription)" });
+    expect((screen.getByRole("combobox") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("work: Terra (Subscription)");
   });
 
   it("keeps the native sign-in flow in Account", async () => {

@@ -82,12 +82,40 @@ it("reads a meeting conversation without dispatching and uses separate explicit 
   await api.conversation!.read(id);
   const body = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", after: null, question: "A synthetic question" };
   await api.conversation!.ask(id, body);
-  await expect(api.resummarize!(id, "prior-revision")).resolves.toBe(true);
+  await expect(api.resummarize!(id, { expectedRevision: "prior-revision", expectedNoteModel: null })).resolves.toBe(true);
   expect(fetch.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
     ["/p/v3/meetings/synthetic-id/conversation", "GET", undefined],
     ["/p/v3/meetings/synthetic-id/conversation", "POST", JSON.stringify(body)],
-    ["/p/v3/meetings/synthetic-id/resummarize", "POST", JSON.stringify({ expectedRevision: "prior-revision" })],
-]);
+    ["/p/v3/meetings/synthetic-id/resummarize", "POST", JSON.stringify({ expectedRevision: "prior-revision", expectedNoteModel: null })],
+  ]);
+});
+
+it("keeps the exact note model and grants usage billing only in the explicit settings POST", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ provider: "codex", model: "gpt" }))
+    .mockResolvedValueOnce(Response.json({ provider: "local-codex", model: "gpt", allowMetered: true }))
+    .mockResolvedValueOnce(Response.json("synthetic-id"))
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json(null));
+  const api = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch }));
+  const subscription = { provider: "codex", model: "gpt" };
+  const metered = { provider: "local-codex", model: "gpt", allowMetered: true } as const;
+  const retry = { expectedRevision: "prior-revision", expectedNoteModel: metered };
+  await expect(api.model!()).resolves.toBeNull();
+  await expect(api.setModel!(subscription)).resolves.toEqual(subscription);
+  await expect(api.setModel!(metered)).resolves.toEqual(metered);
+  await expect(api.retry("synthetic-id", retry)).resolves.toBe("synthetic-id");
+  await expect(api.setModel!(null)).resolves.toBeNull();
+  await expect(api.model!()).resolves.toBeNull();
+  expect(fetch.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
+    ["/p/v3/meetings/model", "GET", undefined],
+    ["/p/v3/meetings/model", "POST", JSON.stringify(subscription)],
+    ["/p/v3/meetings/model", "POST", JSON.stringify(metered)],
+    ["/p/v3/meetings/synthetic-id/retry", "POST", JSON.stringify(retry)],
+    ["/p/v3/meetings/model", "POST", "null"],
+    ["/p/v3/meetings/model", "GET", undefined],
+  ]);
 });
 
 it("sends speaker edits and reruns through the private meeting routes", async () => {

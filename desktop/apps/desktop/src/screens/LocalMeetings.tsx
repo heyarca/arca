@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   promisesThisWeek,
   type LocalDetail,
@@ -20,13 +20,14 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
-import { canSelectAutomatically } from "../data/modelFilter";
+import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
+import { baseName } from "../data/modelFilter";
 
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
-import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
+import { meetingActionFailureCopy, MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
 const diagramCopy = {
@@ -81,15 +82,22 @@ function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0, prese
   }, [read, repeat, revision, preserve]);
   return state;
 }
+function meetingModelId({ provider, model }: MeetingModel) {
+  return JSON.stringify([provider, model]);
+}
+
 function MeetingModelSetting({ read, save, providers }: {
   read: NonNullable<LocalMeetings["model"]>;
   save: NonNullable<LocalMeetings["setModel"]>;
   providers: NonNullable<DesktopData["listChatProviders"]>;
 }) {
   const { t } = useLanguage();
-  const settings = useRead(read, false);
+  const selectId = useId(), confirmId = useId(), privacyId = useId();
+  const select = useRef<HTMLSelectElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const settings = useRead(read, false);
   const catalog = useRead(providers, false, revision);
   useEffect(() => {
     window.addEventListener("focus", refresh);
@@ -104,27 +112,74 @@ function MeetingModelSetting({ read, save, providers }: {
     const timer = setTimeout(refresh, 5000);
     return () => clearTimeout(timer);
   }, [catalog.value, refresh]);
-  const [updated, setUpdated] = useState<MeetingModel>();
+  const [updated, setUpdated] = useState<MeetingModel | null>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const selected = updated ?? settings.value;
-  const options = (catalog.value ?? []).filter(p => p.available && p.subscription).flatMap(p =>
-    p.models.filter(m => canSelectAutomatically(m.name, p.subscription)).map(m => ({ label: p.name + " · " + m.name, choice: { provider: p.id, model: m.id } })));
-  const id = (item: MeetingModel) => JSON.stringify([item.provider, item.model]);
-  return <label>{t("meetingModel")}
-    <select disabled={busy || settings.value === undefined || !catalog.value} value={selected ? id(selected) : ""} onChange={async e => {
-      const choice = options.find(o => id(o.choice) === e.currentTarget.value)?.choice;
-      if (!choice) return;
-      setBusy(true); setFailed(false);
-      try { setUpdated(await save(choice)); } catch { setFailed(true); } finally { setBusy(false); }
-    }}>
-      {!selected && <option value="">{t("meetingModelDefault")}</option>}
-      {selected && !options.some(o => id(o.choice) === id(selected)) &&
-        <option value={id(selected)}>{`${selected.provider} · ${selected.model} (${t("aiAttention")})`}</option>}
-      {options.map(o => <option key={id(o.choice)} value={id(o.choice)}>{o.label}</option>)}
+  const options = (catalog.value ?? []).filter(p => p.available && p.authStatus !== "unauthenticated").flatMap(p =>
+    p.models.flatMap(m => {
+      const gateway = p.meetingGateway === true && m.meetingGateway === true;
+      const native = p.meetingSubscription ?? (p.meetingGateway === undefined && !p.customClaudeServer
+        && p.authStatus === "authenticated" && p.subscription === true);
+      const subscription = native && billingOf(p, m.name) === "subscription";
+      if (!gateway && !subscription) return [];
+      const choice: MeetingModel = { provider: p.id, model: m.id, ...(gateway ? { allowMetered: true } : {}) };
+      return [{ choice, gateway, name: `${p.name}: ${baseName(m.name)}` }];
+    }));
+  type Option = (typeof options)[number];
+  const [pending, setPending] = useState<Option>();
+  useEffect(() => { if (pending) confirmation.current?.focus(); }, [pending]);
+  const selected = updated === undefined ? settings.value : updated;
+  const exact = selected && options.find(o => meetingModelId(o.choice) === meetingModelId(selected));
+  const needsPermission = !!(exact && exact.choice.allowMetered && selected?.allowMetered !== true);
+  const matchesSavedRoute = !!(exact && exact.choice.allowMetered === selected?.allowMetered);
+  const pendingAvailable = pending && options.some(o => o.gateway && meetingModelId(o.choice) === meetingModelId(pending.choice));
+  const optionLabel = (option: Option) => {
+    const sameLabel = options.filter(o => o.name === option.name && o.gateway === option.gateway).length > 1;
+    const billing = t(option.gateway ? "meetingModelGatewayBilling" : BILLING_KEYS.subscription);
+    return `${option.name}${sameLabel ? ` [${option.choice.provider}/${option.choice.model}]` : ""} (${billing})`;
+  };
+
+  async function submit(choice: MeetingModel | null) {
+    if (busy) return;
+    setBusy(true); setFailed(false); setPending(undefined);
+    try { setUpdated(await save(choice)); } catch { setFailed(true); } finally { setBusy(false); }
+  }
+
+  return <div className="meeting-model-setting">
+    <label htmlFor={selectId}>{t("meetingModel")}</label>
+    <select ref={select} id={selectId} disabled={busy || selected === undefined || !catalog.value}
+      value={selected === undefined ? "loading" : !selected ? "" : matchesSavedRoute ? meetingModelId(selected) : "saved"}
+      onChange={e => {
+        const value = e.currentTarget.value;
+        const option = options.find(o => meetingModelId(o.choice) === value);
+        if (option?.choice.allowMetered) { setFailed(false); setPending(option); }
+        else if (option) void submit(option.choice);
+      }}>
+      {selected === undefined && <option value="loading">{t(settings.error ? "meetingLoadError" : "loading")}</option>}
+      <option value="" disabled={!!selected}>{t("meetingModelDefault")}</option>
+      {selected && !matchesSavedRoute && <option value="saved" disabled>
+        {`${exact?.name ?? `${selected.provider}: ${selected.model}`} (${t("aiAttention")})`}
+      </option>}
+      {options.map(o => <option key={meetingModelId(o.choice)} value={meetingModelId(o.choice)}>{optionLabel(o)}</option>)}
     </select>
-    {(settings.error || catalog.error || failed) && <small role="alert">{t("meetingLoadError")}</small>}
-  </label>;
+    {selected && <div><button className="button" type="button" disabled={busy} onClick={() => void submit(null)}>
+      {t(selected.allowMetered ? "meetingModelRevoke" : "meetingModelReset")}
+    </button></div>}
+    {selected && catalog.value && !matchesSavedRoute && <small role="status">{t(needsPermission ? "meetingModelPermissionNeeded" : "meetingModelUnavailable")}</small>}
+    {pending && <div className="meeting-model-confirm" ref={confirmation} tabIndex={-1} role="group" aria-labelledby={confirmId} aria-describedby={privacyId}>
+      <strong id={confirmId}>{t("meetingModelConfirmTitle").replace("{route}", optionLabel(pending))}</strong>
+      <span id={privacyId}>{t("meetingModelConfirmPrivacy")}</span>
+      {catalog.value && !pendingAvailable && <span role="status">{t("meetingModelUnavailable")}</span>}
+      <div className="meeting-model-confirm-actions">
+        <button className="button" type="button" onClick={() => { setPending(undefined); select.current?.focus(); }}>{t("cancel")}</button>
+        <button className="button" type="button" disabled={busy || !pendingAvailable} onClick={() => {
+          if (pendingAvailable) void submit(pending.choice);
+        }}>{t("meetingModelAllowMetered")}</button>
+      </div>
+    </div>}
+    {(settings.error || catalog.error) && <small role="alert">{t("meetingLoadError")}</small>}
+    {failed && <small role="alert">{t("meetingModelSaveFailed")}</small>}
+  </div>;
 }
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
@@ -283,13 +338,14 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
   const read = useCallback(() => api.detail(id), [api, id]);
-  const [speakerRevision, refreshSpeakers] = useState(0);
-  const refreshSpeakerDetail = useCallback(() => refreshSpeakers((previous) => previous + 1), []);
-  const { value, error } = useRead<LocalDetail>(read, true, speakerRevision, true);
-  const speakers = useSpeakerControls(api, id, value?.speakers, refreshSpeakerDetail);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const refreshDetail = useCallback(() => setDetailRevision((previous) => previous + 1), []);
+  const { value, error } = useRead<LocalDetail>(read, true, detailRevision, true);
+  const speakers = useSpeakerControls(api, id, value?.speakers, refreshDetail);
   const action = useMeetingResummarize({ api, detail: value });
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
-  const [retryError, setRetryError] = useState(false);
+  const [retryError, setRetryError] = useState<StringKey>();
+  const [retrying, setRetrying] = useState(false);
   const [redrawing, setRedrawing] = useState(false);
   const [cleared, setCleared] = useState(false);
   const words = diagramCopy[lang];
@@ -310,10 +366,15 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const notes = m.notes;
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
+  const { actionRevision, noteModel } = value;
+  const readyToGenerate = m.phase === "transcriptReady" && !notes && value.canResummarize;
+  const retryAvailable = !!actionRevision && noteModel !== undefined;
+  const metered = noteModel?.allowMetered === true && (value.canResummarize || (m.phase === "failed" && !notes && m.segments.length > 0));
+  const processingError = m.error && meetingActionFailureCopy({ message: m.error }, "meetingFailedHelp");
   return (
     <RecordingDetailTools api={api} data={data} meeting={m} title={title}
       ask={<MeetingChatButton api={api} data={data} meeting={m} />}
-      summarize={action.item} redoSpeakers={speakers.redo}>
+      summarize={readyToGenerate ? undefined : action.item} redoSpeakers={speakers.redo}>
       {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
         <h2 className="swiftLib-noteTitle">{title}</h2>
@@ -339,6 +400,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
       </div>
       {action.status}
       {feedback}
+      {metered && <p className="meeting-actions-status">{t("meetingActionsMeteredNotice")}</p>}
       {m.phase !== "complete" && (
         <section role="status">
           <p>{t(phases[m.phase])}</p>
@@ -350,23 +412,31 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
               </small>
             </>
           )}
-          {m.error && <p>{m.error}</p>}
-          {m.phase === "failed" && (
+          {m.phase === "transcriptReady" && !m.error && <p>{t("meetingAutomaticOff")}</p>}
+          {processingError && <p>{t(processingError)}</p>}
+          {(readyToGenerate || m.phase === "failed") && (
             <button
               className="button"
+              type="button"
+              disabled={!retryAvailable || retrying || action.busy}
               onClick={async () => {
+                if (!retryAvailable || retrying || action.busy) return;
+                setRetrying(true);
+                setRetryError(undefined);
                 try {
-                  await api.retry(id);
-                  setRetryError(false);
-                } catch {
-                  setRetryError(true);
+                  await api.retry(id, { expectedRevision: actionRevision, expectedNoteModel: noteModel });
+                } catch (error) {
+                  setRetryError(meetingActionFailureCopy(error, "meetingRetryFailed"));
+                } finally {
+                  setRetrying(false);
+                  refreshDetail();
                 }
               }}
             >
-              {t("meetingRetry")}
+              {t(readyToGenerate ? "meetingActionsGenerate" : "meetingRetry")}
             </button>
           )}
-          {retryError && <p role="alert">{t("meetingLoadError")}</p>}
+          {retryError && <p role="alert">{t(retryError)}</p>}
         </section>
       )}
       {m.provider && (

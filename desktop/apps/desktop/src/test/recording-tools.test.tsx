@@ -24,7 +24,7 @@ const row = (m: LocalMeeting): MeetingRow => ({ id: m.id, title: m.notes?.title 
 function mount(m: LocalMeeting = meeting, other: LocalMeeting = blank, actions = false) {
   // Includes a stale old row in every poll, including search. Keep it hidden after a confirmed delete.
   const library = vi.fn(async () => [row(m), row(other)]);
-  const detail = vi.fn(async (id: string) => ({ meeting: id === m.id ? m : other, downloaded: 0, total: 0, actionRevision: "note-v1", canResummarize: id === m.id }));
+  const detail = vi.fn(async (id: string) => ({ meeting: id === m.id ? m : other, downloaded: 0, total: 0, actionRevision: "note-v1", noteModel: null, canResummarize: id === m.id }));
   const copy = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   const save = vi.fn<NonNullable<LocalMeetings["saveTranscript"]>>().mockResolvedValue("saved");
   const remove = vi.fn<NonNullable<LocalMeetings["deleteRecording"]>>().mockResolvedValue("deleted");
@@ -142,6 +142,6 @@ it("connects the selected recording header to chat, note sharing, and resummary"
   expect(shareText).toHaveBeenCalledWith(expect.stringContaining("Ready for review"));
   fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Summarize again" }));
-  expect(resummarize).toHaveBeenCalledWith(meeting.id, "note-v1");
+  expect(resummarize).toHaveBeenCalledWith(meeting.id, { expectedRevision: "note-v1", expectedNoteModel: null });
   expect(await screen.findByText("Summary updated.")).toBeTruthy();
 });

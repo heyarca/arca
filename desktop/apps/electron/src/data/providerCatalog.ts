@@ -1,13 +1,13 @@
 import type { ChatModel, ChatOption, ChatProvider, ChatUsageWindow } from "../../../desktop/src/data/contract";
 
 type Descriptor = { id: string; role?: string; type: string; options?: { id: string; label: string; isDefault?: boolean }[] };
-type EngineModel = { slug: string; name: string; isDefault?: boolean; capabilities?: { optionDescriptors?: Descriptor[] } | null };
+type EngineModel = { slug: string; name: string; isDefault?: boolean; meetingGateway?: boolean; capabilities?: { optionDescriptors?: Descriptor[] } | null };
 type EngineProvider = {
   instanceId: string; driver: string; displayName?: string; enabled: boolean; installed: boolean;
   auth: { status: ChatProvider["authStatus"]; type?: string; claudeSubscriptionRoute?: "subscription" | "customServer" | "other" }; status: string; availability?: string; unavailableReason?: string;
   usageLimits?: unknown;
   versionAdvisory?: { canUpdate?: boolean; currentVersion?: string | null; latestVersion?: string | null; status?: string };
-  message?: string; modelsRetained?: boolean; subscription?: boolean; models: EngineModel[]; supportedRuntimeModes?: string[]; setup?: ChatProvider["setup"];
+  message?: string; modelsRetained?: boolean; subscription?: boolean; meetingGateway?: boolean; meetingSubscription?: boolean; models: EngineModel[]; supportedRuntimeModes?: string[]; setup?: ChatProvider["setup"];
 };
 export type ProviderCatalog = { providers: EngineProvider[]; defaultRuntimeMode: string };
 const runtimeModes = ["approval-required", "auto-accept-edits", "auto", "full-access"];
@@ -21,6 +21,7 @@ function choices(descriptor?: Descriptor): ChatOption[] {
 function model(m: EngineModel): ChatModel {
   const descriptors = m.capabilities?.optionDescriptors ?? [];
   return { id: m.slug, name: m.name, isDefault: m.isDefault,
+    ...(typeof m.meetingGateway === "boolean" ? { meetingGateway: m.meetingGateway } : {}),
     reasoningLevels: choices(descriptors.find(d => d.role === "reasoning" || ["effort", "reasoningEffort"].includes(d.id))),
     speedTiers: choices(descriptors.find(d => ["fastMode", "serviceTier"].includes(d.id))) };
 }
@@ -52,6 +53,8 @@ export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
       customClaudeServer: p.driver === "claudeAgent" && (p.auth.claudeSubscriptionRoute === "customServer"
         || (p.auth.claudeSubscriptionRoute === undefined && p.auth.type === "customEndpoint")),
       ...(p.versionAdvisory?.status === "behind_latest" && p.versionAdvisory.canUpdate && p.installed ? { update: { current: p.versionAdvisory.currentVersion ?? undefined, latest: p.versionAdvisory.latestVersion ?? undefined } } : {}),
+      ...(typeof p.meetingGateway === "boolean" ? { meetingGateway: p.meetingGateway } : {}),
+      ...(typeof p.meetingSubscription === "boolean" ? { meetingSubscription: p.meetingSubscription } : {}),
       authStatus: p.auth.status, ...(typeof p.subscription === "boolean" ? { subscription: p.subscription } : {}), message: p.unavailableReason ?? p.message, models: p.models.map(model),
       accessModes, defaultMode: accessModes.includes(catalog.defaultRuntimeMode) ? catalog.defaultRuntimeMode : accessModes.at(-1) };
   });

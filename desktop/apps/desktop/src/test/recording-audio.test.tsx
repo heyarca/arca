@@ -52,7 +52,8 @@ it("plays failed-note audio independently and seeks only into playable transcrip
   mount(async () => audioSource);
   const media = await decoded();
   const player = screen.getByRole("group", { name: labels.meetingAudioPlayer });
-  expect(screen.getByText("Synthetic note failure")).toBeTruthy();
+  expect(screen.getByText(labels.meetingFailedHelp)).toBeTruthy();
+  expect(screen.queryByText("Synthetic note failure")).toBeNull();
   expect(player.compareDocumentPosition(screen.getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
   const seekTo = (time: string) => labels.meetingAudioSeekTo.replace("{time}", time);
