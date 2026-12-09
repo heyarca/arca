@@ -272,17 +272,21 @@ struct Composio {
 /// Where the owner's Composio links live. The daemon is per account: the
 /// signed-out daemon ("local") is this Mac's own user, whose links the Swift
 /// app keeps in ~/.arca/connections.json. A signed-in owner reads only
-/// `connections.json` in its own profile (the account-scoped state directory
-/// every other per-account file uses) and never falls back to the shared file,
-/// so one account can never send through another's Gmail or Slack. Nothing
-/// writes the per-account file yet, so signed-in sharing stays off until it does.
+/// `meetings/connections.json` in its own profile, next to share-settings.json and
+/// where "Use this Mac's connections" (adopt) writes it, and never falls back to
+/// the shared file, so one account can never send through another's Gmail or Slack.
 fn connections_path(owner: &str, state: &FsPath, home: Option<PathBuf>) -> Option<PathBuf> {
     if owner == "local" {
         home.filter(|h| h.is_absolute())
             .map(|h| h.join(".arca/connections.json"))
     } else {
-        Some(state.join("connections.json"))
+        Some(account_connections(state))
     }
+}
+
+/// A signed-in account's own links: read by the share card and written by adopt, one path for both.
+fn account_connections(state: &FsPath) -> PathBuf {
+    state.join("meetings").join("connections.json")
 }
 
 fn home_connections(home: Option<PathBuf>) -> Option<PathBuf> {
@@ -291,7 +295,7 @@ fn home_connections(home: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 fn adoptable(s: &Meetings) -> Option<Vec<String>> {
-    if s.chat.owner == "local" || s.dir.join("connections.json").is_file() {
+    if s.chat.owner == "local" || account_connections(&s.chat.state).is_file() {
         return None;
     }
     let path = home_connections(std::env::home_dir())?;
@@ -315,7 +319,7 @@ fn adopt_connections(s: &Meetings) -> Result<Vec<String>> {
             "meeting sharing adoption requires a signed-in account",
         ));
     }
-    let target = s.dir.join("connections.json");
+    let target = account_connections(&s.chat.state);
     if target.exists() {
         return Err(Failure("meeting sharing is already connected"));
     }
@@ -1757,7 +1761,7 @@ mod tests {
         let signed_in = connections_path("user-1", state.path(), Some(home.path().into()));
         assert_eq!(
             signed_in.as_deref(),
-            Some(state.path().join("connections.json").as_path())
+            Some(state.path().join("meetings/connections.json").as_path())
         );
         assert!(!at(signed_in).connected("GMAIL"));
         assert_eq!(connections_path("local", state.path(), None), None);
