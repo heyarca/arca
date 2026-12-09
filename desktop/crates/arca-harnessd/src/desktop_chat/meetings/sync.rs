@@ -169,6 +169,7 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     }
     let mut m = old.unwrap_or_else(|| Meeting {
         relay: None,
+        participants: None,
         id,
         created_at: r.created.round() as i64,
         phase: Phase::Complete,

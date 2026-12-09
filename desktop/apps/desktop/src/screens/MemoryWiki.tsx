@@ -76,8 +76,8 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
-  data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; onOpenChat?: (threadId: string) => void;
+export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, initialPersonId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
+  data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; initialPersonId?: string; onOpenChat?: (threadId: string) => void;
   /** A ⌘I request (a count; 0 is none): open a new blank note. */
   newNote?: number; onNewNoteTaken?: () => void;
   /** Opens Library on one recording, or on the recording search for `null`. */
@@ -90,7 +90,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const { index, failed } = useMemoryIndex(memory);
   const [segment, setSegment] = useState<MemorySegment>(initialSegment);
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<Selection>(initialPromiseId ? { kind: "promise", id: initialPromiseId } : null);
+  const [selection, setSelection] = useState<Selection>(initialPersonId ? { kind: "entity", id: initialPersonId } : initialPromiseId ? { kind: "promise", id: initialPromiseId } : null);
   const [notes, setNotes] = useState<MemoryClaim[]>([]);
   const [noteHits, setNoteHits] = useState<NoteRow[]>([]);
   const [imported, setImported] = useState<ImportedDocument[]>([]);

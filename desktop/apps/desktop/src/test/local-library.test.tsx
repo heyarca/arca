@@ -2,6 +2,7 @@ import { fixtureData } from "./fixtures";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalIndex, LocalMeetings } from "../data/localMeetings";
+import { Library } from "../screens/Library";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
 
@@ -89,4 +90,20 @@ it("opens a participant's recordings and returns to the original meeting", async
   expect(screen.getByRole("heading", { name: "Synthetic Ada" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: labels.memoryBack }));
   expect(await screen.findByRole("heading", { name: "Juniper" })).toBeTruthy();
+});
+
+it("opens the Brain dossier by participant ID even before the list refreshes", async () => {
+  const row = { id: "fixture-call", title: "Planning", people: [], tldr: "", phase: "complete" as const, createdAt: 0, model: null, provider: null };
+  const api = apiWith(async () => ({ meetings: [row], promises: [] }));
+  api.detail = async () => ({ downloaded: 0, total: 0, meeting: { ...row, durationMs: 1000, transcriptionMs: 0, notesMs: 0,
+    error: null, notes: null, segments: [], participants: [{ name: "Guest", email: null, source: "transcript", personId: "guest-id" }] } });
+  const memoryEntity = vi.fn(async (id: string) => ({ entity: { id, kind: "person" as const, name: "Guest dossier" },
+    facts: [], history: [], owedBy: [], owedTo: [], links: [],
+    events: [{ eventId: "event", channel: "recording" as const, occurredAt: 0, threadId: null, meetingId: row.id, title: row.title }] }));
+  const data = fixtureData({ localMeetings: api, memoryEntity, memoryIndex: async () => ({ ownerId: "recorder",
+    entries: [{ id: "guest-id", kind: "person", name: "Guest", lastAt: 0, role: null, org: null }], promises: [], decisions: [] }) });
+  render(<Library data={data} relay={null} openProfile={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Guest" }));
+  expect(await screen.findByText("Guest dossier")).toBeTruthy();
+  expect(memoryEntity).toHaveBeenCalledWith("guest-id");
 });

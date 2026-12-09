@@ -13,6 +13,8 @@ mod capture;
 mod diagram;
 mod inference;
 mod notes;
+mod participants;
+use participants::Participant;
 mod recording_tools;
 mod share;
 mod snapshots;
@@ -94,6 +96,8 @@ struct Meeting {
     phase: Phase,
     choice: Choice,
     segments: Vec<Segment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    participants: Option<Vec<Participant>>,
     provider: Option<String>,
     model: Option<String>,
     thread: Option<String>,
@@ -161,6 +165,10 @@ impl IndexedMeeting {
                 text.push('\n');
             }
         }
+        for person in m.participants.iter().flatten() {
+            text.push_str(&person.name);
+            text.push('\n');
+        }
         for segment in &m.segments {
             text.push_str(&segment.text);
             text.push('\n');
@@ -173,12 +181,17 @@ impl IndexedMeeting {
     }
 }
 fn meeting_row(m: &Meeting) -> Value {
-    let mut people = std::collections::BTreeSet::new();
+    let mut people: std::collections::BTreeSet<_> = m
+        .participants
+        .iter()
+        .flatten()
+        .map(|p| p.name.as_str())
+        .collect();
     let mut projects = std::collections::BTreeSet::new();
     if let Some(notes) = &m.notes {
         for topic in &notes.topics {
             let names = match topic.title.trim() {
-                "참석자" | "Participants" => &mut people,
+                "참석자" | "Participants" if m.participants.is_none() => &mut people,
                 "프로젝트" | "Projects" => &mut projects,
                 _ => continue,
             };
@@ -258,6 +271,7 @@ impl Meetings {
     fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
         self.save(&Meeting {
             relay: None,
+            participants: None,
             id,
             created_at: now(),
             phase: Phase::Queued,
@@ -578,7 +592,10 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         inference::transcribe(s, m).await?;
     }
     if m.notes.is_none() {
+        let context = participants::Context::load(s, m).await?;
+        context.collect(m, vec![]);
         if s.prefs()?.disabled {
+            notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
             return s.save(m);
         }
@@ -586,7 +603,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         m.phase = Phase::Writing;
         s.save(m)?;
         let started = std::time::Instant::now();
-        notes::generate(s, m).await?;
+        notes::generate(s, m, &context).await?;
         m.notes_ms = started.elapsed().as_millis() as u64;
         m.phase = Phase::Saving;
         s.save(m)?;
@@ -651,6 +668,7 @@ mod tests {
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
             relay: None,
+            participants: None,
             id,
             created_at: now(),
             phase: Phase::Saving,

@@ -75,6 +75,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, focus =
   const { t } = useLanguage();
   // Recordings and Wiki are one place: the toggle swaps the list column in place, never the page.
   const [wiki, setWiki] = useState(startWiki);
+  const [personId, setPersonId] = useState<string>();
   const [opened, setOpened] = useState(focus);
   const [searching, setSearching] = useState(startSearching);
   const [query, setQuery] = useState("");
@@ -105,7 +106,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, focus =
       </header>
       <div className="swiftLib-segments swiftLib-glass">
         <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t("recordings")}</button>
-        <button type="button" className="swiftLib-segment" aria-current={wiki || undefined} onClick={() => { closeSearch(); setWiki(true); }}>{t("libraryUiWiki")}</button>
+        <button type="button" className="swiftLib-segment" aria-current={wiki || undefined} onClick={() => { closeSearch(); setPersonId(undefined); setWiki(true); }}>{t("libraryUiWiki")}</button>
       </div>
     </>
   );
@@ -117,10 +118,11 @@ export function Library({ data, relay, openProfile, onRecord, recording, focus =
   }
   let panes: ReactNode;
   if (wiki) {
-    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={promiseId} onOpenChat={onOpenChat} newNote={newNote}
+    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={personId ? undefined : promiseId} initialPersonId={personId} onOpenChat={onOpenChat} newNote={newNote}
       onNewNoteTaken={onNewNoteTaken} onOpenLibrary={openRecording} />;
   } else if (data.localMeetings) {
-    panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened} />;
+    panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened}
+      onOpenPerson={(person, recording) => { setOpened(recording); setPersonId(person); closeSearch(); setWiki(true); }} />;
   } else if (relay && connected) {
     panes = <div className="swiftLib">
       <ScopedLibrary key={JSON.stringify([relay.generation, connected.account.login, connected.repository.fullName])}
