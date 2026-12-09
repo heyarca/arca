@@ -15,6 +15,8 @@ import { CommandRegistryContext, extraCommands, imeActive, isPaletteShortcut, ne
 import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
+import { MeetingHandoffContext, type MeetingRunTarget } from "./data/meetingHandoff";
+import { nativeHarnessData } from "./data/harness";
 import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
@@ -404,7 +406,18 @@ function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) 
 
 function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
   const { data, signIn, place, relay, harness, chat, sheet } = props;
-  return <>
+  const [meetingTarget, setMeetingTarget] = useState<MeetingRunTarget | null>(null);
+  const takeMeetingTarget = useCallback(() => setMeetingTarget(null), []);
+  const meetingHandoff = {
+    owner: props.owner,
+    ownerName: props.cloudProfile?.displayName.trim() || (signIn.state.status === "linked" ? signIn.state.identity.name : null),
+    harness: harness ?? nativeHarnessData,
+    open(target: MeetingRunTarget) {
+      setMeetingTarget(target);
+      props.onNavigate("actions");
+    },
+  };
+  return <MeetingHandoffContext.Provider value={meetingHandoff}>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
         <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
@@ -422,9 +435,9 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
               onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />
                 : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
-                  : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
+                  : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
       onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
-  </>;
+  </MeetingHandoffContext.Provider>;
 }

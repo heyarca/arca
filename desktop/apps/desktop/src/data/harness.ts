@@ -90,6 +90,8 @@ export type RunListItem = { run: RunSummary; title: string | null };
 // lastEventId resumes after that sequence, like the SSE Last-Event-ID header;
 // null reads the run from the start and delivers a snapshot.
 export interface HarnessData {
+  /** False for the bundled chat-only daemon, which has no worker run routes. */
+  supportsRuns?: boolean;
   listRuns(): Promise<RunListItem[]>;
   createRun(projectId: string, text: string, idempotencyKey: string): Promise<RunSummary>;
   getRun(runId: string): Promise<RunSummary>;

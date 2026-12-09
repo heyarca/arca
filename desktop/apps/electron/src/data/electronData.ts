@@ -236,7 +236,7 @@ export function electronHarnessData(options: ElectronHarnessOptions): HarnessDat
     return Promise.resolve(stop);
   };
 
-  return { listRuns, createRun, getRun, subscribe, postMessage, stopRun, respondApproval };
+  return { supportsRuns: !options.chatOnly, listRuns, createRun, getRun, subscribe, postMessage, stopRun, respondApproval };
 }
 
 function parseJson<T>(text: string): T | null {

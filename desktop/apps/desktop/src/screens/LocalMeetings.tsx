@@ -26,6 +26,7 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -461,6 +462,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                           </button>
                         )}
                       </small>
+                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} />}
                     </p>
                   );
                 })}
