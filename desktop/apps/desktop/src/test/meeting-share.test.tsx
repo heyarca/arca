@@ -247,3 +247,30 @@ it("shows the inline error, not Settings, when the shell cannot start a connecti
   expect(opened).not.toHaveBeenCalled();
   window.removeEventListener("arca:provider-settings", opened);
 });
+
+it("reads the card again on its own while connecting, so a link that turns active a moment later shows up without refocusing", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>()
+      .mockResolvedValueOnce({ ...fresh, gmail: false, slack: false, recipients: [] })
+      .mockResolvedValueOnce({ ...fresh, gmail: false, slack: false, recipients: [] })
+      .mockResolvedValue({ ...fresh, gmail: true, slack: false });
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const connectGmail = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(connectGmail); });
+    expect(screen.getByRole("status").textContent).toContain("Finish connecting");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(sharing.state).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("Finish connecting in your browser, then come back here.")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("asks a signed-out Mac user to sign in instead of offering Connect buttons that cannot work", async () => {
+  render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [], canConnect: false } as never)} meeting={meeting} />);
+  expect(await screen.findByText("Sign in to Arca to connect Gmail or Slack here.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connect Slack" })).toBeNull();
+});

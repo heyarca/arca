@@ -1138,6 +1138,8 @@ pub(super) async fn state(
         "autoSend": settings.auto_send,
         "gmail": gmail,
         "slack": slack,
+        // Only a signed-in account can start a connection (through the server).
+        "canConnect": s.chat.owner != "local",
     })))
 }
 
@@ -2168,7 +2170,12 @@ mod tests {
         }
         // Every call names the account the daemon belongs to, so a re-linked device is refused.
         for call in calls.lock().unwrap().iter() {
-            assert_eq!(call.3.as_deref(), Some("user-a"), "{} lacks the owner", call.0);
+            assert_eq!(
+                call.3.as_deref(),
+                Some("user-a"),
+                "{} lacks the owner",
+                call.0
+            );
         }
         active.store(false, Ordering::SeqCst);
         cloud.refresh().await;

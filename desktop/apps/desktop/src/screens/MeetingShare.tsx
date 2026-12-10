@@ -46,6 +46,7 @@ const en = {
   connectWaiting: "Finish connecting in your browser, then come back here.",
   connectFailed: "Couldn't start connecting. Check your connection and try again.",
   retry: "Retry",
+  signInToConnect: "Sign in to Arca to connect Gmail or Slack here.",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -73,6 +74,7 @@ const ko: typeof en = {
   connectWaiting: "브라우저에서 연결을 마친 뒤 여기로 돌아오세요.",
   connectFailed: "연결을 시작하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.",
   retry: "다시 시도",
+  signInToConnect: "Arca에 로그인하면 여기서 Gmail이나 Slack을 연결할 수 있어요.",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -80,6 +82,8 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 type CardState = ShareState & {
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: { sharedAt: string; sharedTo: string | null } | null;
+  /** False for the signed-out Mac user: only a signed-in account can start a connection here. */
+  canConnect?: boolean;
 };
 type Approval = ShareApproval & { resendUnknown?: true };
 type Words = typeof en;
@@ -212,12 +216,15 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     });
     return () => { active = false; };
   }, [api, read, reload]);
-  // After the browser step, coming back to the window reads the card again (the daemon picks up the new link).
+  // After the browser step, read the card again on focus and every 3 s for up to 2 minutes,
+  // since the link may turn ACTIVE a moment after the person comes back.
   useEffect(() => {
     if (!connecting) return;
     const again = () => setReload((n) => n + 1);
     window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
+    let tries = 0;
+    const timer = setInterval(() => { if (++tries > 40) clearInterval(timer); else again(); }, 3000);
+    return () => { window.removeEventListener("focus", again); clearInterval(timer); };
   }, [connecting]);
   useEffect(() => { if (state && connecting && state[connecting === "GMAIL" ? "gmail" : "slack"]) setConnecting(null); }, [state, connecting]);
   const shared = state?.shared ?? null;
@@ -271,8 +278,12 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     return (
       <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
         <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
-        <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
-        <div className="meeting-share-actions">{connectButtons(true)}</div>
+        {state.canConnect === false ? (
+          <p className="meeting-share-hint">{words.signInToConnect}</p>
+        ) : (<>
+          <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
+          <div className="meeting-share-actions">{connectButtons(true)}</div>
+        </>)}
         {connecting && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
         {connectError}
         {pdfBlock(null)}
