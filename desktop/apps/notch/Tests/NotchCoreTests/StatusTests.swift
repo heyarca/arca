@@ -90,10 +90,13 @@ final class StatusTests: XCTestCase {
         let snap = snapshot(threads: busy, capture: capture, notes: nil, share: nil, now: now)
         XCTAssertEqual(snap.mood, .listening)
         XCTAssertEqual(snap.capture?.elapsedMs, 65000)
+        XCTAssertNil(snap.capture?.systemAudio)
         let idle = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":true}"#.utf8))
         XCTAssertNil(snapshot(threads: [], capture: idle, notes: nil, share: nil, now: now).capture)
         let asking = rows(#"[{"id":"q","pendingRuntimeRequest":{"kind":"command_approval"}}]"#)
         XCTAssertEqual(snapshot(threads: asking, capture: capture, notes: nil, share: nil, now: now).mood, .needsYou)
+        let micOnly = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"recording","elapsedMs":65000,"sessionId":"x","recoverable":false,"systemAudio":false}"#.utf8))
+        XCTAssertEqual(micOnly.systemAudio, false)
     }
 
     func testNotesWaitForApprovalOnlyUntilApproved() throws {

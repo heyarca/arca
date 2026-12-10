@@ -162,6 +162,9 @@ public struct Capture: Decodable, Equatable, Sendable {
     public var elapsedMs: Double
     /// The meeting this recording becomes: a new id is a new recording.
     public var sessionId: String?
+    /// What the recorder itself started with; false is the microphone-only
+    /// fallback. Older daemons leave it out.
+    public var systemAudio: Bool?
     public var recording: Bool { phase == "recording" || phase == "paused" }
 }
 
