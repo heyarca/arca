@@ -274,3 +274,30 @@ it("asks a signed-out Mac user to sign in instead of offering Connect buttons th
   expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Connect Slack" })).toBeNull();
 });
+
+it.each(["gmail", "slack"])("offers no Connect for the other app to a signed-out Mac user with only %s linked", async (active) => {
+  render(<MeetingShareCard api={api({ ...fresh, canConnect: false, gmail: active === "gmail", slack: active === "slack" } as never)} meeting={meeting} openLink={vi.fn()} />);
+  await screen.findByRole("heading", { name: labels.meetingShareTitle });
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+});
+
+it("drops an older read that lands after a newer one, so a finished connection is not undone", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    let old!: (s: ShareState) => void;
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockReturnValueOnce(new Promise((resolve) => { old = resolve; })).mockResolvedValue(fresh);
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const button = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(button); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByLabelText(labels.meetingShareSummary)).toBeTruthy();
+    await act(async () => { old(off); });
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+    expect(screen.getByLabelText(labels.meetingShareSummary)).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});

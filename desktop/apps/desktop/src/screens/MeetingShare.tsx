@@ -196,13 +196,17 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
   const offered = useRef(new Set<string>());
   const slackOffered = useRef(false);
+  /** Only the newest read may update the card: an older reply that lands late is dropped. */
+  const latestRead = useRef(0);
   const read = useCallback(async () => {
+    const ticket = ++latestRead.current;
     try {
       const next: CardState = await api.state(meeting.id);
+      if (ticket !== latestRead.current) return undefined;
       setState(next);
       setLoadFailed(false);
       return next;
-    } catch { setLoadFailed(true); return undefined; }
+    } catch { if (ticket === latestRead.current) setLoadFailed(true); return undefined; }
   }, [api, meeting.id]);
   useEffect(() => {
     let active = true;
@@ -423,10 +427,10 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
             </div>
           )}
         </div>
-      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>}
+      ) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
+        : null) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
       {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}
