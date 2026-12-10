@@ -112,6 +112,34 @@ it("routes note corrections, roster corrections and due edits to their own endpo
   expect(request.mock.calls.every(([, init]) => init?.method === "POST")).toBe(true);
 });
 
+it("passes the recorder's source state and live projection through the status poll", async () => {
+  const live = { active: true, lines: [{ channel: "mic", startMs: 0, endMs: 12000, text: "hello" }], provisional: [] };
+  const request = vi.fn(async () => Response.json({
+    phase: "recording", elapsedMs: 12500, sessionId: "a", recoverable: false, systemAudio: false, live,
+  }));
+  const capture = localCapture(new DaemonClient({ baseUrl: "http://localhost", fetch: request }), () => 1);
+  const seen: unknown[] = [];
+  const leave = await capture.subscribe((state) => seen.push(state));
+  await capture.status();
+  leave();
+  expect(seen[0]).toMatchObject({ systemAudio: false, live });
+});
+
+it("reads and saves the per-recording draft with the typed-notes opt-in", async () => {
+  const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_url, init) =>
+    init?.method === "POST"
+      ? Response.json({ text: JSON.parse(String(init.body)).text, includeInNotes: false, updatedAt: 5 })
+      : Response.json({ text: "", includeInNotes: false, updatedAt: null }));
+  const meetings = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request }));
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  await expect(meetings.draft!.read(id)).resolves.toEqual({ text: "", includeInNotes: false, updatedAt: null });
+  await expect(meetings.draft!.save(id, "first recording", true)).resolves.toEqual({ text: "first recording", includeInNotes: false, updatedAt: 5 });
+  expect(request.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
+    ["/p/v3/meetings/" + id + "/draft", "GET", undefined],
+    ["/p/v3/meetings/" + id + "/draft", "POST", JSON.stringify({ text: "first recording", includeInNotes: true })],
+  ]);
+});
+
 it("sends speaker edits and reruns through the private meeting routes", async () => {
   const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({ status: "noVoices" }));
   const meetings = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request }));

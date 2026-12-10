@@ -20,7 +20,10 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingModel } from "../data/localMeetings";
+import type { RecordingController, RecordingStatus } from "../data/recording";
 import { canSelectAutomatically } from "../data/modelFilter";
+import { LiveCaptureCard, LiveCaptureStage, activeCapture } from "./LiveCapture";
+import { MeetingDraftEditor } from "../components/MeetingDraft";
 
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -166,7 +169,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
     </div>
   );
 }
-type RecordingPage = { kind: "recording"; id: string } | { kind: "people" | "projects"; name: string };
+type RecordingPage = { kind: "recording"; id: string } | { kind: "live" } | { kind: "people" | "projects"; name: string };
 
 export function LocalLibrary({
   api,
@@ -175,6 +178,8 @@ export function LocalLibrary({
   data,
   initial = null,
   onOpenPerson,
+  recording,
+  recordingControl,
 }: {
   api: LocalMeetings;
   data: NoteData;
@@ -183,6 +188,9 @@ export function LocalLibrary({
   query: string;
   initial?: string | null;
   onOpenPerson?: (personId: string, meetingId: string) => void;
+  /** The shell's one capture subscription; the live entry rides on it without a second poll. */
+  recording?: RecordingStatus;
+  recordingControl?: RecordingController;
 }) {
   const { t, lang } = useLanguage();
   const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
@@ -217,10 +225,12 @@ export function LocalLibrary({
   const id = page?.kind === "recording" ? page.id : undefined;
   const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
   const select = (id: string) => navigate([{ kind: "recording", id }]);
+  const live = activeCapture(recording);
   return (
     <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
         {chrome}
+        {live && <LiveCaptureCard recording={live} current={page?.kind === "live"} onOpen={() => open({ kind: "live" })} />}
         <label className="button meeting-import">
           {t("meetingImport")}
           <input
@@ -262,9 +272,11 @@ export function LocalLibrary({
       </aside>
       <section className="swiftLib-detail">
         {history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
-        {id ? (
+        {page?.kind === "live" && live ? (
+            <LiveCaptureStage key={live.sessionId} api={api} recording={live} control={recordingControl} />
+          ) : id ? (
             <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} onOpenPerson={onOpenPerson} />
-          ) : page && page.kind !== "recording" ? (
+          ) : page && page.kind !== "recording" && page.kind !== "live" ? (
             <article className="meeting-document">
               <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
               <h2>{page.name}</h2>
@@ -403,7 +415,14 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {speakers.dialog}
         </section>
       ) : (
-        notes && (
+        <>
+          {api.draft && (
+            <section className="swiftLib-card meeting-draft-card">
+              <h3>{t("meetingDraftTitle")}</h3>
+              <MeetingDraftEditor draft={api.draft} meetingId={m.id} />
+            </section>
+          )}
+          {notes && (
           <>
             <div className="meeting-correction-row">
               <MeetingNoteCorrection api={api} detail={value} />
@@ -495,7 +514,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               </section>
             ))}
           </>
-        )
+          )}
+        </>
       )}
     </article>}
     </RecordingDetailTools>

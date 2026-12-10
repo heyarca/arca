@@ -97,6 +97,8 @@ export type RecordingAudioCleanup = {
   removed: number; failed: number; bytesFreed: number;
   entries: { id: string; title: string | null; outcome: "removed" | "failed"; bytes: number }[];
 };
+/** The person's Markdown typed beside a recording, attached to that capture by owner and ID. */
+export interface MeetingDraft { text: string; includeInNotes: boolean; updatedAt: number | null; }
 export type LocalMeetingAudio = {
   /** Private Electron stream. This URL does not refer to a file path on the device. */
   url: string;
@@ -117,6 +119,12 @@ export interface LocalMeetings {
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
   /** Side-effect-free note and transcript read for the row context menu. */
   recordingText?(id: string): Promise<RecordingText>;
+  /** Typed notes for this recording, local-only (GET/POST /v3/meetings/{id}/draft). */
+  draft?: {
+    read(id: string): Promise<MeetingDraft>;
+    /** Empty text clears the draft; `includeInNotes` opts this recording's notes into note generation. */
+    save(id: string, text: string, includeInNotes: boolean): Promise<MeetingDraft>;
+  };
   saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;
   import(file: File): Promise<string>;

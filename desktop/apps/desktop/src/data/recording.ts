@@ -6,15 +6,26 @@ import type { StringKey } from "../strings/catalog";
 
 export type { RecordingError, RecordingStatus };
 export type RecordingPhase = RecordingStatus["phase"];
+/** One recognized live line; the wire fields of the capture service's projection. */
+export interface LiveLine { channel: string; startMs: number; endMs: number; text: string; }
+/** Display-only speech recognition while a recording runs; never part of the saved transcript. */
+export interface LiveTranscript { active: boolean; lines: LiveLine[]; provisional: LiveLine[]; }
+/** Capture status with the source and live-text fields the local capture service reports. */
+export type LiveRecordingStatus = RecordingStatus & {
+  /** False is the recorder's microphone-only fallback; present only while a recording is active. */
+  systemAudio?: boolean;
+  /** The live projection, or null before the first recognized window and after the recording ends. */
+  live?: LiveTranscript | null;
+};
 
 export interface RecordingData {
-  status(): Promise<RecordingStatus>;
+  status(): Promise<LiveRecordingStatus>;
   start(includeSystemAudio: boolean): Promise<RecordingStatus>;
   pause(): Promise<RecordingStatus>;
   resume(): Promise<RecordingStatus>;
   stop(): Promise<string | null>;
   recover(): Promise<string>;
-  subscribe(onChange: (state: RecordingStatus) => void): Promise<() => void>;
+  subscribe(onChange: (state: LiveRecordingStatus) => void): Promise<() => void>;
 }
 
 async function unwrap<T>(promise: Promise<{ status: "ok"; data: T } | { status: "error"; error: RecordingError }>): Promise<T> {
@@ -47,8 +58,14 @@ export function recordingIssue(error: unknown): StringKey | null {
   }
 }
 
+/** True when the live projection and reported sources are identical, so a poll can be dropped. */
+function sameLive(previous: LiveRecordingStatus, next: LiveRecordingStatus): boolean {
+  return previous.systemAudio === next.systemAudio
+    && JSON.stringify(previous.live ?? null) === JSON.stringify(next.live ?? null);
+}
+
 export function useRecording(data: RecordingData = recordingData, ownerGeneration?: number) {
-  const [state, setState] = useState<RecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
+  const [state, setState] = useState<LiveRecordingStatus>({ phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 });
   const [issue, setIssue] = useState<StringKey | null>(null);
   const [pending, setPending] = useState<{ request: number; generation: number | undefined } | null>(null);
   const busy = pending !== null && (ownerGeneration === undefined || pending.generation === ownerGeneration);
@@ -63,14 +80,14 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
     // the first event and must never overwrite one.
     let received = false;
     let unsubscribe: (() => void) | undefined;
-    const accept = (payload: RecordingStatus) => {
+    const accept = (payload: LiveRecordingStatus) => {
       if (ownerGeneration !== undefined && payload.generation !== ownerGeneration) return false;
       if (payload.generation < generation.current) return false;
       generation.current = payload.generation;
       if (current) setState(previous =>
         previous.phase === payload.phase && previous.elapsedMs === payload.elapsedMs &&
         previous.sessionId === payload.sessionId && previous.recoverable === payload.recoverable &&
-        previous.generation === payload.generation ? previous : payload);
+        previous.generation === payload.generation && sameLive(previous, payload) ? previous : payload);
       return current;
     };
     void data.subscribe((change) => {
@@ -123,3 +140,5 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
     recover: async () => { await run(data.recover); },
   };
 }
+
+export type RecordingController = ReturnType<typeof useRecording>;

@@ -87,6 +87,7 @@ pub(super) async fn read(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SaveDraft {
     text: String,
     #[serde(default)]

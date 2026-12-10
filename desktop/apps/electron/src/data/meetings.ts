@@ -1,4 +1,4 @@
-import type { RecordingData, RecordingStatus } from "../../../desktop/src/data/recording";
+import type { LiveRecordingStatus, RecordingData } from "../../../desktop/src/data/recording";
 import type { LocalMeetingAudio, LocalMeetings } from "../../../desktop/src/data/localMeetings";
 import type { DaemonClient } from "./daemon";
 
@@ -28,6 +28,11 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
     } } : {}),
     recordingText: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/recording-text"),
+    draft: {
+      read: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/draft"),
+      save: (id, text, includeInNotes) =>
+        client.json("POST", base + "/" + encodeURIComponent(id) + "/draft", { text, includeInNotes }),
+    },
     saveTranscript,
     deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
     retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
@@ -70,7 +75,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
   const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : choice());
-  const listeners = new Set<(state: RecordingStatus) => void>();
+  const listeners = new Set<(state: LiveRecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let idle = true;
   function schedule(immediate = false) {
@@ -83,7 +88,7 @@ export function localCapture(client: DaemonClient, generation: () => number, mic
   const onVisibility = () => schedule(true);
   async function state(action: string) {
     const epoch = generation();
-    const value = { ...(await call<Omit<RecordingStatus, "generation">>(action)), generation: epoch };
+    const value = { ...(await call<Omit<LiveRecordingStatus, "generation">>(action)), generation: epoch };
     if (epoch === generation()) {
       idle = value.phase === "idle";
       for (const listen of listeners) listen(value);
