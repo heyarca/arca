@@ -15,8 +15,8 @@ it("names a Claude model the way a person says it and leaves unknown models alon
 });
 
 it("reads bullets as lines and old prose as sentences", () => {
-  expect(summaryLines("- One\n- Two")).toEqual({ lines: ["One", "Two"], bulleted: true });
-  expect(summaryLines("First. Second! Third?")).toEqual({ lines: ["First.", "Second!", "Third?"], bulleted: false });
+  expect(summaryLines("- One\n- Two")).toEqual({ lines: ["One", "Two"], bulleted: true, rows: ["- One", "- Two"] });
+  expect(summaryLines("First. Second! Third?")).toEqual({ lines: ["First.", "Second!", "Third?"], bulleted: false, rows: [] });
 });
 
 it("shows five bullets and the full text only after Show more", () => {
@@ -72,4 +72,15 @@ it("cuts a long structured summary by height and offers Show more", () => {
   } finally {
     if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scroll); else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
   }
+});
+
+it("keeps a numbered summary an ordered list, in the short view and after Show more", () => {
+  const text = Array.from({ length: 7 }, (_, i) => `${i + 1}. Step ${i + 1}`).join("\n");
+  const { container } = render(<LanguageProvider><MeetingSummary data={data} text={text} /></LanguageProvider>);
+  expect(container.querySelector("ol")).toBeTruthy();
+  expect(container.querySelector("ul")).toBeNull();
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  fireEvent.click(screen.getByRole("button", { name: labels.memoryShowMore }));
+  expect(container.querySelector("ol")).toBeTruthy();
+  expect(container.querySelector("ul")).toBeNull();
 });

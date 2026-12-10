@@ -188,17 +188,35 @@ it("connects Gmail from an unconnected card: the daemon starts it, the browser o
   expect(sharing.state).toHaveBeenCalledTimes(2);
 });
 
-it("opens Settings → connections when the server could not start connecting, never a dead end", async () => {
+it("shows an inline error with Retry when connecting could not start, and never opens Settings", async () => {
   const opened = vi.fn();
   window.addEventListener("arca:provider-settings", opened);
   const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
-  sharing.connect = vi.fn().mockRejectedValue(new Error("no"));
-  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn()} />);
-  const button = await screen.findByRole("button", { name: "Connect Slack" });
-  await act(async () => { fireEvent.click(button); });
-  expect(opened).toHaveBeenCalledOnce();
+  sharing.connect = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue({ url: "https://connect.example/slack" });
+  const openLink = vi.fn().mockResolvedValue(undefined);
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={openLink} />);
+  const slackButton = await screen.findByRole("button", { name: "Connect Slack" });
+  await act(async () => { fireEvent.click(slackButton); });
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't start connecting");
   expect(screen.queryByText("Finish connecting in your browser, then come back here.")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
+  expect(sharing.connect).toHaveBeenCalledTimes(2);
+  expect(openLink).toHaveBeenCalledWith("https://connect.example/slack");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(opened).not.toHaveBeenCalled();
   window.removeEventListener("arca:provider-settings", opened);
+});
+
+it("keeps waiting after connecting Gmail until Gmail itself is connected, even if Slack already is", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: true });
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const connectButton = await screen.findByRole("button", { name: "Connect" });
+  await act(async () => { fireEvent.click(connectButton); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  // Slack was already connected; the card still reads again on each focus until Gmail shows up.
+  expect(sharing.state).toHaveBeenCalledTimes(3);
 });
 
 it("keeps a recipient the person removed when the card is read again after connecting Slack, and adds only what is new", async () => {
@@ -220,11 +238,12 @@ it("keeps a recipient the person removed when the card is read again after conne
   expect(screen.getByText("new@example.com")).toBeTruthy();
 });
 
-it("falls back to the connections screen when the shell cannot start a connection itself", async () => {
+it("shows the inline error, not Settings, when the shell cannot start a connection itself", async () => {
   const opened = vi.fn();
   window.addEventListener("arca:provider-settings", opened);
   render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [] })} meeting={meeting} />);
   fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
-  expect(opened).toHaveBeenCalledOnce();
+  expect((await screen.findByRole("alert")).textContent).toContain("Couldn't start connecting");
+  expect(opened).not.toHaveBeenCalled();
   window.removeEventListener("arca:provider-settings", opened);
 });

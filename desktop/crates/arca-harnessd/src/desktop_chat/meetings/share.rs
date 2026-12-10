@@ -245,6 +245,7 @@ impl Share {
         }
         Self::new(Arc::new(Cloud::new(
             ARCA_CLOUD,
+            owner,
             Box::new(arca_relay_link::device_credential),
         )))
     }
@@ -498,6 +499,9 @@ async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
 /// is read or copied, and no other account's links are reachable.
 struct Cloud {
     base: String,
+    /// The account this daemon was started for; the server refuses calls once the device is
+    /// linked to a different account.
+    owner: String,
     /// The device sign-in the shell keeps fresh in the daemon; None while signed out.
     token: Box<dyn Fn() -> Option<String> + Send + Sync>,
     http: reqwest::Client,
@@ -507,9 +511,10 @@ struct Cloud {
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
-    fn new(base: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
+    fn new(base: &str, owner: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
         Self {
             base: base.into(),
+            owner: owner.into(),
             token,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(60))
@@ -525,7 +530,9 @@ impl Cloud {
         request: reqwest::RequestBuilder,
     ) -> std::result::Result<reqwest::RequestBuilder, ToolError> {
         let token = (self.token)().ok_or_else(|| ToolError::not_sent("sign in to Arca first"))?;
-        Ok(request.header("x-arca-device", token))
+        Ok(request
+            .header("x-arca-device", token)
+            .header("x-arca-expected-owner", &self.owner))
     }
     async fn json(
         &self,
@@ -791,10 +798,13 @@ fn matching_events(
     (None, suggestion)
 }
 
+/// `preselect` is false for a signed-in account: the calendar read here is the Mac's, not
+/// necessarily that account's, so even a matching event is only a suggestion the user must tick.
 fn attendees(
     items: &[arca_connectors::Item],
     end: i64,
     duration: i64,
+    preselect: bool,
 ) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let emails = |item: &arca_connectors::Item| -> Vec<String> {
         normalized(
@@ -806,6 +816,11 @@ fn attendees(
         )
     };
     let (matched, suggestion) = matching_events(items, end, duration);
+    let (matched, suggestion) = if preselect {
+        (matched, suggestion)
+    } else {
+        (None, matched.or(suggestion))
+    };
     (
         matched.map(emails).unwrap_or_default(),
         suggestion
@@ -1097,7 +1112,13 @@ pub(super) async fn state(
         recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
             let items = tools.calendar().await;
-            let (matched, suggested) = attendees(&items, m.created_at, m.duration_ms as i64);
+            let (matched, suggested) = attendees(
+                &items,
+                m.created_at,
+                m.duration_ms as i64,
+                // Only the signed-out Mac user's own calendar is trusted to pick people.
+                s.chat.owner == "local",
+            );
             recipients.extend(matched);
             suggestion = suggested.and_then(|(title, emails)| {
                 let emails: Vec<_> = emails
@@ -1648,16 +1669,28 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_in_account_never_preselects_calendar_attendees_only_suggests_them() {
+        let (end, duration) = (3_500_000, 2_000_000);
+        let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
+        let (picked, suggested) = attendees(&[close], end, duration, false);
+        assert!(picked.is_empty());
+        assert_eq!(
+            suggested,
+            Some(("Sync".to_owned(), vec!["guest@example.com".to_owned()]))
+        );
+    }
+
+    #[test]
     fn attendees_are_preselected_only_for_one_close_matching_event() {
         // Recording ran [1_500_000, 3_500_000].
         let (end, duration) = (3_500_000, 2_000_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration);
+        let (picked, suggested) = attendees(&[close], end, duration, true);
         assert_eq!(picked, vec!["guest@example.com"]);
         assert!(suggested.is_none());
         // One overlapping event, but it runs an hour past the recording.
         let long = event(1_500_000, 7_200_000, &["late@example.com"]);
-        let (picked, suggested) = attendees(&[long], end, duration);
+        let (picked, suggested) = attendees(&[long], end, duration, true);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1666,12 +1699,12 @@ mod tests {
         // Two overlapping events: suggest the larger overlap, select nobody.
         let a = event(1_000_000, 4_000_000, &["a@example.com"]);
         let b = event(3_000_000, 6_000_000, &["b@example.com"]);
-        let (picked, suggested) = attendees(&[b, a], end, duration);
+        let (picked, suggested) = attendees(&[b, a], end, duration, true);
         assert!(picked.is_empty());
         assert_eq!(suggested.unwrap().1, vec!["a@example.com".to_owned()]);
         // Nothing overlapping: nothing at all.
         let far = event(10_000_000, 11_000_000, &["far@example.com"]);
-        assert_eq!(attendees(&[far], end, duration), (vec![], None));
+        assert_eq!(attendees(&[far], end, duration, true), (vec![], None));
     }
 
     #[test]
@@ -1679,16 +1712,16 @@ mod tests {
         // 12/4: booked 23:30-24:00, the guest ran late, recorded 23:51-24:00 (9 minutes).
         let (slot, min) = (1_796_394_600_000_i64, 60_000);
         let booked = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981);
+        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981, true);
         assert_eq!(picked, vec!["brian@heybaro.com"]);
         assert!(suggested.is_none());
         // A recording that runs well past its slot is another meeting: suggest only.
         let early = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min);
+        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min, true);
         assert!(picked.is_empty());
         // A short recording early in a long block is not that block's meeting.
         let block = event(slot, slot + 4 * 60 * min, &["team@example.com"]);
-        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min);
+        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min, true);
         assert!(picked.is_empty());
     }
 
@@ -2010,7 +2043,7 @@ mod tests {
     }
 
     /// What the stand-in server saw: operation, device sign-in header, body.
-    type Calls = Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>;
+    type Calls = Arc<std::sync::Mutex<Vec<(String, Option<String>, Value, Option<String>)>>>;
     /// A stand-in for Arca's connector route that records what the daemon sent.
     async fn cloud_server(calls: Calls, active: Arc<std::sync::atomic::AtomicBool>) -> String {
         use axum::http::HeaderMap;
@@ -2022,7 +2055,14 @@ mod tests {
                     .get("x-arca-device")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned);
-                calls.lock().unwrap().push((path.to_owned(), device, body));
+                let owner = headers
+                    .get("x-arca-expected-owner")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                calls
+                    .lock()
+                    .unwrap()
+                    .push((path.to_owned(), device, body, owner));
             }
         };
         let (n1, n2, n3, n4) = (
@@ -2083,7 +2123,7 @@ mod tests {
         let base = cloud_server(calls.clone(), active.clone()).await;
         let token = Arc::new(std::sync::Mutex::new(Some("d1.dev.sig".to_owned())));
         let t = token.clone();
-        let cloud = Cloud::new(&base, Box::new(move || t.lock().unwrap().clone()));
+        let cloud = Cloud::new(&base, "user-a", Box::new(move || t.lock().unwrap().clone()));
         // Nothing is connected until the server has been asked; only ACTIVE accounts count.
         assert!(!cloud.connected("GMAIL"));
         cloud.refresh().await;
@@ -2126,6 +2166,10 @@ mod tests {
             assert_eq!(link.1.as_deref(), Some("d1.dev.sig"));
             assert_eq!(link.2, json!({"auth_config_id":"ac_1"}));
         }
+        // Every call names the account the daemon belongs to, so a re-linked device is refused.
+        for call in calls.lock().unwrap().iter() {
+            assert_eq!(call.3.as_deref(), Some("user-a"), "{} lacks the owner", call.0);
+        }
         active.store(false, Ordering::SeqCst);
         cloud.refresh().await;
         assert!(!cloud.connected("GMAIL"), "a pending link is not connected");
@@ -2145,7 +2189,11 @@ mod tests {
 
     #[tokio::test]
     async fn connecting_without_the_server_fails_so_the_card_can_open_settings() {
-        let cloud = Cloud::new("http://127.0.0.1:9", Box::new(|| Some("d1.dev.sig".into())));
+        let cloud = Cloud::new(
+            "http://127.0.0.1:9",
+            "user-a",
+            Box::new(|| Some("d1.dev.sig".into())),
+        );
         assert!(cloud.connect("GMAIL").await.is_err());
         cloud.refresh().await;
         assert!(!cloud.connected("GMAIL"));

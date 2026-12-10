@@ -11,7 +11,7 @@ const TOOLS = new Set([
 const EMAIL_ATTACHMENT_TOOLS = new Set(["GMAIL_SEND_EMAIL", "GMAIL_REPLY_TO_THREAD"]);
 
 type Deps = {
-  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null } | Response>;
+  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null; owner?: string | null } | Response>;
   inviteEmail(req: Request): string | null;
   apiKey(): string | undefined;
   meter(email: string): Promise<Response | null>;
@@ -32,6 +32,9 @@ export function createConnectorHandler(deps: Deps) {
     if (identity instanceof Response) return identity;
     const email = realEmail(identity.sessionEmail) ?? realEmail(identity.deviceEmail) ?? realEmail(deps.inviteEmail(req));
     if (!email) return error("connector_sign_in_required", 401);
+    // A daemon says whose account it was started for; a device since linked to another account must not act for it.
+    const expected = req.headers.get("x-arca-expected-owner");
+    if (expected !== null && expected !== (identity.owner ?? null)) return error("connector_owner_mismatch", 403);
 
     const op = path.join("/");
     const tool = path.length === 3 && path[0] === "tools" && path[1] === "execute" && TOOLS.has(path[2]) ? path[2] : null;

@@ -5,14 +5,7 @@ import { formatBytes, pdfName } from "../data/meetingPdf";
 import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
-import { requestSettingsSection } from "../data/settingsNav";
 import "../styles/meeting-share.css";
-
-/** When the server cannot start a connection from here (offline, signed out, older shell): Settings → Memory, never a dead end. */
-function openConnections() {
-  requestSettingsSection("memory");
-  window.dispatchEvent(new Event("arca:provider-settings"));
-}
 
 /** The text that goes out, built from the notes; the user edits it before approving. */
 export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate) {
@@ -51,6 +44,8 @@ const en = {
   connectGmail: "Connect Gmail",
   connectSlack: "Connect Slack",
   connectWaiting: "Finish connecting in your browser, then come back here.",
+  connectFailed: "Couldn't start connecting. Check your connection and try again.",
+  retry: "Retry",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -76,6 +71,8 @@ const ko: typeof en = {
   connectGmail: "Gmail 연결하기",
   connectSlack: "Slack 연결하기",
   connectWaiting: "브라우저에서 연결을 마친 뒤 여기로 돌아오세요.",
+  connectFailed: "연결을 시작하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.",
+  retry: "다시 시도",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -187,7 +184,9 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [connecting, setConnecting] = useState(false);
+  /** The app being connected in the browser (the card waits for that one), and the one that could not be started. */
+  const [connecting, setConnecting] = useState<"GMAIL" | "SLACK" | null>(null);
+  const [connectFailed, setConnectFailed] = useState<"GMAIL" | "SLACK" | null>(null);
   /** Bumped when the window regains focus after connecting, so the card reads its state again. */
   const [reload, setReload] = useState(0);
   /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
@@ -220,7 +219,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
   }, [connecting]);
-  useEffect(() => { if (state && (state.gmail || state.slack)) setConnecting(false); }, [state]);
+  useEffect(() => { if (state && connecting && state[connecting === "GMAIL" ? "gmail" : "slack"]) setConnecting(null); }, [state, connecting]);
   const shared = state?.shared ?? null;
   const deliveries = shared ? [...shared.emails, ...(shared.slack ? [shared.slack] : [])] : [];
   const sending = deliveries.some(pending);
@@ -242,10 +241,17 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   );
   /** Connects one app for this account: the server (through the daemon) starts it, the browser finishes it. */
   async function connect(toolkit: "GMAIL" | "SLACK") {
-    if (!api.connect || !openLink) { openConnections(); return; }
-    setConnecting(false);
-    try { await openLink((await api.connect(toolkit)).url); setConnecting(true); } catch { openConnections(); }
+    setConnecting(null); setConnectFailed(null);
+    // No fallback to Settings: the Mac's own local links must never stand in for this account's.
+    try {
+      if (!api.connect || !openLink) throw new Error("connecting is not available");
+      await openLink((await api.connect(toolkit)).url);
+      setConnecting(toolkit);
+    } catch { setConnectFailed(toolkit); }
   }
+  const connectError = connectFailed && (
+    <p role="alert" className="meeting-share-hint">{words.connectFailed} <button type="button" className="text-button" onClick={() => void connect(connectFailed)}>{words.retry}</button></p>
+  );
   const connectButtons = (primary: boolean) => (<>
     <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
     <button type="button" className="button" onClick={() => void connect("SLACK")}>{words.connectSlack}</button>
@@ -268,6 +274,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
         <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
         <div className="meeting-share-actions">{connectButtons(true)}</div>
         {connecting && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
+        {connectError}
         {pdfBlock(null)}
       </section>
     );
@@ -409,6 +416,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
         : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
+      {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}
