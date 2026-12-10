@@ -144,9 +144,15 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true, talkTurn: true }, undefined, callbacks),
     chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  // One mode: Arca plans inline when it helps and then does the work (Min 12/01: no separate Plan mode).
-  // Plan mode is opt-in per message (⇧Tab); Arca still plans inline on its own when it helps.
-  const [planMode, setPlanMode] = useState(false);
+  const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
+  const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
+  // Restore the thread's mode as soon as its message preview is visible. An explicit
+  // composer choice applies to this draft only and survives a late detail response.
+  const [planChoice, setPlanChoice] = useState<{ scope: string; enabled: boolean } | null>(null);
+  const recordedMode = (chat.detail?.id === chat.selectedId ? chat.detail : selected)?.interactionMode;
+  const planMode = planChoice?.scope === draftScope ? planChoice.enabled : recordedMode === "plan";
+  const togglePlanMode = () => setPlanChoice({ scope: draftScope, enabled: !planMode });
+  useEffect(() => { setPlanChoice(choice => choice?.scope === draftScope ? choice : null); }, [draftScope]);
   // `/clear`: the next message starts a fresh agent session without the earlier conversation.
   const [freshNext, setFreshNext] = useState(false);
   const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}), ...(isMain ? { captain: true } : {}) });
@@ -154,7 +160,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   // Files waiting for the next message: picked, pasted (⌘V) or dropped anywhere on the chat. Each
   // owner and thread (a new chat: its project and workspace) keeps its own, so a switch never
   // carries files into another conversation.
-  const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
   const [draftStore] = useState(createDrafts);
   useEffect(() => {
     window.addEventListener("pagehide", draftStore.flush);
@@ -262,10 +267,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   }, [restore, data.revertStatus, chat.selectedId, refresh, viewGeneration, seedDraft, draftStore, draftScope]);
   function showDiff(id: string, run: string | null) { setMdFile(null); setPreview(null); setDiffPanel({ thread: id, run }); }
   const showMarkdown = useCallback((path: string) => { setDiffPanel(null); setMdFile(path); }, []);
-  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setPlanMode(false); setFreshNext(false); setFiles(null); setPrPanel(null); }, [owner, chat.selectedId, chat.target.projectId]);
-  // A thread left in Plan mode opens in it.
-  const openMode = chat.detail?.id === chat.selectedId ? chat.detail?.interactionMode : undefined;
-  useEffect(() => { if (openMode === "plan") setPlanMode(true); }, [openMode, chat.selectedId]);
+  useEffect(() => { setMdFile(null); setPreview(null); setDiffPanel(null); setRestore(null); setFreshNext(false); setFiles(null); setPrPanel(null); }, [owner, chat.selectedId, chat.target.projectId]);
   // ⌘J toggles the terminal (T3); never in the read-only Briefings thread.
   useEffect(() => {
     if (briefing) return;
@@ -364,7 +366,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   } else if (pendingId && workingSince) {
     live = [...live, { id: pendingId, role: "assistant", markdown: smooth, createdAt: workingSince }];
   }
-  const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
   // The pinned main chat is the captain: it sees the other threads and proposes splits.
   const isMain = Boolean(selected && isMainThread(selected)) || Boolean(chat.detail && chat.detail.id === chat.selectedId && isMainThread(chat.detail));
   const threadMap = useThreadMap(data, !briefing);
@@ -724,7 +725,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.asks?.length && data.actOnAsk ? <AskChecklist key={chat.selectedId} asks={chat.detail.asks}
           act={async (askId, action) => { const id = chat.selectedId!; await data.actOnAsk!(id, askId, action); await chat.refresh(id).catch(() => {}); }} /> : null}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
-          history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={() => setPlanMode(on => !on)}
+          history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={togglePlanMode}
           onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
           onDetachedDraft={text => {
             const current = draftStore.get(draftScope);
@@ -734,7 +735,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
-            <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={() => setPlanMode(on => !on)}>{t("planMode")}</button></>}
+            <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={togglePlanMode}>{t("planMode")}</button></>}
           trailing={<>
             <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />
             {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
