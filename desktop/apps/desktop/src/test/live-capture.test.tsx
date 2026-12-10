@@ -54,12 +54,15 @@ function library(overrides: Partial<Parameters<typeof LocalLibrary>[0]> & { api:
 it("warns that only the microphone is captured while the recording runs", async () => {
   const api = apiWith([]);
   const { props, view } = library({ api, recording: liveStatus({ systemAudio: false }) });
-  expect(await screen.findByText(labels.recordErrorSystemAudio)).toBeTruthy();
+  expect(await screen.findByText(labels.libraryUiMicOnly)).toBeTruthy();
   expect(screen.getByText(labels.libraryUiRecordingNow)).toBeTruthy();
   // The real source state also survives reopening: the status still carries it.
   view.rerender(<LocalLibrary {...props} recording={liveStatus({ systemAudio: false, elapsedMs: 95000 })} />);
+  expect(screen.getByText(labels.libraryUiMicOnly)).toBeTruthy();
+  fireEvent.click(screen.getByText(labels.libraryUiRecordingNow));
   expect(screen.getByText(labels.recordErrorSystemAudio)).toBeTruthy();
   view.rerender(<LocalLibrary {...props} recording={liveStatus({ systemAudio: true })} />);
+  expect(screen.queryByText(labels.libraryUiMicOnly)).toBeNull();
   expect(screen.queryByText(labels.recordErrorSystemAudio)).toBeNull();
 });
 

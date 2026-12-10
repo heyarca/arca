@@ -402,6 +402,7 @@
   "libraryUiPickRecording": "Pick a recording or start a new one",
   "libraryUiShortcutHint": "Press ⇧⌘N to start recording.",
   "libraryUiRecordingNow": "Recording now",
+  "libraryUiMicOnly": "Mic only",
   "libraryUiLiveTranscript": "Live transcript",
   "libraryUiLiveWaiting": "Speech will appear here as Arca hears it.",
   "libraryUiLiveIdle": "Live text is paused.",

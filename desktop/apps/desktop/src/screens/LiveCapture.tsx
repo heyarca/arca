@@ -39,7 +39,7 @@ export function LiveCaptureCard({ recording, current, onOpen }: {
         </span>
       </button>
       {recording.systemAudio === false &&
-        <p className="meeting-live-warning" role="status">{t("recordErrorSystemAudio")}</p>}
+        <p className="meeting-live-warning" role="status">{t("libraryUiMicOnly")}</p>}
     </div>
   );
 }
