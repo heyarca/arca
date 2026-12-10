@@ -71,7 +71,12 @@
 .todo-menu { position: absolute; z-index: 3; inset-inline-end: 8px; top: calc(100% - 14px); display: grid; min-width: 168px; padding: 6px; border-radius: 16px; background: var(--surface2); box-shadow: 0 8px 28px rgb(0 0 0 / 18%), 0 0 0 1px var(--line); animation: todo-pop .16s cubic-bezier(.3, 1.3, .5, 1); transform-origin: top right; }
 .todo-menu button { padding: 10px 12px; border: 0; background: none; border-radius: 10px; text-align: start; font: 500 14px/20px var(--font); color: var(--ink); cursor: pointer; }
 .todo-menu button:hover { background: var(--surface); }
+.todo-menu button[data-tone="danger"] { color: var(--o1); }
 .todo-row-inner:has(.todo-menu) { overflow: visible; }
+.todo-row[data-kind="done"] .todo-row-inner { opacity: .75; }
+.todo-reopen { flex: 0 0 auto; border: 0; background: none; padding: 8px 14px; border-radius: 12px; color: var(--link); font: 600 14px/20px var(--font); cursor: pointer; }
+.todo-reopen:hover { background: var(--surface); }
+.todo-reopen:disabled { opacity: .5; cursor: default; }
 
 @media (prefers-reduced-motion: no-preference) {
   .todo-ring { animation: none; }

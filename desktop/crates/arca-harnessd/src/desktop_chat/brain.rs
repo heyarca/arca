@@ -845,8 +845,16 @@ TURN>>>"#,
             projects.retain(|e| said.as_deref().is_some_and(|t| says(t, &e.display_name)));
         }
         let projects: Vec<String> = projects.into_iter().map(|e| e.id).collect();
+        // A to-do typed in Actions; the Actions screen offers discard and
+        // reopen only for these.
+        let todo = self
+            .store
+            .get_event(&p.source_event_id)
+            .map(|e| super::todos::is_todo_event(&e))
+            .unwrap_or(false);
         json!({"id": p.id, "projectIds": projects, "promisorId": p.promisor_id, "beneficiaryId": p.beneficiary_id, "action": p.action,
                "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone, "snoozeUntil": p.snooze_until,
+               "todo": todo,
                "source": self.source(&p.source_event_id, &p.source_span)})
     }
 

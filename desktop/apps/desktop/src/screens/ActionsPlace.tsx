@@ -8,7 +8,7 @@ import type { RecapDoc } from "../data/actionsApi";
 import type { DesktopData } from "../data/contract";
 import type { HarnessData } from "../data/harness";
 import { useLocalToday } from "../data/localMeetings";
-import { buildTodos, type Todo } from "../data/todos";
+import { buildTodos, completedTodos, type Todo } from "../data/todos";
 import { useActionsData } from "../data/useActionsData";
 import type { Recaps } from "../data/recaps";
 import type { useChat } from "../data/useChat";
@@ -51,11 +51,13 @@ export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromis
   };
   const projects = chat.projects.map(({ id, title }) => ({ id, title }));
 
+  const completed = useMemo(() => completedTodos(source.kept ?? []), [source.kept]);
+
   return (
     <div className="actions-place">
       <SplitPane
-        first={<TodoList todos={todos} now={now} loaded={loaded} unavailable={unavailable} canAdd={source.canWrite}
-          onComplete={source.complete} onSnooze={source.snooze} onAdd={source.add} onOpen={open} />}
+        first={<TodoList todos={todos} now={now} loaded={loaded} unavailable={unavailable} canAdd={source.canWrite} completed={completed}
+          onComplete={source.complete} onSnooze={source.snooze} onDiscard={source.discard} onReopen={source.reopen} onAdd={source.add} onOpen={open} />}
         second={<InsightsPane data={data} sources={source} now={now} memory={memory} projects={projects}
           recaps={{ enabled: recaps.enabled, docs, seen: recaps.seen }} onPlay={play} />} />
       {playing && <RecapStory doc={playing} onClose={() => setPlaying(null)} />}

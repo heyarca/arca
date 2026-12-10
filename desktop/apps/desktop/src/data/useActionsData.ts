@@ -84,6 +84,20 @@ export function useActionsData(data: DesktopData, harness?: Pick<HarnessData, "l
     await reload();
   }, [api, reload]);
 
+  /** Takes a typed to-do off the list without a done or broken verdict. */
+  const discard = useCallback(async (todo: Todo) => {
+    if (!api) throw new Error("no actions api");
+    await api.changePromise(todo.id, { action: "discard" });
+    await reload();
+  }, [api, reload]);
+
+  /** Puts a completed typed to-do back on the list, same id and due day. */
+  const reopen = useCallback(async (id: string) => {
+    if (!api) throw new Error("no actions api");
+    await api.changePromise(id, { action: "reopen" });
+    await reload();
+  }, [api, reload]);
+
   const snooze = useCallback(async (todo: Todo, until: number | null) => {
     if (todo.kind === "promise" && api) {
       await api.changePromise(todo.id, until === null ? { action: "wake" } : { action: "snooze", until });
@@ -97,5 +111,5 @@ export function useActionsData(data: DesktopData, harness?: Pick<HarnessData, "l
     await reload();
   }, [api, reload]);
 
-  return { ...sources, localSnooze, reload, complete, snooze, add, canWrite: Boolean(api) };
+  return { ...sources, localSnooze, reload, complete, snooze, discard, reopen, add, canWrite: Boolean(api) };
 }

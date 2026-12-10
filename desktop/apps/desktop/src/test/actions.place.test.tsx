@@ -86,6 +86,40 @@ describe("To-dos", () => {
     expect(changePromise).toHaveBeenCalledTimes(1);
   });
 
+  it("discards a typed to-do from its menu and keeps the choice off other promises", async () => {
+    const changePromise = vi.fn(async () => promise("x"));
+    const data = fixtureData({ memoryIndex: async () => index([
+      promise("typed", { beneficiaryId: "arca", todo: true, dueLocalDate: dayOf(0), dueTimezone: "UTC" }),
+      promise("meeting", { beneficiaryId: "hana", dueLocalDate: dayOf(0), dueTimezone: "UTC" }),
+    ]), actions: api({ changePromise }) });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do typed` }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.todoDiscard }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("typed", { action: "discard" }));
+    // A promise from a meeting has no discard choice.
+    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do meeting` }));
+    expect(screen.queryByRole("menuitem", { name: labels.todoDiscard })).toBeNull();
+    expect(changePromise).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists recently completed typed to-dos and reopens one through the daemon", async () => {
+    const changePromise = vi.fn(async () => promise("x"));
+    const data = fixtureData({
+      memoryIndex: async () => index([]),
+      actions: api({ changePromise, kept: async () => [
+        { id: "k-meeting", action: "Send the deck", closedAt: 2, byUser: true, withId: "hana", withName: "Hana", arca: false, todo: false, source: null },
+        { id: "k-typed", action: "Call the bank", closedAt: 1, byUser: true, withId: null, withName: null, arca: false, todo: true, source: null },
+      ] }),
+    });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupCompleted}`) }));
+    const section = screen.getByRole("region", { name: new RegExp(`^${labels.todoGroupCompleted}`) });
+    expect(within(section).getByText("Call the bank")).toBeTruthy();
+    expect(within(section).queryByText("Send the deck")).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: labels.todoReopen }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("k-typed", { action: "reopen" }));
+  });
+
   it("adds a to-do with a due day through the quick add", async () => {
     const addTodo = vi.fn(async () => promise("new"));
     render(<Place data={fixtureData({ memoryIndex: async () => index([]), actions: api({ addTodo }) })} />);
