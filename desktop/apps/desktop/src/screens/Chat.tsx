@@ -93,7 +93,7 @@ const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", 
 const REPLIED = "arcaFirstReplyDone";
 function readReplied() { try { return localStorage.getItem(REPLIED) === "1"; } catch { return false; } }
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, onAgentSkills, welcomeExtra, owner = "local" }: {
+export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, onAgentSkills, welcomeExtra, owner = "local", onOpenNote }: {
   data: DesktopData; chat: ChatState; onRecord?: () => void;
   /** `/agent-skills`: opens Settings on Agent Skills for this chat's project. */
   onAgentSkills?: (projectId: string | undefined) => void;
@@ -101,6 +101,8 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   onDraftUsed?: () => void;
   /** Opens a normal new chat with the composer pre-filled (the briefing "Ask about this" draft). */
   onAskAbout?: (text: string) => void;
+  /** Opens Memory on one My Notes note (the "Save" action on a finished reply). */
+  onOpenNote?: (noteId: string) => void;
   /** Shown once Arca has replied for the first time, on the welcome and under a thread (the phone-link offer). */
   welcomeExtra?: ReactNode;
   /** Whose waiting first message this is (it is kept per owner across reloads). */
@@ -626,6 +628,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             return <MessageRow updateQueued={chat.updateQueued} key={message.id} message={message} threadId={thread.id} showTime={showTime}
               queue={message.delivery === "queued" ? order : undefined} canSteerNow={message.delivery === "queued" && Boolean(chat.detail?.activeRunId)}
               onFork={data.forkChatThread ? forkFrom : undefined} forkRun={message.role === "assistant" && runId && lastOfRun && !briefing ? runId : undefined}
+              onOpenNote={message.role === "assistant" ? onOpenNote : undefined}
               checkpoint={lastOfRun && runId && threadFolder && chat.detail?.checkpointTurns?.some(c => c.runId === runId) ? <div className="checkpoint-actions">
                 <button className="changed-action" onClick={() => showDiff(thread.id, runId)}>{t("viewDiff")}</button>
                 {data.previewRevert && data.revertTurn && data.revertStatus && <UndoTurn data={data} thread={thread.id} run={runId}
@@ -754,13 +757,15 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
 type CaptainProps = { mainId: string; mainProject: string | null; projects: ChatState["projects"]; providers: import("../data/contract").ChatProvider[];
   runs: import("../data/contract").CaptainRun[]; onStarted: () => void };
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, queue, canSteerNow, onFork, forkRun, captain }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, queue, canSteerNow, onFork, forkRun, onOpenNote, captain }: {
   /** Set on the main chat's replies: an `arca-split` block there shows as a split card. */
   captain?: CaptainProps;
   checkpoint?: ReactNode;
   queue?: string[]; canSteerNow?: boolean;
   /** Forks the conversation from a finished reply (a new thread opens). */
   onFork?: (run: string) => Promise<void>; forkRun?: string;
+  /** Opens Memory on one My Notes note (the Save action's follow-up, assistant replies only). */
+  onOpenNote?: (noteId: string) => void;
   updateQueued: ChatState["updateQueued"];
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
@@ -787,7 +792,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const reaction = !briefingThread && message.role === "user" && !message.sender &&
     (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
   const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
-    ? <MessageActions text={message.markdown} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} />
+    ? <MessageActions text={message.markdown} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
     : null;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}

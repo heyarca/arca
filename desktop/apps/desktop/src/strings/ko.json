@@ -2160,5 +2160,11 @@
   "pillPlan": "계획",
   "pillDone": "완료",
   "threadDiff": "{add}줄 추가, {del}줄 삭제",
-  "threadProjectRunning": "{project}, {n}개 실행 중"
+  "threadProjectRunning": "{project}, {n}개 실행 중",
+  "noteSaveToNotes": "이 답변을 내 메모에 저장",
+  "noteSaveShort": "저장",
+  "noteSavedToNotes": "내 메모에 저장했어요.",
+  "noteOpenInMemory": "열기",
+  "noteOpenInMemoryTitle": "메모리에서 열기",
+  "noteSaveToNotesFailed": "이 답변을 저장하지 못했어요. 저장된 내용이 없어요."
 }

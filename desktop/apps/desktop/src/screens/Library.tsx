@@ -60,11 +60,13 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, focus = null, startSearching = false, startWiki = false, promiseId, onOpenChat, newNote = 0, onNewNoteTaken }: {
+export function Library({ data, relay, openProfile, onRecord, recording, focus = null, startSearching = false, startWiki = false, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus;
   /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
   startWiki?: boolean; promiseId?: string; onOpenChat?: (threadId: string) => void;
+  /** The nav's Memory opening one My Notes note (a chat reply saved with Save). */
+  noteId?: string;
   /** A local recording to open first (Memory's recent recordings). */
   focus?: string | null;
   /** Open with the search field ready (Memory's "See all"). */
@@ -118,7 +120,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, focus =
   }
   let panes: ReactNode;
   if (wiki) {
-    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={personId ? undefined : promiseId} initialPersonId={personId} onOpenChat={onOpenChat} newNote={newNote}
+    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={personId || noteId ? undefined : promiseId} initialPersonId={personId} initialNoteId={noteId} onOpenChat={onOpenChat} newNote={newNote}
       onNewNoteTaken={onNewNoteTaken} onOpenLibrary={openRecording} />;
   } else if (data.localMeetings) {
     panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened}

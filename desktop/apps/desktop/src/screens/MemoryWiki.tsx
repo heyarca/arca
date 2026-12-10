@@ -76,8 +76,10 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, initialPersonId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
+export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, initialPersonId, initialNoteId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; initialPersonId?: string; onOpenChat?: (threadId: string) => void;
+  /** Opens the Notes segment on one own note (a chat reply saved with Save). */
+  initialNoteId?: string;
   /** A ⌘I request (a count; 0 is none): open a new blank note. */
   newNote?: number; onNewNoteTaken?: () => void;
   /** Opens Library on one recording, or on the recording search for `null`. */
@@ -88,9 +90,10 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const { t, lang } = useLanguage();
   const memory = hasMemory(data) ? data : null;
   const { index, failed } = useMemoryIndex(memory);
-  const [segment, setSegment] = useState<MemorySegment>(initialSegment);
+  const [segment, setSegment] = useState<MemorySegment>(initialNoteId ? "notes" : initialSegment);
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<Selection>(initialPersonId ? { kind: "entity", id: initialPersonId } : initialPromiseId ? { kind: "promise", id: initialPromiseId } : null);
+  const [selection, setSelection] = useState<Selection>(initialPersonId ? { kind: "entity", id: initialPersonId }
+    : initialPromiseId ? { kind: "promise", id: initialPromiseId } : initialNoteId ? { kind: "mynote", id: initialNoteId } : null);
   const [notes, setNotes] = useState<MemoryClaim[]>([]);
   const [noteHits, setNoteHits] = useState<NoteRow[]>([]);
   const [imported, setImported] = useState<ImportedDocument[]>([]);
@@ -156,7 +159,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
     : onNew ? <div className="memory-notes-bar"><NewNoteButton onNew={onNew} /></div> : null;
   const people = (index?.entries ?? []).filter((e) => e.kind === "person").map((e) => ({ id: e.id, name: e.name }));
   const minePage = (selected: Selection) => mineApi && selected?.kind === "mynote"
-    ? <MyNotePage key={selected.id} data={data} api={mineApi} id={selected.id} known={Boolean(mine.rows?.some((r) => r.id === selected.id))} people={people}
+    ? <MyNotePage key={selected.id} data={data} api={mineApi} id={selected.id} known={initialNoteId === selected.id || Boolean(mine.rows?.some((r) => r.id === selected.id))} people={people}
       onRow={mine.upsert} onDeleted={mine.drop} onSorting={mine.setSorting} onOpenEntity={(id) => setSelection({ kind: "entity", id })} />
     : mineApi && segment === "notes" && !searching && !selected ? <NoteCapturePage api={mineApi} rows={mine.rows ?? []} captureRef={captureRef}
       onFiled={(row) => { mine.upsert(row); setFreshId(row.id); }} onDeleted={mine.drop} />

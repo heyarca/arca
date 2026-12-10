@@ -2160,5 +2160,11 @@
   "pillPlan": "Plan",
   "pillDone": "Done",
   "threadDiff": "{add} lines added, {del} removed",
-  "threadProjectRunning": "{project}, {n} running"
+  "threadProjectRunning": "{project}, {n} running",
+  "noteSaveToNotes": "Save this reply in My Notes",
+  "noteSaveShort": "Save",
+  "noteSavedToNotes": "Saved in My Notes.",
+  "noteOpenInMemory": "Open",
+  "noteOpenInMemoryTitle": "Open in Memory",
+  "noteSaveToNotesFailed": "Couldn't save this reply. Nothing was saved."
 }
