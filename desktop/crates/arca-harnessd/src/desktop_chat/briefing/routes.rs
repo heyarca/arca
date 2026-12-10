@@ -248,6 +248,7 @@ mod http_tests {
         let app = Arc::new(Service {
             state: dir.to_path_buf(),
             owner: "owner-1".into(),
+        email: None,
             binary: dir.join("t3"),
             git_card_engine: false,
             voice_sessions: Default::default(),

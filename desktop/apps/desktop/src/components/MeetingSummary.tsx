@@ -26,8 +26,12 @@ export function MeetingSummary({ data, text }: { data: Pick<DesktopData, "copyMa
     <MarkdownContent data={data} variant="wiki" source={text} />
     {more && <button type="button" className="meeting-summary-more" aria-expanded onClick={() => setFull(false)}>{t("workShowLess")}</button>}
   </>;
+  // The same Markdown renderer as the full text, so links and bold in a line read as links and bold.
+  const shown = lines.slice(0, limit);
   return <>
-    <ul className="meeting-summary-list">{lines.slice(0, limit).map((line, i) => <li key={i}>{line}</li>)}</ul>
+    <div className="meeting-summary-list">
+      <MarkdownContent data={data} variant="wiki" source={bulleted ? shown.map((line) => `- ${line}`).join("\n") : shown.join(" ")} />
+    </div>
     {more && <button type="button" className="meeting-summary-more" aria-expanded={false} onClick={() => setFull(true)}>{t("memoryShowMore")}</button>}
   </>;
 }

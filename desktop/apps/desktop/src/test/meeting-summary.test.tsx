@@ -34,3 +34,10 @@ it("has no Show more when the summary is already short", () => {
   render(<LanguageProvider><MeetingSummary data={data} text={"- Only\n- Two"} /></LanguageProvider>);
   expect(screen.queryByRole("button", { name: labels.memoryShowMore })).toBeNull();
 });
+
+it("renders bold and links inside a short summary instead of showing the Markdown marks", () => {
+  render(<LanguageProvider><MeetingSummary data={data} text={"- **Ready** for [review](https://example.com/)\n- Second"} /></LanguageProvider>);
+  expect(screen.getByRole("link", { name: "review" })).toBeTruthy();
+  expect(screen.getByText("Ready").closest("strong")).not.toBeNull();
+  expect(screen.queryByText(/\*\*|\]\(/)).toBeNull();
+});

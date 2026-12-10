@@ -185,12 +185,36 @@ it("offers this Mac's connections in place when nothing is connected for the acc
   expect(sharing.state).toHaveBeenCalledTimes(2);
 });
 
-it("takes the person straight to the connections screen from an unconnected card", async () => {
+it("connects Gmail from an unconnected card: the daemon starts it, the browser opens its page, and coming back reads the card again", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+  const connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+  sharing.connect = connect;
+  const openLink = vi.fn().mockResolvedValue(undefined);
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={openLink} />);
+  expect(await screen.findByText(labels.meetingShareConnect)).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" })); });
+  expect(connect).toHaveBeenCalledWith("GMAIL");
+  expect(openLink).toHaveBeenCalledWith("https://connect.example/gmail");
+  expect(screen.getByText("Finish connecting in your browser, then come back here.")).toBeTruthy();
+  expect(sharing.state).toHaveBeenCalledTimes(1);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+});
+
+it("says so when connecting could not start instead of going nowhere", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+  sharing.connect = vi.fn().mockRejectedValue(new Error("no"));
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn()} />);
+  const button = await screen.findByRole("button", { name: "Connect Slack" });
+  await act(async () => { fireEvent.click(button); });
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't start connecting. Try again.");
+});
+
+it("falls back to the connections screen when the shell cannot start a connection itself", async () => {
   const opened = vi.fn();
   window.addEventListener("arca:provider-settings", opened);
   render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [] })} meeting={meeting} />);
-  expect(await screen.findByText(labels.meetingShareConnect)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
   expect(opened).toHaveBeenCalledOnce();
   window.removeEventListener("arca:provider-settings", opened);
 });

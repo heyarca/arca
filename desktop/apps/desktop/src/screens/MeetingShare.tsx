@@ -8,7 +8,7 @@ import { Icon } from "../components/Icon";
 import { requestSettingsSection } from "../data/settingsNav";
 import "../styles/meeting-share.css";
 
-/** Opens Settings on Memory, where Arca's connections (Slack) are made. The shell listens for this event. */
+/** Only for a shell whose daemon cannot start a connection itself: Settings → Memory, which connects Slack. */
 function openConnections() {
   requestSettingsSection("memory");
   window.dispatchEvent(new Event("arca:provider-settings"));
@@ -51,6 +51,10 @@ const en = {
   useThisMac: "Use {apps} from this Mac",
   useThisMacHint: "Connected on this Mac: {apps}. Use them for this account to send notes.",
   adoptFailed: "Couldn't use this Mac's connections. Try again.",
+  connectGmail: "Connect Gmail",
+  connectSlack: "Connect Slack",
+  connectFailed: "Couldn't start connecting. Try again.",
+  connectWaiting: "Finish connecting in your browser, then come back here.",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -76,6 +80,10 @@ const ko: typeof en = {
   useThisMac: "이 Mac의 {apps} 사용",
   useThisMacHint: "이 Mac에 연결된 앱: {apps}. 이 계정에서 쓰면 회의록을 보낼 수 있어요.",
   adoptFailed: "이 Mac의 연결을 가져오지 못했어요. 다시 시도해 주세요.",
+  connectGmail: "Gmail 연결하기",
+  connectSlack: "Slack 연결하기",
+  connectFailed: "연결을 시작하지 못했어요. 다시 시도해 주세요.",
+  connectWaiting: "브라우저에서 연결을 마친 뒤 여기로 돌아오세요.",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -171,7 +179,7 @@ function SlackPicker({ targets, value, onChange, label, none }: {
   );
 }
 
-export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf }) {
+export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf; openLink?: (url: string) => Promise<void> }) {
   const { t, lang } = useLanguage();
   const words = copy[lang];
   const notes = meeting.notes;
@@ -191,6 +199,7 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
   const [confirming, setConfirming] = useState(false);
   const [adopting, setAdopting] = useState(false);
   const [adoptFailed, setAdoptFailed] = useState(false);
+  const [connecting, setConnecting] = useState<"waiting" | "failed" | null>(null);
   /** Bumped after this Mac's connections are adopted, so the card reads its state again from scratch. */
   const [reload, setReload] = useState(0);
   const read = useCallback(async () => {
@@ -211,6 +220,14 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
     });
     return () => { active = false; };
   }, [api, read, reload]);
+  // After the browser step, coming back to the window reads the card again (the daemon picks up the new link).
+  useEffect(() => {
+    if (connecting !== "waiting") return;
+    const again = () => setReload((n) => n + 1);
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [connecting]);
+  useEffect(() => { if (state && (state.gmail || state.slack)) setConnecting(null); }, [state]);
   const shared = state?.shared ?? null;
   const deliveries = shared ? [...shared.emails, ...(shared.slack ? [shared.slack] : [])] : [];
   const sending = deliveries.some(pending);
@@ -230,6 +247,16 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
       )}
     </div>
   );
+  /** Connects one app for this account: the daemon starts it, the browser finishes it. */
+  async function connect(toolkit: "GMAIL" | "SLACK") {
+    if (!api.connect || !openLink) { openConnections(); return; }
+    setConnecting(null);
+    try { await openLink((await api.connect(toolkit)).url); setConnecting("waiting"); } catch { setConnecting("failed"); }
+  }
+  const connectButtons = (primary: boolean) => (<>
+    <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
+    <button type="button" className="button" onClick={() => void connect("SLACK")}>{words.connectSlack}</button>
+  </>);
   if (!notes) return null;
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
   if (state.elsewhere && !shared) {
@@ -254,9 +281,11 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
               {words.useThisMac.replace("{apps}", apps)}
             </button>
           )}
-          <button type="button" className={apps ? "button" : "button primary"} onClick={openConnections}>{words.connect}</button>
+          {connectButtons(!apps)}
         </div>
         {adoptFailed && <p role="alert">{words.adoptFailed}</p>}
+        {connecting === "waiting" && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
+        {connecting === "failed" && <p role="alert">{words.connectFailed}</p>}
         {pdfBlock(null)}
       </section>
     );
@@ -398,10 +427,10 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
             </div>
           )}
         </div>
-      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={openConnections}>{words.connect}</button></p>}
+      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={openConnections}>{words.connect}</button></p>}
+        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}

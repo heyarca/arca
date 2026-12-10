@@ -258,3 +258,20 @@ it("draws the diagram with theme tokens only", () => {
   render(<MeetingDiagram spec={spec} />);
   expect(screen.queryAllByRole("button")).toHaveLength(0);
 });
+
+it("hides a to-do on the notes page unless the Brain still has it open or snoozed", async () => {
+  const two = { ...notes, promises: [
+    { receipt: "open-1", who: "Mina", what: "Send report", due: null, segment: 0, beneficiary: null },
+    { receipt: "done-1", who: "Mina", what: "Book room", due: null, segment: 0, beneficiary: null },
+    { receipt: "gone-1", who: "Mina", what: "Email Sam", due: null, segment: 0, beneficiary: null },
+    { receipt: "snooze-1", who: "Mina", what: "Call Lee", due: null, segment: 0, beneficiary: null },
+  ] };
+  const promise = (id: string, status: "open" | "snoozed" | "done") => ({ id, status, promisorId: "me", beneficiaryId: "me", projectIds: [], action: id, dueAt: null, dueLocalDate: null, dueTimezone: null, source: null });
+  // The Brain only lists open and snoozed promises, so a finished one is simply absent.
+  const memoryIndex = async () => ({ ownerId: "me", entries: [], decisions: [], promises: [promise("open-1", "open"), promise("snooze-1", "snoozed"), promise("done-1", "done")] });
+  render(<LocalLibrary data={fixtureData({ memoryIndex })} api={api({ meeting: { ...meeting, notes: two } })} chrome={null} query="" />);
+  expect(await screen.findByText(/Send report/)).toBeTruthy();
+  expect(screen.getByText(/Call Lee/)).toBeTruthy();
+  expect(screen.queryByText(/Book room/)).toBeNull();
+  expect(screen.queryByText(/Email Sam/)).toBeNull();
+});

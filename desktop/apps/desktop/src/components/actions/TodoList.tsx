@@ -15,7 +15,7 @@ const FOLDED: readonly TodoGroup[] = ["snoozed", "arca"];
 type RowState = "checking" | "leaving";
 const dropKey = (rows: Record<string, RowState>, key: string) => Object.fromEntries(Object.entries(rows).filter(([k]) => k !== key));
 
-export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen, onOpenMeeting, onOpenChat }: {
+export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen, onOpenMeeting, onOpenChat, meetingIds }: {
   todos: Todo[]; now: Date; loaded: boolean; unavailable: boolean; canAdd: boolean;
   onComplete: (todo: Todo) => Promise<void>;
   onSnooze: (todo: Todo, until: number | null) => Promise<void>;
@@ -24,6 +24,8 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
   /** The source chip: a meeting's notes page or a chat. */
   onOpenMeeting?: (meetingId: string) => void;
   onOpenChat?: (threadId: string) => void;
+  /** The recordings that still exist; a to-do from one that was deleted keeps its chip but cannot open it. Unknown when absent. */
+  meetingIds?: ReadonlySet<string> | null;
 }) {
   const { lang, t } = useLanguage();
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -100,9 +102,11 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
   /** Where the to-do came from, as a chip: the meeting or chat when it can be opened, plain text otherwise. */
   function source(todo: Todo) {
     const title = todo.sourceTitle?.trim();
-    const open = todo.meetingId && onOpenMeeting ? () => onOpenMeeting(todo.meetingId!)
+    const gone = Boolean(todo.meetingId && meetingIds && !meetingIds.has(todo.meetingId));
+    const open = todo.meetingId && onOpenMeeting && !gone ? () => onOpenMeeting(todo.meetingId!)
       : todo.threadId && onOpenChat ? () => onOpenChat(todo.threadId!) : null;
-    const kind = todo.meetingId ? "meeting" : todo.channel === "email" ? "email" : todo.threadId ? "chat" : null;
+    // A recording's promise may carry only the meeting's title (no id): still a meeting chip, just not a link.
+    const kind = todo.meetingId || (todo.channel === "recording" && title) ? "meeting" : todo.channel === "email" ? "email" : todo.threadId ? "chat" : null;
     if (!kind || todo.kind === "run") return null;
     const label = title || t(kind === "meeting" ? "todoSourceMeeting" : kind === "email" ? "todoSourceEmail" : "todoSourceChat");
     const body = <><Icon name={kind === "meeting" ? "wave" : kind === "email" ? "note" : "chat"} /><span>{label}</span></>;

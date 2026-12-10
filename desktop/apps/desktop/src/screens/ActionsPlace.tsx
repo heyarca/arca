@@ -43,6 +43,7 @@ export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromis
     index: source.index ?? null, asks: source.asks ?? [], runs: source.runs ?? [], now, localSnooze: source.localSnooze,
     runTitle: ({ run, title }) => title?.trim() || t(runStateKey[run.state]), runNote: (state) => t(runStateKey[state]),
   }), [source.index, source.asks, source.runs, source.localSnooze, now.toDateString(), t]);
+  const meetingIds = useMemo(() => source.meetings ? new Set(source.meetings.map((m) => m.id)) : null, [source.meetings]);
   const loaded = source.index !== undefined && source.asks !== undefined && source.runs !== undefined;
   const unavailable = loaded && source.index === null && source.asks === null && source.runs === null;
 
@@ -58,7 +59,7 @@ export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromis
       <SplitPane
         first={<TodoList todos={todos} now={now} loaded={loaded} unavailable={unavailable} canAdd={source.canWrite}
           onComplete={source.complete} onSnooze={source.snooze} onAdd={source.add} onOpen={open}
-          onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} />}
+          onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} meetingIds={meetingIds} />}
         second={<InsightsPane data={data} sources={source} now={now} memory={memory} projects={projects}
           recaps={{ enabled: recaps.enabled, docs, seen: recaps.seen }} onPlay={play} />} />
       {playing && <RecapStory doc={playing} onClose={() => setPlaying(null)} />}

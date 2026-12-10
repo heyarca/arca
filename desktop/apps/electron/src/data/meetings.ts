@@ -52,6 +52,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       settings: () => client.json("GET", base + "/sharing"),
       setSettings: (settings) => client.json("POST", base + "/sharing", settings),
       adopt: () => client.json("POST", base + "/sharing/adopt", {}),
+      connect: (toolkit) => client.json("POST", base + "/sharing/connect", { toolkit }),
       slack: () => client.json("GET", base + "/sharing/slack"),
     },
   };

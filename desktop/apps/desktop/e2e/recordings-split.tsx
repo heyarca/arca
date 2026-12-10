@@ -66,6 +66,7 @@ const share: MeetingSharing = {
     : params.get("share") === "adopt" ? { shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: false, slack: false, adoptable: ["GMAIL", "SLACK"] }
       : { shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true },
   adopt: async () => ({ adopted: true, connectedToolkits: ["GMAIL", "SLACK"] }),
+  connect: async () => ({ url: "https://connect.example/gmail" }),
   approve: async () => { throw new Error("fixture: nothing is sent"); },
   settings: async () => ({ autoSend: true, recipients: "me", slackChannel: null }),
   setSettings: async (s) => s, slack: async () => ({ connected: true, me: "U0SELF", channels: [] }),

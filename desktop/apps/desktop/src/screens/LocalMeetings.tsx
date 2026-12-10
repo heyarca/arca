@@ -296,13 +296,14 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const [redrawing, setRedrawing] = useState(false);
   const [cleared, setCleared] = useState(false);
   const words = diagramCopy[lang];
-  // To-dos already done or dropped in the Brain no longer belong at the top of the notes.
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  // The Brain only returns open and snoozed promises, so a receipt missing from it is done or dropped
+  // and no longer belongs at the top of the notes. Until the Brain answers (or when it can't), all show.
+  const [live, setLive] = useState<ReadonlySet<string> | null>(null);
   const readIndex = data.memoryIndex;
   useEffect(() => {
     let active = true;
     void readIndex?.().then((index) => {
-      if (active) setClosed(new Set(index.promises.filter((p) => p.status === "done" || p.status === "broken").map((p) => p.id)));
+      if (active) setLive(new Set(index.promises.filter((p) => p.status === "open" || p.status === "snoozed").map((p) => p.id)));
     }, () => undefined);
     return () => { active = false; };
   }, [readIndex, id]);
@@ -324,7 +325,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
-  const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(p.receipt && closed.has(p.receipt)));
+  const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
     <RecordingDetailTools api={api} data={data} meeting={m} title={title}
       ask={<MeetingChatButton api={api} data={data} meeting={m} />}
@@ -460,7 +461,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <h3>{t("summary")}</h3>
               <MeetingSummary data={data} text={notes.tldr} />
             </section>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} />}
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} openLink={data.openMarkdownLink} />}
             {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
