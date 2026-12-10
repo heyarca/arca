@@ -55,6 +55,7 @@ const members = [
   "browserOpenUrl",
   "onBrowserEvent",
   "onLinked",
+  "profileCloud",
 ];
 
 beforeEach(() => {

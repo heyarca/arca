@@ -612,6 +612,8 @@ export interface DesktopData {
   /** Notes the person writes in Memory, kept in the local Brain (desktop_chat/notes.rs). */
   myNotes?: import("./myNotes").MyNotesData;
   cloudProfile(): Promise<CloudProfile>;
+  /** Confirms the profile (name, one-line intro, company) and returns the saved row. */
+  saveCloudProfile?(profile: CloudProfile): Promise<CloudProfile>;
   connectCards(): Promise<ConnectOwnerCard[]>;
   peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
   /** GET /v3/brain/people: the people on this Mac's brain. */
@@ -670,6 +672,7 @@ export const desktopData: DesktopData = {
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
   memoryGraph: () => unwrap(commands.memoryListNodes()),
   cloudProfile: () => unwrap(commands.profileGet()),
+  saveCloudProfile: (profile) => unwrap(commands.profileSave(profile)),
   connectCards: () => unwrap(commands.connectListCards()),
   peoplePage: (query, offset) => unwrap(commands.peopleList(query, offset)),
 };

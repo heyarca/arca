@@ -146,6 +146,7 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.on("arca:linked", forward);
       return () => ipcRenderer.removeListener("arca:linked", forward);
     },
+    profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),
   } satisfies ArcaBridge,
 );
 

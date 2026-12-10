@@ -57,6 +57,7 @@ export interface ArcaElectronBridge {
   printPdf?: ArcaBridge["printPdf"];
   saveRecordingTranscript?: ArcaBridge["saveRecordingTranscript"];
   system?: ArcaBridge["system"];
+  profileCloud?: ArcaBridge["profileCloud"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -145,6 +146,8 @@ export async function createElectronRuntime(
     client: local ?? client,
     baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
     signIn,
+    cloudOrigin,
+    profileCloud: resolved.profileCloud,
     shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });

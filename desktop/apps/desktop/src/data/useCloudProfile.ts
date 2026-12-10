@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./contract";
 
-/** The linked account's cloud profile; null while signed out, loading, or offline. */
+/**
+ * The linked account's cloud profile; null while signed out, loading, or
+ * offline. `reload` reads the row again after a save, so the card shows the
+ * server-confirmed values; a later identity change discards any response of
+ * the previous account.
+ */
 export function useCloudProfile(
   data: DesktopData,
   identity: AccountIdentity | null,
-): CloudProfile | null {
+): { profile: CloudProfile | null; reload: () => void } {
   const [profile, setProfile] = useState<CloudProfile | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const reload = useCallback(() => setNonce(current => current + 1), []);
   const { userId, organizationId } = identity ?? {};
   useEffect(() => {
     if (!userId || !organizationId) {
@@ -23,6 +30,6 @@ export function useCloudProfile(
       }
     })();
     return () => { current = false; };
-  }, [data, userId, organizationId]);
-  return profile;
+  }, [data, userId, organizationId, nonce]);
+  return { profile, reload };
 }

@@ -75,11 +75,13 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
 // The account row opens Account; ⌘, opens the AI providers (or the first setting when there are none).
-export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onOpenPeople, skillProjectId }: {
+export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, skillProjectId }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
   cloudProfile?: CloudProfile | null;
+  /** Reads the saved row again after the editor saved one. */
+  reloadCloudProfile?: () => void;
   data?: DesktopData;
   initialSection?: "profile" | "settings";
   /** Opens Memory on its People section. */
@@ -117,7 +119,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
       <div className="settings-pane" key={section} id="settings-pane" role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
         <h2 className="settings-pane-title">{t(sectionMeta[section].label)}</h2>
         {section === "account" ? <>
-          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
+          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
           : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>

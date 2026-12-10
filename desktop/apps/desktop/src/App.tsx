@@ -94,7 +94,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
   const memory = useMemory(data);
-  const cloudProfile = useCloudProfile(data, identity);
+  const { profile: cloudProfile, reload: reloadCloudProfile } = useCloudProfile(data, identity);
   const chat = useChat(data);
   // Recaps are written locally for each finished day, week and month; a new one raises a toast, a system notice and the Actions badge.
   const [recapToOpen, setRecapToOpen] = useState<string | null>(null);
@@ -352,14 +352,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
             harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
-            localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+            localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
               harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
-              localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+              localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
               newNote={newNote} onNewNoteTaken={takeNewNote}
@@ -387,7 +387,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
   onRecord: () => void; recordingState: RecordingStatus; localViews?: LocalViewData;
-  cloudProfile?: CloudProfile | null; openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
+  cloudProfile?: CloudProfile | null; reloadCloudProfile?: () => void;
+  openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
   memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void;
   /** Opens Memory on one My Notes note (a chat reply saved with Save). */
   memoryNoteId?: string; onOpenNote: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
@@ -444,6 +445,6 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
                   : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
+      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
   </MeetingHandoffContext.Provider>;
 }

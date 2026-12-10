@@ -60,6 +60,10 @@ export type ArcaBridge = {
   system: import("../../desktop/src/data/admin").SystemData;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
+  // The cloud profile routes of the main process: the stored device credential
+  // stays there, and the reply crosses as raw `{status, body}` for the renderer
+  // to parse into its typed CloudProfile.
+  profileCloud(operation: "read" | "save", origin: string, profile?: unknown): Promise<import("./profileCloud").ProfileCloudResult>;
 };
 
 // The browser launcher result mirrors the Tauri typedError envelope for a

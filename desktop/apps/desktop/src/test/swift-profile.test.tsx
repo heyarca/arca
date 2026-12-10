@@ -29,7 +29,7 @@ function RelayProfile({ data, signIn, identity, cloudProfile, initialSection, on
 function Harness({ data, initialSection, onOpenPeople }: { data: DesktopData; initialSection?: Section; onOpenPeople?: () => void }) {
   const signIn = useSignIn(data);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
-  const cloudProfile = useCloudProfile(data, identity);
+  const { profile: cloudProfile } = useCloudProfile(data, identity);
   return identity ? (
     <RelayProfile key={`${identity.userId}:${identity.organizationId}`} data={data} signIn={signIn} identity={identity}
       cloudProfile={cloudProfile} initialSection={initialSection} onOpenPeople={onOpenPeople} />

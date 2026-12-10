@@ -102,8 +102,9 @@ type Phase =
 const DEVICE_TOKEN_PATTERN = /^d1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 /// The origin rules of arca-core: HTTPS, or HTTP on a loopback host, with no
-/// credentials, exactly the root path, and no query or fragment.
-function parseOrigin(input: string): string | null {
+/// credentials, exactly the root path, and no query or fragment. Shared with
+/// the main-process profile routes.
+export function parseOrigin(input: string): string | null {
   let url: URL;
   try {
     url = new URL(input.trim());

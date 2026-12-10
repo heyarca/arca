@@ -12,6 +12,7 @@ import { registerPrintPdf } from "./printPdf";
 import { registerRecordingExport } from "./saveRecordingTranscript";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
+import { profileCloudRequest, profileToken } from "./profileCloud";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -294,6 +295,15 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  // The cloud profile reads and saves with the stored device credential; the
+  // token and the reply bytes stay in this process.
+  ipcMain.handle("arca:profile-cloud", async (event, operation: unknown, origin: unknown, profile: unknown) => {
+    trusted(event);
+    const token = profileToken(await signInStore.load());
+    if (!token) return { kind: "notLinked" };
+    if (operation !== "read" && operation !== "save") throw new Error("invalid profile operation");
+    return profileCloudRequest(operation, typeof origin === "string" ? origin : "", token, profile);
+  });
   registerPrintPdf(trusted);
   registerRecordingExport(trusted);
   ipcMain.handle("arca:chat-alerts", (event, value?: unknown) => {
