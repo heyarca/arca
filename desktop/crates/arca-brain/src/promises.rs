@@ -3,7 +3,9 @@
 //! cited source span; every state transition is a new `promise_history` row
 //! written through a commit receipt with an optimistic-concurrency
 //! `expected_seq`; `done` and `broken` require evidence. The
-//! `current_promises` view projects each promise's head state.
+//! `current_promises` view projects each promise's head state. The desktop's
+//! to-dos add two scoped writes: `discard_promise` retires an open promise
+//! without a verdict, and `reopen_promise` takes back a premature `done`.
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -112,7 +114,8 @@ fn insert_history_row_tx(
     status: PromiseStatus,
     previous: Option<&Promise>,
     due_override: Option<&DueSpec>,
-    next: &PromiseState,
+    snooze_until: Option<i64>,
+    evidence_event_id: Option<&str>,
 ) -> Result<(), BrainError> {
     let (due_at, due_local_date, due_timezone) = match due_override {
         Some(DueSpec::At(at)) => (Some(*at), None, Some("UTC".to_string())),
@@ -127,13 +130,6 @@ fn insert_history_row_tx(
             ),
             None => (None, None, None),
         },
-    };
-    let (snooze_until, evidence_event_id) = match next {
-        PromiseState::Open => (None, None),
-        PromiseState::Snoozed { until } => (Some(*until), None),
-        PromiseState::Done { evidence } | PromiseState::Broken { evidence } => {
-            (None, Some(evidence.event_id.clone()))
-        }
     };
     tx.execute(
         "INSERT INTO promise_history (promise_id, seq, status, due_at, due_local_date, \
@@ -151,6 +147,23 @@ fn insert_history_row_tx(
     )
     .map_err(BrainError::from)?;
     Ok(())
+}
+
+/// The history write a boundary `PromiseState` produces: the status it sets
+/// plus the snooze and evidence it carries.
+fn row_write(next: &PromiseState) -> (PromiseStatus, Option<i64>, Option<&str>) {
+    match next {
+        PromiseState::Open => (PromiseStatus::Open, None, None),
+        PromiseState::Snoozed { until } => (PromiseStatus::Snoozed, Some(*until), None),
+        PromiseState::Done { evidence } => {
+            (PromiseStatus::Done, None, Some(evidence.event_id.as_str()))
+        }
+        PromiseState::Broken { evidence } => (
+            PromiseStatus::Broken,
+            None,
+            Some(evidence.event_id.as_str()),
+        ),
+    }
 }
 
 fn validate_due_spec(spec: &DueSpec) -> Result<(), BrainError> {
@@ -174,6 +187,8 @@ fn validate_due_spec(spec: &DueSpec) -> Result<(), BrainError> {
 }
 
 /// The state carried by one history row, reconstructed for transition checks.
+/// Only open and snoozed rows reach this: every caller refuses the closed
+/// statuses before reading a boundary state.
 fn state_of(row: &Promise) -> PromiseState {
     match row.status {
         PromiseStatus::Open => PromiseState::Open,
@@ -192,6 +207,9 @@ fn state_of(row: &Promise) -> PromiseState {
                 span: SourceSpan::Record,
             },
         },
+        // Unreachable through the callers above; a discarded row is refused
+        // before any boundary state is read.
+        PromiseStatus::Discarded => PromiseState::Open,
     }
 }
 
@@ -298,15 +316,11 @@ impl BrainStore {
                 ],
             )
             .map_err(BrainError::from)?;
-            let status = if snooze_until.is_some() {
-                PromiseStatus::Snoozed
-            } else {
-                PromiseStatus::Open
-            };
             let next = match snooze_until {
                 Some(until) => PromiseState::Snoozed { until },
                 None => PromiseState::Open,
             };
+            let (status, snooze, evidence) = row_write(&next);
             insert_history_row_tx(
                 tx,
                 &promise_id,
@@ -314,7 +328,8 @@ impl BrainStore {
                 status,
                 None,
                 input.due.as_ref(),
-                &next,
+                snooze,
+                evidence,
             )?;
             context.touch(&input.promisor_id);
             context.touch(&input.beneficiary_id);
@@ -328,7 +343,10 @@ impl BrainStore {
     /// is the head sequence the caller's view is based on; a stale view gets
     /// [`BrainError::VersionConflict`] carrying both sequences. `done` and
     /// `broken` are verdicts and end the lifecycle; every verdict needs its
-    /// evidence event, enforced by the schema and checked here.
+    /// evidence event, enforced by the schema and checked here. A verdict
+    /// head and a discarded head take no further state here; the scoped
+    /// writes are [`reopen_promise`](BrainStore::reopen_promise) and
+    /// [`discard_promise`](BrainStore::discard_promise).
     pub fn set_promise_state(
         &self,
         commit: &Commit,
@@ -359,20 +377,17 @@ impl BrainStore {
                     current_seq: current.seq,
                 });
             }
-            let status = match &next {
-                PromiseState::Open => PromiseStatus::Open,
-                PromiseState::Snoozed { .. } => PromiseStatus::Snoozed,
-                PromiseState::Done { .. } => PromiseStatus::Done,
-                PromiseState::Broken { .. } => PromiseStatus::Broken,
-            };
-            match (state_of(&current), &next) {
-                (PromiseState::Done { .. }, _) | (PromiseState::Broken { .. }, _) => {
-                    return Err(BrainError::InvalidTransition(format!(
-                        "promise already ended as {}",
-                        current.status.as_str()
-                    )));
-                }
-                _ => {}
+            let (status, snooze, evidence) = row_write(&next);
+            // Done and broken are verdicts; discarded is the owner's
+            // retirement. None of them takes another boundary state.
+            if matches!(
+                current.status,
+                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
+            ) {
+                return Err(BrainError::InvalidTransition(format!(
+                    "promise is already {}",
+                    current.status.as_str()
+                )));
             }
             if let PromiseState::Done { evidence } | PromiseState::Broken { evidence } = &next
                 && fetch_event_tx(tx, &evidence.event_id)?.is_none()
@@ -396,7 +411,117 @@ impl BrainStore {
                 status,
                 Some(&current),
                 None,
-                &next,
+                snooze,
+                evidence,
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(&current.beneficiary_id);
+            let stored = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
+            Ok(WriteOutcome::fresh(stored))
+        })
+    }
+
+    /// Reopen a promise closed by a premature `done`: a new `open` history
+    /// row under `expected_seq` that carries the due fields forward, so the
+    /// promise keeps its identity and deadline. `broken` keeps its verdict,
+    /// and a replay of the same commit returns the row it created.
+    pub fn reopen_promise(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        expected_seq: i64,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            if current.seq != expected_seq {
+                return Err(BrainError::VersionConflict {
+                    expected_seq,
+                    current_seq: current.seq,
+                });
+            }
+            if current.status != PromiseStatus::Done {
+                return Err(BrainError::InvalidTransition(format!(
+                    "only a done promise can be reopened, not {}",
+                    current.status.as_str()
+                )));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return match fetch_promise_tx(tx, promise_id)? {
+                    Some(existing) => Ok(WriteOutcome::existing(existing)),
+                    None => Err(BrainError::Internal(format!(
+                        "commit {} replayed but its promise is missing",
+                        commit.command_id
+                    ))),
+                };
+            }
+            insert_history_row_tx(
+                tx,
+                promise_id,
+                receipt.seq,
+                PromiseStatus::Open,
+                Some(&current),
+                None,
+                None,
+                None,
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(&current.beneficiary_id);
+            let stored = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
+            Ok(WriteOutcome::fresh(stored))
+        })
+    }
+
+    /// Retire an open promise without a verdict: a new `discarded` history
+    /// row under `expected_seq`, with the due fields carried forward and
+    /// nothing recorded as done or broken. A settled promise keeps its
+    /// verdict, and a discarded promise stays retired.
+    pub fn discard_promise(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        expected_seq: i64,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            if current.seq != expected_seq {
+                return Err(BrainError::VersionConflict {
+                    expected_seq,
+                    current_seq: current.seq,
+                });
+            }
+            if matches!(
+                current.status,
+                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
+            ) {
+                return Err(BrainError::InvalidTransition(format!(
+                    "promise is already {}",
+                    current.status.as_str()
+                )));
+            }
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return match fetch_promise_tx(tx, promise_id)? {
+                    Some(existing) => Ok(WriteOutcome::existing(existing)),
+                    None => Err(BrainError::Internal(format!(
+                        "commit {} replayed but its promise is missing",
+                        commit.command_id
+                    ))),
+                };
+            }
+            insert_history_row_tx(
+                tx,
+                promise_id,
+                receipt.seq,
+                PromiseStatus::Discarded,
+                Some(&current),
+                None,
+                None,
+                None,
             )?;
             context.touch(&current.promisor_id);
             context.touch(&current.beneficiary_id);
@@ -428,7 +553,10 @@ impl BrainStore {
                     current_seq: current.seq,
                 });
             }
-            if current.status == PromiseStatus::Done || current.status == PromiseStatus::Broken {
+            if matches!(
+                current.status,
+                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
+            ) {
                 return Err(BrainError::InvalidTransition(
                     "a closed promise keeps its deadline".to_string(),
                 ));
@@ -445,6 +573,13 @@ impl BrainStore {
             }
             let status = current.status;
             let next = state_of(&current);
+            let (snooze, evidence) = match &next {
+                PromiseState::Snoozed { until } => (Some(*until), None),
+                PromiseState::Done { evidence } | PromiseState::Broken { evidence } => {
+                    (None, Some(evidence.event_id.as_str()))
+                }
+                PromiseState::Open => (None, None),
+            };
             insert_history_row_tx(
                 tx,
                 promise_id,
@@ -452,7 +587,8 @@ impl BrainStore {
                 status,
                 Some(&current),
                 due.as_ref(),
-                &next,
+                snooze,
+                evidence,
             )?;
             context.touch(&current.promisor_id);
             context.touch(&current.beneficiary_id);

@@ -1,5 +1,10 @@
 //! SQLite schema for one Brain collection, versioned with `user_version`.
 //!
+//! Version 4 widens the promise status with `discarded`: a desktop to-do the
+//! owner retires without a done or broken verdict. SQLite cannot alter a
+//! CHECK constraint, so `MIGRATION_V4` rebuilds `promise_history` in place
+//! with every row it had.
+//!
 //! Version 3 widens the registered claim predicates with `decision`,
 //! `note`, and `preference`: the value-bearing claims the desktop Memory
 //! screen and the highlight gestures write. SQLite cannot alter a CHECK
@@ -32,7 +37,7 @@
 //! prescribes.
 
 /// The schema version this build of the store creates and understands.
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 /// The lowest schema version that migrates forward to [`SCHEMA_VERSION`].
 pub(crate) const OLDEST_MIGRATABLE_VERSION: i64 = 1;
 
@@ -185,7 +190,7 @@ CREATE INDEX IF NOT EXISTS promises_by_promisor ON promises(promisor_id);
 CREATE TABLE IF NOT EXISTS promise_history (
   promise_id TEXT NOT NULL REFERENCES promises(id),
   seq INTEGER NOT NULL REFERENCES commits(seq),
-  status TEXT NOT NULL CHECK(status IN ('open','done','broken','snoozed')),
+  status TEXT NOT NULL CHECK(status IN ('open','done','broken','snoozed','discarded')),
   due_at INTEGER,
   due_local_date TEXT,
   due_timezone TEXT,
@@ -531,4 +536,41 @@ CREATE INDEX IF NOT EXISTS claims_subject_provenance
   ON claims(subject_id, provenance, recorded_to);
 CREATE VIEW IF NOT EXISTS facts AS SELECT * FROM claims WHERE object_entity_id IS NULL;
 CREATE VIEW IF NOT EXISTS edges AS SELECT * FROM claims WHERE object_entity_id IS NOT NULL;
+"#;
+
+/// Widen the promise status with `discarded`. The rows move verbatim; only
+/// the status CHECK changes. The `current_promises` view goes with the table
+/// (a dropped table leaves a view the schema cannot parse) and comes back
+/// with its exact documented text.
+pub(crate) const MIGRATION_V4: &str = r#"
+DROP VIEW IF EXISTS current_promises;
+CREATE TABLE promise_history_v4 (
+  promise_id TEXT NOT NULL REFERENCES promises(id),
+  seq INTEGER NOT NULL REFERENCES commits(seq),
+  status TEXT NOT NULL CHECK(status IN ('open','done','broken','snoozed','discarded')),
+  due_at INTEGER,
+  due_local_date TEXT,
+  due_timezone TEXT,
+  snooze_until INTEGER,
+  evidence_event_id TEXT REFERENCES events(id),
+  PRIMARY KEY(promise_id, seq),
+  CHECK(due_at IS NULL OR due_local_date IS NULL),
+  CHECK((due_at IS NOT NULL OR due_local_date IS NOT NULL) = (due_timezone IS NOT NULL)),
+  CHECK((status = 'snoozed') = (snooze_until IS NOT NULL)),
+  CHECK(status NOT IN ('done','broken') OR evidence_event_id IS NOT NULL)
+) STRICT;
+INSERT INTO promise_history_v4 (promise_id, seq, status, due_at, due_local_date, due_timezone,
+    snooze_until, evidence_event_id)
+  SELECT promise_id, seq, status, due_at, due_local_date, due_timezone, snooze_until,
+    evidence_event_id
+  FROM promise_history;
+DROP TABLE promise_history;
+ALTER TABLE promise_history_v4 RENAME TO promise_history;
+CREATE VIEW IF NOT EXISTS current_promises AS
+SELECT p.id, p.commitment_key, p.promisor_id, p.beneficiary_id, p.action,
+       p.source_event_id, p.source_span,
+       h.seq, h.status, h.due_at, h.due_local_date, h.due_timezone,
+       h.snooze_until, h.evidence_event_id
+FROM promises p JOIN promise_history h ON h.promise_id = p.id
+WHERE h.seq = (SELECT max(x.seq) FROM promise_history x WHERE x.promise_id = p.id);
 "#;
