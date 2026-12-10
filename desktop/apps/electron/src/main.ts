@@ -1,7 +1,8 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { chatAlertCoordinator } from "./chatAlerts";
+import { chatAlertCoordinator, type ChatSignal } from "./chatAlerts";
+import { meetingReady, ownerMatches } from "./meetingAlerts";
 import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
 import { registerUpdates, type UpdateControl } from "./updates";
@@ -113,7 +114,14 @@ function focusMainWindow(): void {
 }
 
 let openFromAlert: string | null = null;
+// A finished-meeting alert, held until the window's renderer takes it.
+let openFromMeetingAlert: string | null = null;
 let alertLanguage: string | undefined;
+// The saved sign-in record the shell reads for owner checks (set when ready).
+let ownerStore: SignInStore | null = null;
+// The owner the bundled chat daemon was started for; its meeting events belong to it.
+let chatOwnerAtStart: ChatOwnerShape = null;
+type ChatOwnerShape = { userId: string; organizationId: string } | null;
 const alertFile = () => join(app.getPath("userData"), "chat-notifications");
 function alertsEnabled() {
   try { return readFileSync(alertFile(), "utf8") !== "off"; }
@@ -127,10 +135,10 @@ const alerts = chatAlertCoordinator({
   refresh: thread => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:question-changed", thread);
   },
-  show: (kind, open) => {
+  show: (kind, open, meeting) => {
     if (!Notification.isSupported()) return;
     const ko = (alertLanguage ?? app.getLocale()).startsWith("ko");
-    // Briefing notifications stay a fixed private copy: never a content preview.
+    // Briefing and meeting notifications stay a fixed generic copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
       : kind === "approval"
@@ -141,13 +149,44 @@ const alerts = chatAlertCoordinator({
             ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
             : kind === "overdue"
               ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
+              : kind === "meeting"
+                ? meeting === "transcript"
+                  ? (ko ? "회의 전사가 끝났어요." : "The meeting transcript is ready.")
+                  : meeting === "failed"
+                    ? (ko ? "회의 처리에 실패했어요." : "A meeting could not be processed.")
+                    : (ko ? "회의 정리가 끝났어요." : "Your meeting notes are ready.")
             : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();
   },
   open: thread => openChatThread(thread),
+  openMeeting: id => void openMeetingFromAlert(id),
 });
+
+/** A meeting alert opens the Library item only for the owner it belongs to, and only while the recording is still there. */
+async function openMeetingFromAlert(id: string): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  focusMainWindow();
+  const record = ownerStore ? await ownerStore.load().catch(() => null) : null;
+  if (!ownerMatches(record, chatOwnerAtStart)) return;
+  const service = chatProxy;
+  if (!service) return;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  let valid = false;
+  try {
+    const response = await fetch(`${service.url}/v3/meetings/${encodeURIComponent(id)}`, { signal: controller.signal, redirect: "error" });
+    valid = response.ok && meetingReady(id, await response.json().catch(() => null));
+  } catch {
+    valid = false;
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!valid) return;
+  openFromMeetingAlert = id;
+  mainWindow?.webContents.send("arca:open-meeting", id);
+}
 
 function openChatThread(thread: string): void {
   openFromAlert = thread;
@@ -310,6 +349,12 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     trusted(event);
     const id = openFromAlert;
     openFromAlert = null;
+    return id;
+  });
+  ipcMain.handle("arca:take-open-meeting", event => {
+    trusted(event);
+    const id = openFromMeetingAlert;
+    openFromMeetingAlert = null;
     return id;
   });
   if (app.isPackaged) ipcMain.on("arca:update-language", (event, lang) => {
@@ -582,6 +627,7 @@ app.whenReady().then(() => {
     directory: app.getPath("userData"),
     safeStorage,
   });
+  ownerStore = signInStore;
   // The browser launcher owns one BrowserWindow per accepted https address;
   // its events stream to the main window's renderer over the bridge.
   const browserManager = createBrowserManager({
@@ -621,10 +667,19 @@ app.whenReady().then(() => {
   createWindow();
 });
 
+/** Meeting events carry their daemon's owner: drop them when the sign-in owner already changed. */
+async function deliverChatSignal(signal: ChatSignal, store: SignInStore): Promise<void> {
+  if (signal.kind === "meeting" && !ownerMatches(await store.load().catch(() => null), chatOwnerAtStart)) return;
+  alerts.receive(signal);
+  notch?.refresh();
+}
+
 async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | null> {
   const configPath = resolveConfigPath(process.env);
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), chatOwner(await store.load()), (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { alerts.receive(signal); notch?.refresh(); });
+    const owner = chatOwner(await store.load());
+    chatOwnerAtStart = owner;
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); });
     attachPhoneLink(store, backend);
     chatBackend = backend;
     syncNotch();

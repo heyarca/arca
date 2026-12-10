@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld(
         queueMicrotask(() => { if (active) forward(); });
         return () => { active = false; ipcRenderer.removeListener("arca:open-chat", forward); };
       },
+      onOpenMeeting: listener => {
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(meeting => {
+          if (active && typeof meeting === "string") listener(meeting);
+        }); };
+        ipcRenderer.on("arca:open-meeting", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:open-meeting", forward); };
+      },
       onQuestionsChanged: listener => {
         const forward = (_event: IpcRendererEvent, thread: string) => listener(thread);
         ipcRenderer.on("arca:question-changed", forward);

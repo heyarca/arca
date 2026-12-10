@@ -447,6 +447,8 @@ export interface DesktopData {
     /** How many threads need the person now; the Dock badge shows it. */
     setAttention?(count: number): Promise<void>;
     onOpen(listener: (thread: string) => void): () => void;
+    /** A finished or failed background recording; opens the Library item. Absent on older shells. */
+    onOpenMeeting?(listener: (meetingId: string) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
   };
   /** The daemon's briefing store; absent where the host has no briefing routes. */

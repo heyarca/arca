@@ -270,6 +270,12 @@ impl Meetings {
                     eprintln!("Could not persist meeting failure");
                 }
             }
+            // Tell the shell so it can raise a native alert while Arca is in
+            // the background. Only the transition itself speaks; a meeting
+            // that was already finished or failed before startup is silent.
+            if let Some(line) = meeting_signal(&meeting) {
+                println!("{line}");
+            }
         });
     }
     fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
@@ -604,6 +610,27 @@ async fn retry(
     s.queue(id);
     Ok(Json(id))
 }
+/// The stdout line the shell turns into a native meeting alert. The text is
+/// the shell's own generic copy, so nothing here carries note content; the id
+/// key keeps a repeated transition in one session from alerting twice.
+fn meeting_signal(m: &Meeting) -> Option<String> {
+    let outcome = match m.phase {
+        Phase::Complete => "notes",
+        Phase::TranscriptReady => "transcript",
+        Phase::Failed => "failed",
+        _ => return None,
+    };
+    Some(format!(
+        "chat-event {}",
+        json!({
+            "kind": "meeting",
+            "thread": m.id,
+            "id": format!("{}:{outcome}", m.id),
+            "outcome": outcome,
+        })
+    ))
+}
+
 async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     process_notes(s, m).await?;
     diagram::ensure(s, m, false);
@@ -821,6 +848,40 @@ mod tests {
             }
         );
         assert_eq!(rows[0].due_local_date.as_deref(), Some("2026-12-04"));
+    }
+
+    #[test]
+    fn a_finished_or_failed_transition_speaks_and_in_progress_phases_stay_silent() {
+        let dir = tempdir().unwrap();
+        let mut m = fixture(&service(dir.path()));
+        m.phase = Phase::Complete;
+        let line = meeting_signal(&m).unwrap();
+        assert!(line.starts_with("chat-event "));
+        let signal: Value = serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
+        assert_eq!(signal["kind"], json!("meeting"));
+        assert_eq!(signal["thread"], json!(m.id.to_string()));
+        assert_eq!(signal["outcome"], json!("notes"));
+        assert_eq!(signal["id"], json!(format!("{}:notes", m.id)));
+        let outcome = |m: &Meeting| {
+            let line = meeting_signal(m).unwrap();
+            let signal: Value =
+                serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
+            signal["outcome"].clone()
+        };
+        m.phase = Phase::TranscriptReady;
+        assert_eq!(outcome(&m), json!("transcript"));
+        m.phase = Phase::Failed;
+        assert_eq!(outcome(&m), json!("failed"));
+        for (name, silent) in [
+            ("queued", Phase::Queued),
+            ("downloading", Phase::Downloading),
+            ("transcribing", Phase::Transcribing),
+            ("writing", Phase::Writing),
+            ("saving", Phase::Saving),
+        ] {
+            m.phase = silent;
+            assert!(meeting_signal(&m).is_none(), "{name}");
+        }
     }
 
     #[tokio::test]
