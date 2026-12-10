@@ -36,6 +36,54 @@ pub(super) fn normalized(name: &str) -> String {
         .to_lowercase()
 }
 
+/// Korean names are cited with an honorific or grammatical particle attached.
+const KOREAN_NAME_ENDINGS: [&str; 19] = [
+    "님",
+    "님이",
+    "님은",
+    "님께서",
+    "님도",
+    "씨",
+    "씨가",
+    "이",
+    "가",
+    "은",
+    "는",
+    "을",
+    "를",
+    "도",
+    "야",
+    "아",
+    "입니다",
+    "예요",
+    "이에요",
+];
+
+/// Whether one transcript segment names this person: the plain name, or a
+/// Korean name followed by an honorific or grammatical particle.
+fn transcript_evidences_segment(text: &str, key: &str) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    let text = normalized(text);
+    let korean = key.chars().all(|c| ('가'..='힣').contains(&c));
+    super::super::brain::said(&text, key)
+        || (korean
+            && KOREAN_NAME_ENDINGS
+                .iter()
+                .any(|ending| super::super::brain::said(&text, &format!("{key}{ending}"))))
+}
+
+/// Whether the transcript itself names this person, independent of any
+/// calendar attribution.
+fn transcript_evidences(m: &Meeting, name: &str) -> bool {
+    let key = normalized(name);
+    !key.is_empty()
+        && m.segments
+            .iter()
+            .any(|seg| transcript_evidences_segment(&seg.text, &key))
+}
+
 pub(super) struct Context {
     event: Option<Value>,
     owner: HashSet<String>,
@@ -114,37 +162,8 @@ impl Context {
             let Some(seg) = m.segments.get(p.segment) else {
                 continue;
             };
-            // The model identifies attendance. The cited speech must also contain the name,
-            // including Korean names followed by an honorific or grammatical particle.
             let key = normalized(name);
-            let text = normalized(&seg.text);
-            if !key.is_empty()
-                && (super::super::brain::said(&text, &key)
-                    || (key.chars().all(|c| ('가'..='힣').contains(&c))
-                        && [
-                            "님",
-                            "님이",
-                            "님은",
-                            "님께서",
-                            "님도",
-                            "씨",
-                            "씨가",
-                            "이",
-                            "가",
-                            "은",
-                            "는",
-                            "을",
-                            "를",
-                            "도",
-                            "야",
-                            "아",
-                            "입니다",
-                            "예요",
-                            "이에요",
-                        ]
-                        .iter()
-                        .any(|ending| super::super::brain::said(&text, &format!("{key}{ending}")))))
-            {
+            if transcript_evidences_segment(&seg.text, &key) {
                 merge(list, name, None, Source::Transcript);
             }
         }
@@ -218,6 +237,45 @@ pub(super) struct RosterEdit {
     to: Identity,
 }
 
+/// One stored removal. A calendar-suggested row is removed with
+/// `calendarOnly`, so a participant the transcript independently evidences
+/// stays even when the names overlap.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Removal {
+    name: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    calendar_only: bool,
+}
+
+impl Removal {
+    fn same_person(&self, identity: &Identity) -> bool {
+        self.name.trim() == identity.name.trim()
+            && self
+                .email
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                == identity
+                    .email
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|e| !e.is_empty())
+    }
+
+    fn matches(&self, m: &Meeting, row: &Participant) -> bool {
+        let identity = Identity {
+            name: self.name.clone(),
+            email: self.email.clone(),
+        };
+        matches_row(row, &identity)
+            && (!self.calendar_only
+                || (row.source == Source::Calendar && !transcript_evidences(m, &row.name)))
+    }
+}
+
 /// The owner's stored corrections to the extracted roster. They reapply after
 /// every extraction, so regenerating notes or a changed calendar suggestion
 /// cannot silently undo them.
@@ -227,7 +285,7 @@ pub(super) struct UserOverrides {
     #[serde(default)]
     edits: Vec<RosterEdit>,
     #[serde(default)]
-    removals: Vec<Identity>,
+    removals: Vec<Removal>,
 }
 
 impl Identity {
@@ -296,14 +354,16 @@ fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<(
 /// Reapplies the stored corrections to a freshly extracted roster. Corrected
 /// rows keep their Brain person, so no page is repointed by display name.
 pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
-    let Some(list) = m.participants.as_mut() else {
+    // The roster is taken out so the transcript evidence check can read the
+    // meeting while rows are matched, folded, and written back.
+    let Some(mut list) = m.participants.take() else {
         return;
     };
     list.retain(|row| {
         !overrides
             .removals
             .iter()
-            .any(|identity| matches_row(row, identity))
+            .any(|removal| removal.matches(m, row))
     });
     for row in list.iter_mut() {
         if let Some(edit) = overrides
@@ -316,6 +376,27 @@ pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
             row.confirmed = true;
         }
     }
+    // Regeneration merges a fresh extraction into the stored roster, so a
+    // corrected row and its re-suggested original can become identical once
+    // the correction reapplies. Fold those back into the one row that keeps
+    // the Brain identity. Rows that merely share a display name but differ in
+    // email stay apart, and with no stored edits nothing is folded.
+    if !overrides.edits.is_empty() {
+        let mut kept: Vec<Participant> = Vec::with_capacity(list.len());
+        for row in list.drain(..) {
+            match kept.iter_mut().find(|kept_row| {
+                normalized(&kept_row.name) == normalized(&row.name)
+                    && kept_row.email.as_deref().map(str::to_lowercase)
+                        == row.email.as_deref().map(str::to_lowercase)
+            }) {
+                Some(same) if same.person_id.is_none() => same.person_id = row.person_id,
+                Some(_) => {}
+                None => kept.push(row),
+            }
+        }
+        list = kept;
+    }
+    m.participants = Some(list);
 }
 
 #[derive(Deserialize)]
@@ -372,11 +453,21 @@ async fn roster(
         email: list[index].email.clone(),
     };
     if remove {
+        // A calendar-suggested row is removed with calendar scope: the same
+        // suggestion on a later extraction goes, but a participant the
+        // transcript independently evidences stays even with an overlapping name.
+        let calendar_only = list[index].source == Source::Calendar;
         overrides
             .edits
             .retain(|edit| edit.from != captured && edit.from != request.from);
-        overrides.removals.retain(|identity| *identity != captured);
-        overrides.removals.push(captured.clone());
+        overrides
+            .removals
+            .retain(|removal| !removal.same_person(&captured));
+        overrides.removals.push(Removal {
+            name: captured.name.clone(),
+            email: captured.email.clone(),
+            calendar_only,
+        });
         list.remove(index);
     } else {
         let to = request
@@ -384,7 +475,9 @@ async fn roster(
             .as_ref()
             .ok_or(Failure("a correction needs its new values"))?;
         let (name, email) = to.validated()?;
-        overrides.removals.retain(|identity| *identity != captured);
+        overrides
+            .removals
+            .retain(|removal| !removal.same_person(&captured));
         overrides
             .edits
             .retain(|edit| edit.from != captured && edit.from != request.from);
@@ -613,6 +706,102 @@ mod tests {
         assert_eq!(before.0["emails"].as_array().unwrap().len(), 1);
         assert_eq!(before.0["emails"][0]["to"], "approved@recipients.example");
         assert_eq!(before.0["emails"][0]["sentAt"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn regeneration_folds_a_reextracted_original_into_the_single_corrected_row() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
+        s.save(&m).unwrap();
+        // The correction changes the name and the email, so a fresh calendar
+        // suggestion can no longer fold into the row by email during collect.
+        let _ = edit(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &head(&s, m.id),
+                ("Kim", Some("kim@first.example")),
+                Some(("Kim Park", Some("kim.park@new.example"))),
+            ),
+        )
+        .await
+        .unwrap();
+        // Regeneration merges the re-extracted original beside the corrected
+        // row, exactly as `Context::collect` does on the stored roster.
+        let mut regenerated = s.get(m.id).unwrap();
+        let list = regenerated.participants.as_mut().unwrap();
+        merge(list, "Kim", Some("kim@first.example"), Source::Calendar);
+        assert_eq!(list.len(), 2);
+        let overrides = load_overrides(&s, m.id).unwrap();
+        apply_user_overrides(&mut regenerated, &overrides);
+        let rows = regenerated.participants.unwrap();
+        // One corrected row remains, not the corrected row plus a duplicate.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Kim Park");
+        assert_eq!(rows[0].email.as_deref(), Some("kim.park@new.example"));
+        assert!(rows[0].confirmed);
+    }
+
+    #[tokio::test]
+    async fn a_calendar_removal_keeps_the_transcript_evidenced_namesake_after_regeneration() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        // The transcript names Kim; the calendar also suggests a Kim whose
+        // attribution merged into the same stored row.
+        m.segments[0].text = "Kim will send the report.".into();
+        m.participants = Some(vec![Participant {
+            name: "Kim".into(),
+            email: Some("kim@calendar.example".into()),
+            source: Source::Calendar,
+            person_id: Some("person/kim".into()),
+            confirmed: false,
+        }]);
+        s.save(&m).unwrap();
+        let _ = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(&head(&s, m.id), ("Kim", Some("kim@calendar.example")), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.get(m.id).unwrap().participants.as_ref().unwrap().len(), 0);
+        // Regeneration re-suggests the calendar Kim, merged again into the
+        // transcript-evidenced row (collect's merge keeps its Brain identity).
+        let mut regenerated = s.get(m.id).unwrap();
+        regenerated.participants = Some(vec![Participant {
+            name: "Kim".into(),
+            email: Some("kim@calendar.example".into()),
+            source: Source::Calendar,
+            person_id: Some("person/kim".into()),
+            confirmed: false,
+        }]);
+        let overrides = load_overrides(&s, m.id).unwrap();
+        apply_user_overrides(&mut regenerated, &overrides);
+        let rows = regenerated.participants.unwrap();
+        // The transcript-evidenced Kim stays despite the calendar-scope removal.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Kim");
+        assert_eq!(rows[0].person_id.as_deref(), Some("person/kim"));
+        // An unevidenced calendar suggestion with its own removal still goes.
+        regenerated.participants =
+            Some(vec![calendar_row("Ghost", Some("ghost@calendar.example"))]);
+        let mut ghost = overrides.clone();
+        ghost.removals.push(Removal {
+            name: "Ghost".into(),
+            email: Some("ghost@calendar.example".into()),
+            calendar_only: true,
+        });
+        apply_user_overrides(&mut regenerated, &ghost);
+        assert_eq!(
+            regenerated.participants.unwrap().len(),
+            0,
+            "an unevidenced calendar removal still clears the row"
+        );
     }
 
     #[tokio::test]

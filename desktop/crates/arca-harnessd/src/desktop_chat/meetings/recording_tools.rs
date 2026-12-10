@@ -77,6 +77,8 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "share.json"
                     | "speakers.json"
                     | "meeting-conversation.json"
+                    | "note-correction.json"
+                    | "participants-user.json"
                     | "import.wav"
                     | "library-upload.part"
                     | "draft.json"
@@ -222,6 +224,24 @@ mod tests {
 
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+
+    #[test]
+    fn deletion_guard_accepts_correction_files_and_refuses_arbitrary_data() {
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("m");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("meeting.json"), b"{}").unwrap();
+        std::fs::write(folder.join("note-correction.json"), b"{}").unwrap();
+        std::fs::write(folder.join("participants-user.json"), b"{}").unwrap();
+        let correction_tmp = format!("note-correction.{}.tmp", Uuid::new_v4());
+        std::fs::write(folder.join(&correction_tmp), b"{}").unwrap();
+        let roster_tmp = format!("participants-user.{}.tmp", Uuid::new_v4());
+        std::fs::write(folder.join(&roster_tmp), b"{}").unwrap();
+        verify_folder(&folder).unwrap();
+        // Everything else stays refused, so a delete never walks unknown data.
+        std::fs::write(folder.join("unrecognized.txt"), b"nope").unwrap();
+        assert!(verify_folder(&folder).is_err());
     }
 
     #[tokio::test]
