@@ -159,9 +159,10 @@
 .meeting-correction-dialog form {
   display: grid;
   gap: 10px;
-  min-width: min(420px, 80vw);
+  grid-template-columns: minmax(0, 1fr);
 }
 .meeting-correction-dialog textarea {
+  box-sizing: border-box;
   width: 100%;
   resize: vertical;
 }
