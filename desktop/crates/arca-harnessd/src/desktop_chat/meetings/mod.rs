@@ -16,6 +16,7 @@ mod notes;
 mod participants;
 use participants::Participant;
 mod recording_tools;
+mod retention;
 mod share;
 mod snapshots;
 mod speakers;
@@ -26,6 +27,9 @@ mod sync;
 struct Preferences {
     #[serde(default)]
     disabled: bool,
+    /// Recording audio retention in days; 0 keeps audio until cleanup runs.
+    #[serde(default)]
+    audio_retention_days: u32,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct NoteModel {
@@ -365,6 +369,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         app.unreadable
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // The saved audio-retention policy applies on its own, like the Swift app's janitor.
+    retention::autorun(&app);
     Ok(Router::new()
         .route("/v3/talk/prepare", post(inference::prepare))
         .route(
@@ -381,6 +387,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
+        .route("/v3/meetings/storage", get(retention::measure))
+        .route("/v3/meetings/storage/clean", post(retention::clean))
         .route("/v3/meetings/{id}", get(detail))
         .route(
             "/v3/meetings/{id}/recording-text",
@@ -447,12 +455,26 @@ async fn set_note_model(
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Preferences>> {
     Ok(Json(s.prefs()?))
 }
+/// A write merges into the saved settings, so a caller updating one switch
+/// never resets the other (the automatic-notes toggle and audio retention
+/// share this file).
 async fn set_settings(
     State(s): State<MeetingsApp>,
-    Json(p): Json<Preferences>,
+    Json(p): Json<Value>,
 ) -> Result<Json<Preferences>> {
-    write(&s.dir.join("preferences.json"), &p)?;
-    Ok(Json(p))
+    let mut merged = s.prefs()?;
+    let fields = p.as_object().ok_or(Failure("invalid meeting settings"))?;
+    for (key, value) in fields {
+        match key.as_str() {
+            "disabled" => {
+                merged.disabled = value.as_bool().ok_or(Failure("invalid meeting settings"))?;
+            }
+            "audioRetentionDays" => merged.audio_retention_days = retention::days(value)?,
+            _ => return Err(Failure("unknown meeting setting")),
+        }
+    }
+    write(&s.dir.join("preferences.json"), &merged)?;
+    Ok(Json(merged))
 }
 async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
     indexed_rows(&s, 3, "")
@@ -810,7 +832,10 @@ mod tests {
         assert!(!s.prefs().unwrap().disabled);
         write(
             &s.dir.join("preferences.json"),
-            &Preferences { disabled: true },
+            &Preferences {
+                disabled: true,
+                audio_retention_days: 0,
+            },
         )
         .unwrap();
         process(&s, &mut m).await.unwrap();

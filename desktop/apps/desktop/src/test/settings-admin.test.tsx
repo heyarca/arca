@@ -7,6 +7,7 @@ import { StoragePage } from "../components/settings/StoragePage";
 import { UsagePage } from "../components/settings/UsagePage";
 import { LanguageProvider } from "../strings/language";
 import type { AdminData, EngineSettings, ProjectSettings, ProviderInstance } from "../data/admin";
+import type { LocalMeetings } from "../data/localMeetings";
 import { formatBytes, formatCost, formatTokens, usageBy, usageTotals, usageWindow } from "../data/admin";
 import type { ChatProvider, ChatThread } from "../data/contract";
 import { chordFor, chordLabel, chordOf, conflictFor, resolveChoice, savable, setShortcuts } from "../data/shortcuts";
@@ -114,6 +115,30 @@ describe("the Settings pages the engine backs", () => {
     expect(within(screen.getByRole("list", { name: en.saByModel })).getByText("5.8K")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: en.saMonth }));
     await waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows recording audio, saves the retention age, and cleans only after a second press", async () => {
+    const storage = { audioBytes: 3 * 1024 ** 2, eligibleBytes: 2 * 1024 ** 2, audioMeetings: 2, eligibleMeetings: 1,
+      entries: [{ id: "old", title: "Retro", createdAt: 0, bytes: 2 * 1024 ** 2, eligible: true },
+        { id: "new", title: null, createdAt: 1, bytes: 1024 ** 2, eligible: false }] };
+    const setRetention = vi.fn(async (days: number) => days);
+    const clean = vi.fn(async () => ({ removed: 1, failed: 0, bytesFreed: 2 * 1024 ** 2, entries: [] }));
+    const meetings = {
+      audioStorage: async () => storage, audioRetention: async () => 0, setAudioRetention: setRetention, cleanAudio: clean,
+    } as unknown as LocalMeetings;
+    render(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
+    expect(await screen.findByText(formatBytes(3 * 1024 ** 2))).toBeTruthy();
+    const age = screen.getByRole("combobox", { name: en.saRecAge }) as HTMLSelectElement;
+    expect(age.value).toBe("0");
+    fireEvent.change(age, { target: { value: "30" } });
+    await waitFor(() => expect(setRetention).toHaveBeenCalledWith(30));
+    fireEvent.click(screen.getByRole("button", { name: en.saRecCleanupRun }));
+    expect(clean).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: en.saRecCleanupConfirm }));
+    await waitFor(() => expect(clean).toHaveBeenCalledOnce());
+    const status = await screen.findByRole("status");
+    const tail = en.saRecResult.slice(en.saRecResult.indexOf("{removed}")).replace("{removed}", "1").replace("{failed}", "0");
+    expect(status.textContent).toContain(tail);
   });
 
   it("changes cleanup rules and runs a cleanup only after a second press", async () => {

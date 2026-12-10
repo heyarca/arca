@@ -76,6 +76,17 @@ export type SpeakerSplit =
   | { status: "noVoices" | "namesConflict" };
 
 export type MeetingModel = { provider: string; model: string };
+/** One recording's audio on disk, as the Storage page's Recordings section shows it. */
+export interface RecordingAudioEntry { id: string; title: string | null; createdAt: number; bytes: number; eligible: boolean }
+export type RecordingAudioStorage = {
+  audioBytes: number; eligibleBytes: number;
+  audioMeetings: number; eligibleMeetings: number;
+  entries: RecordingAudioEntry[];
+};
+export type RecordingAudioCleanup = {
+  removed: number; failed: number; bytesFreed: number;
+  entries: { id: string; title: string | null; outcome: "removed" | "failed"; bytes: number }[];
+};
 export type LocalMeetingAudio = {
   /** Private Electron stream. This URL does not refer to a file path on the device. */
   url: string;
@@ -112,6 +123,13 @@ export interface LocalMeetings {
   deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
+  /** Recording audio on disk for the active profile and what the saved policy can reclaim. */
+  audioStorage?(): Promise<RecordingAudioStorage>;
+  /** Applies the saved retention rule once, now. Never touches transcripts or notes. */
+  cleanAudio?(): Promise<RecordingAudioCleanup>;
+  /** Saved audio retention in days; 0 keeps audio until the user cleans it. */
+  audioRetention?(): Promise<number>;
+  setAudioRetention?(days: number): Promise<number>;
   share?: MeetingSharing;
 }
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }

@@ -124,7 +124,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
           : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
           : section === "skills" && data ? <Suspense fallback={null}><AgentSkillsPage data={data} initialProjectId={skillProjectId} /></Suspense>
           : section === "usage" && data?.admin ? <Suspense fallback={null}><UsagePage admin={data.admin} /></Suspense>
-          : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} /></Suspense>
+          : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} meetings={data.localMeetings} /></Suspense>
           : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
           : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
           : section === "import" && data?.admin ? <Suspense fallback={null}><ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} /></Suspense>

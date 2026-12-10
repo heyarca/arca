@@ -46,6 +46,12 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    audioStorage: () => client.json("GET", base + "/storage"),
+    cleanAudio: () => client.json("POST", base + "/storage/clean"),
+    audioRetention: async () => (await client.json<{ audioRetentionDays: number }>("GET", base + "/settings")).audioRetentionDays,
+    setAudioRetention: async (days) =>
+      (await client.json<{ audioRetentionDays: number }>("POST", base + "/settings", { audioRetentionDays: days }))
+        .audioRetentionDays,
     share: {
       state: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/share"),
       approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),

@@ -1609,7 +1609,10 @@ mod tests {
         m.notes = None;
         write(
             &s.dir.join("preferences.json"),
-            &Preferences { disabled: true },
+            &Preferences {
+                disabled: true,
+                audio_retention_days: 0,
+            },
         )
         .unwrap();
         process_notes(&s, &mut m).await.unwrap();

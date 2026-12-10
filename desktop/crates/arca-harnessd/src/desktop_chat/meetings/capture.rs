@@ -16,6 +16,16 @@ impl Active {
             self.recording.snapshot().elapsed.as_millis() as u64,
         )
     }
+
+    /// An idle slot that occupies the capture lock like a live recording.
+    /// The sources are never started, so no device is opened.
+    #[cfg(test)]
+    pub(super) fn occupying(id: Uuid) -> Active {
+        Active {
+            id,
+            recording: recorder(false),
+        }
+    }
 }
 fn recorder(system: bool) -> Recording {
     Recording::new(

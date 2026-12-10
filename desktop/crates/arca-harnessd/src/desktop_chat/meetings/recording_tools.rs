@@ -27,7 +27,7 @@ pub(super) async fn text(
     ))
 }
 
-fn capture_sessions(s: &Meetings) -> Result<Option<OwnerSessions>> {
+pub(super) fn capture_sessions(s: &Meetings) -> Result<Option<OwnerSessions>> {
     match OwnerSessions::open_existing(&s.chat.state, "desktop") {
         Ok(sessions) => Ok(Some(sessions)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),

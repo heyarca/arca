@@ -873,7 +873,10 @@ mod tests {
             let s = service(dir.path());
             write(
                 &s.dir.join("preferences.json"),
-                &Preferences { disabled: true },
+                &Preferences {
+                    disabled: true,
+                    audio_retention_days: 0,
+                },
             )
             .unwrap();
             let mut m = fixture(&s);
