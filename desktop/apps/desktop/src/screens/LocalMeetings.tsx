@@ -460,7 +460,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                   const { head, due: effective } = effectiveDue(value.promiseStates, p.receipt);
                   const corrected = head?.status === "open" && head.dueLocalDate !== p.due;
                   return (
-                    <p key={i} data-note-ref={"promise:" + i}>
+                    <div key={i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
@@ -485,12 +485,12 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                             {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
                           </button>
                         )}
-                        {done && p.receipt && head?.status === "open" && (
-                          <MeetingPromiseDue api={api} detail={value} receipt={p.receipt} />
-                        )}
                       </small>
+                      {done && p.receipt && head?.status === "open" && (
+                        <MeetingPromiseDue api={api} detail={value} receipt={p.receipt} />
+                      )}
                       {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} effectiveDue={effective} />}
-                    </p>
+                    </div>
                   );
                 })}
               </section>

@@ -227,6 +227,7 @@
   font: inherit;
 }
 .meeting-due-corrected { color: var(--ink); }
+.meeting-todo-row { margin-block: 1em; overflow-wrap: anywhere; }
 
 .meeting-document .meeting-promise-actions { display: inline-flex; align-items: center; gap: .35rem; }
 .meeting-document .meeting-calendar-link { color: var(--mute); margin-inline-start: .65rem; font-size: .8rem; }
