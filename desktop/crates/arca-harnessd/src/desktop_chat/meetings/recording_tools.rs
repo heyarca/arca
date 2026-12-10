@@ -79,10 +79,17 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "meeting-conversation.json"
                     | "import.wav"
                     | "library-upload.part"
+                    | "draft.json"
             ) || speakers::is_work_file(name)
-                || ["meeting", "diagram", "share", "meeting-conversation"]
-                    .iter()
-                    .any(|stem| temp_for(name, stem)))
+                || [
+                    "meeting",
+                    "diagram",
+                    "share",
+                    "meeting-conversation",
+                    "draft",
+                ]
+                .iter()
+                .any(|stem| temp_for(name, stem)))
         {
             return Err(invalid());
         }
@@ -408,6 +415,22 @@ mod tests {
             "deleted"
         );
         assert_eq!(fs::read_dir(retired(&app, m.id)).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_typed_draft_file_is_part_of_a_deletable_recording() {
+        let tmp = tempdir().unwrap();
+        let app = service(tmp.path());
+        let m = fixture(&app);
+        app.save(&m).unwrap();
+        fs::write(app.folder(m.id).join("draft.json"), b"{\"text\":\"typed\"}").unwrap();
+        fs::write(
+            app.folder(m.id)
+                .join("draft.0196e3c1-7a2b-7c30-9a1f-3b5d8e2f4a6b.tmp"),
+            b"partial write",
+        )
+        .unwrap();
+        verify_folder(&app.folder(m.id)).unwrap();
     }
 
     #[tokio::test]

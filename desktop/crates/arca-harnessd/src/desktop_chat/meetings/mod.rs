@@ -11,7 +11,9 @@ use uuid::Uuid;
 mod actions;
 mod capture;
 mod diagram;
+mod draft;
 mod inference;
+mod live;
 mod notes;
 mod participants;
 use participants::Participant;
@@ -123,11 +125,16 @@ struct Meetings {
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
+    /// Live-capture projections the status endpoint reads without touching
+    /// audio, plus the test hook for its recognizer (meetings/live.rs).
+    live: live::Shared,
     share: share::Share,
     /// Meetings whose diagram is being drawn right now.
     drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     /// Tests replace the subscription call with a fixture reply.
     model_call: std::sync::OnceLock<ModelCall>,
+    /// Tests replace the capture sources with fixtures.
+    capture_recorder: std::sync::OnceLock<capture::RecorderFactory>,
 }
 type ModelCall = Arc<dyn Fn(String) -> Result<String> + Send + Sync>;
 type MeetingsApp = Arc<Meetings>;
@@ -333,9 +340,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
+        live: Default::default(),
         share: share::Share::composio(),
         drawing: Default::default(),
         model_call: Default::default(),
+        capture_recorder: Default::default(),
     });
     if let Err(e) = recording_tools::resume_deletions(&app) {
         eprintln!(
@@ -435,6 +444,12 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
         .route("/v3/meetings/capture/{action}", post(capture::command))
+        .route(
+            "/v3/meetings/{id}/draft",
+            get(draft::read)
+                .post(draft::save)
+                .layer(DefaultBodyLimit::max(draft::MAX_BYTES)),
+        )
         .route(
             "/v3/meetings/{id}/snapshots/{at}",
             get(snapshots::read_image),
@@ -707,9 +722,11 @@ mod tests {
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
+            live: Default::default(),
             share,
             drawing: Default::default(),
             model_call: Default::default(),
+            capture_recorder: Default::default(),
         })
     }
     pub(super) fn fixture(s: &MeetingsApp) -> Meeting {

@@ -392,7 +392,7 @@ pub(super) async fn resummarize(
     if prompt.as_ref().is_none_or(|p| p.len() > MAX_PROMPT_BYTES) {
         let mut offset = 0;
         while offset < m.segments.len() {
-            let (end, text) = notes::chunk(&m, offset, "", "", MAX_PROMPT_BYTES)?;
+            let (end, text) = notes::chunk(&m, offset, "", "", MAX_PROMPT_BYTES, "")?;
             let reply = run_model(&s, &text, true).await?;
             notes::append(&mut draft, notes::parse_note_text(&reply, offset..end)?);
             offset = end;
