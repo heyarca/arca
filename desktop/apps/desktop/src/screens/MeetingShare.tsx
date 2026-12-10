@@ -8,7 +8,7 @@ import { Icon } from "../components/Icon";
 import { requestSettingsSection } from "../data/settingsNav";
 import "../styles/meeting-share.css";
 
-/** Only for a shell whose daemon cannot start a connection itself: Settings → Memory, which connects Slack. */
+/** When the server cannot start a connection from here (offline, signed out, older shell): Settings → Memory, never a dead end. */
 function openConnections() {
   requestSettingsSection("memory");
   window.dispatchEvent(new Event("arca:provider-settings"));
@@ -48,12 +48,8 @@ const en = {
   pdfSentWith: "Sent with {name}",
   close: "Close",
   connect: "Connect",
-  useThisMac: "Use {apps} from this Mac",
-  useThisMacHint: "Connected on this Mac: {apps}. Use them for this account to send notes.",
-  adoptFailed: "Couldn't use this Mac's connections. Try again.",
   connectGmail: "Connect Gmail",
   connectSlack: "Connect Slack",
-  connectFailed: "Couldn't start connecting. Try again.",
   connectWaiting: "Finish connecting in your browser, then come back here.",
 };
 const ko: typeof en = {
@@ -77,12 +73,8 @@ const ko: typeof en = {
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
   connect: "연결하기",
-  useThisMac: "이 Mac의 {apps} 사용",
-  useThisMacHint: "이 Mac에 연결된 앱: {apps}. 이 계정에서 쓰면 회의록을 보낼 수 있어요.",
-  adoptFailed: "이 Mac의 연결을 가져오지 못했어요. 다시 시도해 주세요.",
   connectGmail: "Gmail 연결하기",
   connectSlack: "Slack 연결하기",
-  connectFailed: "연결을 시작하지 못했어요. 다시 시도해 주세요.",
   connectWaiting: "브라우저에서 연결을 마친 뒤 여기로 돌아오세요.",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
@@ -156,8 +148,6 @@ function PdfPreview({ name, url, words, action, onClose }: { name: string; url: 
   );
 }
 
-/** The Composio toolkit id as the person knows the app ("GMAIL" → "Gmail"). */
-const appName = (toolkit: string) => (({ GMAIL: "Gmail", SLACK: "Slack", GOOGLECALENDAR: "Google Calendar" }) as Record<string, string>)[toolkit] ?? toolkit;
 const pending = (d: ShareDelivery) => d.startedAt !== null && d.sentAt === null && d.error === null;
 /** It may have gone out (cut off, timed out): never sent again without an explicit confirm. */
 const unknown = (d: ShareDelivery) => d.error === "unknown" || d.error === "interrupted";
@@ -197,11 +187,12 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [adopting, setAdopting] = useState(false);
-  const [adoptFailed, setAdoptFailed] = useState(false);
-  const [connecting, setConnecting] = useState<"waiting" | "failed" | null>(null);
-  /** Bumped after this Mac's connections are adopted, so the card reads its state again from scratch. */
+  const [connecting, setConnecting] = useState(false);
+  /** Bumped when the window regains focus after connecting, so the card reads its state again. */
   const [reload, setReload] = useState(0);
+  /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
+  const offered = useRef(new Set<string>());
+  const slackOffered = useRef(false);
   const read = useCallback(async () => {
     try {
       const next: CardState = await api.state(meeting.id);
@@ -214,20 +205,22 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     let active = true;
     void read().then((next) => {
       if (!active || !next) return;
-      setRecipients(next.recipients);
-      setSlack(next.slackChannel);
+      const added = next.recipients.filter((r) => !offered.current.has(r.toLowerCase()));
+      for (const r of next.recipients) offered.current.add(r.toLowerCase());
+      setRecipients((list) => [...list, ...added.filter((r) => !list.some((x) => x.toLowerCase() === r.toLowerCase()))]);
+      if (next.slack && !slackOffered.current) { slackOffered.current = true; setSlack((current) => current ?? next.slackChannel); }
       if (next.slack) api.slack().then((value) => { if (active) setTargets(value); }, () => {});
     });
     return () => { active = false; };
   }, [api, read, reload]);
   // After the browser step, coming back to the window reads the card again (the daemon picks up the new link).
   useEffect(() => {
-    if (connecting !== "waiting") return;
+    if (!connecting) return;
     const again = () => setReload((n) => n + 1);
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
   }, [connecting]);
-  useEffect(() => { if (state && (state.gmail || state.slack)) setConnecting(null); }, [state]);
+  useEffect(() => { if (state && (state.gmail || state.slack)) setConnecting(false); }, [state]);
   const shared = state?.shared ?? null;
   const deliveries = shared ? [...shared.emails, ...(shared.slack ? [shared.slack] : [])] : [];
   const sending = deliveries.some(pending);
@@ -247,11 +240,11 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
       )}
     </div>
   );
-  /** Connects one app for this account: the daemon starts it, the browser finishes it. */
+  /** Connects one app for this account: the server (through the daemon) starts it, the browser finishes it. */
   async function connect(toolkit: "GMAIL" | "SLACK") {
     if (!api.connect || !openLink) { openConnections(); return; }
-    setConnecting(null);
-    try { await openLink((await api.connect(toolkit)).url); setConnecting("waiting"); } catch { setConnecting("failed"); }
+    setConnecting(false);
+    try { await openLink((await api.connect(toolkit)).url); setConnecting(true); } catch { openConnections(); }
   }
   const connectButtons = (primary: boolean) => (<>
     <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
@@ -269,32 +262,17 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     );
   }
   if (!state.gmail && !state.slack && !shared) {
-    // Usually Gmail or Slack are connected on this Mac but not yet taken by this signed-in account: offer that in place.
-    const apps = state.adoptable?.length ? new Intl.ListFormat(lang, { type: "conjunction" }).format(state.adoptable.map(appName)) : null;
     return (
       <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
         <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
-        <p className="meeting-share-hint">{apps ? words.useThisMacHint.replace("{apps}", apps) : t("meetingShareConnect")}</p>
-        <div className="meeting-share-actions">
-          {apps && api.adopt && (
-            <button type="button" className="button primary" disabled={adopting} onClick={() => void adopt()}>
-              {words.useThisMac.replace("{apps}", apps)}
-            </button>
-          )}
-          {connectButtons(!apps)}
-        </div>
-        {adoptFailed && <p role="alert">{words.adoptFailed}</p>}
-        {connecting === "waiting" && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
-        {connecting === "failed" && <p role="alert">{words.connectFailed}</p>}
+        <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
+        <div className="meeting-share-actions">{connectButtons(true)}</div>
+        {connecting && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
         {pdfBlock(null)}
       </section>
     );
   }
 
-  async function adopt() {
-    setAdopting(true); setAdoptFailed(false);
-    try { await api.adopt?.(); setReload((n) => n + 1); } catch { setAdoptFailed(true); } finally { setAdopting(false); }
-  }
   function add(raw: string) {
     const parts = raw.split(/[\s,;]+/).map((p) => p.trim()).filter(Boolean);
     const valid = parts.filter((p) => emailPattern.test(p));
@@ -453,19 +431,9 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
     setFailed(false);
     try { setValue(await api.setSettings(next)); } catch { setFailed(true); }
   }
-  async function adopt() {
-    setFailed(false);
-    try { await api.adopt?.(); setValue(await api.settings()); } catch { setFailed(true); }
-  }
   if (!value) return failed ? <p role="alert">{t("meetingLoadError")}</p> : null;
   return (
     <div className="meeting-setting meeting-share-settings">
-      {value.adoptableConnections?.length ? <section aria-labelledby="meeting-share-adopt">
-        <h4 id="meeting-share-adopt" className="sr-only">{t("meetingShareAdoptPrompt")}</h4>
-        <p>{t("meetingShareAdoptPrompt")}</p>
-        <small>{new Intl.ListFormat(undefined, { type: "conjunction" }).format(value.adoptableConnections)}</small>
-        <button type="button" onClick={() => void adopt()}>{t("meetingShareAdopt")}</button>
-      </section> : null}
       <label>
         <input type="checkbox" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />{" "}
         {t("meetingShareAuto")}

@@ -18,7 +18,6 @@ fn service(path: &FsPath) -> App {
         idle: Default::default(),
         state: path.to_owned(),
         owner: "test".into(),
-        email: None,
         binary: path.join("unused"),
         git_card_engine: false,
         checkpoint_writes: Default::default(),

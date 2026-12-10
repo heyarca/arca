@@ -19,7 +19,6 @@ function api(state: ShareState, approve: MeetingSharing["approve"] = vi.fn()): M
     state: vi.fn().mockResolvedValue(state), approve,
     settings: vi.fn(), setSettings: vi.fn(),
     slack: vi.fn().mockResolvedValue({ connected: false, me: null, channels: [] }),
-    adopt: vi.fn(),
   };
 }
 const delivery = (to: string, fields: Partial<SharedNotes["emails"][number]> = {}) =>
@@ -173,18 +172,6 @@ it("shows a send claimed by another device and offers no second send", async () 
   expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
 });
 
-it("offers this Mac's connections in place when nothing is connected for the account, and reads the card again after using them", async () => {
-  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [], adoptable: ["GMAIL", "SLACK"] });
-  const adopt = vi.fn().mockResolvedValue({ adopted: true, connectedToolkits: ["GMAIL", "SLACK"] });
-  sharing.adopt = adopt;
-  render(<MeetingShareCard api={sharing} meeting={meeting} />);
-  const use = await screen.findByRole("button", { name: "Use Gmail and Slack from this Mac" });
-  expect(sharing.state).toHaveBeenCalledTimes(1);
-  await act(async () => { fireEvent.click(use); });
-  expect(adopt).toHaveBeenCalledOnce();
-  expect(sharing.state).toHaveBeenCalledTimes(2);
-});
-
 it("connects Gmail from an unconnected card: the daemon starts it, the browser opens its page, and coming back reads the card again", async () => {
   const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
   const connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
@@ -201,13 +188,36 @@ it("connects Gmail from an unconnected card: the daemon starts it, the browser o
   expect(sharing.state).toHaveBeenCalledTimes(2);
 });
 
-it("says so when connecting could not start instead of going nowhere", async () => {
+it("opens Settings → connections when the server could not start connecting, never a dead end", async () => {
+  const opened = vi.fn();
+  window.addEventListener("arca:provider-settings", opened);
   const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
   sharing.connect = vi.fn().mockRejectedValue(new Error("no"));
   render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn()} />);
   const button = await screen.findByRole("button", { name: "Connect Slack" });
   await act(async () => { fireEvent.click(button); });
-  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't start connecting. Try again.");
+  expect(opened).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Finish connecting in your browser, then come back here.")).toBeNull();
+  window.removeEventListener("arca:provider-settings", opened);
+});
+
+it("keeps a recipient the person removed when the card is read again after connecting Slack, and adds only what is new", async () => {
+  const state = { ...fresh, gmail: true, slack: false };
+  const sharing = api(state);
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+  sharing.state = vi.fn<MeetingSharing["state"]>()
+    .mockResolvedValueOnce(state)
+    .mockResolvedValue({ ...state, slack: true, slackChannel: "U0SELF", recipients: [...state.recipients, "new@example.com"] });
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: "U0SELF", channels: [] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const remove = await screen.findByRole("button", { name: labels.meetingShareRemove.replace("{email}", "guest@example.com") });
+  fireEvent.click(remove);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect" })); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("guest@example.com")).toBeNull();
+  expect(screen.getByText("owner@example.com")).toBeTruthy();
+  expect(screen.getByText("new@example.com")).toBeTruthy();
 });
 
 it("falls back to the connections screen when the shell cannot start a connection itself", async () => {

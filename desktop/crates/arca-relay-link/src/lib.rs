@@ -71,6 +71,16 @@ struct Lease {
     refreshed: Option<Instant>,
 }
 
+// The newest device sign-in the shell handed this account's daemon, for Arca server calls.
+static DEVICE: std::sync::Mutex<Option<(String, Instant)>> = std::sync::Mutex::new(None);
+
+/// The device sign-in the shell last handed over, while it is fresh (the shell renews it every
+/// few seconds and clears it on sign-out). None otherwise.
+pub fn device_credential() -> Option<String> {
+    let (token, at) = DEVICE.lock().ok()?.clone()?;
+    (at.elapsed() < LEASE_TTL).then_some(token)
+}
+
 /// Mount behind the existing caller-bearer middleware, on the account-specific desktop-chat instance.
 pub fn routes(chat: Router, owner: String) -> Router {
     mount(chat, owner, |chat, owner, rx| {
@@ -100,6 +110,7 @@ fn mount(
         if input.as_ref().is_some_and(|l| l.account != owner || owner=="local" || !l.token.starts_with("d1.") || l.token.len()>512) {
             return StatusCode::FORBIDDEN
         }
+        if let Ok(mut device) = DEVICE.lock() { *device = input.as_ref().map(|l| (l.token.clone(), Instant::now())); }
         tx.send_replace(input.map(|l|Lease{refreshed:Some(Instant::now()),..l})); StatusCode::NO_CONTENT
     })).route("/phone-link/test-finished",post(move ||async move{
         let Ok(rows)=read_json(&chat,"/v3/chat/threads").await else {return StatusCode::SERVICE_UNAVAILABLE};

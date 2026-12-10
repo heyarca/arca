@@ -12,7 +12,6 @@ async fn fixture() -> (tempfile::TempDir, App, rusqlite::Connection) {
     let s = Arc::new(Service {
         state: path.to_owned(),
         owner: "local".into(),
-        email: None,
         binary: FsPath::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/idle-engine.py"),
         git_card_engine: false,
         checkpoint_writes: Default::default(),

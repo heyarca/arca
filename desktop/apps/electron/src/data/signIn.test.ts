@@ -97,7 +97,7 @@ describe("ElectronSignInController", () => {
     expect(built.snapshot()).toMatchObject({ state: { status: "linked" }, error: null, ownerGeneration: 1 });
     expect(JSON.parse(store.get("device") ?? "null")).toEqual({
       token: cloud.currentToken(),
-      owner: { userId: "user-1", organizationId: "org-1", email: "user-1@arca.test" },
+      owner: { userId: "user-1", organizationId: "org-1" },
     });
     const meRequest = cloud.requested.find((request) => request.path === "/api/arca/me");
     expect(meRequest?.headers["x-arca-device"]).toBe(cloud.currentToken());

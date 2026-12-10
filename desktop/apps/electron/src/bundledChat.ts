@@ -7,7 +7,7 @@ import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
 
-export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string; email?: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
+export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   // Resolve the OS-provided app data anchor, not the account-specific children.
   await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -16,7 +16,6 @@ export async function startBundledChat(resources: string, profile: string, owner
   const bearer = randomBytes(32).toString("hex");
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [
     "--desktop-chat", state, join(resources, "engine", "t3"), owner?.userId ?? "local",
-    ...(owner?.email ? [owner.email] : []),
   ], {
     env: { ...process.env, PATH: [...searchDirs(process.env), join(codexDirectory(profile), "bin")].join(delimiter) },
     stdio: ["pipe", "pipe", "pipe"],
@@ -39,7 +38,7 @@ export async function startBundledChat(resources: string, profile: string, owner
   return { target: { host: "127.0.0.1", port: await ready }, bearer };
 }
 
-export function chatOwner(record: string | null): { userId: string; organizationId: string; email?: string } | null {
+export function chatOwner(record: string | null): { userId: string; organizationId: string } | null {
   if (!record) return null;
   const parsed: unknown = JSON.parse(record);
   if (!parsed || typeof parsed !== "object" || !("owner" in parsed) || !parsed.owner ||
@@ -47,6 +46,5 @@ export function chatOwner(record: string | null): { userId: string; organization
       !("organizationId" in parsed.owner) || typeof parsed.owner.organizationId !== "string" || !parsed.owner.organizationId) {
     throw new Error("invalid Arca sign-in identity");
   }
-  const email = "email" in parsed.owner && typeof parsed.owner.email === "string" && parsed.owner.email ? { email: parsed.owner.email } : {};
-  return { userId: parsed.owner.userId, organizationId: parsed.owner.organizationId, ...email };
+  return { userId: parsed.owner.userId, organizationId: parsed.owner.organizationId };
 }

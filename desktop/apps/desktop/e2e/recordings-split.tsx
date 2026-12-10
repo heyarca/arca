@@ -1,6 +1,6 @@
 // Visual proof for Memory → Library → Recordings: the shared resizable split, a meeting note with
 // a table (theme ink, no fade) and its diagram, and the PDF attachment chip and preview. Synthetic
-// data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect|adopt, audio (synthetic PCM playback). The page prints the PDF
+// data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect, audio (synthetic PCM playback). The page prints the PDF
 // through window.arcaPrintPdf when the capture script exposes it (Chromium's printToPDF, as Electron).
 import { createRoot } from "react-dom/client";
 import type { DiagramSpec, LocalDetail, LocalMeeting, LocalMeetings, MeetingSharing } from "../src/data/localMeetings";
@@ -63,9 +63,7 @@ const audio = params.has("audio") ? recordingAudioFixture(at) : null;
 const rows: (LocalMeeting & { fixtureTitle?: string })[] = audio?.rows ?? [meeting, ...["Meeting recording", "Recording Dec 2, 14:18", "하루 정리 · 12월 1일", "12월 1일 AX 운영·가격 논의"].map((title, i) => ({ ...meeting, id: "r" + i, createdAt: at - (i + 1) * 3_600_000, notes: { ...meeting.notes!, title } }))];
 const share: MeetingSharing = {
   state: async () => params.get("share") === "connect" ? { shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: false, slack: false }
-    : params.get("share") === "adopt" ? { shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: false, slack: false, adoptable: ["GMAIL", "SLACK"] }
-      : { shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true },
-  adopt: async () => ({ adopted: true, connectedToolkits: ["GMAIL", "SLACK"] }),
+    : { shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true },
   connect: async () => ({ url: "https://connect.example/gmail" }),
   approve: async () => { throw new Error("fixture: nothing is sent"); },
   settings: async () => ({ autoSend: true, recipients: "me", slackChannel: null }),

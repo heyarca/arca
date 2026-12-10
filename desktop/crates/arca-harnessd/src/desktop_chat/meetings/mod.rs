@@ -312,7 +312,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
-    let chat_email = chat.email.clone();
+    let share = share::Share::for_owner(&chat.owner);
     let app = Arc::new(Meetings {
         chat,
         dir,
@@ -324,7 +324,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
-        share: share::Share::composio().with_email(chat_email),
+        share,
         drawing: Default::default(),
         model_call: Default::default(),
     });
@@ -409,7 +409,6 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/sharing",
             get(share::get_settings).post(share::set_settings),
         )
-        .route("/v3/meetings/sharing/adopt", post(share::adopt))
         .route("/v3/meetings/sharing/connect", post(share::connect))
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route(
@@ -624,10 +623,6 @@ mod tests {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
     pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
-        service_owned(path, share, "local")
-    }
-    /// A daemon for `owner` ("local" is the signed-out Mac user).
-    pub(super) fn service_owned(path: &FsPath, share: share::Share, owner: &str) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -638,8 +633,7 @@ mod tests {
         let chat = Arc::new(Service {
             voice_sessions: Default::default(),
             state: path.to_owned(),
-            owner: owner.into(),
-            email: None,
+            owner: "local".into(),
             binary: path.join("unused"),
             git_card_engine: false,
             checkpoint_writes: Default::default(),

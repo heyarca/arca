@@ -75,8 +75,7 @@ export interface ElectronSignInOptions {
 
 type DeviceStatusResult = { linked: false } | { linked: true; identity: AccountIdentity };
 
-/// `email` is what lets the chat daemon prove this Mac's Gmail is the account's own; records from before it was stored have none.
-interface StoredOwner { userId: string; organizationId: string; email?: string }
+interface StoredOwner { userId: string; organizationId: string }
 
 interface StoredRecord { token: string; owner: StoredOwner }
 
@@ -420,7 +419,7 @@ export class ElectronSignInController {
     this.#publish(null);
     const record: StoredRecord = {
       token: attempt.token,
-      owner: { userId: status.identity.userId, organizationId: status.identity.organizationId, email: status.identity.email },
+      owner: { userId: status.identity.userId, organizationId: status.identity.organizationId },
     };
     try {
       await this.#options.secrets.set(JSON.stringify(record));
@@ -563,7 +562,7 @@ function parseRecord(raw: string): StoredRecord {
   if (typeof ownerFields.userId !== "string" || typeof ownerFields.organizationId !== "string") {
     throw new Error("not a record");
   }
-  return { token, owner: { userId: ownerFields.userId, organizationId: ownerFields.organizationId, ...(typeof ownerFields.email === "string" && ownerFields.email ? { email: ownerFields.email } : {}) } };
+  return { token, owner: { userId: ownerFields.userId, organizationId: ownerFields.organizationId } };
 }
 
 function statesEqual(left: SignInState, right: SignInState): boolean {

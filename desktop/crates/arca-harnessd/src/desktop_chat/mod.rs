@@ -106,8 +106,6 @@ impl IntoResponse for Failure {
 struct Service {
     state: PathBuf,
     owner: String,
-    /// The signed-in account's email, when the shell knows it.
-    email: Option<String>,
     binary: PathBuf,
     git_card_engine: bool,
     voice_sessions: talk::Sessions,
@@ -173,14 +171,10 @@ impl Service {
 }
 pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     use std::io::Read;
-    let (dir, binary, owner, email) = match args.as_slice() {
-        [dir, binary, owner] => (dir, binary, owner, None),
-        [dir, binary, owner, email] => (dir, binary, owner, email.to_str().map(str::to_owned)),
-        _ => {
-            return Err(Error::Config(
-                "desktop chat requires profile, bundled executable and owner".into(),
-            ));
-        }
+    let [dir, binary, owner] = args.as_slice() else {
+        return Err(Error::Config(
+            "desktop chat requires profile, bundled executable and owner".into(),
+        ));
     };
     let state = PathBuf::from(dir);
     let mut key = String::new();
@@ -205,7 +199,6 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
-        email: email.filter(|e| !e.is_empty()),
         git_card_engine: git::patched_engine(&binary),
         binary,
         checkpoint_writes: Default::default(),

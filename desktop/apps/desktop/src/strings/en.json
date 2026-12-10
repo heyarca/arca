@@ -1887,8 +1887,6 @@
   "meetingShareRetry": "Retry the unsent ones",
   "meetingShareError": "Couldn't send. Try again.",
   "meetingShareAuto": "Send automatically after I approve",
-  "meetingShareAdoptPrompt": "Use the Gmail and Slack connected to this Mac with this account?",
-  "meetingShareAdopt": "Use",
   "meetingShareDefault": "Default recipients",
   "meetingShareAttendees": "Attendees and me",
   "meetingShareJustMe": "Just me",

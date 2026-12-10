@@ -41,3 +41,35 @@ it("renders bold and links inside a short summary instead of showing the Markdow
   expect(screen.getByText("Ready").closest("strong")).not.toBeNull();
   expect(screen.queryByText(/\*\*|\]\(/)).toBeNull();
 });
+
+it("keeps a short summary's headings and lists as they are instead of flattening them into one line", () => {
+  const text = "## Decisions\n- Ship Friday\n- Hold pricing\n\n## Next\nSend the deck.";
+  const { container } = render(<LanguageProvider><MeetingSummary data={data} text={text} /></LanguageProvider>);
+  expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Decisions", "Next"]);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Ship Friday", "Hold pricing"]);
+  expect(screen.getByText("Send the deck.")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/##/);
+  expect(screen.queryByRole("button", { name: labels.memoryShowMore })).toBeNull();
+});
+
+it("keeps nested bullets and mixed text-and-list summaries whole", () => {
+  const nested = render(<LanguageProvider><MeetingSummary data={data} text={"- Plan\n  - Draft\n  - Review\n- Ship"} /></LanguageProvider>);
+  expect(nested.container.querySelectorAll("ul ul li")).toHaveLength(2);
+  nested.unmount();
+  render(<LanguageProvider><MeetingSummary data={data} text={"We agreed on three things:\n- One\n- Two"} /></LanguageProvider>);
+  expect(screen.getByText(/We agreed on three things/)).toBeTruthy();
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("cuts a long structured summary by height and offers Show more", () => {
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 900 });
+  try {
+    render(<LanguageProvider><MeetingSummary data={data} text={"# Long\n- a\n- b"} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: labels.memoryShowMore }));
+    expect(screen.getByRole("button", { name: labels.workShowLess })).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  } finally {
+    if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scroll); else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+  }
+});

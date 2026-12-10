@@ -1887,8 +1887,6 @@
   "meetingShareRetry": "못 보낸 곳만 다시 보내기",
   "meetingShareError": "보내지 못했어요. 다시 시도해 주세요.",
   "meetingShareAuto": "승인하면 바로 보내기",
-  "meetingShareAdoptPrompt": "이 Mac에 연결된 Gmail·Slack을 이 계정에서 쓸까요?",
-  "meetingShareAdopt": "쓰기",
   "meetingShareDefault": "기본 받는 사람",
   "meetingShareAttendees": "참석자와 나",
   "meetingShareJustMe": "나만",

@@ -300,13 +300,23 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   // and no longer belongs at the top of the notes. Until the Brain answers (or when it can't), all show.
   const [live, setLive] = useState<ReadonlySet<string> | null>(null);
   const readIndex = data.memoryIndex;
+  // Read again on the detail's own 1.5 s beat, and at once when the note gains or loses a to-do, so a new
+  // to-do appears and a finished one leaves while the note is open.
+  const receipts = (value?.meeting.notes?.promises ?? []).map((p) => p.receipt ?? "").join("|");
   useEffect(() => {
+    if (!readIndex) return;
     let active = true;
-    void readIndex?.().then((index) => {
-      if (active) setLive(new Set(index.promises.filter((p) => p.status === "open" || p.status === "snoozed").map((p) => p.id)));
-    }, () => undefined);
-    return () => { active = false; };
-  }, [readIndex, id]);
+    let timer: ReturnType<typeof setTimeout>;
+    const update = async () => {
+      try {
+        const index = await readIndex();
+        if (active) setLive(new Set(index.promises.filter((p) => p.status === "open" || p.status === "snoozed").map((p) => p.id)));
+      } catch { /* keep what was last known */ }
+      if (active) timer = setTimeout(() => void update(), 1500);
+    };
+    void update();
+    return () => { active = false; clearTimeout(timer); };
+  }, [readIndex, id, receipts]);
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? value.meeting : null;
   const pdfDiagram = value?.diagramStale ? null : value?.diagram;

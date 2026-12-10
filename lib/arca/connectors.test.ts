@@ -83,3 +83,13 @@ test("the connector route does not forward arbitrary project operations or malfo
   assert.equal((await handle(new Request(origin + "connected_accounts/link", { method: "POST", body: "null" }), ["connected_accounts", "link"])).status, 400);
   assert.deepEqual(calls, []);
 });
+
+test("the Mac's meeting sharing can look up its own Slack DM and channels through the proxy", async () => {
+  for (const slug of ["SLACK_FIND_USER_BY_EMAIL_ADDRESS", "SLACK_LIST_CONVERSATIONS"]) {
+    const path = ["tools", "execute", slug];
+    const { handle } = harness({ device: linked });
+    // Allowed past the operation check; with no active Slack account for this caller it is the account lookup that refuses, not the route.
+    assert.equal((await handle(newReq(path, { arguments: {} }), path)).status, 404);
+    assert.deepEqual(await (await handle(newReq(path, { arguments: {} }), path)).json(), { error: "connector_account_not_found" });
+  }
+});
