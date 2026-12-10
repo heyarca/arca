@@ -25,11 +25,19 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
   const [failed, setFailed] = useState(false);
   const [last, setLast] = useState<RecordingAudioCleanup>();
   const days = savedDays ?? retention.value;
+  const canClean = !running && !audio.failed && (days ?? 0) > 0
+    && Boolean(meetings.cleanAudio) && (audio.value?.eligibleMeetings ?? 0) > 0;
   const changeAge = async (next: number) => {
+    setConfirming(false);
+    setRunning(true);
     setFailed(false);
-    try { setSavedDays(await meetings.setAudioRetention!(next)); } catch { setFailed(true); }
+    try {
+      setSavedDays(await meetings.setAudioRetention!(next));
+      await audio.reload();
+    } catch { setFailed(true); } finally { setRunning(false); }
   };
   const clean = async () => {
+    if (!canClean) return;
     setRunning(true); setFailed(false);
     try {
       setLast(await meetings.cleanAudio!());
@@ -47,7 +55,7 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
       <div className="sa-stat"><b>{audio.value ? formatBytes(audio.value.eligibleBytes) : "—"}</b><span>{t("saRecEligible")}</span></div>
     </div>
     <label className="sa-row"><span>{t("saRecAge")}</span>
-      <select aria-label={t("saRecAge")} value={String(days ?? "")} disabled={!meetings.setAudioRetention || days === undefined}
+      <select aria-label={t("saRecAge")} value={String(days ?? "")} disabled={running || !meetings.setAudioRetention || days === undefined || !audio.value}
         onChange={event => void changeAge(Number(event.currentTarget.value))}>
         {AUDIO_AGES.map(age => <option key={age} value={age}>{age === 0 ? t("saRecKeepForever") : t("saAfterDays").replace("{days}", String(age))}</option>)}
       </select></label>
@@ -58,11 +66,11 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
       </ul>}
     </details>
     {confirming ? <div className="sa-actions">
-      <button type="button" className="button danger" disabled={running} onClick={() => void clean()}>{t("saRecCleanupConfirm")}</button>
+      <button type="button" className="button danger" disabled={!canClean} onClick={() => void clean()}>{t("saRecCleanupConfirm")}</button>
       <button type="button" className="button" disabled={running} onClick={() => setConfirming(false)}>{t("cancel")}</button>
-    </div> : <div className="sa-actions"><button type="button" className="button" disabled={running || !meetings.cleanAudio || audio.value?.eligibleMeetings === 0} onClick={() => setConfirming(true)}>{t("saRecCleanupRun")}</button></div>}
+    </div> : <div className="sa-actions"><button type="button" className="button" disabled={!canClean} onClick={() => setConfirming(true)}>{t("saRecCleanupRun")}</button></div>}
     {last && <p className="sa-note" role="status">{t("saRecResult").replace("{time}", dateAndTime(new Date().toISOString(), lang)).replace("{removed}", String(last.removed)).replace("{failed}", String(last.failed))}</p>}
-    {(failed || (audio.failed && !audio.value)) && <p className="sa-error" role="alert">{t(failed ? "saActionFailed" : "loadError")}</p>}
+    {(failed || audio.failed) && <p className="sa-error" role="alert">{t(failed ? "saActionFailed" : "loadError")}</p>}
   </section>;
 }
 
