@@ -107,6 +107,7 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
   const set = (change: Partial<CalendarDraft>) => setDraft((current) => ({ ...current, ...change }));
   const errorLine = (code: string) => code === "calendarNeedsAccess" ? t("calendarDraftNeedsAccess")
     : code === "calendarMissing" ? t("calendarDraftMissingCalendar")
+    : code === "calendarAmbiguousTime" ? t("calendarDraftAmbiguousTime")
     : code === "calendarUnsupported" ? t("calendarDraftUnsupported")
     : code === "calendarDraftConflict" ? t("calendarDraftConflict")
     : t("calendarDraftUnavailable");

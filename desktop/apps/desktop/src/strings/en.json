@@ -2259,6 +2259,7 @@
   "calendarDraftReview": "This is what will be saved",
   "calendarDraftIncomplete": "Choose the calendar, a title, the date, and a time or all-day.",
   "calendarDraftTimeOrder": "The end time must be after the start time.",
+  "calendarDraftAmbiguousTime": "That time is skipped or repeats in this time zone. Choose a different time.",
   "calendarDraftCreated": "Saved to {calendar}.",
   "calendarDraftDuplicate": "It was already on {calendar}, so no second event was made.",
   "calendarDraftNeedsAccess": "Arca does not have calendar access. Allow it in System Settings, Privacy & Security, Calendars, then try again.",

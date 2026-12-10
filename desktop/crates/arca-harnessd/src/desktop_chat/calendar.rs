@@ -141,6 +141,7 @@ pub(crate) enum PrepareError {
     Date,
     Zone,
     Times,
+    AmbiguousTime,
     Order,
 }
 
@@ -209,6 +210,9 @@ fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
             .map_err(|_| PrepareError::Date)?
             .to_zoned(zone)
             .map_err(|_| PrepareError::Times)?;
+        if start.date() != date || end <= start {
+            return Err(PrepareError::AmbiguousTime);
+        }
         (
             start.timestamp().as_millisecond(),
             end.timestamp().as_millisecond(),
@@ -224,20 +228,15 @@ fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
         else {
             return Err(PrepareError::Times);
         };
-        let start = date
-            .to_datetime(
-                jiff::civil::Time::new(start_hour, start_minute, 0, 0)
-                    .map_err(|_| PrepareError::Times)?,
-            )
-            .to_zoned(zone.clone())
-            .map_err(|_| PrepareError::Times)?;
-        let end = date
-            .to_datetime(
-                jiff::civil::Time::new(end_hour, end_minute, 0, 0)
-                    .map_err(|_| PrepareError::Times)?,
-            )
-            .to_zoned(zone)
-            .map_err(|_| PrepareError::Times)?;
+        let resolve = |hour, minute| {
+            let time =
+                jiff::civil::Time::new(hour, minute, 0, 0).map_err(|_| PrepareError::Times)?;
+            zone.to_ambiguous_zoned(date.to_datetime(time))
+                .unambiguous()
+                .map_err(|_| PrepareError::AmbiguousTime)
+        };
+        let start = resolve(start_hour, start_minute)?;
+        let end = resolve(end_hour, end_minute)?;
         if end <= start {
             return Err(PrepareError::Order);
         }
@@ -692,6 +691,11 @@ pub(super) async fn grant_access(State(s): State<App>) -> Response {
 pub(super) async fn create(State(s): State<App>, Json(request): Json<CreateRequest>) -> Response {
     match s.calendar.create(request).await {
         Ok(reply) => Json(reply).into_response(),
+        Err(CalendarCreateError::Prepare(PrepareError::AmbiguousTime)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"code":"calendarAmbiguousTime", "message":"Choose an unambiguous local calendar time"})),
+        )
+            .into_response(),
         Err(CalendarCreateError::Prepare(_)) => error_response(ProviderError::BadRequest),
         Err(CalendarCreateError::Provider(error)) => error_response(error),
         Err(CalendarCreateError::Conflict) => (
@@ -955,6 +959,21 @@ mod tests {
         let mut request = a_request("11111111-2222-4333-8444-555555555555");
         request.calendar_id = " ".into();
         assert_eq!(prepare(&request).unwrap_err(), PrepareError::Calendar);
+    }
+
+    #[test]
+    fn timed_draft_does_not_shift_or_guess_a_daylight_saving_time() {
+        let mut request = a_request("11111111-2222-4333-8444-555555555555");
+        request.time_zone = "America/New_York".into();
+        request.date = "2026-03-08".into();
+        request.start_time = Some("02:30".into());
+        request.end_time = Some("04:00".into());
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::AmbiguousTime);
+        request.date = "2026-11-01".into();
+        request.start_time = Some("01:30".into());
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::AmbiguousTime);
+        request.start_time = Some("03:00".into());
+        assert!(prepare(&request).is_ok());
     }
 
     #[tokio::test]
