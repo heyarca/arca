@@ -75,6 +75,24 @@ it("saves a corrected date against the seen ledger head and clears it explicitly
   expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: null, expectedSeq: 7 }));
 });
 
+it("does not put a cleared deadline back into a worker or calendar draft", () => {
+  const open = vi.fn();
+  const openCalendar = vi.fn();
+  render(
+    <MeetingHandoffContext.Provider value={{ owner: "owner-id", ownerName: "Riley", open, openCalendar,
+      harness: { getRun: vi.fn() } as unknown as HarnessData }}>
+      <MeetingPromiseAction
+        promise={{ receipt: "p-1", who: "Me", what: "Draft the summary email", due: "2026-12-04", segment: 0, beneficiary: null }}
+        meetingId="m1" index={0} title="Planning" summary="Report is due." effectiveDue={null} />
+    </MeetingHandoffContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: en.meetingArcaIt }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({text: expect.stringContaining(en.meetingNoDue)}));
+  expect(open.mock.calls[0]![0].text).not.toContain("2026-12-04");
+  fireEvent.click(screen.getByRole("button", { name: en.meetingAddCalendar }));
+  expect(openCalendar).toHaveBeenCalledWith(expect.objectContaining({draft: expect.objectContaining({date: ""})}));
+});
+
 it("hands the corrected deadline to the next draft instead of the note's original", async () => {
   const open = vi.fn();
   const context = {

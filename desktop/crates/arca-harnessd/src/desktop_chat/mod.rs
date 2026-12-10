@@ -4,6 +4,7 @@ mod approvals;
 mod asks;
 mod brain;
 mod briefing;
+mod calendar;
 mod captain;
 mod chat_sync;
 mod checkpoints;
@@ -110,6 +111,8 @@ struct Service {
     git_card_engine: bool,
     voice_sessions: talk::Sessions,
     checkpoint_writes: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Reviewed calendar events: the writable calendars and one confirmed write per key.
+    calendar: calendar::Calendar,
     turns: Arc<tokio::sync::RwLock<()>>,
     engine: Mutex<Option<Engine>>,
     engine_child: EngineChild,
@@ -209,6 +212,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         memory,
         voice_sessions: Mutex::default(),
         briefing: briefing.clone(),
+        calendar: calendar::Calendar::open(&state),
     });
     briefing.attach(app.clone());
     let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
@@ -224,6 +228,9 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         idle::relay_request,
     ));
     let routes = routes.merge(arca_relay_link::routes(relay_chat, uid.0.clone()));
+    // Reviewed calendar events stay off the phone relay's copy of the chat
+    // routes: only this Mac's shell may list calendars or confirm a write.
+    let routes = routes.merge(calendar::router(app.clone()));
     // The relay has no routes for local raw recording bytes or waveforms.
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));

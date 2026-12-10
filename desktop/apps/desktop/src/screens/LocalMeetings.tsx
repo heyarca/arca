@@ -476,7 +476,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
-                        {effective ?? p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {(effective === undefined ? p.due : effective) ?? t("meetingNoDue")}{t("actionsUi.separator")}
                         {corrected && (
                           <span className="meeting-due-corrected" title={p.due ? t("meetingDueOriginal").replace("{date}", p.due) : undefined}>
                             {t("meetingDueCorrected")}{t("actionsUi.separator")}

@@ -742,6 +742,10 @@ mod tests {
             idle: Default::default(),
             briefing: super::super::briefing::Briefing::for_tests(path, memory.clone(), "local"),
             memory,
+            calendar: calendar::Calendar::with_provider(
+                Arc::new(calendar::tests_support::Refusing),
+                path.join("calendar-writes.json"),
+            ),
         });
         // Where production keeps them (`<state>/meetings`), which is also
         // where Memory reads a meeting back for its pages.

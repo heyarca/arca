@@ -471,6 +471,8 @@ export interface DesktopData {
   chatActivityDays?(): Promise<string[]>;
   /** The Actions place's daemon routes: asks, to-dos, promise state, kept promises and recaps. */
   actions?: import("./actionsApi").ActionsApi;
+  /** Reviewed calendar events: writable calendars and one confirmed write per draft. */
+  calendarEvents?: import("./calendarEvents").CalendarEventApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
   worldAgents?(): Promise<WorldDepartment[]>;
   /** Running, blocked and recently active threads and which of them collide (`GET /v3/chat/map`). */

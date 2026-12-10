@@ -17,7 +17,7 @@ import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
-import { electronAgentSkillLinks, electronBriefings, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
+import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
 
@@ -211,6 +211,9 @@ export async function createElectronRuntime(
       // Briefings and project skill links are private-chat routes. Do not
       // advertise the capabilities on a configured-only daemon or probe it.
       ...(local ? { briefings: electronBriefings(local), agentSkillLinks: electronAgentSkillLinks(local) } : {}),
+      // Reviewed calendar events are private-chat routes with the calendar
+      // helper beside the daemon; never advertised on a configured-only daemon.
+      ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
 
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),

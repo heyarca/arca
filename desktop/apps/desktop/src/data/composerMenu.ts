@@ -2,8 +2,8 @@
 
 export type ComposerTrigger = { kind: "path" | "slash" | "skill"; query: string; start: number; end: number };
 /** Arca's own `/` commands. A command shows only where the chat gives it a handler. */
-export type BuiltinCommand = "new" | "clear" | "model" | "usage-limits" | "clear-queue" | "terminal" | "diff" | "commit" | "agent-skills";
-export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear", "model", "usage-limits", "clear-queue", "terminal", "diff", "commit", "agent-skills"];
+export type BuiltinCommand = "new" | "clear" | "model" | "usage-limits" | "clear-queue" | "terminal" | "diff" | "commit" | "agent-skills" | "calendar";
+export const BUILTIN_ORDER: BuiltinCommand[] = ["new", "clear", "model", "usage-limits", "clear-queue", "terminal", "diff", "commit", "agent-skills", "calendar"];
 /** `/new` leaves the chat, so it runs only when it is the whole draft. */
 export const isNavigationCommand = (id: BuiltinCommand) => id === "new";
 export const isStandaloneSlash = (text: string, trigger: ComposerTrigger) =>

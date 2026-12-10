@@ -258,6 +258,10 @@ mod http_tests {
             idle: Default::default(),
             memory,
             briefing: b,
+            calendar: crate::desktop_chat::calendar::Calendar::with_provider(
+                Arc::new(crate::desktop_chat::calendar::tests_support::Refusing),
+                dir.join("calendar-writes.json"),
+            ),
         });
         crate::desktop_chat::briefing::routes::router()
             .route("/v3/chat/threads", get(crate::desktop_chat::list))

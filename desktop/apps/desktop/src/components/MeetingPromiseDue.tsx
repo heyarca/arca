@@ -20,7 +20,7 @@ function failureCopy(error: unknown): StringKey {
 /** The due date a receipted promise is tracked against: the ledger, not the note. */
 export function effectiveDue(promiseStates: LocalDetail["promiseStates"], receipt: string | null | undefined) {
   const head = receipt ? promiseStates?.[receipt] : undefined;
-  return { head, due: head?.dueLocalDate ?? null };
+  return { head, due: head?.dueLocalDate };
 }
 
 export function MeetingPromiseDue({ api, detail, receipt }: {

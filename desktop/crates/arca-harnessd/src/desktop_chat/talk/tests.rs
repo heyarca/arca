@@ -32,6 +32,10 @@ fn service(path: &FsPath) -> App {
         memory: Arc::new(
             brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
         ),
+        calendar: calendar::Calendar::with_provider(
+            Arc::new(calendar::tests_support::Refusing),
+            path.join("calendar-writes.json"),
+        ),
     })
 }
 

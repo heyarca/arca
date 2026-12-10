@@ -1,0 +1,1200 @@
+//! One reviewed calendar event on this Mac.
+//!
+//! The shell lists the writable calendars (`GET /v3/chat/calendars`), grants
+//! Full Calendar Access only when the person asks (`POST /v3/chat/calendar-access`),
+//! and writes only a confirmed draft (`POST /v3/chat/calendar-events`). Every
+//! request carries an idempotency key. The claim is recorded before the write:
+//! a replayed key answers with the recorded event, a replayed key with an edited
+//! draft fails closed, and a key whose reply was lost is rechecked read-only for
+//! the marker - never written a second time on its own. The provider is the
+//! precompiled `arca-calendar-helper` beside this daemon; writes refuse without
+//! Full Calendar Access, when the chosen calendar is gone, or outside macOS.
+//! The event is the title plus its times; no attendees, no notes.
+use super::*;
+use jiff::tz::TimeZone;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// A calendar the daemon may write into.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CalendarSummary {
+    pub id: String,
+    pub title: String,
+}
+
+/// How the Mac answers about Calendar access. `fullAccess` is the only state
+/// that lists calendars or writes; read access is never treated as consent.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Authorization {
+    FullAccess,
+    WriteOnly,
+    Denied,
+    Restricted,
+    NotDetermined,
+}
+
+impl Authorization {
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "fullAccess" => Self::FullAccess,
+            "writeOnly" => Self::WriteOnly,
+            "denied" => Self::Denied,
+            "restricted" => Self::Restricted,
+            "notDetermined" => Self::NotDetermined,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::FullAccess => "fullAccess",
+            Self::WriteOnly => "writeOnly",
+            Self::Denied => "denied",
+            Self::Restricted => "restricted",
+            Self::NotDetermined => "notDetermined",
+        }
+    }
+}
+
+/// A confirmed draft from the shell. `date` is `YYYY-MM-DD` and `start_time`/
+/// `end_time` are wall-clock `HH:MM` in `time_zone`; both times are absent
+/// when `all_day` is set.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreateRequest {
+    pub idempotency_key: String,
+    pub calendar_id: String,
+    pub title: String,
+    pub date: String,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub all_day: bool,
+    pub time_zone: String,
+}
+
+/// The provider's answer for one confirmed draft.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Written {
+    /// "created" after a fresh save, "adopted" when the marker matched an
+    /// event a lost reply already saved.
+    pub outcome: &'static str,
+    pub event_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProviderError {
+    /// The Mac has not granted Full Calendar Access.
+    NeedsAuth,
+    /// The chosen calendar is gone or stopped accepting writes.
+    MissingCalendar,
+    /// The draft did not pass the provider's own checks.
+    BadRequest,
+    /// The helper is not beside the daemon, or one call failed.
+    Unavailable,
+    /// Calendar writes need macOS.
+    Unsupported,
+}
+
+/// What one provider call may write: the resolved draft, keyed by the marker.
+#[derive(Debug)]
+pub(crate) struct WriteDraft {
+    pub key: String,
+    pub calendar_id: String,
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub all_day: bool,
+    pub time_zone: String,
+}
+
+pub(crate) trait CalendarProvider: Send + Sync {
+    /// The access state and, under `fullAccess`, the writable calendars.
+    fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)>;
+    /// Ask the person for Full Calendar Access; only ever started by them.
+    fn request_access(&self) -> ProviderResult<Authorization>;
+    /// Saves the draft, or adopts the event an earlier attempt with the same
+    /// marker already saved. One marker never becomes two events.
+    fn write(&self, draft: &WriteDraft) -> ProviderResult<Written>;
+    /// Read-only marker search for an uncertain outcome. Never writes.
+    fn find(&self, draft: &WriteDraft) -> ProviderResult<Option<String>>;
+}
+
+/// The event's marker URL, how a retried key finds the event a lost reply
+/// already saved. The key is validated to plain URL-safe characters.
+fn marker(key: &str) -> String {
+    format!("arca-draft://{key}")
+}
+
+const MAX_TITLE: usize = 200;
+const MAX_ZONE: usize = 64;
+const MAX_CALENDAR_ID: usize = 256;
+
+/// Why a request never reached the provider. The route turns every case into
+/// a 400 so the shell can ask for the missing choice again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrepareError {
+    Key,
+    Calendar,
+    Title,
+    Date,
+    Zone,
+    Times,
+    Order,
+}
+
+/// `HH:MM`, both parts two digits. No other shape is accepted, so the review
+/// stays the same on every platform.
+fn parse_hm(value: &str) -> Option<(i8, i8)> {
+    let (hour, minute) = value.split_once(':')?;
+    if hour.len() != 2
+        || minute.len() != 2
+        || !hour.bytes().all(|byte| byte.is_ascii_digit())
+        || !minute.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let (hour, minute): (i8, i8) = (hour.parse().ok()?, minute.parse().ok()?);
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+fn trimmed(value: &Option<String>) -> Option<&str> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+/// Turns the request into a resolved draft: every missing or ambiguous field
+/// stops here, so the provider only ever sees a complete event.
+fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
+    let key = request.idempotency_key.trim();
+    let key_ok = (8..=128).contains(&key.chars().count())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !key_ok {
+        return Err(PrepareError::Key);
+    }
+    let calendar_id = request.calendar_id.trim();
+    if calendar_id.is_empty() || calendar_id.chars().count() > MAX_CALENDAR_ID {
+        return Err(PrepareError::Calendar);
+    }
+    let title = request.title.trim();
+    if title.is_empty() || title.chars().count() > MAX_TITLE {
+        return Err(PrepareError::Title);
+    }
+    let date: jiff::civil::Date = request
+        .date
+        .trim()
+        .parse()
+        .map_err(|_| PrepareError::Date)?;
+    let zone_name = request.time_zone.trim();
+    if zone_name.chars().count() > MAX_ZONE {
+        return Err(PrepareError::Zone);
+    }
+    let zone = TimeZone::get(zone_name).map_err(|_| PrepareError::Zone)?;
+    let (start_ms, end_ms) = if request.all_day {
+        if trimmed(&request.start_time).is_some() || trimmed(&request.end_time).is_some() {
+            return Err(PrepareError::Times);
+        }
+        let start = date
+            .to_zoned(zone.clone())
+            .map_err(|_| PrepareError::Times)?;
+        // All-day spans local midnight to local midnight, which is not always 24h.
+        let end = date
+            .tomorrow()
+            .map_err(|_| PrepareError::Date)?
+            .to_zoned(zone)
+            .map_err(|_| PrepareError::Times)?;
+        (
+            start.timestamp().as_millisecond(),
+            end.timestamp().as_millisecond(),
+        )
+    } else {
+        let (Some(start_text), Some(end_text)) =
+            (trimmed(&request.start_time), trimmed(&request.end_time))
+        else {
+            return Err(PrepareError::Times);
+        };
+        let (Some((start_hour, start_minute)), Some((end_hour, end_minute))) =
+            (parse_hm(start_text), parse_hm(end_text))
+        else {
+            return Err(PrepareError::Times);
+        };
+        let start = date
+            .to_datetime(
+                jiff::civil::Time::new(start_hour, start_minute, 0, 0)
+                    .map_err(|_| PrepareError::Times)?,
+            )
+            .to_zoned(zone.clone())
+            .map_err(|_| PrepareError::Times)?;
+        let end = date
+            .to_datetime(
+                jiff::civil::Time::new(end_hour, end_minute, 0, 0)
+                    .map_err(|_| PrepareError::Times)?,
+            )
+            .to_zoned(zone)
+            .map_err(|_| PrepareError::Times)?;
+        if end <= start {
+            return Err(PrepareError::Order);
+        }
+        (
+            start.timestamp().as_millisecond(),
+            end.timestamp().as_millisecond(),
+        )
+    };
+    Ok(WriteDraft {
+        key: key.to_owned(),
+        calendar_id: calendar_id.to_owned(),
+        title: title.to_owned(),
+        start_ms,
+        end_ms,
+        all_day: request.all_day,
+        time_zone: zone_name.to_owned(),
+    })
+}
+
+/// The exact approved draft, hashed once: a replayed key carrying anything
+/// else fails closed instead of writing a different event.
+fn fingerprint(draft: &WriteDraft) -> String {
+    let canonical = json!({
+        "key": draft.key,
+        "calendarId": draft.calendar_id,
+        "title": draft.title,
+        "startMs": draft.start_ms,
+        "endMs": draft.end_ms,
+        "allDay": draft.all_day,
+        "timeZone": draft.time_zone,
+    });
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&canonical).unwrap_or_default())
+    )
+}
+
+/// The confirmed writes this profile has made, kept whole in one small file so
+/// a replayed key answers even after a restart. Claims carry no user text:
+/// only the state, the fingerprint and where the event went.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct LedgerEntry {
+    /// "pending" (a claim whose outcome is unknown) or "created" (confirmed).
+    status: String,
+    fingerprint: String,
+    event_id: Option<String>,
+    calendar_id: String,
+    written_at: i64,
+}
+
+fn ledger_read(path: &Path, key: &str) -> Option<LedgerEntry> {
+    let book: HashMap<String, LedgerEntry> =
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    book.get(key).cloned()
+}
+
+/// One read-modify-write; the file is replaced whole, so a crash leaves the old one.
+fn ledger_edit(path: &Path, key: &str, entry: Option<LedgerEntry>) {
+    let mut book: HashMap<String, LedgerEntry> = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    match entry {
+        Some(entry) => {
+            book.insert(key.to_owned(), entry);
+        }
+        None => {
+            book.remove(key);
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    if let Ok(bytes) = serde_json::to_vec(&book)
+        && std::fs::write(&tmp, bytes).is_ok()
+    {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// The precompiled helper beside this daemon: the packaged daemon and the dev
+/// daemon each carry their own (`Resources/harnessd` or the workspace target
+/// dir). There is no fallback interpreter.
+fn helper_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("arca-calendar-helper"))
+}
+
+pub(crate) struct Calendar {
+    provider: Arc<dyn CalendarProvider>,
+    ledger_path: PathBuf,
+    /// Serializes claims, rechecks and provider writes, so a retried key
+    /// cannot run two at once.
+    writes: tokio::sync::Mutex<()>,
+}
+
+impl Calendar {
+    pub(crate) fn open(state_dir: &Path) -> Self {
+        Self::with_provider(Arc::new(EventKit), state_dir.join("calendar-writes.json"))
+    }
+
+    pub(crate) fn with_provider(provider: Arc<dyn CalendarProvider>, ledger_path: PathBuf) -> Self {
+        Self {
+            provider,
+            ledger_path,
+            writes: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// The access state plus, under `fullAccess`, the writable calendars.
+    pub(crate) async fn access(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+        let provider = Arc::clone(&self.provider);
+        tokio::task::spawn_blocking(move || provider.calendars())
+            .await
+            .map_err(|_| ProviderError::Unavailable)?
+    }
+
+    /// One explicit ask for Full Calendar Access, started from the review form.
+    pub(crate) async fn request_access(&self) -> ProviderResult<Authorization> {
+        let provider = Arc::clone(&self.provider);
+        tokio::task::spawn_blocking(move || provider.request_access())
+            .await
+            .map_err(|_| ProviderError::Unavailable)?
+    }
+
+    /// Writes one confirmed draft, once per key. The claim goes down before the
+    /// provider runs: a replayed key answers from the ledger, an edited draft on
+    /// the same key fails closed, and an uncertain outcome is rechecked
+    /// read-only instead of saved a second time.
+    pub(crate) async fn create(&self, request: CreateRequest) -> CreateResult<WriteReply> {
+        let draft = prepare(&request).map_err(CalendarCreateError::Prepare)?;
+        let fingerprint = fingerprint(&draft);
+        let _one = self.writes.lock().await;
+        match ledger_read(&self.ledger_path, &draft.key) {
+            Some(entry) => {
+                if entry.fingerprint != fingerprint {
+                    return Err(CalendarCreateError::Conflict);
+                }
+                if entry.status == "created" {
+                    return Ok(WriteReply {
+                        status: "duplicate",
+                        event_id: entry.event_id,
+                        calendar_id: entry.calendar_id,
+                    });
+                }
+                // Uncertain claim: one read-only recheck, never a second save.
+                let key = draft.key.clone();
+                let calendar_id = draft.calendar_id.clone();
+                let provider = Arc::clone(&self.provider);
+                let found = tokio::task::spawn_blocking(move || provider.find(&draft))
+                    .await
+                    .map_err(|_| CalendarCreateError::Provider(ProviderError::Unavailable))?
+                    .map_err(CalendarCreateError::Provider)?;
+                Ok(match found {
+                    Some(event_id) => {
+                        ledger_edit(
+                            &self.ledger_path,
+                            &key,
+                            Some(LedgerEntry {
+                                status: "created".into(),
+                                fingerprint,
+                                event_id: Some(event_id.clone()),
+                                calendar_id: calendar_id.clone(),
+                                written_at: now_ms(),
+                            }),
+                        );
+                        WriteReply {
+                            status: "adopted",
+                            event_id: Some(event_id),
+                            calendar_id,
+                        }
+                    }
+                    None => WriteReply {
+                        status: "unconfirmed",
+                        event_id: None,
+                        calendar_id,
+                    },
+                })
+            }
+            None => {
+                let key = draft.key.clone();
+                let calendar_id = draft.calendar_id.clone();
+                ledger_edit(
+                    &self.ledger_path,
+                    &key,
+                    Some(LedgerEntry {
+                        status: "pending".into(),
+                        fingerprint: fingerprint.clone(),
+                        event_id: None,
+                        calendar_id: calendar_id.clone(),
+                        written_at: now_ms(),
+                    }),
+                );
+                let provider = Arc::clone(&self.provider);
+                let outcome = tokio::task::spawn_blocking(move || provider.write(&draft)).await;
+                match outcome {
+                    Ok(Ok(written)) => {
+                        ledger_edit(
+                            &self.ledger_path,
+                            &key,
+                            Some(LedgerEntry {
+                                status: "created".into(),
+                                fingerprint,
+                                event_id: Some(written.event_id.clone()),
+                                calendar_id: calendar_id.clone(),
+                                written_at: now_ms(),
+                            }),
+                        );
+                        Ok(WriteReply {
+                            status: written.outcome,
+                            event_id: Some(written.event_id),
+                            calendar_id,
+                        })
+                    }
+                    // A definite failure releases the claim, so a corrected
+                    // draft can try again; an uncertain one stays pending.
+                    Ok(Err(error)) => {
+                        ledger_edit(&self.ledger_path, &key, None);
+                        Err(CalendarCreateError::Provider(error))
+                    }
+                    Err(_) => Err(CalendarCreateError::Provider(ProviderError::Unavailable)),
+                }
+            }
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    jiff::Zoned::now().timestamp().as_millisecond()
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WriteReply {
+    /// "created" after a fresh save, "adopted" when the marker matched an
+    /// earlier write, "duplicate" for a replayed key, "unconfirmed" when the
+    /// outcome is still unknown after a read-only recheck.
+    pub status: &'static str,
+    pub event_id: Option<String>,
+    pub calendar_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CalendarCreateError {
+    Prepare(PrepareError),
+    Provider(ProviderError),
+    /// The key already holds a different draft; nothing was written.
+    Conflict,
+}
+
+/// The module alias in `super` carries `Failure`, so these spell their own:
+/// the provider's result, the confirmed-write result, and the draft checks.
+pub(crate) type ProviderResult<T> = std::result::Result<T, ProviderError>;
+pub(crate) type CreateResult<T> = std::result::Result<T, CalendarCreateError>;
+type Prepared<T> = std::result::Result<T, PrepareError>;
+
+/// The EventKit helper: the precompiled `arca-calendar-helper` staged beside
+/// this daemon by the packaging build. It never prompts except for the access
+/// mode a person starts; without Full Calendar Access it exits before
+/// touching the store.
+pub(crate) struct EventKit;
+
+impl CalendarProvider for EventKit {
+    fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+        let value = self.run("calendars", None)?;
+        let authorization = value
+            .get("authorization")
+            .and_then(Value::as_str)
+            .and_then(Authorization::parse)
+            .ok_or(ProviderError::Unavailable)?;
+        let rows = value
+            .get("calendars")
+            .and_then(Value::as_array)
+            .ok_or(ProviderError::Unavailable)?;
+        let calendars = rows
+            .iter()
+            .map(|row| {
+                Some(CalendarSummary {
+                    id: row.get("id")?.as_str()?.to_owned(),
+                    title: row.get("title")?.as_str()?.to_owned(),
+                })
+            })
+            .collect::<Option<_>>()
+            .ok_or(ProviderError::Unavailable)?;
+        Ok((authorization, calendars))
+    }
+
+    fn request_access(&self) -> ProviderResult<Authorization> {
+        let value = self.run("request-access", None)?;
+        value
+            .get("authorization")
+            .and_then(Value::as_str)
+            .and_then(Authorization::parse)
+            .ok_or(ProviderError::Unavailable)
+    }
+
+    fn write(&self, draft: &WriteDraft) -> ProviderResult<Written> {
+        let body = json!({
+            "calendarId": draft.calendar_id,
+            "title": draft.title,
+            "startMs": draft.start_ms,
+            "endMs": draft.end_ms,
+            "allDay": draft.all_day,
+            "timeZone": draft.time_zone,
+            "marker": marker(&draft.key),
+        });
+        let value = self.run("write", Some(&body))?;
+        let outcome = value.get("outcome").and_then(Value::as_str);
+        let event_id = value
+            .get("eventId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if event_id.is_empty() || !matches!(outcome, Some("created") | Some("adopted")) {
+            return Err(ProviderError::Unavailable);
+        }
+        Ok(Written {
+            outcome: if outcome == Some("adopted") {
+                "adopted"
+            } else {
+                "created"
+            },
+            event_id: event_id.to_owned(),
+        })
+    }
+
+    fn find(&self, draft: &WriteDraft) -> ProviderResult<Option<String>> {
+        let body = json!({
+            "calendarId": draft.calendar_id,
+            "startMs": draft.start_ms,
+            "endMs": draft.end_ms,
+            "marker": marker(&draft.key),
+        });
+        let value = self.run("find", Some(&body))?;
+        match value.get("found").and_then(Value::as_bool) {
+            Some(false) => Ok(None),
+            Some(true) => {
+                let event_id = value
+                    .get("eventId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if event_id.is_empty() {
+                    return Err(ProviderError::Unavailable);
+                }
+                Ok(Some(event_id.to_owned()))
+            }
+            None => Err(ProviderError::Unavailable),
+        }
+    }
+}
+
+impl EventKit {
+    /// One run of the helper: `calendars` and `request-access` take no input;
+    /// `write` and `find` take the request as JSON on stdin.
+    fn run(&self, mode: &str, input: Option<&Value>) -> ProviderResult<Value> {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        if !cfg!(target_os = "macos") {
+            return Err(ProviderError::Unsupported);
+        }
+        let Some(path) = helper_path() else {
+            return Err(ProviderError::Unavailable);
+        };
+        let mut command = Command::new(&path);
+        command
+            .arg(mode)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        let mut child = command.spawn().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                eprintln!("Arca calendar helper is missing at {}", path.display());
+            }
+            ProviderError::Unavailable
+        })?;
+        if let Some(body) = input
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            let _ = stdin.write_all(body.to_string().as_bytes());
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|_| ProviderError::Unavailable)?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(77) => return Err(ProviderError::NeedsAuth),
+            Some(66) => return Err(ProviderError::MissingCalendar),
+            Some(65) => return Err(ProviderError::BadRequest),
+            _ => return Err(ProviderError::Unavailable),
+        }
+        serde_json::from_slice(&output.stdout).map_err(|_| ProviderError::Unavailable)
+    }
+}
+
+fn error_response(error: ProviderError) -> Response {
+    let (status, code, message) = match error {
+        ProviderError::NeedsAuth => (
+            StatusCode::FORBIDDEN,
+            "calendarNeedsAccess",
+            "Calendar access was not granted",
+        ),
+        ProviderError::MissingCalendar => (
+            StatusCode::CONFLICT,
+            "calendarMissing",
+            "The chosen calendar is no longer writable",
+        ),
+        ProviderError::BadRequest => (
+            StatusCode::BAD_REQUEST,
+            "badRequest",
+            "The event draft is not valid",
+        ),
+        ProviderError::Unavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "calendarUnavailable",
+            "The calendar could not be reached",
+        ),
+        ProviderError::Unsupported => (
+            StatusCode::NOT_IMPLEMENTED,
+            "calendarUnsupported",
+            "Calendar events need macOS",
+        ),
+    };
+    (status, Json(json!({ "code": code, "message": message }))).into_response()
+}
+
+/// `GET /v3/chat/calendars`: the access state and the writable destination
+/// calendars for the review form.
+pub(super) async fn calendars(State(s): State<App>) -> Response {
+    match s.calendar.access().await {
+        Ok((authorization, calendars)) => Json(json!({
+            "authorization": authorization.name(),
+            "calendars": calendars,
+        }))
+        .into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+/// `POST /v3/chat/calendar-access`: the one explicit ask for Full Calendar
+/// Access, started only from the review form. Read access is never treated
+/// as consent to write; every draft still needs its own confirmation.
+pub(super) async fn grant_access(State(s): State<App>) -> Response {
+    match s.calendar.request_access().await {
+        Ok(authorization) => Json(json!({ "authorization": authorization.name() })).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+/// `POST /v3/chat/calendar-events`: write one confirmed draft, once per key.
+pub(super) async fn create(State(s): State<App>, Json(request): Json<CreateRequest>) -> Response {
+    match s.calendar.create(request).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(CalendarCreateError::Prepare(_)) => error_response(ProviderError::BadRequest),
+        Err(CalendarCreateError::Provider(error)) => error_response(error),
+        Err(CalendarCreateError::Conflict) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "code": "calendarDraftConflict",
+                "message": "Another confirmed draft already used this idempotency key",
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// The calendar routes live on their own router, merged after the phone
+/// relay's copy of the chat routes: a phone session never reaches calendar
+/// writes.
+pub(crate) fn router(app: App) -> Router {
+    Router::new()
+        .route("/v3/chat/calendars", get(calendars))
+        .route("/v3/chat/calendar-events", post(create))
+        .route("/v3/chat/calendar-access", post(grant_access))
+        .with_state(app)
+}
+
+/// A provider for test fixtures whose handlers must never touch the calendar.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    pub(crate) struct Refusing;
+
+    impl CalendarProvider for Refusing {
+        fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+            Err(ProviderError::Unsupported)
+        }
+
+        fn request_access(&self) -> ProviderResult<Authorization> {
+            Err(ProviderError::Unsupported)
+        }
+
+        fn write(&self, _draft: &WriteDraft) -> ProviderResult<Written> {
+            Err(ProviderError::Unsupported)
+        }
+
+        fn find(&self, _draft: &WriteDraft) -> ProviderResult<Option<String>> {
+            Err(ProviderError::Unsupported)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A stub calendar: records one event per marker, resolves a repeated
+    /// marker as an adoption, and refuses however the test asks it to.
+    struct Stub {
+        calendars: Vec<CalendarSummary>,
+        events: Mutex<HashMap<String, String>>,
+        writes: Mutex<HashMap<String, usize>>,
+        finds: Mutex<usize>,
+        write_error: Option<ProviderError>,
+    }
+
+    impl Stub {
+        fn ok() -> Self {
+            Self {
+                calendars: vec![
+                    CalendarSummary {
+                        id: "cal-1".into(),
+                        title: "Home".into(),
+                    },
+                    CalendarSummary {
+                        id: "cal-2".into(),
+                        title: "Work".into(),
+                    },
+                ],
+                events: Mutex::new(HashMap::new()),
+                writes: Mutex::new(HashMap::new()),
+                finds: Mutex::new(0),
+                write_error: None,
+            }
+        }
+    }
+
+    impl CalendarProvider for Stub {
+        fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+            Ok((Authorization::FullAccess, self.calendars.clone()))
+        }
+
+        fn request_access(&self) -> ProviderResult<Authorization> {
+            Ok(Authorization::FullAccess)
+        }
+
+        fn write(&self, draft: &WriteDraft) -> ProviderResult<Written> {
+            if let Some(error) = self.write_error {
+                return Err(error);
+            }
+            if !self
+                .calendars
+                .iter()
+                .any(|calendar| calendar.id == draft.calendar_id)
+            {
+                return Err(ProviderError::MissingCalendar);
+            }
+            *self
+                .writes
+                .lock()
+                .unwrap()
+                .entry(draft.key.clone())
+                .or_default() += 1;
+            let mut events = self.events.lock().unwrap();
+            if let Some(event_id) = events.get(&draft.key).cloned() {
+                return Ok(Written {
+                    outcome: "adopted",
+                    event_id,
+                });
+            }
+            let event_id = format!("event-{}", events.len() + 1);
+            events.insert(draft.key.clone(), event_id.clone());
+            Ok(Written {
+                outcome: "created",
+                event_id,
+            })
+        }
+
+        fn find(&self, draft: &WriteDraft) -> ProviderResult<Option<String>> {
+            *self.finds.lock().unwrap() += 1;
+            Ok(self.events.lock().unwrap().get(&draft.key).cloned())
+        }
+    }
+
+    /// Delegates to a shared Stub the test can inspect after the Calendar owns it.
+    #[derive(Clone)]
+    struct Shared(Arc<Stub>);
+    impl CalendarProvider for Shared {
+        fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+            self.0.calendars()
+        }
+
+        fn request_access(&self) -> ProviderResult<Authorization> {
+            self.0.request_access()
+        }
+
+        fn write(&self, draft: &WriteDraft) -> ProviderResult<Written> {
+            self.0.write(draft)
+        }
+
+        fn find(&self, draft: &WriteDraft) -> ProviderResult<Option<String>> {
+            self.0.find(draft)
+        }
+    }
+
+    fn a_request(key: &str) -> CreateRequest {
+        CreateRequest {
+            idempotency_key: key.into(),
+            calendar_id: "cal-1".into(),
+            title: "Compare the two quotes".into(),
+            date: "2026-12-11".into(),
+            start_time: Some("14:00".into()),
+            end_time: Some("15:30".into()),
+            all_day: false,
+            time_zone: "Asia/Seoul".into(),
+        }
+    }
+
+    /// A ledger path in a leaked tempdir, so the file outlives the call.
+    fn ledger_path() -> PathBuf {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("calendar-writes.json");
+        std::mem::forget(dir);
+        path
+    }
+
+    fn calendar_with(write_error: Option<ProviderError>) -> (Calendar, PathBuf) {
+        let path = ledger_path();
+        let mut stub = Stub::ok();
+        stub.write_error = write_error;
+        (Calendar::with_provider(Arc::new(stub), path.clone()), path)
+    }
+
+    fn zone() -> TimeZone {
+        TimeZone::get("Asia/Seoul").unwrap()
+    }
+
+    #[test]
+    fn a_timed_draft_resolves_wall_clock_in_the_chosen_zone() {
+        let draft = prepare(&a_request("11111111-2222-4333-8444-555555555555")).unwrap();
+        let start = jiff::Timestamp::from_millisecond(draft.start_ms)
+            .unwrap()
+            .to_zoned(zone());
+        assert_eq!(
+            (
+                start.year(),
+                start.month(),
+                start.day(),
+                start.hour(),
+                start.minute()
+            ),
+            (2026, 12, 11, 14, 0)
+        );
+        let end = jiff::Timestamp::from_millisecond(draft.end_ms)
+            .unwrap()
+            .to_zoned(zone());
+        assert_eq!((end.hour(), end.minute()), (15, 30));
+        assert!(draft.start_ms < draft.end_ms);
+    }
+
+    #[test]
+    fn all_day_spans_local_midnights() {
+        let mut request = a_request("11111111-2222-4333-8444-555555555555");
+        request.all_day = true;
+        request.start_time = None;
+        request.end_time = None;
+        let draft = prepare(&request).unwrap();
+        let start = jiff::Timestamp::from_millisecond(draft.start_ms)
+            .unwrap()
+            .to_zoned(zone());
+        let end = jiff::Timestamp::from_millisecond(draft.end_ms)
+            .unwrap()
+            .to_zoned(zone());
+        assert_eq!((start.hour(), start.minute()), (0, 0));
+        assert_eq!((end.hour(), end.minute(), end.day()), (0, 0, 12));
+    }
+
+    #[test]
+    fn incomplete_or_ambiguous_drafts_never_reach_the_provider() {
+        let mut request = a_request("11111111-2222-4333-8444-555555555555");
+        assert!(prepare(&request).is_ok());
+        request.title = "  ".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Title);
+        request.title = "ok".repeat(120);
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Title);
+        request.title = "Fine".into();
+        request.date = "2026-13-40".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Date);
+        request.date = "2026-12-11".into();
+        request.time_zone = "Mars/Olympus".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Zone);
+        request.time_zone = "Asia/Seoul".into();
+        request.end_time = Some("13:00".into());
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Order);
+        request.end_time = Some("15:30".into());
+        request.start_time = None;
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Times);
+        request.start_time = Some("9:00".into());
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Times);
+        request.start_time = Some("14:00".into());
+        request.all_day = true;
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Times);
+        request.start_time = None;
+        request.end_time = None;
+        assert!(prepare(&request).is_ok());
+        let mut request = a_request("x");
+        request.idempotency_key = "short".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Key);
+        let mut request = a_request("x");
+        request.idempotency_key = "with space and/slash".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Key);
+        let mut request = a_request("11111111-2222-4333-8444-555555555555");
+        request.calendar_id = " ".into();
+        assert_eq!(prepare(&request).unwrap_err(), PrepareError::Calendar);
+    }
+
+    #[tokio::test]
+    async fn one_confirmed_draft_writes_once_and_records_the_event() {
+        let stub = Shared(Arc::new(Stub::ok()));
+        let path = ledger_path();
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), path.clone());
+        let key = "11111111-2222-4333-8444-555555555555";
+        let reply = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(reply.status, "created");
+        assert_eq!(reply.event_id.as_deref(), Some("event-1"));
+        // The lost-reply retry: the same key answers with the recorded event,
+        // and the provider is never called again.
+        let retry = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(
+            retry,
+            WriteReply {
+                status: "duplicate",
+                event_id: Some("event-1".into()),
+                calendar_id: "cal-1".into(),
+            }
+        );
+        assert_eq!(stub.0.writes.lock().unwrap().get(key), Some(&1));
+        assert_eq!(*stub.0.finds.lock().unwrap(), 0);
+        // A different key is a different draft and writes again.
+        let other = calendar
+            .create(a_request("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
+            .await
+            .unwrap();
+        assert_eq!(other.event_id.as_deref(), Some("event-2"));
+        // The ledger outlives the daemon: a fresh Calendar answers from the file.
+        let reopened = Calendar::with_provider(Arc::new(Stub::ok()), path);
+        let again = reopened.create(a_request(key)).await.unwrap();
+        assert_eq!(again.status, "duplicate");
+        assert_eq!(again.event_id.as_deref(), Some("event-1"));
+    }
+
+    #[tokio::test]
+    async fn the_claim_is_recorded_before_the_provider_write() {
+        struct Watching {
+            ledger: PathBuf,
+            seen_pending: Arc<Mutex<bool>>,
+        }
+        impl CalendarProvider for Watching {
+            fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+                Err(ProviderError::Unsupported)
+            }
+
+            fn request_access(&self) -> ProviderResult<Authorization> {
+                Err(ProviderError::Unsupported)
+            }
+
+            fn write(&self, draft: &WriteDraft) -> ProviderResult<Written> {
+                if let Some(entry) = ledger_read(&self.ledger, &draft.key) {
+                    *self.seen_pending.lock().unwrap() = entry.status == "pending";
+                }
+                Ok(Written {
+                    outcome: "created",
+                    event_id: "event-9".into(),
+                })
+            }
+
+            fn find(&self, _draft: &WriteDraft) -> ProviderResult<Option<String>> {
+                Err(ProviderError::Unsupported)
+            }
+        }
+        let path = ledger_path();
+        let key = "11111111-2222-4333-8444-555555555555";
+        let seen_pending = Arc::new(Mutex::new(false));
+        let calendar = Calendar::with_provider(
+            Arc::new(Watching {
+                ledger: path.clone(),
+                seen_pending: Arc::clone(&seen_pending),
+            }),
+            path,
+        );
+        let reply = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(reply.status, "created");
+        assert!(
+            *seen_pending.lock().unwrap(),
+            "the provider write must see the pending claim"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_is_rechecked_read_only_and_adopted_without_a_second_save() {
+        let stub = Shared(Arc::new(Stub::ok()));
+        let path = ledger_path();
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), path.clone());
+        let key = "11111111-2222-4333-8444-555555555555";
+        // The provider saved the event, but the reply and the confirmation were
+        // lost with the daemon: only the pending claim and the marker remain.
+        let draft = prepare(&a_request(key)).unwrap();
+        let lost = stub.0.write(&draft).unwrap();
+        assert_eq!(lost.outcome, "created");
+        ledger_edit(
+            &path,
+            key,
+            Some(LedgerEntry {
+                status: "pending".into(),
+                fingerprint: fingerprint(&draft),
+                event_id: None,
+                calendar_id: draft.calendar_id.clone(),
+                written_at: now_ms(),
+            }),
+        );
+        let retry = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(retry.status, "adopted");
+        assert_eq!(retry.event_id.as_deref(), Some("event-1"));
+        assert_eq!(*stub.0.finds.lock().unwrap(), 1);
+        // One marker, one event: the provider wrote exactly once.
+        assert_eq!(stub.0.writes.lock().unwrap().get(key), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn an_uncertain_outcome_is_reported_unconfirmed_and_never_saved_twice() {
+        let stub = Shared(Arc::new(Stub::ok()));
+        let path = ledger_path();
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), path.clone());
+        let key = "11111111-2222-4333-8444-555555555555";
+        // The claim survived but no event can be found: the recheck is
+        // read-only and the retry never writes again.
+        let draft = prepare(&a_request(key)).unwrap();
+        ledger_edit(
+            &path,
+            key,
+            Some(LedgerEntry {
+                status: "pending".into(),
+                fingerprint: fingerprint(&draft),
+                event_id: None,
+                calendar_id: draft.calendar_id.clone(),
+                written_at: now_ms(),
+            }),
+        );
+        let retry = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(retry.status, "unconfirmed");
+        assert_eq!(retry.event_id, None);
+        assert_eq!(*stub.0.finds.lock().unwrap(), 1);
+        assert!(stub.0.writes.lock().unwrap().get(key).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_replayed_key_with_an_edited_draft_fails_closed() {
+        let (calendar, _path) = calendar_with(None);
+        let key = "11111111-2222-4333-8444-555555555555";
+        let reply = calendar.create(a_request(key)).await.unwrap();
+        assert_eq!(reply.status, "created");
+        let mut edited = a_request(key);
+        edited.title = "A different meeting".into();
+        let conflict = calendar.create(edited).await.unwrap_err();
+        assert_eq!(conflict, CalendarCreateError::Conflict);
+        // A key still pending is just as closed to an edited draft.
+        let path = ledger_path();
+        let draft = prepare(&a_request(key)).unwrap();
+        ledger_edit(
+            &path,
+            key,
+            Some(LedgerEntry {
+                status: "pending".into(),
+                fingerprint: fingerprint(&draft),
+                event_id: None,
+                calendar_id: draft.calendar_id.clone(),
+                written_at: now_ms(),
+            }),
+        );
+        let pending = Calendar::with_provider(Arc::new(Stub::ok()), path);
+        let mut edited = a_request(key);
+        edited.date = "2026-12-12".into();
+        assert_eq!(
+            pending.create(edited).await.unwrap_err(),
+            CalendarCreateError::Conflict
+        );
+        // And the original draft still answers from the claim, read-only.
+        let again = pending.create(a_request(key)).await.unwrap();
+        assert_eq!(again.status, "unconfirmed");
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_leaves_no_claim_so_the_retry_can_succeed() {
+        let path = ledger_path();
+        let allowed = Calendar::with_provider(Arc::new(Stub::ok()), path.clone());
+        let key = "11111111-2222-4333-8444-555555555555";
+        // Access revoked mid-review: the write refuses, the claim is released.
+        let refused = Calendar::with_provider(
+            Arc::new(Stub {
+                write_error: Some(ProviderError::NeedsAuth),
+                ..Stub::ok()
+            }),
+            path.clone(),
+        );
+        let error = refused.create(a_request(key)).await.unwrap_err();
+        assert_eq!(
+            error,
+            CalendarCreateError::Provider(ProviderError::NeedsAuth)
+        );
+        assert!(ledger_read(&path, key).is_none());
+        // Granted again: the same draft writes.
+        let reply = allowed.create(a_request(key)).await.unwrap();
+        assert_eq!(reply.status, "created");
+    }
+
+    #[tokio::test]
+    async fn an_expired_calendar_is_a_typed_error() {
+        let (calendar, path) = calendar_with(None);
+        let mut request = a_request("11111111-2222-4333-8444-555555555555");
+        request.calendar_id = "gone".into();
+        let error = calendar.create(request).await.unwrap_err();
+        assert_eq!(
+            error,
+            CalendarCreateError::Provider(ProviderError::MissingCalendar)
+        );
+        assert!(ledger_read(&path, "11111111-2222-4333-8444-555555555555").is_none());
+    }
+
+    #[tokio::test]
+    async fn access_lists_calendars_only_when_full_access_is_granted() {
+        let (calendar, _path) = calendar_with(None);
+        let (authorization, list) = calendar.access().await.unwrap();
+        assert_eq!(authorization, Authorization::FullAccess);
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            list[0],
+            CalendarSummary {
+                id: "cal-1".into(),
+                title: "Home".into()
+            }
+        );
+    }
+
+    #[test]
+    fn authorization_names_round_trip() {
+        for name in [
+            "fullAccess",
+            "writeOnly",
+            "denied",
+            "restricted",
+            "notDetermined",
+        ] {
+            assert_eq!(Authorization::parse(name).unwrap().name(), name);
+        }
+        assert!(Authorization::parse("unavailable").is_none());
+    }
+}

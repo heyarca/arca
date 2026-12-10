@@ -267,6 +267,15 @@ export function electronBriefings(client: DaemonClient): NonNullable<DesktopData
   };
 }
 
+export function electronCalendarEvents(client: DaemonClient): NonNullable<DesktopData["calendarEvents"]> {
+  return {
+    calendars: async () => client.json("GET", "/v3/chat/calendars"),
+    grantAccess: async () => client.json("POST", "/v3/chat/calendar-access"),
+    create: async (request) =>
+      client.json("POST", "/v3/chat/calendar-events", request),
+  };
+}
+
 export function electronAgentSkillLinks(client: DaemonClient): NonNullable<DesktopData["agentSkillLinks"]> {
   return {
     preview: (projectId) => client.json("GET", "/v3/chat/skill-links?" + new URLSearchParams({ projectId })),
