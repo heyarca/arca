@@ -196,17 +196,20 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
   const offered = useRef(new Set<string>());
   const slackOffered = useRef(false);
-  /** Only the newest read may update the card: an older reply that lands late is dropped. */
-  const latestRead = useRef(0);
+  /** Replies apply in the order their reads started: a reply older than one already shown is dropped,
+   *  but a slow reply is never dropped just because a newer read is still on its way. */
+  const readsStarted = useRef(0);
+  const shownRead = useRef(0);
   const read = useCallback(async () => {
-    const ticket = ++latestRead.current;
+    const ticket = ++readsStarted.current;
     try {
       const next: CardState = await api.state(meeting.id);
-      if (ticket !== latestRead.current) return undefined;
+      if (ticket < shownRead.current) return undefined;
+      shownRead.current = ticket;
       setState(next);
       setLoadFailed(false);
       return next;
-    } catch { if (ticket === latestRead.current) setLoadFailed(true); return undefined; }
+    } catch { if (ticket >= shownRead.current) setLoadFailed(true); return undefined; }
   }, [api, meeting.id]);
   useEffect(() => {
     let active = true;

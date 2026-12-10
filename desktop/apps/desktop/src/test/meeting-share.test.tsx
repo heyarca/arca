@@ -301,3 +301,19 @@ it("drops an older read that lands after a newer one, so a finished connection i
     expect(screen.getByLabelText(labels.meetingShareSummary)).toBeTruthy();
   } finally { vi.useRealTimers(); }
 });
+
+it("shows the connection when each read takes longer than the 3-second poll", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(fresh), 4000)));
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const button = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(button); });
+    for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
