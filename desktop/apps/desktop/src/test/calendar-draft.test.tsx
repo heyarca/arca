@@ -12,10 +12,10 @@ const en = catalogs.en;
 function calendarApi(overrides: Partial<CalendarEventApi> = {}, outcomes: CalendarWriteOutcome[] = []) {
   const created: CalendarWriteRequest[] = [];
   const api: CalendarEventApi = {
-    calendars: vi.fn(async () => ({ authorization: "fullAccess", calendars: [
+    calendars: vi.fn<CalendarEventApi["calendars"]>(async () => ({ authorization: "fullAccess", calendars: [
       { id: "cal-home", title: "Home" }, { id: "cal-work", title: "Work" },
     ] })),
-    grantAccess: vi.fn(async () => ({ authorization: "fullAccess" })),
+    grantAccess: vi.fn<CalendarEventApi["grantAccess"]>(async () => ({ authorization: "fullAccess" })),
     create: vi.fn(async (request: CalendarWriteRequest) => {
       created.push(request);
       const outcome = outcomes[created.length - 1];
@@ -121,10 +121,10 @@ it("reports an unconfirmed outcome and keeps the key for a read-only recheck", a
 
 it("asks for calendar access explicitly when the Mac has not granted it", async () => {
   const { api } = calendarApi({
-    grantAccess: vi.fn(async () => ({ authorization: "fullAccess" })),
+    grantAccess: vi.fn<CalendarEventApi["grantAccess"]>(async () => ({ authorization: "fullAccess" })),
   });
   let calls = 0;
-  api.calendars = vi.fn(async () => {
+  api.calendars = vi.fn<CalendarEventApi["calendars"]>(async () => {
     calls += 1;
     return calls === 1
       ? { authorization: "notDetermined", calendars: [] as { id: string; title: string }[] }
