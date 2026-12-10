@@ -31,7 +31,7 @@ export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcri
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
-  participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null }[];
+  participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
@@ -47,7 +47,17 @@ export interface DiagramSpec {
 }
 /** A JPEG of the meeting window, `atMs` into the recording, with its on-device OCR text. */
 export interface MeetingSnapshot { atMs: number; text: string }
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; canResummarize?: boolean };
+/** The Brain ledger head of one receipted meeting promise. */
+export type PromiseStateHead = { seq: number; status: string; dueAt: number | null; dueLocalDate: string | null; dueTimezone: string | null };
+/** A proposed note correction: the exact section edits plus the change they make. */
+export type NoteProposal = {
+  revision: string;
+  /** Hashline section edits; the daemon re-derives the result from them on apply. */
+  edits: unknown;
+  changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
+};
+export type PersonRef = { name: string; email?: string | null };
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -114,6 +124,15 @@ export interface LocalMeetings {
   conversation?: MeetingChat;
   /** Refresh the note from stored text, without ASR or sending anything. */
   resummarize?(id: string, expectedRevision: string): Promise<boolean>;
+  /** Propose a user-directed correction; nothing is saved until applyNoteCorrection. */
+  correctNote?(id: string, input: { expectedRevision: string; request: string }): Promise<NoteProposal>;
+  applyNoteCorrection?(id: string, input: { revision: string; edits: unknown }): Promise<{ changed: boolean; revision: string }>;
+  undoNoteCorrection?(id: string, input: { expectedRevision: string }): Promise<{ changed: boolean; revision: string }>;
+  /** Correct one participant's name or email; the roster stays local to the meeting. */
+  editParticipant?(id: string, input: { revision: string; from: PersonRef; to: PersonRef }): Promise<void>;
+  removeParticipant?(id: string, input: { revision: string; from: PersonRef }): Promise<void>;
+  /** Correct or clear one receipted promise's due date in the Brain ledger. */
+  editPromiseDue?(id: string, input: { receipt: string; due: string | null; expectedSeq: number; editId: string }): Promise<PromiseStateHead>;
   renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */

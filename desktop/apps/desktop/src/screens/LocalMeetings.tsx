@@ -27,6 +27,9 @@ import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
+import { MeetingNoteCorrection } from "../components/MeetingNoteCorrection";
+import { MeetingPeople } from "../components/MeetingPeopleEditor";
+import { MeetingPromiseDue, effectiveDue } from "../components/MeetingPromiseDue";
 import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -322,14 +325,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
-      {people.length ? (
-        <section className="meeting-links">
-          <strong>{t("memoryPeople")}</strong>
-          {people.map(({ name, personId }) =>
-            <button type="button" className="meeting-citation" key={personId ?? name}
-              onClick={() => personId && onOpenPerson ? onOpenPerson(personId, id) : open({ kind: "people", name })}>{name}</button>)}
-        </section>
-      ) : null}
+      <MeetingPeople api={api} detail={value} people={people} onOpenPerson={onOpenPerson} open={open} />
       {row?.projects?.length ? (
         <section className="meeting-links">
           <strong>{t("memoryProjects")}</strong>
@@ -409,6 +405,9 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
       ) : (
         notes && (
           <>
+            <div className="meeting-correction-row">
+              <MeetingNoteCorrection api={api} detail={value} />
+            </div>
             {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} />}
             <section className="swiftLib-card" data-note-ref="summary">
               <h3>{t("summary")}</h3>
@@ -451,12 +450,19 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                 <h3>{t("meetingPromises")}</h3>
                 {notes.promises.map((p, i) => {
                   const span = m.segments[p.segment];
+                  const { head, due: effective } = effectiveDue(value.promiseStates, p.receipt);
+                  const corrected = head?.status === "open" && head.dueLocalDate !== p.due;
                   return (
                     <p key={i} data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
-                        {p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {effective ?? p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {corrected && (
+                          <span className="meeting-due-corrected" title={p.due ? t("meetingDueOriginal").replace("{date}", p.due) : undefined}>
+                            {t("meetingDueCorrected")}{t("actionsUi.separator")}
+                          </span>
+                        )}
                         {span && (
                           <button
                             className="meeting-citation"
@@ -472,8 +478,11 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                             {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
                           </button>
                         )}
+                        {done && p.receipt && head?.status === "open" && (
+                          <MeetingPromiseDue api={api} detail={value} receipt={p.receipt} />
+                        )}
                       </small>
-                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} />}
+                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} effectiveDue={effective} />}
                     </p>
                   );
                 })}

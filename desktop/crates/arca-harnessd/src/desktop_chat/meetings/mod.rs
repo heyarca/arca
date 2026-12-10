@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod actions;
 mod capture;
+mod corrections;
 mod diagram;
 mod draft;
 mod inference;
@@ -17,6 +18,7 @@ mod live;
 mod notes;
 mod participants;
 use participants::Participant;
+mod promises;
 mod recording_tools;
 mod retention;
 mod share;
@@ -421,6 +423,30 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/resummarize",
             post(actions::resummarize).layer(DefaultBodyLimit::max(512)),
         )
+        .route(
+            "/v3/meetings/{id}/notes/correct",
+            post(corrections::correct).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/notes/apply",
+            post(corrections::apply).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/notes/undo",
+            post(corrections::undo).layer(DefaultBodyLimit::max(512)),
+        )
+        .route(
+            "/v3/meetings/{id}/participants/edit",
+            post(participants::edit).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/participants/remove",
+            post(participants::remove).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/promises/due",
+            post(promises::edit_due).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/v3/meetings/{id}/speakers/rename", post(speakers::rename))
         .route(
             "/v3/meetings/{id}/speakers/resplit",
@@ -549,15 +575,25 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     }
     rows.sort_by_key(|v| std::cmp::Reverse(v["createdAt"].as_i64()));
     if !open.is_empty() {
-        let ids = s
+        // The ledger is the effective deadline: a corrected or cleared due date
+        // must reach the strip and the week view without rewriting the note.
+        let ledger: std::collections::HashMap<String, arca_brain::Promise> = s
             .brain()
             .list_promises(None)
             .map_err(|_| Failure("could not read promise states"))?
             .into_iter()
-            .filter(|p| p.status == arca_brain::PromiseStatus::Open)
-            .map(|p| p.id)
-            .collect::<std::collections::HashSet<_>>();
-        open.retain(|(id, _)| ids.contains(id));
+            .map(|p| (p.id.clone(), p))
+            .collect();
+        open.retain(|(receipt, _)| {
+            ledger
+                .get(receipt)
+                .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
+        });
+        for (receipt, row) in open.iter_mut() {
+            if let Some(saved) = ledger.get(receipt.as_str()) {
+                row["promise"]["due"] = json!(saved.due_local_date);
+            }
+        }
     }
     Ok(Json(
         json!({"meetings":rows,"promises":open.into_iter().map(|(_,v)|v).collect::<Vec<_>>()}),
@@ -576,7 +612,7 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
         meeting["segments"] = view.segments(&m);
     }
     Ok(Json(
-        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m)}),
+        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":promises::heads(&s, &m)?}),
     ))
 }
 async fn import(

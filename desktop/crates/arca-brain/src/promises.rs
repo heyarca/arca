@@ -532,8 +532,9 @@ impl BrainStore {
     }
 
     /// Edit a promise's deadline. Due fields live on the history row, so the
-    /// edit is a transition that keeps the status and carries the new due
-    /// fields, again under `expected_seq`.
+    /// edit is a transition that keeps the status and writes the new due
+    /// fields, again under `expected_seq`. `None` explicitly removes the
+    /// deadline; unlike state transitions it never carries the old one forward.
     pub fn set_promise_due(
         &self,
         commit: &Commit,
@@ -580,12 +581,15 @@ impl BrainStore {
                 }
                 PromiseState::Open => (None, None),
             };
+            // `Some` replaces the deadline; `None` clears it. Neither carries
+            // the previous fields forward the way state transitions do.
+            let previous = due.as_ref().map(|_| &current);
             insert_history_row_tx(
                 tx,
                 promise_id,
                 receipt.seq,
                 status,
-                Some(&current),
+                previous,
                 due.as_ref(),
                 snooze,
                 evidence,

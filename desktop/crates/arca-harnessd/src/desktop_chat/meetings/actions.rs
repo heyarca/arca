@@ -12,9 +12,9 @@ const CHAT_TRANSCRIPT_BYTES: usize = 24_000;
 const CHAT_NOTE_BYTES: usize = 6_000;
 const CHAT_HISTORY_BYTES: usize = 12_000;
 const STORED_TURNS: usize = 100;
-const MAX_EDITS: usize = 64;
+pub(super) const MAX_EDITS: usize = 64;
 
-fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
+pub(super) fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
     if phone.is_some() {
         return Err(Failure(
             "this recording action is available on this Mac only",
@@ -23,7 +23,7 @@ fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
     Ok(())
 }
 
-fn meeting(s: &Meetings, id: Uuid) -> Result<Meeting> {
+pub(super) fn meeting(s: &Meetings, id: Uuid) -> Result<Meeting> {
     let m = s.get(id)?;
     if m.id != id || !has_saved_transcript(&m) {
         return Err(Failure("no saved transcript is available"));
@@ -41,7 +41,7 @@ fn prefix(text: &str, max: usize) -> &str {
     &text[..text.floor_char_boundary(text.len().min(max))]
 }
 
-fn transcript(m: &Meeting) -> String {
+pub(super) fn transcript(m: &Meeting) -> String {
     let mut segments: Vec<_> = m.segments.iter().enumerate().collect();
     segments.sort_by_key(|(_, seg)| (seg.start_ms, seg.end_ms));
     let mut text = String::new();
@@ -64,7 +64,7 @@ fn transcript(m: &Meeting) -> String {
     text
 }
 
-fn clipped_transcript(text: &str) -> String {
+pub(super) fn clipped_transcript(text: &str) -> String {
     if text.len() <= CHAT_TRANSCRIPT_BYTES {
         return text.to_owned();
     }
@@ -77,7 +77,7 @@ fn clipped_transcript(text: &str) -> String {
 
 /// Both actions use the existing model picker, verified subscription route and no-tools RPC.
 /// They do not create a general chat, run extraction, or attach calendar/screen data.
-async fn run_model(s: &Meetings, prompt: &str, use_note_model: bool) -> Result<String> {
+pub(super) async fn run_model(s: &Meetings, prompt: &str, use_note_model: bool) -> Result<String> {
     if prompt.len() > MAX_PROMPT_BYTES {
         return Err(Failure(
             "saved transcript or notes exceed the model input limit",
@@ -233,7 +233,7 @@ pub(super) async fn ask(
     Ok(Json(history))
 }
 
-fn has_saved_transcript(m: &Meeting) -> bool {
+pub(super) fn has_saved_transcript(m: &Meeting) -> bool {
     matches!(
         m.phase,
         Phase::Complete | Phase::TranscriptReady | Phase::Failed
@@ -254,21 +254,21 @@ pub(super) struct Resummarize {
     expected_revision: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum EditOp {
+pub(super) enum EditOp {
     Replace,
     Append,
     Prepend,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ModelEdit {
-    op: EditOp,
-    pos: Option<String>,
-    end: Option<String>,
-    lines: Vec<String>,
+pub(super) struct ModelEdit {
+    pub(super) op: EditOp,
+    pub(super) pos: Option<String>,
+    pub(super) end: Option<String>,
+    pub(super) lines: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -282,14 +282,14 @@ struct NoteEdits {
     topics: Vec<TopicEdits>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct TopicEdits {
-    index: usize,
-    edits: Vec<ModelEdit>,
+pub(super) struct TopicEdits {
+    pub(super) index: usize,
+    pub(super) edits: Vec<ModelEdit>,
 }
 
-fn editable_topic(topic: &Topic) -> bool {
+pub(super) fn editable_topic(topic: &Topic) -> bool {
     // Editing these membership lists would relabel the Library and diverge from Brain event links.
     !matches!(
         topic.title.trim(),
@@ -306,7 +306,7 @@ fn resummary_prompt(transcript: &str, notes: &Notes) -> String {
     )
 }
 
-fn apply_section(edits: Vec<ModelEdit>, current: &[String]) -> Result<Vec<String>> {
+pub(super) fn apply_section(edits: Vec<ModelEdit>, current: &[String]) -> Result<Vec<String>> {
     let invalid = || Failure("assistant returned an invalid note edit");
     let edits = edits
         .into_iter()
@@ -477,6 +477,8 @@ pub(super) async fn resummarize(
         &mut current,
         draft.map_or(edits.participants, |draft| draft.participants),
     );
+    // Stored roster corrections survive a re-summarize and its fresh extraction.
+    participants::apply_user_overrides(&mut current, &participants::load_overrides(&s, id)?);
     if current.participants != previous
         || current
             .participants

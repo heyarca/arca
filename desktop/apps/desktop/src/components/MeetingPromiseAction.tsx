@@ -5,8 +5,10 @@ import { canHandOff, MeetingHandoffContext, meetingPromiseKey } from "../data/me
 import { useLanguage } from "../strings/language";
 import { runStateKey } from "./runs/labels";
 
-export function MeetingPromiseAction({ promise, meetingId, index, title, summary }: {
+export function MeetingPromiseAction({ promise, meetingId, index, title, summary, effectiveDue }: {
   promise: Commitment; meetingId: string; index: number; title: string; summary: string;
+  /** The Brain ledger's due date; the note keeps the originally extracted one. */
+  effectiveDue?: string | null;
 }) {
   const handoff = useContext(MeetingHandoffContext);
   const { t } = useLanguage();
@@ -40,7 +42,8 @@ export function MeetingPromiseAction({ promise, meetingId, index, title, summary
   if (!canHandOff(promise, handoff.ownerName)) return null;
   function draft() {
     const short = summary.trim();
-    return [promise.what, t("meetingRunDue") + " " + (promise.due ?? t("meetingNoDue")),
+    // The next draft runs against the corrected deadline, not the note's original extraction.
+    return [promise.what, t("meetingRunDue") + " " + (effectiveDue ?? promise.due ?? t("meetingNoDue")),
       t("meetingRunSource") + " " + title, short.length > 600 ? short.slice(0, 599) + "…" : short].join("\n");
   }
   return <button type="button" className="button meeting-promise-action"

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
-fn commit(key: &str, content: &str) -> Commit {
+pub(super) fn commit(key: &str, content: &str) -> Commit {
     Commit::new("desktop-meetings", key, hash(content))
 }
 use super::participants::{Context, INSTRUCTION, Named, normalized};
@@ -20,7 +20,7 @@ pub(super) struct Draft {
     pub participants: Vec<Named>,
 }
 use super::super::brain::said;
-fn date_ok(date: &str) -> bool {
+pub(super) fn date_ok(date: &str) -> bool {
     time::Date::parse(
         date,
         time::macros::format_description!("[year]-[month]-[day]"),
@@ -118,6 +118,8 @@ pub(super) async fn generate(s: &MeetingsApp, m: &mut Meeting, context: &Context
     }
     if let Some(draft) = collected {
         context.collect(m, draft.participants);
+        // Stored roster corrections survive a fresh extraction.
+        participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
         m.notes = Some(draft.notes);
     }
     Ok(())

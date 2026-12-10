@@ -16,6 +16,9 @@ pub(super) struct Participant {
     pub email: Option<String>,
     source: Source,
     pub person_id: Option<String>,
+    /// The owner corrected this row; imported evidence keeps its own source.
+    #[serde(default)]
+    pub(super) confirmed: bool,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +195,468 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
             email: email.map(str::to_owned),
             source,
             person_id: None,
+            confirmed: false,
         });
+    }
+}
+
+/// One stored roster correction. `from` is the row's identity before the
+/// correction, so a later extraction can find the same person again even
+/// though the row itself now carries the corrected values.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Identity {
+    name: String,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RosterEdit {
+    from: Identity,
+    to: Identity,
+}
+
+/// The owner's stored corrections to the extracted roster. They reapply after
+/// every extraction, so regenerating notes or a changed calendar suggestion
+/// cannot silently undo them.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UserOverrides {
+    #[serde(default)]
+    edits: Vec<RosterEdit>,
+    #[serde(default)]
+    removals: Vec<Identity>,
+}
+
+impl Identity {
+    fn valid_name(&self) -> Result<&str> {
+        let name = self.name.trim();
+        if name.chars().any(char::is_control) || name.chars().count() > 254 {
+            return Err(Failure("invalid participant name"));
+        }
+        Ok(name)
+    }
+    fn valid_email(&self) -> Result<Option<&str>> {
+        match self
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+        {
+            None => Ok(None),
+            Some(email) if share::valid_email(email) => Ok(Some(email)),
+            Some(_) => Err(Failure("invalid participant email")),
+        }
+    }
+    fn validated(&self) -> Result<(String, Option<String>)> {
+        let name = self.valid_name()?;
+        let email = self.valid_email()?;
+        if name.is_empty() && email.is_none() {
+            return Err(Failure("a participant needs a name or an email"));
+        }
+        Ok((name.to_owned(), email.map(str::to_owned)))
+    }
+}
+
+/// Rows match by email when one is given, otherwise by their normalized name.
+fn matches_row(row: &Participant, identity: &Identity) -> bool {
+    match identity
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        Some(email) => row
+            .email
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(email)),
+        None => normalized(&row.name) == normalized(identity.name.trim()),
+    }
+}
+
+fn overrides_path(s: &Meetings, id: Uuid) -> PathBuf {
+    s.folder(id).join("participants-user.json")
+}
+
+pub(super) fn load_overrides(s: &Meetings, id: Uuid) -> Result<UserOverrides> {
+    let path = overrides_path(s, id);
+    if path.try_exists()? {
+        read(&path)
+    } else {
+        Ok(UserOverrides::default())
+    }
+}
+
+fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<()> {
+    write(&overrides_path(s, id), overrides)
+}
+
+/// Reapplies the stored corrections to a freshly extracted roster. Corrected
+/// rows keep their Brain person, so no page is repointed by display name.
+pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
+    let Some(list) = m.participants.as_mut() else {
+        return;
+    };
+    list.retain(|row| {
+        !overrides
+            .removals
+            .iter()
+            .any(|identity| matches_row(row, identity))
+    });
+    for row in list.iter_mut() {
+        if let Some(edit) = overrides
+            .edits
+            .iter()
+            .find(|edit| matches_row(row, &edit.from))
+        {
+            row.name = edit.to.name.trim().to_owned();
+            row.email = edit.to.email.clone();
+            row.confirmed = true;
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RosterRequest {
+    revision: String,
+    from: Identity,
+    #[serde(default)]
+    to: Option<Identity>,
+}
+
+async fn roster(
+    s: MeetingsApp,
+    id: Uuid,
+    request: RosterRequest,
+    remove: bool,
+) -> Result<Json<Vec<Participant>>> {
+    let _guard = s.worker.lock().await;
+    let mut m = s.get(id)?;
+    if m.relay.is_some() || !actions::has_saved_transcript(&m) {
+        return Err(Failure("this roster cannot be corrected on this Mac"));
+    }
+    if actions::revision(&m)? != request.revision {
+        return Err(Failure(
+            "the roster changed; reopen the meeting and try again",
+        ));
+    }
+    let mut overrides = load_overrides(&s, id)?;
+    let list = m.participants.get_or_insert_with(Vec::new);
+    let matching: Vec<usize> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches_row(row, &request.from))
+        .map(|(index, _)| index)
+        .collect();
+    if request
+        .from
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .is_none()
+        && matching.len() > 1
+    {
+        return Err(Failure(
+            "several participants share this name; include the email to say which one",
+        ));
+    }
+    let Some(&index) = matching.first() else {
+        return Err(Failure("no saved participant matches this name"));
+    };
+    let captured = Identity {
+        name: list[index].name.clone(),
+        email: list[index].email.clone(),
+    };
+    if remove {
+        overrides
+            .edits
+            .retain(|edit| edit.from != captured && edit.from != request.from);
+        overrides.removals.retain(|identity| *identity != captured);
+        overrides.removals.push(captured.clone());
+        list.remove(index);
+    } else {
+        let to = request
+            .to
+            .as_ref()
+            .ok_or(Failure("a correction needs its new values"))?;
+        let (name, email) = to.validated()?;
+        overrides.removals.retain(|identity| *identity != captured);
+        overrides
+            .edits
+            .retain(|edit| edit.from != captured && edit.from != request.from);
+        overrides.edits.push(RosterEdit {
+            from: captured.clone(),
+            to: Identity { name, email },
+        });
+        // Reapplying keeps the Brain person: the row's id is never repointed.
+        apply_user_overrides(&mut m, &overrides);
+    }
+    save_overrides(&s, id, &overrides)?;
+    s.save(&m)?;
+    Ok(Json(m.participants.unwrap_or_default()))
+}
+
+pub(super) async fn edit(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<RosterRequest>,
+) -> Result<Json<Vec<Participant>>> {
+    roster(s, id, request, false).await
+}
+
+pub(super) async fn remove(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<RosterRequest>,
+) -> Result<Json<Vec<Participant>>> {
+    roster(s, id, request, true).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_chat::meetings::tests::{fixture, service_with};
+    use axum::extract::Path as AxumPath;
+    use tempfile::tempdir;
+
+    fn service(path: &FsPath) -> MeetingsApp {
+        service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+
+    fn calendar_row(name: &str, email: Option<&str>) -> Participant {
+        Participant {
+            name: name.into(),
+            email: email.map(str::to_owned),
+            source: Source::Calendar,
+            person_id: None,
+            confirmed: false,
+        }
+    }
+
+    fn transcript_row(name: &str, person: Option<&str>) -> Participant {
+        Participant {
+            name: name.into(),
+            email: None,
+            source: Source::Transcript,
+            person_id: person.map(str::to_owned),
+            confirmed: false,
+        }
+    }
+
+    fn head(s: &MeetingsApp, id: Uuid) -> String {
+        actions::revision(&s.get(id).unwrap()).unwrap()
+    }
+
+    fn request(
+        revision: &str,
+        from: (&str, Option<&str>),
+        to: Option<(&str, Option<&str>)>,
+    ) -> Json<RosterRequest> {
+        Json(RosterRequest {
+            revision: revision.into(),
+            from: Identity {
+                name: from.0.into(),
+                email: from.1.map(str::to_owned),
+            },
+            to: to.map(|(name, email)| Identity {
+                name: name.into(),
+                email: email.map(str::to_owned),
+            }),
+        })
+    }
+
+    #[tokio::test]
+    async fn same_name_rows_need_the_email_and_only_that_row_changes() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![
+            calendar_row("Kim", Some("kim@first.example")),
+            calendar_row("Kim", Some("kim@second.example")),
+        ]);
+        s.save(&m).unwrap();
+        let rev = head(&s, m.id);
+        // A name-only edit is ambiguous.
+        assert!(
+            edit(
+                State(s.clone()),
+                AxumPath(m.id),
+                request(&rev, ("Kim", None), Some(("Kim Park", None))),
+            )
+            .await
+            .is_err()
+        );
+        let Json(rows) = edit(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &rev,
+                ("Kim", Some("kim@first.example")),
+                Some(("Kim Park", Some("kim@first.example"))),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "Kim Park");
+        assert!(rows[0].confirmed);
+        assert_eq!(rows[1].name, "Kim");
+        assert!(!rows[1].confirmed);
+        // The Brain person of the corrected row is never repointed.
+        assert_eq!(rows[0].person_id, None);
+        // Persisted: reopen and the correction is still there.
+        let reopened = s.get(m.id).unwrap();
+        assert_eq!(reopened.participants.as_ref().unwrap()[0].name, "Kim Park");
+        // A changed calendar suggestion on a fresh extraction is corrected again.
+        let mut regenerated = s.get(m.id).unwrap();
+        regenerated.participants = Some(vec![
+            calendar_row("Kim", Some("kim@first.example")),
+            calendar_row("Kim", Some("kim@second.example")),
+        ]);
+        let overrides = load_overrides(&s, m.id).unwrap();
+        apply_user_overrides(&mut regenerated, &overrides);
+        let rows = regenerated.participants.unwrap();
+        assert_eq!(rows[0].name, "Kim Park");
+        assert!(rows[0].confirmed);
+        assert_eq!(rows[1].name, "Kim");
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn removing_a_wrong_calendar_row_keeps_the_rest_and_the_saved_correction() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![
+            calendar_row("Ghost", Some("ghost@calendar.example")),
+            transcript_row("Mina", Some("person/mina")),
+        ]);
+        s.save(&m).unwrap();
+        let Json(rows) = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &head(&s, m.id),
+                ("Ghost", Some("ghost@calendar.example")),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Mina");
+        // A later extraction brings Ghost back only until the stored removal reapplies.
+        let mut regenerated = s.get(m.id).unwrap();
+        regenerated.participants = Some(vec![
+            calendar_row("Ghost", Some("ghost@calendar.example")),
+            transcript_row("Mina", Some("person/mina")),
+        ]);
+        let overrides = load_overrides(&s, m.id).unwrap();
+        apply_user_overrides(&mut regenerated, &overrides);
+        let rows = regenerated.participants.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Mina");
+    }
+
+    #[tokio::test]
+    async fn roster_corrections_neither_send_anything_nor_touch_an_approved_recipient_list() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
+        s.save(&m).unwrap();
+        let approval: share::Approval = serde_json::from_value(json!({
+            "subject": "Planning notes",
+            "summary": "Synthetic summary.",
+            "recipients": ["approved@recipients.example"],
+            "send": false,
+        }))
+        .unwrap();
+        let rev = head(&s, m.id);
+        let before = share::approve(State(s.clone()), AxumPath(m.id), Json(approval))
+            .await
+            .unwrap();
+        let share_file = s.folder(m.id).join("share.json");
+        let before_bytes = std::fs::read(&share_file).unwrap();
+        let _ = edit(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &rev,
+                ("Kim", Some("kim@first.example")),
+                Some(("Kim Park", Some("kim@first.example"))),
+            ),
+        )
+        .await
+        .unwrap();
+        // The edit landed, so the removal acts on the updated revision.
+        let _ = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &head(&s, m.id),
+                ("Kim Park", Some("kim@first.example")),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&share_file).unwrap(), before_bytes);
+        // The approval response still lists the same single recipient; nothing was sent.
+        assert_eq!(before.0["emails"].as_array().unwrap().len(), 1);
+        assert_eq!(before.0["emails"][0]["to"], "approved@recipients.example");
+        assert_eq!(before.0["emails"][0]["sentAt"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn replica_rosters_and_stale_views_are_refused() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
+        s.save(&m).unwrap();
+        // A stale revision is refused without changing anything.
+        let mut stale = request(
+            &head(&s, m.id),
+            ("Kim", Some("kim@first.example")),
+            Some(("Kim Park", None)),
+        );
+        stale.0.revision = "stale".into();
+        assert!(edit(State(s.clone()), AxumPath(m.id), stale).await.is_err());
+        assert_eq!(
+            s.get(m.id).unwrap().participants.as_ref().unwrap()[0].name,
+            "Kim"
+        );
+        // An imported Swift replica stays untouched.
+        let mut replica = fixture(&s);
+        replica.phase = Phase::Complete;
+        replica.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
+        replica.relay = Some(sync::Replica {
+            wire: json!({"uid": replica.id.to_string().to_uppercase()}),
+            projection: Default::default(),
+        });
+        s.save(&replica).unwrap();
+        let replica_edit = request(
+            &head(&s, replica.id),
+            ("Kim", Some("kim@first.example")),
+            Some(("Kim Park", None)),
+        );
+        assert!(
+            edit(State(s.clone()), AxumPath(replica.id), replica_edit)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            s.get(replica.id).unwrap().participants.as_ref().unwrap()[0].name,
+            "Kim"
+        );
     }
 }
