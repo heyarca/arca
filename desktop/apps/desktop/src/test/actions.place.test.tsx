@@ -22,8 +22,8 @@ const promise = (id: string, extra: Partial<MemoryPromise> = {}): MemoryPromise 
   dueAt: null, dueLocalDate: null, dueTimezone: null, source: null, ...extra,
 });
 const index = (promises: MemoryPromise[]): MemoryIndex => ({ ownerId: "me", entries: [], promises, decisions: [] });
-const noRecaps = { docs: [], unseen: [], seen: new Set<string>(), markSeen: () => {}, fresh: null, dismissFresh: () => {}, enabled: false };
-const props = { recaps: noRecaps, onOpenPromise: () => {}, onOpenChat: () => {}, onOpenRuns: () => {} };
+const noRecaps = { docs: [] as RecapDoc[], unseen: [], seen: new Set<string>(), markSeen: () => {}, fresh: null, dismissFresh: () => {}, enabled: false };
+const props = { recaps: noRecaps, onOpenPromise: () => {}, onOpenChat: () => {}, onOpenRuns: () => {}, onOpenMeeting: (() => {}) as (id: string) => void };
 
 function api(over: Partial<ActionsApi> = {}): ActionsApi {
   return {
@@ -80,6 +80,9 @@ describe("To-dos", () => {
     fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do a` }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeTomorrow }));
     await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "snooze", until: expect.any(Number) }));
+    // Arca's own asks wait in a folded group, apart from the person's list.
+    expect(screen.queryByText("Write the summary")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupArca}`) }));
     fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Write the summary` }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeWeek }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem("arcaTodoSnooze") ?? "{}")["a:k1"]).toBeGreaterThan(Date.now()));
@@ -100,6 +103,67 @@ describe("To-dos", () => {
     render(<Place data={fixtureData({ memoryIndex: async () => index([promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC" })]), actions: api() })} onOpenPromise={onOpenPromise} />);
     fireEvent.click(await screen.findByRole("button", { name: labels.todoOpenSource }));
     expect(onOpenPromise).toHaveBeenCalledWith("a");
+  });
+});
+
+describe("To-do sources", () => {
+  const from = { eventId: "e", channel: "recording" as const, occurredAt: Date.now(), threadId: null, meetingId: "m-1", title: "Pricing sync", quote: "I will send it", before: "", after: "" };
+  it("shows the meeting a promise came from as a chip that opens that meeting's notes", async () => {
+    const onOpenMeeting = vi.fn();
+    render(<Place data={fixtureData({ memoryIndex: async () => index([promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: from })]), actions: api() })} onOpenMeeting={onOpenMeeting} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoSourceOpen.replace("{title}", "Pricing sync") }));
+    expect(onOpenMeeting).toHaveBeenCalledWith("m-1");
+  });
+  it("labels a meeting source without a title and keeps a source with no id as plain text", async () => {
+    render(<Place data={fixtureData({ memoryIndex: async () => index([
+      promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: { ...from, title: null } }),
+      promise("b", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: { ...from, meetingId: null, channel: "email", title: "Invoice" } }),
+    ]), actions: api() })} onOpenMeeting={() => {}} />);
+    expect(await screen.findByRole("button", { name: labels.todoSourceOpen.replace("{title}", labels.todoSourceMeeting) })).toBeTruthy();
+    expect(screen.getByText("Invoice")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.todoSourceOpen.replace("{title}", "Invoice") })).toBeNull();
+  });
+});
+
+describe("To-do sources without a link", () => {
+  const base = { eventId: "e", channel: "recording" as const, occurredAt: Date.now(), threadId: null, meetingId: null, title: "Pricing sync", quote: "", before: "", after: "" };
+  it("shows a recording's title as a plain chip when the promise carries no meeting id", async () => {
+    render(<Place data={fixtureData({ memoryIndex: async () => index([promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: base })]), actions: api() })} onOpenMeeting={() => {}} />);
+    expect(await screen.findByText("Pricing sync")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.todoSourceOpen.replace("{title}", "Pricing sync") })).toBeNull();
+  });
+  it("keeps the chip but not the link when the recording was deleted", async () => {
+    const onOpenMeeting = vi.fn();
+    const meeting = { id: "m-live", createdAt: Date.now(), phase: "complete" as const, title: "Live", tldr: "", provider: null, model: null };
+    const data = fixtureData({
+      localMeetings: { list: async () => ({ meetings: [meeting], promises: [] }), detail: async () => { throw new Error(); }, import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false },
+      memoryIndex: async () => index([
+        promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: { ...base, meetingId: "m-deleted", title: "Deleted sync" } }),
+        promise("b", { dueLocalDate: dayOf(0), dueTimezone: "UTC", source: { ...base, meetingId: "m-live", title: "Live sync" } }),
+      ]), actions: api(),
+    });
+    render(<Place data={data} onOpenMeeting={onOpenMeeting} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoSourceOpen.replace("{title}", "Live sync") }));
+    expect(onOpenMeeting).toHaveBeenCalledWith("m-live");
+    expect(screen.getByText("Deleted sync")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.todoSourceOpen.replace("{title}", "Deleted sync") })).toBeNull();
+  });
+});
+
+describe("Recaps card", () => {
+  const recaps = (docs: RecapDoc[]) => ({ ...noRecaps, docs, enabled: true });
+  const day = (extra: Partial<RecapDoc> = {}) => doc({ id: "day-2026-12-09", kind: "day", start: "2026-12-09", end: "2026-12-09", line: "A busy Wednesday.", ...extra });
+  it("shows one recap at a time with a Daily / Weekly / Monthly toggle and an empty Monthly state", async () => {
+    render(<Place data={fixtureData({ memoryIndex: async () => index([]), actions: api() })} recaps={recaps([day(), doc()])} />);
+    expect(await screen.findByText("A busy Wednesday.")).toBeTruthy();
+    expect(screen.queryByText("A week of pop-up prep.")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: labels.recapKindWeek }));
+    expect(screen.getByText("A week of pop-up prep.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: labels.recapKindMonth }));
+    expect(screen.getByText(labels.recapEmptyMonth)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: labels.recapKindDay }));
+    fireEvent.click(screen.getByText("A busy Wednesday."));
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });
 
@@ -256,5 +320,18 @@ describe("Recap generation", () => {
     expect(saved.filter((d) => d.id === "week-2026-W48").map((d) => d.line)).toEqual([null, "A calm week."]);
     expect(saved.some((d) => d.id === "day-2026-12-01")).toBe(false);
     expect(screen.getByText("unseen 2")).toBeTruthy();
+  });
+
+  it("counts only the latest recap of each kind as unread, since older ones cannot be opened", async () => {
+    const { useRecaps } = await import("../data/recaps");
+    const newest = doc({ id: "day-2026-12-09", kind: "day", start: "2026-12-09", end: "2026-12-09" });
+    const older = doc({ id: "day-2026-12-08", kind: "day", start: "2026-12-08", end: "2026-12-08" });
+    const data = fixtureData({ memoryIndex: async () => index([]), actions: api({ recaps: async () => [older, newest, doc()].map((d) => ({ id: d.id, doc: d })) }) });
+    function Probe() {
+      const recaps = useRecaps(data, "en");
+      return <p>{`unseen ${recaps.unseen.map((d) => d.id).join(",")}`}</p>;
+    }
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByText(/^unseen day-2026-12-09,week-2026-W48$/)).toBeTruthy());
   });
 });

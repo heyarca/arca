@@ -6,12 +6,12 @@ const TOOLS = new Set([
   "GMAIL_FETCH_EMAILS", "GMAIL_GET_PROFILE", "GMAIL_REPLY_TO_THREAD", "GMAIL_SEND_EMAIL",
   "GOOGLECALENDAR_CREATE_EVENT", "GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_LIST_CALENDARS",
   "GOOGLEDRIVE_GET_ABOUT", "GOOGLEDRIVE_LIST_FILES",
-  "SLACK_FETCH_TEAM_INFO", "SLACK_SEARCH_MESSAGES", "SLACK_SEND_MESSAGE",
+  "SLACK_FETCH_TEAM_INFO", "SLACK_FIND_USER_BY_EMAIL_ADDRESS", "SLACK_LIST_CONVERSATIONS", "SLACK_SEARCH_MESSAGES", "SLACK_SEND_MESSAGE",
 ]);
 const EMAIL_ATTACHMENT_TOOLS = new Set(["GMAIL_SEND_EMAIL", "GMAIL_REPLY_TO_THREAD"]);
 
 type Deps = {
-  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null } | Response>;
+  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null; owner?: string | null } | Response>;
   inviteEmail(req: Request): string | null;
   apiKey(): string | undefined;
   meter(email: string): Promise<Response | null>;
@@ -32,6 +32,9 @@ export function createConnectorHandler(deps: Deps) {
     if (identity instanceof Response) return identity;
     const email = realEmail(identity.sessionEmail) ?? realEmail(identity.deviceEmail) ?? realEmail(deps.inviteEmail(req));
     if (!email) return error("connector_sign_in_required", 401);
+    // A daemon says whose account it was started for; a device since linked to another account must not act for it.
+    const expected = req.headers.get("x-arca-expected-owner");
+    if (expected !== null && expected !== (identity.owner ?? null)) return error("connector_owner_mismatch", 403);
 
     const op = path.join("/");
     const tool = path.length === 3 && path[0] === "tools" && path[1] === "execute" && TOOLS.has(path[2]) ? path[2] : null;
