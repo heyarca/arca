@@ -8,23 +8,28 @@ import { Icon } from "../Icon";
 
 /** How long a checked row waits, with Undo, before it is written. */
 export const UNDO_MS = 4000;
-const groupTitle = { overdue: "todoGroupOverdue", today: "todoGroupToday", week: "todoGroupWeek", later: "todoGroupLater", snoozed: "todoGroupSnoozed" } as const;
+const groupTitle = { overdue: "todoGroupOverdue", today: "todoGroupToday", week: "todoGroupWeek", later: "todoGroupLater", snoozed: "todoGroupSnoozed", arca: "todoGroupArca" } as const;
+/** Groups that stay folded until opened: later-dated snoozes and Arca's own work. */
+const FOLDED: readonly TodoGroup[] = ["snoozed", "arca"];
 
 type RowState = "checking" | "leaving";
 const dropKey = (rows: Record<string, RowState>, key: string) => Object.fromEntries(Object.entries(rows).filter(([k]) => k !== key));
 
-export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen }: {
+export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen, onOpenMeeting, onOpenChat }: {
   todos: Todo[]; now: Date; loaded: boolean; unavailable: boolean; canAdd: boolean;
   onComplete: (todo: Todo) => Promise<void>;
   onSnooze: (todo: Todo, until: number | null) => Promise<void>;
   onAdd: (text: string, dueLocalDate: string | null) => Promise<void>;
   onOpen: (todo: Todo) => void;
+  /** The source chip: a meeting's notes page or a chat. */
+  onOpenMeeting?: (meetingId: string) => void;
+  onOpenChat?: (threadId: string) => void;
 }) {
   const { lang, t } = useLanguage();
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [failed, setFailed] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
-  const [showSnoozed, setShowSnoozed] = useState(false);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<TodoGroup>>(new Set());
   const timers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; todo: Todo }>());
   const finish = useRef<(todo: Todo) => void>(() => {});
   const grouped = useMemo(() => groupTodos(todos, now), [todos, now]);
@@ -92,8 +97,22 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
     return out;
   }
 
+  /** Where the to-do came from, as a chip: the meeting or chat when it can be opened, plain text otherwise. */
+  function source(todo: Todo) {
+    const title = todo.sourceTitle?.trim();
+    const open = todo.meetingId && onOpenMeeting ? () => onOpenMeeting(todo.meetingId!)
+      : todo.threadId && onOpenChat ? () => onOpenChat(todo.threadId!) : null;
+    const kind = todo.meetingId ? "meeting" : todo.channel === "email" ? "email" : todo.threadId ? "chat" : null;
+    if (!kind || todo.kind === "run") return null;
+    const label = title || t(kind === "meeting" ? "todoSourceMeeting" : kind === "email" ? "todoSourceEmail" : "todoSourceChat");
+    const body = <><Icon name={kind === "meeting" ? "wave" : kind === "email" ? "note" : "chat"} /><span>{label}</span></>;
+    return open
+      ? <button type="button" className="todo-chip todo-source" title={t("todoSourceOpen").replace("{title}", label)} aria-label={t("todoSourceOpen").replace("{title}", label)} onClick={open}>{body}</button>
+      : <span className="todo-chip todo-source" data-static>{body}</span>;
+  }
+
   const targets = snoozeTargets(now);
-  const total = todos.length;
+  const total = todos.length - grouped.arca.length;
   const visibleGroups = GROUPS.filter((g) => grouped[g].length > 0);
   return (
     <div className="todos">
@@ -107,11 +126,13 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
       </div>}
       {visibleGroups.map((group: TodoGroup) => {
         const list = grouped[group];
-        const collapsed = group === "snoozed" && !showSnoozed;
+        const folded = FOLDED.includes(group);
+        const collapsed = folded && !unfolded.has(group);
         const title = t(groupTitle[group]);
         return <section key={group} className="todo-group" data-group={group} aria-label={t("todoListLabel").replace("{group}", title).replace("{count}", String(list.length))}>
-          {group === "snoozed"
-            ? <button type="button" className="todo-group-head todo-group-toggle" aria-expanded={showSnoozed} onClick={() => setShowSnoozed((v) => !v)}>
+          {folded
+            ? <button type="button" className="todo-group-head todo-group-toggle" aria-expanded={!collapsed}
+              onClick={() => setUnfolded((current) => { const next = new Set(current); if (!next.delete(group)) next.add(group); return next; })}>
               <span>{title}</span><span className="todo-count">{list.length}</span><Icon name="chevron" /></button>
             : <h3 className="todo-group-head"><span>{title}</span><span className="todo-count">{list.length}</span></h3>}
           {!collapsed && <ul className="todo-list">
@@ -124,11 +145,11 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
                     disabled={state === "leaving"} onClick={() => (state === "checking" ? undo(todo) : check(todo))}>
                     <span className="todo-ring" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6.5 12.5 3.8 3.8 7.2-8" /></svg></span>
                   </button> : <span className="todo-run" aria-hidden="true"><Icon name="bolt" /></span>}
-                  <button type="button" className="todo-body" aria-label={t("todoOpenSource")} title={todo.quote ?? t("todoOpenSource")} onClick={() => onOpen(todo)}>
-                    <span className="todo-title">{todo.title}</span>
+                  <div className="todo-body">
+                    <button type="button" className="todo-title" aria-label={t("todoOpenSource")} title={todo.quote ?? t("todoOpenSource")} onClick={() => onOpen(todo)}>{todo.title}</button>
                     {state === "checking" ? <span className="todo-meta"><span className="todo-chip" data-tone="done">{t("todoDoneNote")}</span></span>
-                      : <span className="todo-meta">{chips(todo).map((chip) => <span key={chip.key} className="todo-chip" data-tone={chip.tone}>{chip.text}</span>)}</span>}
-                  </button>
+                      : <span className="todo-meta">{chips(todo).map((chip) => <span key={chip.key} className="todo-chip" data-tone={chip.tone}>{chip.text}</span>)}{source(todo)}</span>}
+                  </div>
                   {state === "checking" ? <button type="button" className="todo-undo" onClick={() => undo(todo)}>{t("todoUndo")}</button>
                     : <button type="button" className="todo-more" aria-label={`${t("todoSnooze")}: ${todo.title}`} aria-haspopup="menu" aria-expanded={menu === todo.key}
                       onClick={() => setMenu(menu === todo.key ? null : todo.key)}><Icon name="more" /></button>}

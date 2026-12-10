@@ -172,3 +172,25 @@ it("shows a send claimed by another device and offers no second send", async () 
   expect(await screen.findByText("Already sent from another device.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
 });
+
+it("offers this Mac's connections in place when nothing is connected for the account, and reads the card again after using them", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [], adoptable: ["GMAIL", "SLACK"] });
+  const adopt = vi.fn().mockResolvedValue({ adopted: true, connectedToolkits: ["GMAIL", "SLACK"] });
+  sharing.adopt = adopt;
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const use = await screen.findByRole("button", { name: "Use Gmail and Slack from this Mac" });
+  expect(sharing.state).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(use); });
+  expect(adopt).toHaveBeenCalledOnce();
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+});
+
+it("takes the person straight to the connections screen from an unconnected card", async () => {
+  const opened = vi.fn();
+  window.addEventListener("arca:provider-settings", opened);
+  render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [] })} meeting={meeting} />);
+  expect(await screen.findByText(labels.meetingShareConnect)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(opened).toHaveBeenCalledOnce();
+  window.removeEventListener("arca:provider-settings", opened);
+});

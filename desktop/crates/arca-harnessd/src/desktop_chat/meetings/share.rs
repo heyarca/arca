@@ -960,6 +960,8 @@ pub(super) async fn state(
         "autoSend": settings.auto_send,
         "gmail": gmail,
         "slack": slack,
+        // This Mac's Gmail/Slack a signed-in account hasn't taken yet: the card offers them in place.
+        "adoptable": adoptable(&s).filter(|_| !gmail && !slack),
     })))
 }
 

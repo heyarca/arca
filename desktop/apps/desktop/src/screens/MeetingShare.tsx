@@ -5,7 +5,14 @@ import { formatBytes, pdfName } from "../data/meetingPdf";
 import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
+import { requestSettingsSection } from "../data/settingsNav";
 import "../styles/meeting-share.css";
+
+/** Opens Settings on Memory, where Arca's connections (Slack) are made. The shell listens for this event. */
+function openConnections() {
+  requestSettingsSection("memory");
+  window.dispatchEvent(new Event("arca:provider-settings"));
+}
 
 /** The text that goes out, built from the notes; the user edits it before approving. */
 export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate) {
@@ -40,6 +47,10 @@ const en = {
   pdfAttachedEmail: "Attached to each email.",
   pdfSentWith: "Sent with {name}",
   close: "Close",
+  connect: "Connect",
+  useThisMac: "Use {apps} from this Mac",
+  useThisMacHint: "Connected on this Mac: {apps}. Use them for this account to send notes.",
+  adoptFailed: "Couldn't use this Mac's connections. Try again.",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -61,6 +72,10 @@ const ko: typeof en = {
   pdfAttachedEmail: "이메일마다 첨부돼요.",
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
+  connect: "연결하기",
+  useThisMac: "이 Mac의 {apps} 사용",
+  useThisMacHint: "이 Mac에 연결된 앱: {apps}. 이 계정에서 쓰면 회의록을 보낼 수 있어요.",
+  adoptFailed: "이 Mac의 연결을 가져오지 못했어요. 다시 시도해 주세요.",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -133,6 +148,8 @@ function PdfPreview({ name, url, words, action, onClose }: { name: string; url: 
   );
 }
 
+/** The Composio toolkit id as the person knows the app ("GMAIL" → "Gmail"). */
+const appName = (toolkit: string) => (({ GMAIL: "Gmail", SLACK: "Slack", GOOGLECALENDAR: "Google Calendar" }) as Record<string, string>)[toolkit] ?? toolkit;
 const pending = (d: ShareDelivery) => d.startedAt !== null && d.sentAt === null && d.error === null;
 /** It may have gone out (cut off, timed out): never sent again without an explicit confirm. */
 const unknown = (d: ShareDelivery) => d.error === "unknown" || d.error === "interrupted";
@@ -172,6 +189,10 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [adopting, setAdopting] = useState(false);
+  const [adoptFailed, setAdoptFailed] = useState(false);
+  /** Bumped after this Mac's connections are adopted, so the card reads its state again from scratch. */
+  const [reload, setReload] = useState(0);
   const read = useCallback(async () => {
     try {
       const next: CardState = await api.state(meeting.id);
@@ -189,7 +210,7 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
       if (next.slack) api.slack().then((value) => { if (active) setTargets(value); }, () => {});
     });
     return () => { active = false; };
-  }, [api, read]);
+  }, [api, read, reload]);
   const shared = state?.shared ?? null;
   const deliveries = shared ? [...shared.emails, ...(shared.slack ? [shared.slack] : [])] : [];
   const sending = deliveries.some(pending);
@@ -221,9 +242,30 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
     );
   }
   if (!state.gmail && !state.slack && !shared) {
-    return <section className="swiftLib-card meeting-share"><p className="meeting-share-hint">{t("meetingShareConnect")}</p>{pdfBlock(null)}</section>;
+    // Usually Gmail or Slack are connected on this Mac but not yet taken by this signed-in account: offer that in place.
+    const apps = state.adoptable?.length ? new Intl.ListFormat(lang, { type: "conjunction" }).format(state.adoptable.map(appName)) : null;
+    return (
+      <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
+        <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
+        <p className="meeting-share-hint">{apps ? words.useThisMacHint.replace("{apps}", apps) : t("meetingShareConnect")}</p>
+        <div className="meeting-share-actions">
+          {apps && api.adopt && (
+            <button type="button" className="button primary" disabled={adopting} onClick={() => void adopt()}>
+              {words.useThisMac.replace("{apps}", apps)}
+            </button>
+          )}
+          <button type="button" className={apps ? "button" : "button primary"} onClick={openConnections}>{words.connect}</button>
+        </div>
+        {adoptFailed && <p role="alert">{words.adoptFailed}</p>}
+        {pdfBlock(null)}
+      </section>
+    );
   }
 
+  async function adopt() {
+    setAdopting(true); setAdoptFailed(false);
+    try { await api.adopt?.(); setReload((n) => n + 1); } catch { setAdoptFailed(true); } finally { setAdopting(false); }
+  }
   function add(raw: string) {
     const parts = raw.split(/[\s,;]+/).map((p) => p.trim()).filter(Boolean);
     const valid = parts.filter((p) => emailPattern.test(p));
@@ -356,10 +398,10 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
             </div>
           )}
         </div>
-      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")}</p>}
+      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={openConnections}>{words.connect}</button></p>}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")}</p>}
+        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={openConnections}>{words.connect}</button></p>}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}

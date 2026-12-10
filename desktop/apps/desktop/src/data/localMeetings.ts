@@ -116,7 +116,9 @@ export interface LocalMeetings {
 }
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: { name: string; bytes: number } }
-export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
+export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean;
+  /** Toolkits connected on this Mac that this account hasn't taken yet (neither Gmail nor Slack is connected here). */
+  adoptable?: string[] | null }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null; adoptableConnections?: string[] }
 export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */
