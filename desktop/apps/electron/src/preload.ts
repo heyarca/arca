@@ -147,6 +147,27 @@ contextBridge.exposeInMainWorld(
       return () => ipcRenderer.removeListener("arca:linked", forward);
     },
     profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),
+    screenAsk: {
+      status: () => ipcRenderer.invoke("arca:screen-ask", "status"),
+      enable: () => ipcRenderer.invoke("arca:screen-ask", "enable"),
+      disable: () => ipcRenderer.invoke("arca:screen-ask", "disable"),
+      openPermissionSettings: () => ipcRenderer.invoke("arca:screen-ask", "permission-settings"),
+      onCaptured: listener => {
+        const forward = (_event: IpcRendererEvent, capture: unknown) => {
+          if (capture === null || typeof capture !== "object" || !("name" in capture) || !("bytes" in capture)) return;
+          if (typeof capture.name === "string" && capture.bytes instanceof Uint8Array) {
+            listener({ name: capture.name, bytes: Uint8Array.from(capture.bytes) });
+          }
+        };
+        ipcRenderer.on("arca:screen-ask:captured", forward);
+        return () => ipcRenderer.removeListener("arca:screen-ask:captured", forward);
+      },
+      onUnavailable: listener => {
+        const forward = (): void => listener();
+        ipcRenderer.on("arca:screen-ask:unavailable", forward);
+        return () => ipcRenderer.removeListener("arca:screen-ask:unavailable", forward);
+      },
+    },
   } satisfies ArcaBridge,
 );
 

@@ -178,6 +178,18 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     openChat(null);
     queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));
   }), [notch, openChat]);
+  // "Ask about a screen": the shell captured first and only then came forward;
+  // the picture waits in a new chat draft until Send.
+  const screenAsk = data.screenAsk;
+  useEffect(() => screenAsk?.onCaptured(capture => {
+    openChat(null);
+    queueNewChatFiles([new File([capture.bytes], capture.name, { type: "image/png" })]);
+  }), [screenAsk, openChat]);
+  const openSettingsSection = useCallback((id: string) => {
+    requestSettingsSection(id);
+    setSheet(current => ({ section: "settings", entry: (current?.entry ?? 0) + 1 }));
+  }, []);
+  useEffect(() => screenAsk?.onUnavailable(() => openSettingsSection("screenAsk")), [screenAsk, openSettingsSection]);
   function trySkill(text: string) {
     openChat(null);
     setDraft(text);

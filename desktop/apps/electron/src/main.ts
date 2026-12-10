@@ -3,7 +3,7 @@
 
 import { chatAlertCoordinator, type ChatSignal } from "./chatAlerts";
 import { meetingReady, ownerMatches } from "./meetingAlerts";
-import { app, Notification, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, ShareMenu, shell, systemPreferences } from "electron";
+import { app, Notification, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, safeStorage, ShareMenu, screen, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
 import { registerUpdates, type UpdateControl } from "./updates";
 import { createLogs } from "./logs";
@@ -13,6 +13,7 @@ import { registerRecordingExport } from "./saveRecordingTranscript";
 import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { profileCloudRequest, profileToken } from "./profileCloud";
+import { createScreenAsk } from "./screenAsk";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -70,6 +71,7 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let stopVoice = () => {};
 let updateControl: UpdateControl | null = null;
+let screenAsk: ReturnType<typeof createScreenAsk> | null = null;
 // Arca in the notch: the helper runs while the bundled chat daemon does and the setting is on.
 let notch: NotchControl | null = null;
 /** The window's saved character color, kept so a helper started later draws it from the first frame. */
@@ -295,6 +297,32 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  // "Ask about a screen": a global shortcut that is off until Settings turns it
+  // on, captures the display under the pointer, and hands the PNG to the
+  // renderer as a chat draft attachment. The capture precedes every focus
+  // change; nothing lands on disk and nothing reaches a model before Send.
+  screenAsk = createScreenAsk({
+    shortcut: globalShortcut,
+    screen,
+    capturer: desktopCapturer,
+    permission: () => process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") === "granted",
+    openPermissionSettings: () => { void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"); },
+    present: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+      app.focus({ steal: true });
+      focusMainWindow();
+    },
+    send: (channel, payload) => toWindow(channel, payload),
+    pref: {
+      // Off until the person turns it on; anything unreadable stays off.
+      read: () => { try { return readFileSync(join(app.getPath("userData"), "screen-ask"), "utf8") === "on"; } catch { return false; } },
+      write: value => writeFileSync(join(app.getPath("userData"), "screen-ask"), value ? "on" : "off", { mode: 0o600 }),
+    },
+  });
+  ipcMain.handle("arca:screen-ask", (event, operation: unknown) => {
+    trusted(event);
+    return screenAsk!.handle(operation);
+  });
   // The cloud profile reads and saves with the stored device credential; the
   // token and the reply bytes stay in this process.
   ipcMain.handle("arca:profile-cloud", async (event, operation: unknown, origin: unknown, profile: unknown) => {
@@ -626,6 +654,7 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
+  screenAsk?.stop();
   stopVoice();
   syncNotch();
   event.preventDefault();
@@ -682,6 +711,7 @@ app.whenReady().then(() => {
   });
   stopVoice = registerTalkVoice(() => mainWindow);
   registerIpc(signInStore, browserManager);
+  screenAsk?.start();
   endpoint = startBackend(signInStore).catch((error: unknown) => {
     log(`harness proxy failed: ${describe(error)}`);
     return null;

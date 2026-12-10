@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ChatColorSection } from "../components/ChatColorSection";
+import { ScreenAskSettings } from "../components/ScreenAskSettings";
 import { ScreenSnapshotSettings } from "../components/ScreenSnapshotSettings";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
 import { BriefingSettings } from "../components/BriefingSettings";
@@ -34,7 +35,7 @@ const TypographySection = lazy(() => import("../components/settings/TypographySe
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m => ({ default: m.AgentSkillsPage })));
 
-export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
@@ -52,6 +53,7 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
   recording: { label: "settingsUi.recording", icon: "mic" },
   memory: { label: "settingsMemoryFolder", icon: "library" },
   snapshots: { label: "snapshots.title", icon: "display" },
+  screenAsk: { label: "screenAsk.title", icon: "bolt" },
   devices: { label: "settingsUi.devices", icon: "display" },
   appearance: { label: "settingsUi.appearance", icon: "brush" },
   about: { label: "settingsUi.about", icon: "info" },
@@ -70,7 +72,8 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
           : section === "recording" ? Boolean(data?.localMeetings)
             : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
             : section === "snapshots" ? Boolean(data?.snapshots)
-              : true);
+              : section === "screenAsk" ? Boolean(data?.screenAsk)
+                : true);
 }
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
@@ -137,6 +140,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
+                  : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
                     : <About appInfo={data?.appInfo} />}

@@ -56,6 +56,7 @@ const members = [
   "onBrowserEvent",
   "onLinked",
   "profileCloud",
+  "screenAsk",
 ];
 
 beforeEach(() => {
