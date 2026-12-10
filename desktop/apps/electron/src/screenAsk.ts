@@ -27,7 +27,6 @@ export interface ScreenAskDeps {
   screen: {
     getCursorScreenPoint(): { x: number; y: number };
     getDisplayNearestPoint(point: { x: number; y: number }): ScreenAskDisplay;
-    getPrimaryDisplay(): ScreenAskDisplay;
   };
   capturer: { getSources(options: { types: ["screen"]; thumbnailSize: { width: number; height: number } }): Promise<ScreenAskSource[]> };
   permission(): boolean;
@@ -51,6 +50,7 @@ export type ScreenAskStatus = {
 export function createScreenAsk(deps: ScreenAskDeps) {
   let enabled = deps.pref.read();
   let live = false;
+  let capturing = false;
 
   const status = (): ScreenAskStatus => ({
     enabled,
@@ -78,20 +78,29 @@ export function createScreenAsk(deps: ScreenAskDeps) {
 
   /// The one capture: the display under the cursor, at its full pixel size.
   async function capture(): Promise<void> {
-    if (!deps.permission()) { unavailable(); return; }
-    const display = nearestDisplay(deps.screen);
-    const sources = await deps.capturer.getSources({
-      types: ["screen"],
-      thumbnailSize: {
-        width: Math.round(display.size.width * display.scaleFactor),
-        height: Math.round(display.size.height * display.scaleFactor),
-      },
-    });
-    const png = pickSource(sources, String(display.id))?.thumbnail.toPNG() ?? null;
-    if (!png || png.length === 0) { unavailable(); return; }
-    // Arca comes forward only after the pixels were taken.
-    deps.present();
-    deps.send(SCREEN_ASK_CAPTURED, { name: CAPTURE_NAME, bytes: new Uint8Array(png) });
+    if (!live || capturing) return;
+    capturing = true;
+    try {
+      if (!deps.permission()) { unavailable(); return; }
+      const display = nearestDisplay(deps.screen);
+      const sources = await deps.capturer.getSources({
+        types: ["screen"],
+        thumbnailSize: {
+          width: Math.round(display.size.width * display.scaleFactor),
+          height: Math.round(display.size.height * display.scaleFactor),
+        },
+      });
+      if (!live) return;
+      const png = pickSource(sources, String(display.id))?.thumbnail.toPNG();
+      if (!png?.length) { unavailable(); return; }
+      // Arca comes forward only after the selected display has been captured.
+      deps.present();
+      deps.send(SCREEN_ASK_CAPTURED, { name: CAPTURE_NAME, bytes: new Uint8Array(png) });
+    } catch {
+      if (live) unavailable();
+    } finally {
+      capturing = false;
+    }
   }
 
   return {
@@ -125,15 +134,13 @@ export function createScreenAsk(deps: ScreenAskDeps) {
   };
 }
 
-/// The screen in front of the person: the display that holds the pointer,
-/// falling back to the primary display when the pointer cannot be read.
+/// The display holding the pointer; failure must not capture a different one.
 export function nearestDisplay(screen: ScreenAskDeps["screen"]): ScreenAskDisplay {
-  try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); }
-  catch { return screen.getPrimaryDisplay(); }
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
 }
 
 /// The capture source of that display; desktopCapturer reports one source per
 /// screen and `display_id` names the matching one.
 export function pickSource(sources: ScreenAskSource[], displayId: string): ScreenAskSource | null {
-  return sources.find(source => source.display_id === displayId) ?? sources[0] ?? null;
+  return sources.find(source => source.display_id === displayId) ?? null;
 }

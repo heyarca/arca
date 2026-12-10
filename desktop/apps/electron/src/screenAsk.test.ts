@@ -29,7 +29,6 @@ function fixture({ permission = true, registers = true, pref = false, sources }:
     screen: {
       getCursorScreenPoint: () => ({ x: 20, y: 30 }),
       getDisplayNearestPoint: vi.fn(() => display(2)),
-      getPrimaryDisplay: () => display(1),
     },
     capturer: { getSources: vi.fn(async () => sources ?? [source("2"), source("1")]) },
     permission: () => permission,
@@ -139,14 +138,19 @@ describe("screen ask", () => {
     expect(env.events).not.toContain("send:arca:screen-ask:captured");
   });
 
-  it("picks the cursor display's source and falls back sanely", () => {
-    expect(pickSource([source("9"), source("1")], "2")?.display_id).toBe("9");
-    expect(pickSource([], "2")).toBeNull();
+  it("does not substitute a different screen for the display holding the cursor", async () => {
+    expect(pickSource([source("9"), source("1")], "1")?.display_id).toBe("1");
+    expect(pickSource([source("9"), source("1")], "2")).toBeNull();
     expect(nearestDisplay({
-      getCursorScreenPoint: () => { throw new Error("no pointer"); },
+      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
       getDisplayNearestPoint: () => display(3),
-      getPrimaryDisplay: () => display(1),
-    }).id).toBe(1);
+    }).id).toBe(3);
+    const env = fixture({ pref: true, sources: [source("1")] });
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    env.trigger?.();
+    await vi.waitFor(() => expect(env.events).toContain("send:arca:screen-ask:unavailable"));
+    expect(env.events).not.toContain("send:arca:screen-ask:captured");
   });
 
   it("answers status and refuses unknown operations", async () => {
