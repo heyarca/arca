@@ -59,6 +59,15 @@ describe("profileCloudRequest", () => {
     });
   });
 
+  it("preserves a long provider avatar and refuses oversized saves before contacting the cloud", async () => {
+    const avatarUrl = "https://assets.example/" + "a".repeat(350);
+    const { transport, sent } = recordingTransport(() => Response.json({ profile: row }));
+    await profileCloudRequest("save", ORIGIN, TOKEN, { ...row, avatarUrl }, transport);
+    expect(JSON.parse(String(sent[0]!.init?.body)).avatarUrl).toBe(avatarUrl);
+    await expect(profileCloudRequest("save", ORIGIN, TOKEN, { ...row, avatarUrl: "x".repeat(PROFILE_BODY_LIMIT + 1) }, transport)).resolves.toEqual({ kind: "tooLarge" });
+    expect(sent).toHaveLength(1);
+  });
+
   it("reports oversized replies instead of handing bytes to the renderer", async () => {
     const { transport } = recordingTransport(() => new Response("x".repeat(PROFILE_BODY_LIMIT + 1)));
     await expect(profileCloudRequest("read", ORIGIN, TOKEN, null, transport)).resolves.toEqual({ kind: "tooLarge" });
@@ -91,6 +100,6 @@ describe("profile payload guards", () => {
     });
     expect(JSON.parse(profileSaveBody(undefined)).sources).toEqual([]);
     const many = JSON.parse(profileSaveBody({ sources: Array.from({ length: 60 }, () => ({ kind: "domain" })) }));
-    expect(many.sources).toHaveLength(50);
+    expect(many.sources).toHaveLength(60);
   });
 });

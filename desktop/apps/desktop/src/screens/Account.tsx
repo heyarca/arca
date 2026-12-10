@@ -103,7 +103,7 @@ export function Account({ signIn, relay, cloudProfile, saveCloudProfile, onProfi
             <form className="swift-profile-section profile-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
               <label className="profile-editor-field">
                 <span>{t("profileUi.profileName")}</span>
-                <input value={fields.displayName} maxLength={200} autoComplete="name"
+                <input value={fields.displayName} maxLength={120} autoComplete="name"
                   onChange={event => setFields({ ...fields, displayName: event.currentTarget.value })} />
               </label>
               <label className="profile-editor-field">
@@ -113,7 +113,7 @@ export function Account({ signIn, relay, cloudProfile, saveCloudProfile, onProfi
               </label>
               <label className="profile-editor-field">
                 <span>{t("profileUi.profileCompany")}</span>
-                <input value={fields.company} maxLength={200}
+                <input value={fields.company} maxLength={120}
                   onChange={event => setFields({ ...fields, company: event.currentTarget.value })} />
               </label>
               {saveFailed && <p role="alert">{t("profileUi.profileSaveFailed")}</p>}
