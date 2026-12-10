@@ -18,6 +18,11 @@ const DEVICE: &str = "desktop-memory";
 const ORIGIN: &str = "desktop";
 const EXTRACTOR: &str = "desktop-chat-extract-v1";
 
+pub(super) const EXTRACTION_SCHEMA: &str = r#"{"people":[{"name":"","org":null,"role":null}],"projects":[{"name":"","people":[]}],"promises":[{"from":"me","fromKind":"person","to":"","toKind":"person","action":"","due":null,"quote":""}],"decisions":[{"key":"","text":"","why":null,"decidedBy":null,"project":null,"quote":""}]}"#;
+pub(super) const EXTRACTION_PEOPLE_RULES: &str = r#"- "people", project people, and promise sides of kind "person" require real names of individual humans (except "me" in a promise).
+- Skip unnamed or role-only labels such as "상대방", "화자 1", "개발 담당", "friend", and "이름 미상". Omit the entire promise if a side is unnamed.
+- Companies, services, banks, apps, and group chats never belong in people lists. Use "org" in "fromKind" or "toKind" for those promise sides and "person" for named humans or "me"."#;
+
 pub(super) fn hash(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
@@ -87,13 +92,29 @@ struct ExtractedProject {
     people: Vec<String>,
 }
 #[derive(Deserialize, Default, Debug)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 struct ExtractedPromise {
     from: String,
+    from_kind: Option<PromiseSideKind>,
     to: String,
+    to_kind: Option<PromiseSideKind>,
     action: String,
     due: Option<String>,
     quote: String,
+}
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
+enum PromiseSideKind {
+    Person,
+    Org,
+}
+impl PromiseSideKind {
+    fn entity_kind(side: Option<Self>) -> EntityKind {
+        match side {
+            Some(Self::Org) => EntityKind::Org,
+            None | Some(Self::Person) => EntityKind::Person,
+        }
+    }
 }
 #[derive(Deserialize, Default, Debug)]
 #[serde(default, rename_all = "camelCase")]
@@ -159,6 +180,22 @@ fn text_value(text: &str) -> Value {
 }
 fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_person_name(name: &str) -> bool {
+    // ponytail: Catch obvious Korean and English placeholders only; the extractor classifies named entities.
+    static PLACEHOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)이름\s+미상|\(미상\)|^(?:화자\s*\d*|speaker\s*\d+|상대방|friend|other)$|\s담당$",
+        )
+        .expect("valid person placeholder pattern")
+    });
+    let name = name.trim();
+    !name.is_empty() && !PLACEHOLDER.is_match(name)
+}
+
+pub(super) fn is_placeholder_person(entity: &Entity) -> bool {
+    entity.kind == EntityKind::Person && !is_person_name(&entity.display_name)
 }
 
 impl Memory {
@@ -331,7 +368,7 @@ impl Memory {
         x: Extraction,
     ) -> std::result::Result<(), BrainError> {
         let tz = local_timezone();
-        for p in x.people.iter().filter(|p| !clean(&p.name).is_empty()) {
+        for p in x.people.iter().filter(|p| is_person_name(&p.name)) {
             let person = self.entity(EntityKind::Person, &p.name)?;
             if person.id == self.owner {
                 continue;
@@ -364,7 +401,7 @@ impl Memory {
         for p in x.projects.iter().filter(|p| !clean(&p.name).is_empty()) {
             let project = self.entity(EntityKind::Project, &p.name)?;
             self.mention(event, &project)?;
-            for name in p.people.iter().filter(|n| !clean(n).is_empty()) {
+            for name in p.people.iter().filter(|n| is_person_name(n)) {
                 let person = self.entity(EntityKind::Person, name)?;
                 if person.id != self.owner {
                     self.mention(event, &person)?;
@@ -372,9 +409,22 @@ impl Memory {
                 }
             }
         }
-        for p in x.promises.iter().filter(|p| !clean(&p.action).is_empty()) {
-            let from = self.entity(EntityKind::Person, &p.from)?;
-            let to = self.entity(EntityKind::Person, &p.to)?;
+        for p in x
+            .promises
+            .into_iter()
+            .filter(|p| !clean(&p.action).is_empty())
+        {
+            let from_kind = PromiseSideKind::entity_kind(p.from_kind);
+            let to_kind = PromiseSideKind::entity_kind(p.to_kind);
+            if p.from.trim().is_empty()
+                || p.to.trim().is_empty()
+                || (from_kind == EntityKind::Person && !is_person_name(&p.from))
+                || (to_kind == EntityKind::Person && !is_person_name(&p.to))
+            {
+                continue;
+            }
+            let from = self.entity(from_kind, &p.from)?;
+            let to = self.entity(to_kind, &p.to)?;
             if from.id == to.id {
                 continue;
             }
@@ -455,6 +505,7 @@ impl Memory {
                 .entries
                 .iter()
                 .filter(|e| e.entity.kind == kind && e.entity.id != self.owner)
+                .filter(|e| !is_placeholder_person(&e.entity))
                 .map(|e| e.entity.display_name.clone())
                 .take(200)
                 .collect::<Vec<_>>()
@@ -468,9 +519,10 @@ impl Memory {
             .collect();
         Ok(format!(
             r#"You keep Arca's memory for the user. Read the chat turn between the markers and reply with one JSON object only, no prose and no code fence:
-{{"people":[{{"name":"","org":null,"role":null}}],"projects":[{{"name":"","people":[]}}],"promises":[{{"from":"me","to":"","action":"","due":null,"quote":""}}],"decisions":[{{"key":"","text":"","why":null,"decidedBy":null,"project":null,"quote":""}}]}}
+{schema}
 Rules:
 - "me" is the user. Never list the user or the assistant as a person.
+{people_rules}
 - Record only what the user states as fact. Skip the assistant's suggestions, questions, and hypotheticals.
 - promises: something one side said they will do for the other. "from" owes it, "to" is owed it; one of them is "me". "due" is YYYY-MM-DD or null.
 - decisions: something the user says was decided. "text" is one sentence in first person plural in the turn's language: Korean "우리는 …하기로 했다.", English "We decided to …". "key" is a short kebab-case topic; reuse a known key when the decision changes an earlier one. "project" names the project it belongs to, or null.
@@ -482,6 +534,8 @@ Known decisions: {keys}
 <<<TURN
 {body}
 TURN>>>"#,
+            schema = EXTRACTION_SCHEMA,
+            people_rules = EXTRACTION_PEOPLE_RULES,
             people = json!(names(EntityKind::Person)),
             projects = json!(names(EntityKind::Project)),
             keys = Value::Array(keys),
@@ -873,6 +927,7 @@ TURN>>>"#,
             .entries
             .iter()
             .filter(|e| e.entity.id != self.owner && e.entity.id != self.arca)
+            .filter(|e| !is_placeholder_person(&e.entity))
             .map(|e| json!({"id": e.entity.id, "kind": e.entity.kind.as_str(), "name": e.entity.display_name,
                             "lastAt": e.last_interaction_at, "role": e.role,
                             "org": e.org.as_ref().map(|o| json!({"id": o.id, "name": o.display_name}))}))
@@ -915,7 +970,7 @@ TURN>>>"#,
             .store
             .linked_entities(id)?
             .iter()
-            .filter(|e| e.id != self.owner)
+            .filter(|e| e.id != self.owner && !is_placeholder_person(e))
             .map(|e| json!({"id": e.id, "kind": e.kind.as_str(), "name": e.display_name}))
             .collect();
         Ok(
@@ -1010,11 +1065,11 @@ TURN>>>"#,
                 if id == self.owner || people.contains_key(id) {
                     return;
                 }
-                if let Some(e) = index
-                    .entries
-                    .iter()
-                    .find(|e| e.entity.id == id && e.entity.kind == EntityKind::Person)
-                {
+                if let Some(e) = index.entries.iter().find(|e| {
+                    e.entity.id == id
+                        && e.entity.kind == EntityKind::Person
+                        && !is_placeholder_person(&e.entity)
+                }) {
                     people.insert(id.to_owned(), e.entity.display_name.clone());
                 }
             };
@@ -1836,6 +1891,81 @@ mod tests {
         let page = m.entity_json(pilot["id"].as_str().unwrap()).unwrap();
         assert_eq!(page["links"][0]["name"], "Hana Kim");
         assert_eq!(page["facts"][0]["predicate"], "decision");
+    }
+
+    #[test]
+    fn extraction_keeps_organization_promises_in_the_ledger() {
+        let m = memory();
+        let user = "I'll send Replit the receipt. Replit owes me a refund.";
+        let (event, body) = m.ingest_turn("t1", "m1", user, "Noted.", 1_000).unwrap();
+        let x = parse_extraction(
+            r#"{"promises":[
+                {"from":"me","to":"Replit","toKind":"org","action":"Send the receipt"},
+                {"from":"Replit","fromKind":"org","to":"me","action":"Send the refund"}
+            ]}"#,
+        )
+        .unwrap();
+        m.apply(&event, &body, x).unwrap();
+
+        let index = m.index_json().unwrap();
+        let entries = index["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let replit = &entries[0];
+        assert_eq!(replit["name"], "Replit");
+        assert_eq!(replit["kind"], "org");
+        let promises = index["promises"].as_array().unwrap();
+        assert_eq!(promises.len(), 2);
+        assert!(promises.iter().any(|p| p["action"] == "Send the receipt"
+            && p["promisorId"] == index["ownerId"]
+            && p["beneficiaryId"] == replit["id"]));
+        assert!(promises.iter().any(|p| p["action"] == "Send the refund"
+            && p["promisorId"] == replit["id"]
+            && p["beneficiaryId"] == index["ownerId"]));
+    }
+
+    #[test]
+    fn extraction_skips_placeholder_people_and_their_promises() {
+        let m = memory();
+        let (event, body) = m
+            .ingest_turn("t1", "m1", "A transcript", "Noted.", 1_000)
+            .unwrap();
+        let x = parse_extraction(
+            r#"{"people":[{"name":"화자 1"},{"name":"개발 담당"},{"name":"FRIEND"}],
+                "projects":[{"name":"Pilot","people":["Speaker 2","상대방(이름 미상)"]}],
+                "promises":[
+                    {"from":"me","to":"개발 담당","action":"Send a brief"},
+                    {"from":"화자 1","to":"me","action":"Send a quote"},
+                    {"from":"Named Person","to":"","action":"No counterparty"}
+                ]}"#,
+        )
+        .unwrap();
+        m.apply(&event, &body, x).unwrap();
+
+        let index = m.store.memory_index().unwrap();
+        assert!(
+            index
+                .entries
+                .iter()
+                .all(|e| e.entity.kind != EntityKind::Person || e.entity.id == m.owner)
+        );
+        assert!(index.promises.is_empty());
+
+        let legacy = m
+            .store
+            .create_entity(
+                &commit("test", "legacy placeholder"),
+                EntityKind::Person,
+                "화자(이름 미상)",
+            )
+            .unwrap()
+            .value;
+        let index = m.index_json().unwrap();
+        assert_eq!(index["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(index["entries"][0]["name"], "Pilot");
+        assert_eq!(
+            m.store.get_entity(&legacy.id).unwrap().display_name,
+            "화자(이름 미상)"
+        );
     }
 
     #[test]
