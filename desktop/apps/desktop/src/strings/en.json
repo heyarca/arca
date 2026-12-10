@@ -2182,5 +2182,9 @@
   "noteSavedToNotes": "Saved in My Notes.",
   "noteOpenInMemory": "Open",
   "noteOpenInMemoryTitle": "Open in Memory",
-  "noteSaveToNotesFailed": "Couldn't save this reply. Nothing was saved."
+  "noteSaveToNotesFailed": "Couldn't save this reply. Nothing was saved.",
+  "memoryForget": "Forget",
+  "memoryForgetQuestion": "Forget this saved quote? The original chat keeps it.",
+  "memoryForgotten": "Forgotten. It stays in the original chat.",
+  "memoryForgetFailed": "Couldn't forget this quote. It is still saved."
 }

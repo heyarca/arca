@@ -2182,5 +2182,9 @@
   "noteSavedToNotes": "내 메모에 저장했어요.",
   "noteOpenInMemory": "열기",
   "noteOpenInMemoryTitle": "메모리에서 열기",
-  "noteSaveToNotesFailed": "이 답변을 저장하지 못했어요. 저장된 내용이 없어요."
+  "noteSaveToNotesFailed": "이 답변을 저장하지 못했어요. 저장된 내용이 없어요.",
+  "memoryForget": "잊기",
+  "memoryForgetQuestion": "이 기억을 지울까요? 원래 대화에는 그대로 남아요.",
+  "memoryForgotten": "잊었어요. 원래 대화에는 그대로 남아요.",
+  "memoryForgetFailed": "이 기억을 지우지 못했어요. 아직 저장되어 있어요."
 }

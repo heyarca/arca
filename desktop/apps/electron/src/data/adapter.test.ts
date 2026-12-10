@@ -175,6 +175,63 @@ describe("adapter runtime selection", () => {
     } finally { runtime.dispose(); }
   });
 
+  const notesBridge = () => ({
+    snapshot: vi.fn(async () => ({ vault: null, detected: [], notes: [], truncated: false })),
+    connect: vi.fn(async () => ({ vault: null, detected: [], notes: [], truncated: false })),
+    disconnect: vi.fn(async () => ({ vault: null, detected: [], notes: [], truncated: false })),
+    search: vi.fn(async () => []),
+    read: vi.fn(async () => ({ path: "x", markdown: "", mtimeMs: 0 })),
+    saveHighlight: vi.fn(async () => undefined),
+    forgetWriting: vi.fn(async () => ({ forgotten: true as const, revision: 9 })),
+  });
+
+  it("writes the highlight mirror on acceptance and never on a deduplicated replay", async () => {
+    const receipts: object[] = [
+      { gestureId: "g1", acceptedSeq: 4, status: "accepted", memoryRef: "claim-1" },
+      { gestureId: "g1", acceptedSeq: 4, status: "deduplicated", memoryRef: "claim-1" },
+    ];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (_url, init) => {
+      void init;
+      return Response.json(receipts.shift() ?? { gestureId: "g1", acceptedSeq: 4, status: "deduplicated" });
+    }));
+    const notes = notesBridge();
+    const runtime = await createElectronRuntime({
+      ...bridge(),
+      notes,
+      harnessEndpoint: async () => ({ baseUrl: "http://127.0.0.1:45203", chatBaseUrl: "http://127.0.0.1:45203", chatOnly: true }),
+    });
+    try {
+      const request = {
+        kind: "highlight", commandId: "cmd-1", collectionId: "chat", action: "remember",
+        target: { threadId: "t1", messageId: "m1", sourceRevision: "r1", startByte: 0, endByte: 4, quote: "haène" },
+      } as const;
+      await runtime.data.dispatchGesture!(request);
+      await runtime.data.dispatchGesture!(request);
+      expect(notes.saveHighlight).toHaveBeenCalledTimes(1);
+      expect(notes.saveHighlight).toHaveBeenCalledWith("claim-1", "haène");
+      // The host-side authorized forget rides the private endpoint only.
+      expect(runtime.data.forgetWriting).toBeTypeOf("function");
+      await runtime.data.forgetWriting!("claim-1", 7);
+      expect(notes.forgetWriting).toHaveBeenCalledWith("claim-1", 7);
+    } finally { runtime.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  it("omits the forget capability from a configured-only host without probing", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const notes = { ...notesBridge(), forgetWriting: vi.fn(async () => ({ forgotten: true as const, revision: 1 })) };
+    const runtime = await createElectronRuntime({
+      ...bridge(),
+      notes,
+      harnessEndpoint: async () => ({ baseUrl: "http://127.0.0.1:45204" }),
+    });
+    try {
+      expect(runtime.data.forgetWriting).toBeUndefined();
+      expect(notes.forgetWriting).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { runtime.dispose(); vi.unstubAllGlobals(); }
+  });
+
   it("keeps the electron marker out of the tauri path", () => {
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh) Chrome/130 Safari/537" });
     expect(isElectronRuntime()).toBe(false);

@@ -410,6 +410,8 @@ export interface DesktopData {
   memoryEntity?(id: string): Promise<MemoryPage>;
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */
+  forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
   memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
   summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean; deferred?: boolean }>;
   signInState(): Promise<SignInSnapshot>;

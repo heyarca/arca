@@ -28,6 +28,7 @@ import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
 import { startHarnessProxy, type HarnessProxy } from "./proxy";
+import { forgetWriting } from "./forgetWriting";
 import { createSignInStore, type SignInStore } from "./signInStore";
 import { createNotesService } from "./notes";
 import { accountHome, createSystemLogin, supportsInAppLogin } from "./providerLogin";
@@ -496,6 +497,17 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
         typeof arg.id === "string" && arg.id.length <= 128 &&
         typeof arg.quote === "string" && arg.quote.trim() && Buffer.byteLength(arg.quote) <= 16 * 1024) {
       return notes.saveHighlight(arg.id, arg.quote.trim());
+    }
+    // Forgetting a saved quote is one host-side authorized operation: the private
+    // chat daemon of the current owner revokes the claim (loopback proxy injects
+    // the caller secret), and only the confirmed result removes the hashed mirror.
+    // The renderer never holds a standalone destructive capability.
+    if (op === "forget-writing" && arg && typeof arg === "object" && "claimId" in arg &&
+        typeof arg.claimId === "string" && arg.claimId.length <= 128 &&
+        "expectedRevision" in arg && typeof arg.expectedRevision === "number" && Number.isSafeInteger(arg.expectedRevision)) {
+      if (!chatProxy) throw new Error("the private chat daemon is not running");
+      return forgetWriting({ fetch, baseUrl: chatProxy.url, removeMirror: (claimId) => notes.removeHighlight(claimId) },
+        arg.claimId, arg.expectedRevision);
     }
     if (op === "connect" && (arg === undefined || typeof arg === "string")) return notes.connect(arg);
     if (op === "disconnect") return notes.disconnect();

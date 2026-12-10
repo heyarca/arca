@@ -482,6 +482,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/memory/sequence", get(brain::sequence))
         .route("/v3/memory/search", get(brain::search))
         .route("/v3/memory/writings", get(brain::writings))
+        .route("/v3/memory/writings/forget", post(brain::forget_writing))
         .route("/v3/memory/days", get(brain::days))
         .route("/v3/memory/entities/{id}", get(brain::entity))
         .route("/v3/memory/documents", get(memory_import::documents))

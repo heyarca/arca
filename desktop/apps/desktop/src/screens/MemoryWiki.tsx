@@ -570,6 +570,35 @@ function WritingPage({ memory, id, onOpenChat }: { memory: MemoryData; id: strin
     <p className="memory-eyebrow">{t("memoryWritings")}</p>
     <p className="memory-writing">{writing.value}</p>
     <p className="memory-meta">{day(writing.validFrom, lang)}{" "}<SourceLink source={writing.evidence[0] ?? null} onOpenChat={onOpenChat} /></p>
+    <ForgetWriting memory={memory} writing={writing} />
+  </div>;
+}
+
+/** Forget one saved quote: confirm first, then revoke it through the adapter's write path.
+ * Cancel writes nothing; a failed write says so instead of hiding the row. */
+function ForgetWriting({ memory, writing }: { memory: MemoryData; writing: MemoryClaim }) {
+  const { t } = useLanguage();
+  const [stage, setStage] = useState<"idle" | "confirm" | "busy" | "forgotten" | "failed">("idle");
+  const forget = memory.forgetWriting;
+  if (!forget) return null;
+  if (stage === "forgotten") return <p className="memory-forget-note" role="status">{t("memoryForgotten")}</p>;
+  if (stage === "confirm" || stage === "busy") return <div className="memory-forget" role="group" aria-label={t("memoryForget")}>
+    <p className="memory-forget-question">{t("memoryForgetQuestion")}</p>
+    <div className="memory-forget-actions">
+      <button type="button" className="memory-forget-confirm" disabled={stage === "busy"} onClick={async () => {
+        if (writing.revision === undefined) { setStage("failed"); return; }
+        setStage("busy");
+        try {
+          await forget(writing.id, writing.revision);
+          setStage("forgotten");
+        } catch { setStage("failed"); }
+      }}>{t("memoryForget")}</button>
+      <button type="button" onClick={() => setStage("idle")}>{t("cancel")}</button>
+    </div>
+  </div>;
+  return <div className="memory-forget-actions">
+    <button type="button" className="memory-forget-start" onClick={() => setStage("confirm")}>{t("memoryForget")}</button>
+    {stage === "failed" && <p className="memory-forget-note" role="alert">{t("memoryForgetFailed")}</p>}
   </div>;
 }
 

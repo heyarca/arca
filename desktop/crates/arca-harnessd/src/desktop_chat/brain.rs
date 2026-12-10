@@ -925,6 +925,7 @@ TURN>>>"#,
         json!({"id": c.id, "subjectId": c.subject_id, "slotKey": c.slot_key, "predicate": c.predicate.as_str(),
                "value": value, "objectEntityId": c.object_entity_id, "validFrom": c.valid_from, "validTo": c.valid_to,
                "provenance": c.provenance.as_str(), "superseded": c.recorded_to.is_some(),
+               "revision": c.recorded_from,
                "why": c.value.as_ref().and_then(|v| v.get("why")), "decidedBy": c.value.as_ref().and_then(|v| v.get("decidedBy")),
                "evidence": self.claim_source(c)})
     }
@@ -1031,6 +1032,62 @@ TURN>>>"#,
             .map(|c| self.claim_json(c))
             .collect();
         Ok(json!({"writings": rows}))
+    }
+
+    /// Forget one saved writing: revoke the claim's dedicated highlight
+    /// evidence event, the versioned write the memory engine calls a source
+    /// revocation. Reads re-evaluate immediately and stay re-evaluated, so
+    /// Memory lists, search, and Biography stop returning the quote while the
+    /// original chat and every other claim keep their evidence. Only a claim
+    /// the person explicitly saved with Remember qualifies: provenance `user`,
+    /// predicate `note`, one `highlight` evidence row, a `highlight:` event.
+    /// Taste preferences, chat turns, and extracted claims never do.
+    ///
+    /// `expected_revision` is the `revision` the reader saw. A different one
+    /// is never valid: it answers [`BrainError::VersionConflict`]. The exact
+    /// same revision replays: an already-forgotten claim answers success, so
+    /// the caller of a partially failed forget can finish its own follow-up
+    /// (the Electron mirror cleanup) with one honest retry.
+    pub fn forget_writing(
+        &self,
+        claim_id: &str,
+        expected_revision: i64,
+    ) -> std::result::Result<Value, BrainError> {
+        let claim = self.store.get_claim(claim_id)?;
+        if claim.provenance != Provenance::User || claim.predicate != ClaimPredicate::Note {
+            return Err(BrainError::Invalid(
+                "only a claim saved with Remember can be forgotten".into(),
+            ));
+        }
+        let evidence = self.store.claim_evidence(claim_id)?;
+        if evidence.len() != 1
+            || evidence[0].event_id != claim.source_event_id
+            || evidence[0].extractor_version != "highlight"
+        {
+            return Err(BrainError::Invalid(
+                "only a claim a highlight gesture wrote can be forgotten".into(),
+            ));
+        }
+        let event = self.store.get_event(&claim.source_event_id)?;
+        if !event.segment_key.starts_with("highlight:") {
+            return Err(BrainError::Invalid(
+                "only a highlight evidence event can be revoked".into(),
+            ));
+        }
+        if claim.recorded_to.is_some() || claim.recorded_from != expected_revision {
+            return Err(BrainError::VersionConflict {
+                expected_seq: expected_revision,
+                current_seq: claim.recorded_from,
+            });
+        }
+        // Already forgotten with this exact revision: the retry completes the
+        // caller's outstanding follow-up instead of failing it.
+        if self.store.event_is_revoked(&event.id)? {
+            return Ok(json!({"forgotten": true, "revision": self.store.current_seq()?}));
+        }
+        self.store
+            .revoke_event(&commit("forget", claim_id), &event.id)?;
+        Ok(json!({"forgotten": true, "revision": self.store.current_seq()?}))
     }
 
     fn day_file(&self, day: &str, lang: &str) -> PathBuf {
@@ -1711,6 +1768,44 @@ pub(super) async fn writings(State(s): State<App>) -> Response {
     let m = s.memory.clone();
     read(move || m.writings_json()).await
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ForgetWriting {
+    claim_id: String,
+    expected_revision: i64,
+}
+/// Forget one saved writing. The renderer re-reads the writings list after a
+/// success; a conflict (already forgotten elsewhere, or a stale revision)
+/// and every other failure keep the row and surface here as a failed write.
+pub(super) async fn forget_writing(
+    State(s): State<App>,
+    Json(body): Json<ForgetWriting>,
+) -> Response {
+    let claim = body.claim_id.trim().to_owned();
+    if claim.is_empty() || claim.len() > 256 {
+        return Failure("invalid claim id").into_response();
+    }
+    let m = s.memory.clone();
+    match tokio::task::spawn_blocking(move || m.forget_writing(&claim, body.expected_revision))
+        .await
+    {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e @ BrainError::VersionConflict { .. })) => (
+            StatusCode::CONFLICT,
+            Json(json!({"code":"versionConflict","message": e.to_string()})),
+        )
+            .into_response(),
+        Ok(Err(BrainError::NotFound(_))) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"code":"notFound","message":"no such saved quote"})),
+        )
+            .into_response(),
+        Ok(Err(e)) => brain_err(e).into_response(),
+        Err(_) => Failure("memory store failed").into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct SummaryRequest {
     timezone: Option<String>,
@@ -1838,6 +1933,9 @@ mod tests {
             PathBuf::from("/nonexistent"),
         )
         .unwrap()
+    }
+    fn memory_at(path: &std::path::Path) -> Memory {
+        Memory::open(path, PathBuf::from("/nonexistent")).unwrap()
     }
     fn highlight(action: &str, command: &str, quote: &str) -> Gesture {
         serde_json::from_value(json!({"kind":"highlight","commandId":command,"collectionId":"chat","action":action,
@@ -2127,6 +2225,186 @@ mod tests {
         g.target.start_byte = 0;
         g.target.quote = msg["text"].as_str().unwrap().into();
         assert_eq!(selection_author(&m, &g, &msg).unwrap(), Some("assistant"));
+    }
+
+    #[test]
+    fn forget_removes_one_saved_quote_and_keeps_the_chat_and_the_other() {
+        let m = memory();
+        let (turn, body) = m
+            .ingest_turn("t1", "m0", "I met Hana Kim", "ok", 1_000)
+            .unwrap();
+        m.apply(
+            &turn,
+            &body,
+            parse_extraction(r#"{"people":[{"name":"Hana Kim"}]}"#).unwrap(),
+        )
+        .unwrap();
+        let mut first = highlight("remember", "cmd-1", "Hana Kim prefers evening calls");
+        first.target.message_id = "m1".into();
+        first.target.author = Some("user".into());
+        let saved = done(m.gesture(&first).unwrap());
+        let claim = saved["memoryRef"].as_str().unwrap().to_owned();
+        let mut second = highlight("remember", "cmd-2", "Hana Kim sends morning updates");
+        second.target.message_id = "m2".into();
+        second.target.author = Some("user".into());
+        let other = done(m.gesture(&second).unwrap())["memoryRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let revision = m.writings_json().unwrap()["writings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == claim)
+            .unwrap()["revision"]
+            .as_i64()
+            .unwrap();
+        // A stale revision refuses the write and the row stays.
+        let stale = m.forget_writing(&claim, revision - 1).unwrap_err();
+        assert!(matches!(stale, BrainError::VersionConflict { .. }));
+        assert_eq!(
+            m.writings_json().unwrap()["writings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        m.forget_writing(&claim, revision).unwrap();
+        let writings = m.writings_json().unwrap();
+        let rows = writings["writings"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], other);
+        // Memory search and the person page drop the forgotten quote only.
+        assert!(
+            m.search_json("evening").unwrap()["claims"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            m.search_json("morning updates").unwrap()["claims"][0]["value"],
+            "Hana Kim sends morning updates"
+        );
+        let hana = m.index_json().unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "Hana Kim")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let page = m.entity_json(&hana).unwrap();
+        assert!(
+            !page["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["id"] == claim)
+        );
+        assert!(
+            page["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["id"] == other)
+        );
+        // The source chat keeps its own events: the turn event survives, unrevoked.
+        assert!(!m.store.event_is_revoked(&turn).unwrap());
+        // The exact same revision replays so a partially failed forget can finish its
+        // follow-up; a different revision is never valid.
+        let replay = m.forget_writing(&claim, revision).unwrap();
+        assert_eq!(replay["forgotten"], true);
+        assert!(replay["revision"].is_i64());
+        assert!(matches!(
+            m.forget_writing(&claim, revision - 1).unwrap_err(),
+            BrainError::VersionConflict { .. }
+        ));
+        assert!(matches!(
+            m.forget_writing("claim-missing", revision).unwrap_err(),
+            BrainError::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn forget_takes_only_remember_claims_and_refuses_the_rest() {
+        let m = memory();
+        let user = "We decided to launch on Monday. I'll send the estimate.";
+        let (event, body) = m.ingest_turn("t1", "m1", user, "Noted.", 1_000).unwrap();
+        m.apply(
+            &event,
+            &body,
+            parse_extraction(
+                r#"{"decisions":[{"key":"launch-day","text":"We decided to launch on Monday.","decidedBy":"me","quote":"We decided to launch on Monday."}]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let decision = m.index_json().unwrap()["decisions"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(matches!(
+            m.forget_writing(&decision, m.store.current_seq().unwrap())
+                .unwrap_err(),
+            BrainError::Invalid(_)
+        ));
+        assert!(!m.store.event_is_revoked(&event).unwrap());
+        // A Taste preference is never forgettable: only explicit Remember is.
+        let taste = done(
+            m.gesture(&highlight("taste", "cmd-t", "short answers"))
+                .unwrap(),
+        );
+        let taste_claim = taste["memoryRef"].as_str().unwrap().to_owned();
+        let revision = m.store.get_claim(&taste_claim).unwrap().recorded_from;
+        assert!(matches!(
+            m.forget_writing(&taste_claim, revision).unwrap_err(),
+            BrainError::Invalid(_)
+        ));
+        let preference = m.entity_json(&m.owner).unwrap()["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["predicate"] == "preference")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(matches!(
+            m.forget_writing(&preference, revision).unwrap_err(),
+            BrainError::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn forget_is_scoped_to_one_owner() {
+        let dir = std::env::temp_dir().join(format!("arca-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = memory_at(&dir.join("a.sqlite"));
+        let b = memory_at(&dir.join("b.sqlite"));
+        let receipt = done(
+            a.gesture(&highlight(
+                "remember",
+                "cmd-1",
+                "Hana Kim prefers evening calls",
+            ))
+            .unwrap(),
+        );
+        let claim = receipt["memoryRef"].as_str().unwrap().to_owned();
+        let revision = a.store.get_claim(&claim).unwrap().recorded_from;
+        a.forget_writing(&claim, revision).unwrap();
+        // The second owner never saw the claim and cannot forget it.
+        assert!(
+            b.writings_json().unwrap()["writings"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            b.forget_writing(&claim, revision).unwrap_err(),
+            BrainError::NotFound(_)
+        ));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

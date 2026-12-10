@@ -158,11 +158,18 @@ export async function createElectronRuntime(
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
         const receipt = await desktop.dispatchGesture!(request);
-        if (request.kind === "highlight" && request.action !== "execute" && receipt.status !== "rejected" && receipt.memoryRef) {
+        // A fresh acceptance writes the mirror once. A deduplicated replay (and a
+        // rejected gesture) writes nothing: a mirror of a forgotten quote must never
+        // come back through a replayed command id.
+        if (request.kind === "highlight" && request.action !== "execute" && receipt.status === "accepted" && receipt.memoryRef) {
           await resolved.notes?.saveHighlight?.(receipt.memoryRef, request.target.quote);
         }
         return receipt;
       },
+      // Forgetting exists only on the bundled private chat daemon, and the whole
+      // operation runs host-side (daemon revoke, then hashed mirror cleanup).
+      ...(local && resolved.notes?.forgetWriting ? { forgetWriting: (claimId: string, expectedRevision: number) =>
+        resolved.notes!.forgetWriting!(claimId, expectedRevision) } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

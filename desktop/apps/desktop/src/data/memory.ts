@@ -57,6 +57,8 @@ export type MemoryClaim = {
   validTo: number | null;
   provenance: "ai" | "user" | "verified";
   superseded: boolean;
+  /** The store sequence this claim generation was recorded at; a forget request names it. */
+  revision?: number;
   why: string | null;
   decidedBy: string | null;
   evidence: MemorySource[];
@@ -130,6 +132,8 @@ export interface MemoryData {
   memoryEntity(id: string): Promise<MemoryPage>;
   memorySearch(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */
+  forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
   /** Days strictly before `before` (YYYY-MM-DD), newest first, a page at a time. */
   memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
   /** Writes a missing day's entry on the subscription engine. */
