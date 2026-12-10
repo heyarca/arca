@@ -93,6 +93,8 @@ pub(crate) enum ProviderError {
     BadRequest,
     /// The helper is not beside the daemon, or one call failed.
     Unavailable,
+    /// The helper may have written the event, but lost the reply.
+    Unconfirmed,
     /// Calendar writes need macOS.
     Unsupported,
 }
@@ -288,18 +290,21 @@ struct LedgerEntry {
     written_at: i64,
 }
 
-fn ledger_read(path: &Path, key: &str) -> Option<LedgerEntry> {
-    let book: HashMap<String, LedgerEntry> =
-        serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    book.get(key).cloned()
+fn ledger_load(path: &Path) -> ProviderResult<HashMap<String, LedgerEntry>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| ProviderError::Unavailable),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(_) => Err(ProviderError::Unavailable),
+    }
 }
 
-/// One read-modify-write; the file is replaced whole, so a crash leaves the old one.
-fn ledger_edit(path: &Path, key: &str, entry: Option<LedgerEntry>) {
-    let mut book: HashMap<String, LedgerEntry> = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+fn ledger_read(path: &Path, key: &str) -> ProviderResult<Option<LedgerEntry>> {
+    Ok(ledger_load(path)?.remove(key))
+}
+
+fn ledger_edit(path: &Path, key: &str, entry: Option<LedgerEntry>) -> ProviderResult<()> {
+    use std::io::Write as _;
+    let mut book = ledger_load(path)?;
     match entry {
         Some(entry) => {
             book.insert(key.to_owned(), entry);
@@ -308,12 +313,25 @@ fn ledger_edit(path: &Path, key: &str, entry: Option<LedgerEntry>) {
             book.remove(key);
         }
     }
-    let tmp = path.with_extension("tmp");
-    if let Ok(bytes) = serde_json::to_vec(&book)
-        && std::fs::write(&tmp, bytes).is_ok()
-    {
-        let _ = std::fs::rename(&tmp, path);
+    let bytes = serde_json::to_vec(&book).map_err(|_| ProviderError::Unavailable)?;
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)?;
+        if let Some(parent) = path.parent() {
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    result.map_err(|_| ProviderError::Unavailable)
 }
 
 /// The precompiled helper beside this daemon: the packaged daemon and the dev
@@ -369,7 +387,7 @@ impl Calendar {
         let draft = prepare(&request).map_err(CalendarCreateError::Prepare)?;
         let fingerprint = fingerprint(&draft);
         let _one = self.writes.lock().await;
-        match ledger_read(&self.ledger_path, &draft.key) {
+        match ledger_read(&self.ledger_path, &draft.key).map_err(CalendarCreateError::Provider)? {
             Some(entry) => {
                 if entry.fingerprint != fingerprint {
                     return Err(CalendarCreateError::Conflict);
@@ -401,7 +419,8 @@ impl Calendar {
                                 calendar_id: calendar_id.clone(),
                                 written_at: now_ms(),
                             }),
-                        );
+                        )
+                        .map_err(CalendarCreateError::Provider)?;
                         WriteReply {
                             status: "adopted",
                             event_id: Some(event_id),
@@ -428,7 +447,8 @@ impl Calendar {
                         calendar_id: calendar_id.clone(),
                         written_at: now_ms(),
                     }),
-                );
+                )
+                .map_err(CalendarCreateError::Provider)?;
                 let provider = Arc::clone(&self.provider);
                 let outcome = tokio::task::spawn_blocking(move || provider.write(&draft)).await;
                 match outcome {
@@ -443,20 +463,25 @@ impl Calendar {
                                 calendar_id: calendar_id.clone(),
                                 written_at: now_ms(),
                             }),
-                        );
+                        )
+                        .map_err(CalendarCreateError::Provider)?;
                         Ok(WriteReply {
                             status: written.outcome,
                             event_id: Some(written.event_id),
                             calendar_id,
                         })
                     }
-                    // A definite failure releases the claim, so a corrected
-                    // draft can try again; an uncertain one stays pending.
+                    Ok(Err(ProviderError::Unconfirmed)) | Err(_) => Ok(WriteReply {
+                        status: "unconfirmed",
+                        event_id: None,
+                        calendar_id,
+                    }),
                     Ok(Err(error)) => {
-                        ledger_edit(&self.ledger_path, &key, None);
+                        // The provider did not attempt a write.
+                        ledger_edit(&self.ledger_path, &key, None)
+                            .map_err(CalendarCreateError::Provider)?;
                         Err(CalendarCreateError::Provider(error))
                     }
-                    Err(_) => Err(CalendarCreateError::Provider(ProviderError::Unavailable)),
                 }
             }
         }
@@ -549,7 +574,7 @@ impl CalendarProvider for EventKit {
             .and_then(Value::as_str)
             .unwrap_or_default();
         if event_id.is_empty() || !matches!(outcome, Some("created") | Some("adopted")) {
-            return Err(ProviderError::Unavailable);
+            return Err(ProviderError::Unconfirmed);
         }
         Ok(Written {
             outcome: if outcome == Some("adopted") {
@@ -619,17 +644,20 @@ impl EventKit {
         {
             let _ = stdin.write_all(body.to_string().as_bytes());
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|_| ProviderError::Unavailable)?;
+        let failed_reply = if mode == "write" {
+            ProviderError::Unconfirmed
+        } else {
+            ProviderError::Unavailable
+        };
+        let output = child.wait_with_output().map_err(|_| failed_reply)?;
         match output.status.code() {
             Some(0) => {}
             Some(77) => return Err(ProviderError::NeedsAuth),
             Some(66) => return Err(ProviderError::MissingCalendar),
             Some(65) => return Err(ProviderError::BadRequest),
-            _ => return Err(ProviderError::Unavailable),
+            _ => return Err(failed_reply),
         }
-        serde_json::from_slice(&output.stdout).map_err(|_| ProviderError::Unavailable)
+        serde_json::from_slice(&output.stdout).map_err(|_| failed_reply)
     }
 }
 
@@ -650,7 +678,7 @@ fn error_response(error: ProviderError) -> Response {
             "badRequest",
             "The event draft is not valid",
         ),
-        ProviderError::Unavailable => (
+        ProviderError::Unavailable | ProviderError::Unconfirmed => (
             StatusCode::SERVICE_UNAVAILABLE,
             "calendarUnavailable",
             "The calendar could not be reached",
@@ -1027,7 +1055,7 @@ mod tests {
             }
 
             fn write(&self, draft: &WriteDraft) -> ProviderResult<Written> {
-                if let Some(entry) = ledger_read(&self.ledger, &draft.key) {
+                if let Some(entry) = ledger_read(&self.ledger, &draft.key)? {
                     *self.seen_pending.lock().unwrap() = entry.status == "pending";
                 }
                 Ok(Written {
@@ -1079,7 +1107,8 @@ mod tests {
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
             }),
-        );
+        )
+        .unwrap();
         let retry = calendar.create(a_request(key)).await.unwrap();
         assert_eq!(retry.status, "adopted");
         assert_eq!(retry.event_id.as_deref(), Some("event-1"));
@@ -1107,7 +1136,8 @@ mod tests {
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
             }),
-        );
+        )
+        .unwrap();
         let retry = calendar.create(a_request(key)).await.unwrap();
         assert_eq!(retry.status, "unconfirmed");
         assert_eq!(retry.event_id, None);
@@ -1138,7 +1168,8 @@ mod tests {
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
             }),
-        );
+        )
+        .unwrap();
         let pending = Calendar::with_provider(Arc::new(Stub::ok()), path);
         let mut edited = a_request(key);
         edited.date = "2026-12-12".into();
@@ -1149,6 +1180,54 @@ mod tests {
         // And the original draft still answers from the claim, read-only.
         let again = pending.create(a_request(key)).await.unwrap();
         assert_eq!(again.status, "unconfirmed");
+    }
+
+    #[tokio::test]
+    async fn a_lost_helper_reply_keeps_the_confirmed_draft_pending() {
+        let path = ledger_path();
+        let key = "11111111-2222-4333-8444-555555555555";
+        let provider = Arc::new(Stub {
+            write_error: Some(ProviderError::Unconfirmed),
+            ..Stub::ok()
+        });
+        let calendar = Calendar::with_provider(provider.clone(), path.clone());
+        assert_eq!(
+            calendar.create(a_request(key)).await.unwrap().status,
+            "unconfirmed"
+        );
+        assert_eq!(ledger_read(&path, key).unwrap().unwrap().status, "pending");
+        let mut edited = a_request(key);
+        edited.date = "2026-12-22".into();
+        assert_eq!(
+            calendar.create(edited).await.unwrap_err(),
+            CalendarCreateError::Conflict
+        );
+        assert_eq!(
+            calendar.create(a_request(key)).await.unwrap().status,
+            "unconfirmed"
+        );
+        assert_eq!(*provider.finds.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_corrupt_ledger_that_cannot_record_the_claim_never_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let corrupt = tmp.path().join("corrupt.json");
+        std::fs::write(&corrupt, b"invalid ledger").unwrap();
+        for path in [tmp.path().join("missing/ledger.json"), corrupt.clone()] {
+            let provider = Arc::new(Stub::ok());
+            let calendar = Calendar::with_provider(provider.clone(), path);
+            let error = calendar
+                .create(a_request("11111111-2222-4333-8444-555555555555"))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error,
+                CalendarCreateError::Provider(ProviderError::Unavailable)
+            );
+            assert!(provider.writes.lock().unwrap().is_empty());
+        }
+        assert_eq!(std::fs::read(&corrupt).unwrap(), b"invalid ledger");
     }
 
     #[tokio::test]
@@ -1169,7 +1248,7 @@ mod tests {
             error,
             CalendarCreateError::Provider(ProviderError::NeedsAuth)
         );
-        assert!(ledger_read(&path, key).is_none());
+        assert!(ledger_read(&path, key).unwrap().is_none());
         // Granted again: the same draft writes.
         let reply = allowed.create(a_request(key)).await.unwrap();
         assert_eq!(reply.status, "created");
@@ -1185,7 +1264,11 @@ mod tests {
             error,
             CalendarCreateError::Provider(ProviderError::MissingCalendar)
         );
-        assert!(ledger_read(&path, "11111111-2222-4333-8444-555555555555").is_none());
+        assert!(
+            ledger_read(&path, "11111111-2222-4333-8444-555555555555")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
