@@ -317,3 +317,40 @@ it("shows the connection when each read takes longer than the 3-second poll", as
     expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
   } finally { vi.useRealTimers(); }
 });
+
+it("keeps the sent receipt when a read started before the approval lands after it", async () => {
+  const sharing = api(fresh, vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper", summary: "Sent", slack: null, emails: [delivery("owner@example.com", { sentAt: 2 })],
+  }));
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+  let finish!: (s: ShareState) => void;
+  sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(fresh)
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const connect = await screen.findByRole("button", { name: "Connect" });
+  await act(async () => { fireEvent.click(connect); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareApprove })); });
+  expect(screen.getByText(/^Sent to 1/)).toBeTruthy();
+  await act(async () => { finish({ ...fresh, slack: true }); });
+  expect(screen.getByText(/^Sent to 1/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});
+
+it("loads Slack channels once Slack shows up, even if the next read fails", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+    sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: "SELF", channels: [] });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockResolvedValueOnce({ ...off, slack: true, slackChannel: "SELF" })
+      .mockRejectedValue(new Error("offline"));
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const connect = await screen.findByRole("button", { name: "Connect Slack" });
+    await act(async () => { fireEvent.click(connect); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(sharing.slack).toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});

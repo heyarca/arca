@@ -208,21 +208,22 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
       shownRead.current = ticket;
       setState(next);
       setLoadFailed(false);
+      // The shown read (not whichever effect started it) offers its new recipients and Slack default, in the same render.
+      const added = next.recipients.filter((r) => !offered.current.has(r.toLowerCase()));
+      for (const r of next.recipients) offered.current.add(r.toLowerCase());
+      if (added.length) setRecipients((list) => [...list, ...added.filter((r) => !list.some((x) => x.toLowerCase() === r.toLowerCase()))]);
+      if (next.slack && !slackOffered.current) { slackOffered.current = true; setSlack((current) => current ?? next.slackChannel); }
       return next;
     } catch { if (ticket >= shownRead.current) setLoadFailed(true); return undefined; }
   }, [api, meeting.id]);
+  useEffect(() => { void read(); }, [read, reload]);
+  const slackLinked = state?.slack ?? false;
   useEffect(() => {
+    if (!slackLinked) return;
     let active = true;
-    void read().then((next) => {
-      if (!active || !next) return;
-      const added = next.recipients.filter((r) => !offered.current.has(r.toLowerCase()));
-      for (const r of next.recipients) offered.current.add(r.toLowerCase());
-      setRecipients((list) => [...list, ...added.filter((r) => !list.some((x) => x.toLowerCase() === r.toLowerCase()))]);
-      if (next.slack && !slackOffered.current) { slackOffered.current = true; setSlack((current) => current ?? next.slackChannel); }
-      if (next.slack) api.slack().then((value) => { if (active) setTargets(value); }, () => {});
-    });
+    api.slack().then((value) => { if (active) setTargets(value); }, () => {});
     return () => { active = false; };
-  }, [api, read, reload]);
+  }, [api, slackLinked]);
   // After the browser step, read the card again on focus and every 3 s for up to 2 minutes,
   // since the link may turn ACTIVE a moment after the person comes back.
   useEffect(() => {
@@ -318,6 +319,8 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     setPreviewing(false);
     try {
       const next = await api.approve(meeting.id, body);
+      // Reads started before the approval must not replace the receipt.
+      shownRead.current = ++readsStarted.current;
       setState((previous) => previous && { ...previous, shared: next });
     } catch {
       setFailed(true);
