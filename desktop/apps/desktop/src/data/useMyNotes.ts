@@ -43,8 +43,8 @@ export type SaveStatus = "idle" | "saving" | "saved" | "failed";
 /**
  * Autosave for one open note. `change` takes a reader rather than the text, so the editor is
  * serialized once per pause, not on every keystroke. A note that was never more than blank is
- * never written; one emptied after it was saved is deleted. Leaving the note (unmount) saves
- * what is pending and settles it.
+ * never written; one emptied after it was saved is deleted. Leaving the note saves and settles
+ * edits. Reading an existing note does not send it for sorting.
  */
 export function useNoteAutosave(api: MyNotesData, id: string, initial: string | null, hooks: {
   onRow(row: MyNoteRow): void; onDeleted(): void; onSorting(sorting: NoteSorting): void;
@@ -52,6 +52,7 @@ export function useNoteAutosave(api: MyNotesData, id: string, initial: string | 
   const [status, setStatus] = useState<SaveStatus>("idle");
   const pending = useRef<(() => string) | null>(null);
   const saved = useRef<string | null>(initial);
+  const needsSettle = useRef(false);
   const timers = useRef<{ save?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout> }>({});
   const alive = useRef(true);
   const hooksRef = useRef(hooks);
@@ -67,13 +68,14 @@ export function useNoteAutosave(api: MyNotesData, id: string, initial: string | 
       if (markdown === saved.current) return;
       if (isBlankNote(markdown)) {
         if (saved.current === null) return;
-        await api.save(id, "").then(() => { saved.current = null; hooksRef.current.onDeleted(); }, () => { pending.current = () => markdown; });
+        await api.save(id, "").then(() => { saved.current = null; needsSettle.current = false; hooksRef.current.onDeleted(); }, () => { pending.current = () => markdown; });
         return;
       }
       if (alive.current) setStatus("saving");
       try {
         const row = await api.save(id, markdown);
         saved.current = markdown;
+        needsSettle.current = true;
         if ("id" in row) hooksRef.current.onRow(row);
         if (alive.current) setStatus("saved");
       } catch {
@@ -91,11 +93,12 @@ export function useNoteAutosave(api: MyNotesData, id: string, initial: string | 
   const settle = useCallback(async () => {
     clearTimeout(timers.current.settle);
     await flush();
-    if (saved.current === null || isBlankNote(saved.current)) return;
+    if (!needsSettle.current || pending.current || saved.current === null) return;
+    needsSettle.current = false;
     try {
       const { sorting } = await api.settle(id);
       hooksRef.current.onSorting(sorting);
-    } catch { /* the next pause settles it again */ }
+    } catch { needsSettle.current = true; }
   }, [api, id, flush]);
 
   const change = useCallback((read: () => string) => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { ChatThread } from "../data/contract";
@@ -64,6 +64,9 @@ describe("saving a finished reply to My Notes", () => {
     expect(editor.textContent).toContain("Launch checklist");
     expect(editor.textContent).toContain("const ready = true;");
     expect(editor.textContent).toContain("the brief");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.chat })); });
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.settle).not.toHaveBeenCalled();
   });
 
   it("retries on the same note id after a failure, so one reply never becomes two notes", async () => {
