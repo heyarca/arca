@@ -131,7 +131,8 @@ export interface MemoryData {
   memoryIndex(): Promise<MemoryIndex>;
   memoryEntity(id: string): Promise<MemoryPage>;
   memorySearch(query: string): Promise<{ claims: MemoryClaim[] }>;
-  memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  /** Writings are the person's own words; highlights are quotes saved from an assistant reply. */
+  memoryWritings?(): Promise<{ writings: MemoryClaim[]; highlights?: MemoryClaim[] }>;
   /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */
   forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
   /** Days strictly before `before` (YYYY-MM-DD), newest first, a page at a time. */

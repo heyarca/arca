@@ -459,12 +459,13 @@ function NotePage({ data, api, id, title, onOpen }: { data: DesktopData; api: No
   </Suspense>;
 }
 
-/** The user's own words saved with Remember: no AI output. */
+/** Explicit Remember saves: the person's own words, plus the quotes they saved
+ * from an assistant reply (a separate group; the two never overlap). */
 function useWritings(memory: MemoryData | null) {
-  const [rows, setRows] = useState<MemoryClaim[] | null>(null);
+  const [groups, setGroups] = useState<{ writings: MemoryClaim[]; highlights: MemoryClaim[] } | null>(null);
   useEffect(() => {
     const read = memory?.memoryWritings?.bind(memory);
-    if (!read) { setRows([]); return; }
+    if (!read) { setGroups({ writings: [], highlights: [] }); return; }
     let current = true;
     let lastSequence: number | undefined;
     let pending = false;
@@ -475,26 +476,29 @@ function useWritings(memory: MemoryData | null) {
         const sequence = await memory?.memorySequence?.();
         if (!current || (sequence !== undefined && sequence === lastSequence)) return;
         const result = await read();
-        if (current) { lastSequence = sequence; setRows(result.writings); }
-      } catch { if (current) setRows((prev) => prev ?? []); }
+        if (current) { lastSequence = sequence; setGroups({ writings: result.writings, highlights: result.highlights ?? [] }); }
+      } catch { if (current) setGroups((prev) => prev ?? { writings: [], highlights: [] }); }
       finally { pending = false; }
     };
     const stop = pollWhileVisible(load, REFRESH_MS);
     return () => { current = false; stop(); };
   }, [memory]);
-  return rows;
+  return groups;
 }
 
 function WritingsList({ memory, noteRows, snap, selection, onOpen }: {
   memory: MemoryData | null; noteRows: NoteRow[]; snap: NotesSnapshot | null; selection: Selection; onOpen: (s: Selection) => void;
 }) {
-  const { lang } = useLanguage();
-  const rows = useWritings(memory);
-  if (!rows) return null;
-  if (rows.length + noteRows.length === 0) return <SampleRows segment="writings" />;
+  const { lang, t } = useLanguage();
+  const groups = useWritings(memory);
+  if (!groups) return null;
+  const { writings, highlights } = groups;
+  if (writings.length + highlights.length + noteRows.length === 0) return <SampleRows segment="writings" />;
+  const row = (c: MemoryClaim) => <Row key={c.id} selected={selection?.kind === "writing" && selection.id === c.id}
+    onClick={() => onOpen({ kind: "writing", id: c.id })} title={c.value} detail={day(c.validFrom, lang)} />;
   return <>
-    {rows.length > 0 && <Group>{rows.map((c) => <Row key={c.id} selected={selection?.kind === "writing" && selection.id === c.id}
-      onClick={() => onOpen({ kind: "writing", id: c.id })} title={c.value} detail={day(c.validFrom, lang)} />)}</Group>}
+    {writings.length > 0 && <Group>{writings.map(row)}</Group>}
+    {highlights.length > 0 && <Group title={t("memorySavedHighlights")}>{highlights.map(row)}</Group>}
     <NoteGroup rows={noteRows} snap={snap} selection={selection} onOpen={onOpen} />
   </>;
 }
@@ -563,11 +567,12 @@ function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary }:
 
 function WritingPage({ memory, id, onOpenChat }: { memory: MemoryData; id: string; onOpenChat?: (threadId: string) => void }) {
   const { t, lang } = useLanguage();
-  const rows = useWritings(memory);
-  const writing = rows?.find((c) => c.id === id);
+  const groups = useWritings(memory);
+  const writing = groups?.writings.find((c) => c.id === id) ?? groups?.highlights.find((c) => c.id === id);
   if (!writing) return null;
+  const inWritings = groups!.writings.some((c) => c.id === id);
   return <div className="memory-page">
-    <p className="memory-eyebrow">{t("memoryWritings")}</p>
+    <p className="memory-eyebrow">{t(inWritings ? "memoryWritings" : "memorySavedHighlights")}</p>
     <p className="memory-writing">{writing.value}</p>
     <p className="memory-meta">{day(writing.validFrom, lang)}{" "}<SourceLink source={writing.evidence[0] ?? null} onOpenChat={onOpenChat} /></p>
     <ForgetWriting memory={memory} writing={writing} />
@@ -593,7 +598,7 @@ function ForgetWriting({ memory, writing }: { memory: MemoryData; writing: Memor
           setStage("forgotten");
         } catch { setStage("failed"); }
       }}>{t("memoryForget")}</button>
-      <button type="button" onClick={() => setStage("idle")}>{t("cancel")}</button>
+      <button type="button" disabled={stage === "busy"} onClick={() => setStage("idle")}>{t("cancel")}</button>
     </div>
   </div>;
   return <div className="memory-forget-actions">

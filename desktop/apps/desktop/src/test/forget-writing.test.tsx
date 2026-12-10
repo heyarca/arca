@@ -8,7 +8,9 @@ import { fixtureData } from "./fixtures";
 const labels = catalogs.en;
 const at = 1_765_000_000_000;
 
-/** Two quotes the person saved with Remember in one synthetic thread; the store forgets like the daemon does. */
+/** Quotes the person saved with Remember in one synthetic thread: their own words
+ * (Writings) and one saved from an assistant reply (Saved highlights). The store
+ * forgets like the daemon does. */
 function store() {
   const writing = (id: string, value: string, revision: number): MemoryClaim => ({
     id, subjectId: "me", slotKey: `me\u001fnote\u001f${id}`, predicate: "note", value, objectEntityId: null,
@@ -17,24 +19,28 @@ function store() {
       quote: value, before: "", after: "" }],
   });
   const rows = [writing("c1", "Hana Kim prefers evening calls", 2), writing("c2", "Ship the pilot on Friday", 3)];
+  const highlights = [writing("c3", "Arca suggested this wording", 3)];
   let seq = 4;
+  const forgetOne = (group: MemoryClaim[], claimId: string, expectedRevision: number) => {
+    const row = group.find((r) => r.id === claimId);
+    if (!row) throw new Error("no such saved quote");
+    if (row.revision !== expectedRevision) throw new Error("version conflict");
+    group.splice(group.indexOf(row), 1);
+    seq += 1;
+    return { forgotten: true as const, revision: seq };
+  };
   return {
     rows,
-    forgetWriting: vi.fn(async (claimId: string, expectedRevision: number) => {
-      const row = rows.find((r) => r.id === claimId);
-      if (!row) throw new Error("no such saved quote");
-      if (row.revision !== expectedRevision) throw new Error("version conflict");
-      rows.splice(rows.indexOf(row), 1);
-      seq += 1;
-      return { forgotten: true as const, revision: seq };
-    }),
+    highlights,
+    forgetWriting: vi.fn(async (claimId: string, expectedRevision: number) =>
+      forgetOne(rows.some((r) => r.id === claimId) ? rows : highlights, claimId, expectedRevision)),
     data: (overrides: object = {}) => fixtureData({
       memorySequence: async () => seq,
       memoryIndex: async (): Promise<MemoryIndex> => ({ ownerId: "me", entries: [], promises: [], decisions: [] }),
       memoryEntity: async (id: string): Promise<MemoryPage> =>
         ({ entity: { id, kind: "person", name: "Me" }, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
-      memorySearch: async () => ({ claims: rows }),
-      memoryWritings: async () => ({ writings: rows }),
+      memorySearch: async () => ({ claims: [...rows, ...highlights] }),
+      memoryWritings: async () => ({ writings: rows, highlights }),
       forgetWriting: undefined,
       ...overrides,
     }),
@@ -71,6 +77,29 @@ describe("forgetting one saved quote in Memory", () => {
     expect((await within(page).findByRole("status")).textContent).toBe(labels.memoryForgotten);
     // The next writings refresh (poll) no longer lists the forgotten quote; the second one stays.
     await waitFor(() => expect(screen.queryByRole("button", { name: /Hana Kim prefers evening calls/ })).toBeNull(), { timeout: 5000 });
+    expect(screen.getByRole("button", { name: /Ship the pilot on Friday/ })).toBeTruthy();
+  });
+
+  it("shows an assistant quote under Saved highlights, separate from Writings, and forgets it", async () => {
+    const s = store();
+    render(<MemoryWiki data={s.data({ forgetWriting: s.forgetWriting })} />);
+    fireEvent.click(await screen.findByRole("tab", { name: labels.memoryWritings }));
+    const highlightRow = await screen.findByRole("button", { name: /Arca suggested this wording/ });
+    // The saved highlight has its own group; the owner-authored rows never duplicate it.
+    const group = highlightRow.closest("section")!;
+    expect(within(group).getByText(labels.memorySavedHighlights)).toBeTruthy();
+    expect(within(group).getAllByRole("button").map((b) => b.querySelector(".memory-row-title")?.textContent))
+      .toEqual(["Arca suggested this wording"]);
+    fireEvent.click(highlightRow);
+    const page = screen.getByRole("article");
+    expect(await within(page).findByText(labels.memorySavedHighlights)).toBeTruthy();
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    expect(s.forgetWriting).toHaveBeenCalledWith("c3", 3);
+    expect((await within(page).findByRole("status")).textContent).toBe(labels.memoryForgotten);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Arca suggested this wording/ })).toBeNull(), { timeout: 5000 });
+    // The person's own words keep their group untouched.
+    expect(screen.getByRole("button", { name: /Hana Kim prefers evening calls/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Ship the pilot on Friday/ })).toBeTruthy();
   });
 

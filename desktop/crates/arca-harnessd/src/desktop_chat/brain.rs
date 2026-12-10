@@ -1018,20 +1018,24 @@ TURN>>>"#,
                "durationMs": duration, "tldr": tldr})
     }
 
-    /// The user's own words saved with Remember, newest first. No AI output.
+    /// Explicit Remember saves, newest first, in two groups: the person's own
+    /// words (`writings`, no AI output) and the quotes they saved from an
+    /// assistant reply (`highlights`). Writings keeps its meaning; highlights
+    /// never duplicate an owner-authored save.
     pub fn writings_json(&self) -> std::result::Result<Value, BrainError> {
-        let rows: Vec<Value> = self
-            .store
-            .claims_by_predicate(ClaimPredicate::Note)?
-            .iter()
-            .filter(|c| {
-                c.value
-                    .as_ref()
-                    .is_some_and(|v| v["verifiedAuthor"] == "user")
-            })
-            .map(|c| self.claim_json(c))
-            .collect();
-        Ok(json!({"writings": rows}))
+        let notes = self.store.claims_by_predicate(ClaimPredicate::Note)?;
+        let group = |author: &str| -> std::result::Result<Vec<Value>, BrainError> {
+            Ok(notes
+                .iter()
+                .filter(|c| {
+                    c.value
+                        .as_ref()
+                        .is_some_and(|v| v["verifiedAuthor"] == author)
+                })
+                .map(|c| self.claim_json(c))
+                .collect())
+        };
+        Ok(json!({"writings": group("user")?, "highlights": group("assistant")?}))
     }
 
     /// Forget one saved writing: revoke the claim's dedicated highlight
@@ -2420,6 +2424,43 @@ mod tests {
         let rows = writings["writings"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["value"], "My own plan for the launch");
+    }
+
+    #[test]
+    fn an_assistant_quote_is_saved_findable_and_forgettable() {
+        let m = memory();
+        let mut mine = highlight("remember", "w-1", "My own plan for the launch");
+        mine.target.author = Some("user".into());
+        done(m.gesture(&mine).unwrap());
+        let mut theirs = highlight("remember", "w-2", "Arca suggested this wording");
+        theirs.target.author = Some("assistant".into());
+        let saved = done(m.gesture(&theirs).unwrap());
+        let claim = saved["memoryRef"].as_str().unwrap().to_owned();
+        // Findable: the saved highlight group holds it, Writings does not, and search finds it.
+        let writings = m.writings_json().unwrap();
+        let rows = writings["writings"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "owner-authored saves stay in Writings only");
+        assert_eq!(rows[0]["value"], "My own plan for the launch");
+        let highlights = writings["highlights"].as_array().unwrap();
+        assert_eq!(highlights.len(), 1);
+        assert_eq!(highlights[0]["id"], claim);
+        assert_eq!(highlights[0]["value"], "Arca suggested this wording");
+        assert_eq!(
+            m.search_json("suggested").unwrap()["claims"][0]["value"],
+            "Arca suggested this wording"
+        );
+        // Forgettable: the same bounded forget applies, and Writings keeps its row.
+        let revision = m.store.get_claim(&claim).unwrap().recorded_from;
+        m.forget_writing(&claim, revision).unwrap();
+        let writings = m.writings_json().unwrap();
+        assert_eq!(writings["highlights"].as_array().unwrap().len(), 0);
+        assert_eq!(writings["writings"].as_array().unwrap().len(), 1);
+        assert!(
+            m.search_json("suggested").unwrap()["claims"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

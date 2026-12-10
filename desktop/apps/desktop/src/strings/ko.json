@@ -2231,5 +2231,6 @@
   "meetingDueCorrected": "직접 수정했어요",
   "meetingDueOriginal": "처음 추출한 기한: {date}",
   "meetingDueRemove": "기한 없애기",
-  "meetingDueSaveFailed": "기한을 저장하지 못했어요. 회의를 다시 열고 시도해 주세요."
+  "meetingDueSaveFailed": "기한을 저장하지 못했어요. 회의를 다시 열고 시도해 주세요.",
+  "memorySavedHighlights": "저장한 하이라이트"
 }

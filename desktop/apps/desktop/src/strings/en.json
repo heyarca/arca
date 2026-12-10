@@ -2231,5 +2231,6 @@
   "meetingDueCorrected": "Corrected by you",
   "meetingDueOriginal": "Originally extracted: {date}",
   "meetingDueRemove": "Remove due date",
-  "meetingDueSaveFailed": "Could not save the due date. Reopen the meeting and try again."
+  "meetingDueSaveFailed": "Could not save the due date. Reopen the meeting and try again.",
+  "memorySavedHighlights": "Saved highlights"
 }
