@@ -80,6 +80,8 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "import.wav"
                     | "library-upload.part"
                     | "draft.json"
+                    | "note-correction.json"
+                    | "participants-user.json"
             ) || speakers::is_work_file(name)
                 || [
                     "meeting",
@@ -87,6 +89,8 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     "share",
                     "meeting-conversation",
                     "draft",
+                    "note-correction",
+                    "participants-user",
                 ]
                 .iter()
                 .any(|stem| temp_for(name, stem)))
