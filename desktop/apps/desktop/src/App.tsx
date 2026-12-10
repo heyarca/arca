@@ -458,7 +458,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} initialNoteId={props.memoryNoteId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
-              onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
+              onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} onOpenMeeting={props.onOpenLibrary} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
               : place === "connect" ? <Connect data={data} chat={chat} />
                 : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
                   : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}

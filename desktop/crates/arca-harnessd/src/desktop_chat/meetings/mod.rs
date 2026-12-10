@@ -331,6 +331,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
+    let share = share::Share::for_owner(&chat.owner);
     let app = Arc::new(Meetings {
         chat,
         dir,
@@ -343,7 +344,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
         live: Default::default(),
-        share: share::Share::composio(),
+        share,
         drawing: Default::default(),
         model_call: Default::default(),
         capture_recorder: Default::default(),
@@ -457,7 +458,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/sharing",
             get(share::get_settings).post(share::set_settings),
         )
-        .route("/v3/meetings/sharing/adopt", post(share::adopt))
+        .route("/v3/meetings/sharing/connect", post(share::connect))
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route(
             "/v3/meetings/{id}/share",

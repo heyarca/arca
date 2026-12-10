@@ -1,6 +1,6 @@
 // Visual proof for Memory → Library → Recordings: the shared resizable split, a meeting note with
 // a table (theme ink, no fade) and its diagram, and the PDF attachment chip and preview. Synthetic
-// data only. Params: theme=light|dark, wiki, lang=en|ko, audio (synthetic PCM playback). The page prints the PDF
+// data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect, audio (synthetic PCM playback). The page prints the PDF
 // through window.arcaPrintPdf when the capture script exposes it (Chromium's printToPDF, as Electron).
 import { createRoot } from "react-dom/client";
 import type { DiagramSpec, LocalDetail, LocalMeeting, LocalMeetings, MeetingSharing } from "../src/data/localMeetings";
@@ -28,7 +28,14 @@ const meeting: LocalMeeting = {
   segments: [{ startMs: 0, endMs: 4000, text: "Synthetic transcript line.", channel: null }],
   notes: {
     title: "UK AX partnership — meeting log",
-    tldr: "Adam introduced five London small businesses that could use AI operations help. The first meeting should establish where work or money is being lost, what the owner would change, and what evidence would justify a pilot. No client has committed to a pilot or a fee.",
+    tldr: params.has("bullets") ? [
+      "Adam will introduce five London small businesses that could use AI operations help.",
+      "Each first meeting checks where work or money is being lost and what the owner would change.",
+      "A short diagnosis for each prospect comes before any proposal.",
+      "Minsung sends the five diagnoses by Friday; Adam reviews them and contacts the first owner.",
+      "No client has committed to a pilot or a fee yet.",
+      "Estimated savings stay marked as hypotheses until a pilot is agreed.",
+    ].map((line) => "- " + line).join("\n") : "Adam introduced five London small businesses that could use AI operations help. The first meeting should establish where work or money is being lost, what the owner would change, and what evidence would justify a pilot. No client has committed to a pilot or a fee.",
     decisions: ["Start with a short diagnosis for each prospect before any proposal.", "Adam makes the introductions; Minsung prepares the material."],
     promises: [
       { who: "Minsung", what: "Send Adam a short diagnosis for each of the five prospects", due: "2026-12-04", segment: 0, beneficiary: "Adam" },
@@ -55,7 +62,9 @@ const diagram: DiagramSpec = {
 const audio = params.has("audio") ? recordingAudioFixture(at) : null;
 const rows: (LocalMeeting & { fixtureTitle?: string })[] = audio?.rows ?? [meeting, ...["Meeting recording", "Recording Dec 2, 14:18", "하루 정리 · 12월 1일", "12월 1일 AX 운영·가격 논의"].map((title, i) => ({ ...meeting, id: "r" + i, createdAt: at - (i + 1) * 3_600_000, notes: { ...meeting.notes!, title } }))];
 const share: MeetingSharing = {
-  state: async () => ({ shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true }),
+  state: async () => params.get("share") === "connect" ? { shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: false, slack: false }
+    : { shared: null, recipients: ["me@example.com"], slackChannel: "U0SELF", autoSend: true, gmail: true, slack: true },
+  connect: async () => ({ url: "https://connect.example/gmail" }),
   approve: async () => { throw new Error("fixture: nothing is sent"); },
   settings: async () => ({ autoSend: true, recipients: "me", slackChannel: null }),
   setSettings: async (s) => s, slack: async () => ({ connected: true, me: "U0SELF", channels: [] }),

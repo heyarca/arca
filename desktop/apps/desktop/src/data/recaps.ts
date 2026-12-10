@@ -253,7 +253,8 @@ export function useRecaps(data: DesktopData, lang: Language, onNotify?: (doc: Re
     writeSet(SEEN_KEY, next);
     return next;
   }), []);
-  const unseen = useMemo(() => docs.filter((d) => !seen.has(d.id)), [docs, seen]);
+  // Only the latest recap of each kind can be opened (docs are newest first), so only those count as unread.
+  const unseen = useMemo(() => docs.filter((d, i) => !seen.has(d.id) && docs.findIndex((o) => o.kind === d.kind) === i), [docs, seen]);
   return { docs, unseen, seen, markSeen, fresh, dismissFresh: () => setFresh(null), enabled: Boolean(api) };
 }
 

@@ -22,6 +22,10 @@ export type Todo = {
   /** Who the promise is for; null for Arca's asks and to-dos typed here. */
   person: string | null;
   threadId: string | null;
+  /** The local meeting the promise was made in; its notes page is the backlink. */
+  meetingId: string | null;
+  /** Where it was said (meeting, email, chat…); null for to-dos typed here. */
+  channel: string | null;
   sourceTitle: string | null;
   quote: string | null;
   capturedAt: number | null;
@@ -31,9 +35,8 @@ export type Todo = {
   /** A to-do typed here, so its row can offer discard. */
   manual: boolean;
 };
-
-export type TodoGroup = "overdue" | "today" | "week" | "later" | "snoozed";
-export const GROUPS: readonly TodoGroup[] = ["overdue", "today", "week", "later", "snoozed"];
+export type TodoGroup = "overdue" | "today" | "week" | "later" | "snoozed" | "arca";
+export const GROUPS: readonly TodoGroup[] = ["overdue", "today", "week", "later", "snoozed", "arca"];
 
 /** A to-do this screen wrote that ended as done, so it can be reopened. */
 export type CompletedTodo = { id: string; title: string; closedAt: number };
@@ -90,7 +93,8 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
       todos.push({
         key: `p:${p.id}`, kind: "promise", id: p.id, title: p.action, dueDay: dueDayOf(p), dueAt: p.dueAt,
         overdue: isOverdue(p, now), person: mine ? null : entityName(index, p.beneficiaryId),
-        threadId: p.source?.threadId ?? null, sourceTitle: p.source?.title ?? null, quote: p.source?.quote ?? null,
+        threadId: p.source?.threadId ?? null, meetingId: p.source?.meetingId ?? null, channel: p.source?.channel ?? null,
+        sourceTitle: p.source?.title ?? null, quote: p.source?.quote ?? null,
         capturedAt: p.source?.occurredAt ?? null, snoozeUntil: p.status === "snoozed" ? p.snoozeUntil ?? null : null, note: null,
         manual: p.todo === true,
       });
@@ -101,8 +105,7 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
     const key = `a:${ask.id}`;
     todos.push({
       key, kind: "ask", id: ask.id, title: ask.action, dueDay: ask.dueLocalDate, dueAt: null, overdue: ask.overdue, person: null,
-      threadId: ask.threadId, sourceTitle: null, quote: ask.quote || null, capturedAt: ask.createdAt, snoozeUntil: localSnooze[key] ?? null, note: null,
-      manual: false,
+      threadId: ask.threadId, meetingId: null, channel: "chat", sourceTitle: null, quote: ask.quote || null, capturedAt: ask.createdAt, snoozeUntil: localSnooze[key] ?? null, note: null, manual: false,
     });
   }
   for (const item of runs) {
@@ -110,7 +113,7 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
     const key = `r:${item.run.runId}`;
     todos.push({
       key, kind: "run", id: item.run.runId, title: runTitle?.(item) ?? item.title ?? item.run.runId, dueDay: null, dueAt: null,
-      overdue: false, person: null, threadId: item.run.threadId, sourceTitle: null, quote: null,
+      overdue: false, person: null, threadId: item.run.threadId, meetingId: null, channel: null, sourceTitle: null, quote: null,
       capturedAt: Date.parse(item.run.updatedAt) || null, snoozeUntil: localSnooze[key] ?? null,
       note: runNote?.(item.run.state) ?? null, manual: false,
     });
@@ -120,6 +123,8 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
 
 export function groupOf(todo: Todo, now: Date): TodoGroup {
   if (todo.snoozeUntil !== null && todo.snoozeUntil > now.getTime()) return "snoozed";
+  // Arca's own tracked asks ("Ask what's on your plate…") are its work, not the person's list.
+  if (todo.kind === "ask") return "arca";
   const today = localDay(now);
   if (todo.overdue || (todo.dueDay !== null && todo.dueDay < today)) return "overdue";
   if (todo.dueDay === today) return "today";
@@ -132,7 +137,7 @@ export function groupOf(todo: Todo, now: Date): TodoGroup {
 const sortKey = (todo: Todo) => todo.dueAt ?? (todo.dueDay ? dayDate(todo.dueDay).getTime() + DAY - 1 : Infinity);
 
 export function groupTodos(todos: Todo[], now: Date): Record<TodoGroup, Todo[]> {
-  const out: Record<TodoGroup, Todo[]> = { overdue: [], today: [], week: [], later: [], snoozed: [] };
+  const out: Record<TodoGroup, Todo[]> = { overdue: [], today: [], week: [], later: [], snoozed: [], arca: [] };
   for (const todo of todos) out[groupOf(todo, now)].push(todo);
   for (const group of GROUPS) {
     out[group].sort((a, b) => sortKey(a) - sortKey(b) || (b.capturedAt ?? 0) - (a.capturedAt ?? 0) || a.title.localeCompare(b.title));

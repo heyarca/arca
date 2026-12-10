@@ -35,10 +35,12 @@ describe("grouping to-dos", () => {
     ]) });
     const groups = groupTodos(todos, now);
     const ids = (g: keyof typeof groups) => groups[g].map((t) => t.id);
-    expect(ids("overdue")).toEqual(["late-instant", "a-late"]);
+    expect(ids("overdue")).toEqual(["late-instant"]);
     expect(ids("today")).toEqual(["today", "fresh"]);
     expect(ids("week")).toEqual(["friday", "sunday"]);
-    expect(ids("later")).toEqual(["monday", "a-next-week", "stale"]);
+    expect(ids("later")).toEqual(["monday", "stale"]);
+    // Arca's own asks never sit in the person's dated groups.
+    expect(ids("arca").sort()).toEqual(["a-late", "a-next-week"]);
     expect(ids("snoozed")).toEqual(["snoozed"]);
     // What others owe me and finished promises never show up as my to-dos.
     expect(todos.map((t) => t.id)).not.toContain("theirs");

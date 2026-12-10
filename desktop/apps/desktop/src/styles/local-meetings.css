@@ -230,3 +230,11 @@
 
 .meeting-document .meeting-promise-actions { display: inline-flex; align-items: center; gap: .35rem; }
 .meeting-document .meeting-calendar-link { color: var(--mute); margin-inline-start: .65rem; font-size: .8rem; }
+
+.meeting-model { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); }
+.meeting-model .provider-logo { flex: none; }
+.meeting-summary-list { font: 400 16px/24px var(--font); }
+.meeting-summary-structured { font: 400 16px/24px var(--font); }
+.meeting-summary-structured[data-clamped="true"] { max-height: 20em; overflow: hidden; }
+.meeting-summary-more { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: 600 14px/20px var(--font); cursor: pointer; }
+.meeting-summary-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }

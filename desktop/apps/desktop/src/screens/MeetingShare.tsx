@@ -40,6 +40,13 @@ const en = {
   pdfAttachedEmail: "Attached to each email.",
   pdfSentWith: "Sent with {name}",
   close: "Close",
+  connect: "Connect",
+  connectGmail: "Connect Gmail",
+  connectSlack: "Connect Slack",
+  connectWaiting: "Finish connecting in your browser, then come back here.",
+  connectFailed: "Couldn't start connecting. Check your connection and try again.",
+  retry: "Retry",
+  signInToConnect: "Sign in to Arca to connect Gmail or Slack here.",
 };
 const ko: typeof en = {
   needsCheck: "확인 필요",
@@ -61,6 +68,13 @@ const ko: typeof en = {
   pdfAttachedEmail: "이메일마다 첨부돼요.",
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
+  connect: "연결하기",
+  connectGmail: "Gmail 연결하기",
+  connectSlack: "Slack 연결하기",
+  connectWaiting: "브라우저에서 연결을 마친 뒤 여기로 돌아오세요.",
+  connectFailed: "연결을 시작하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.",
+  retry: "다시 시도",
+  signInToConnect: "Arca에 로그인하면 여기서 Gmail이나 Slack을 연결할 수 있어요.",
 };
 const copy = { en, ko } satisfies Record<Language, typeof en>;
 
@@ -68,6 +82,8 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 type CardState = ShareState & {
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: { sharedAt: string; sharedTo: string | null } | null;
+  /** False for the signed-out Mac user: only a signed-in account can start a connection here. */
+  canConnect?: boolean;
 };
 type Approval = ShareApproval & { resendUnknown?: true };
 type Words = typeof en;
@@ -154,7 +170,7 @@ function SlackPicker({ targets, value, onChange, label, none }: {
   );
 }
 
-export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf }) {
+export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf; openLink?: (url: string) => Promise<void> }) {
   const { t, lang } = useLanguage();
   const words = copy[lang];
   const notes = meeting.notes;
@@ -172,24 +188,53 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** The app being connected in the browser (the card waits for that one), and the one that could not be started. */
+  const [connecting, setConnecting] = useState<"GMAIL" | "SLACK" | null>(null);
+  const [connectFailed, setConnectFailed] = useState<"GMAIL" | "SLACK" | null>(null);
+  /** Bumped when the window regains focus after connecting, so the card reads its state again. */
+  const [reload, setReload] = useState(0);
+  /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
+  const offered = useRef(new Set<string>());
+  const slackOffered = useRef(false);
+  /** Replies apply in the order their reads started: a reply older than one already shown is dropped,
+   *  but a slow reply is never dropped just because a newer read is still on its way. */
+  const readsStarted = useRef(0);
+  const shownRead = useRef(0);
   const read = useCallback(async () => {
+    const ticket = ++readsStarted.current;
     try {
       const next: CardState = await api.state(meeting.id);
+      if (ticket < shownRead.current) return undefined;
+      shownRead.current = ticket;
       setState(next);
       setLoadFailed(false);
+      // The shown read (not whichever effect started it) offers its new recipients and Slack default, in the same render.
+      const added = next.recipients.filter((r) => !offered.current.has(r.toLowerCase()));
+      for (const r of next.recipients) offered.current.add(r.toLowerCase());
+      if (added.length) setRecipients((list) => [...list, ...added.filter((r) => !list.some((x) => x.toLowerCase() === r.toLowerCase()))]);
+      if (next.slack && !slackOffered.current) { slackOffered.current = true; setSlack((current) => current ?? next.slackChannel); }
       return next;
-    } catch { setLoadFailed(true); return undefined; }
+    } catch { if (ticket >= shownRead.current) setLoadFailed(true); return undefined; }
   }, [api, meeting.id]);
+  useEffect(() => { void read(); }, [read, reload]);
+  const slackLinked = state?.slack ?? false;
   useEffect(() => {
+    if (!slackLinked) return;
     let active = true;
-    void read().then((next) => {
-      if (!active || !next) return;
-      setRecipients(next.recipients);
-      setSlack(next.slackChannel);
-      if (next.slack) api.slack().then((value) => { if (active) setTargets(value); }, () => {});
-    });
+    api.slack().then((value) => { if (active) setTargets(value); }, () => {});
     return () => { active = false; };
-  }, [api, read]);
+  }, [api, slackLinked]);
+  // After the browser step, read the card again on focus and every 3 s for up to 2 minutes,
+  // since the link may turn ACTIVE a moment after the person comes back.
+  useEffect(() => {
+    if (!connecting) return;
+    const again = () => setReload((n) => n + 1);
+    window.addEventListener("focus", again);
+    let tries = 0;
+    const timer = setInterval(() => { if (++tries > 40) clearInterval(timer); else again(); }, 3000);
+    return () => { window.removeEventListener("focus", again); clearInterval(timer); };
+  }, [connecting]);
+  useEffect(() => { if (state && connecting && state[connecting === "GMAIL" ? "gmail" : "slack"]) setConnecting(null); }, [state, connecting]);
   const shared = state?.shared ?? null;
   const deliveries = shared ? [...shared.emails, ...(shared.slack ? [shared.slack] : [])] : [];
   const sending = deliveries.some(pending);
@@ -209,6 +254,23 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
       )}
     </div>
   );
+  /** Connects one app for this account: the server (through the daemon) starts it, the browser finishes it. */
+  async function connect(toolkit: "GMAIL" | "SLACK") {
+    setConnecting(null); setConnectFailed(null);
+    // No fallback to Settings: the Mac's own local links must never stand in for this account's.
+    try {
+      if (!api.connect || !openLink) throw new Error("connecting is not available");
+      await openLink((await api.connect(toolkit)).url);
+      setConnecting(toolkit);
+    } catch { setConnectFailed(toolkit); }
+  }
+  const connectError = connectFailed && (
+    <p role="alert" className="meeting-share-hint">{words.connectFailed} <button type="button" className="text-button" onClick={() => void connect(connectFailed)}>{words.retry}</button></p>
+  );
+  const connectButtons = (primary: boolean) => (<>
+    <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
+    <button type="button" className="button" onClick={() => void connect("SLACK")}>{words.connectSlack}</button>
+  </>);
   if (!notes) return null;
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
   if (state.elsewhere && !shared) {
@@ -221,7 +283,20 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
     );
   }
   if (!state.gmail && !state.slack && !shared) {
-    return <section className="swiftLib-card meeting-share"><p className="meeting-share-hint">{t("meetingShareConnect")}</p>{pdfBlock(null)}</section>;
+    return (
+      <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
+        <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
+        {state.canConnect === false ? (
+          <p className="meeting-share-hint">{words.signInToConnect}</p>
+        ) : (<>
+          <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
+          <div className="meeting-share-actions">{connectButtons(true)}</div>
+        </>)}
+        {connecting && <p role="status" className="meeting-share-hint">{words.connectWaiting}</p>}
+        {connectError}
+        {pdfBlock(null)}
+      </section>
+    );
   }
 
   function add(raw: string) {
@@ -244,6 +319,8 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
     setPreviewing(false);
     try {
       const next = await api.approve(meeting.id, body);
+      // Reads started before the approval must not replace the receipt.
+      shownRead.current = ++readsStarted.current;
       setState((previous) => previous && { ...previous, shared: next });
     } catch {
       setFailed(true);
@@ -356,10 +433,11 @@ export function MeetingShareCard({ api, meeting, pdf }: { api: MeetingSharing; m
             </div>
           )}
         </div>
-      ) : <p className="meeting-share-hint">{t("meetingShareConnectGmail")}</p>}
+      ) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : <p className="meeting-share-hint">{t("meetingShareConnectSlack")}</p>}
+        : null) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
+      {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}
@@ -382,19 +460,9 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
     setFailed(false);
     try { setValue(await api.setSettings(next)); } catch { setFailed(true); }
   }
-  async function adopt() {
-    setFailed(false);
-    try { await api.adopt?.(); setValue(await api.settings()); } catch { setFailed(true); }
-  }
   if (!value) return failed ? <p role="alert">{t("meetingLoadError")}</p> : null;
   return (
     <div className="meeting-setting meeting-share-settings">
-      {value.adoptableConnections?.length ? <section aria-labelledby="meeting-share-adopt">
-        <h4 id="meeting-share-adopt" className="sr-only">{t("meetingShareAdoptPrompt")}</h4>
-        <p>{t("meetingShareAdoptPrompt")}</p>
-        <small>{new Intl.ListFormat(undefined, { type: "conjunction" }).format(value.adoptableConnections)}</small>
-        <button type="button" onClick={() => void adopt()}>{t("meetingShareAdopt")}</button>
-      </section> : null}
       <label>
         <input type="checkbox" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />{" "}
         {t("meetingShareAuto")}
