@@ -85,6 +85,22 @@ describe("saving a finished reply to My Notes", () => {
     expect(notes.size).toBe(1);
   });
 
+  it("opens Memory's own entry from the sidebar after opening a saved reply", async () => {
+    const { api, notes } = notesApi();
+    await openChat(fixtureData({ listChatThreads: async () => [thread()], readChatThread: async () => structuredClone(thread()), myNotes: api }));
+    const group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    fireEvent.click(await within(group).findByRole("button", { name: labels.noteOpenInMemoryTitle }));
+    await screen.findByRole("textbox", { name: labels.memoryMyNote });
+    // The note is deleted meanwhile; the Memory button must not try to reopen it.
+    notes.clear();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.chat })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.memory })); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(screen.queryByText(labels.noteLoadError)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: labels.memoryMyNote })).toBeNull();
+  });
+
   it("does not open a blank editor when a saved note cannot be read", async () => {
     const { api } = notesApi();
     api.list.mockResolvedValue([]);
