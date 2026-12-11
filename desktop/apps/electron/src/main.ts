@@ -312,7 +312,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
       app.focus({ steal: true });
       focusMainWindow();
     },
-    send: (channel, payload) => toWindow(channel, payload),
+    send: channel => toWindow(channel),
     pref: {
       // Off until the person turns it on; anything unreadable stays off.
       read: () => { try { return readFileSync(join(app.getPath("userData"), "screen-ask"), "utf8") === "on"; } catch { return false; } },
@@ -321,6 +321,8 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
   });
   ipcMain.handle("arca:screen-ask", (event, operation: unknown) => {
     trusted(event);
+    if (operation === "take-captured") return screenAsk!.takeCaptured();
+    if (operation === "take-unavailable") return screenAsk!.takeUnavailable();
     return screenAsk!.handle(operation);
   });
   // The cloud profile reads and saves with the stored device credential; the

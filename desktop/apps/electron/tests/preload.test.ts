@@ -114,6 +114,27 @@ describe("the window.arca preload surface", () => {
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:attention", 3);
   });
 
+  it("drains a screen capture and an unavailable notice that main held before the renderer subscribed", async () => {
+    const capture = { name: "Screen capture.png", bytes: new Uint8Array([1, 2]) };
+    vi.mocked(ipcRenderer.invoke).mockImplementation(async (_channel: string, operation?: unknown) =>
+      operation === "take-captured" ? capture : operation === "take-unavailable" ? true : null);
+    const screenAsk = exposed.api!.screenAsk as {
+      onCaptured(listener: (value: typeof capture) => void): () => void;
+      onUnavailable(listener: () => void): () => void;
+    };
+    const captured = vi.fn();
+    const unavailable = vi.fn();
+    const stopCaptured = screenAsk.onCaptured(captured);
+    const stopUnavailable = screenAsk.onUnavailable(unavailable);
+    await vi.waitFor(() => expect(captured).toHaveBeenCalledExactlyOnceWith(capture));
+    await vi.waitFor(() => expect(unavailable).toHaveBeenCalledOnce());
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:screen-ask", "take-captured");
+    expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith("arca:screen-ask", "take-unavailable");
+    stopCaptured(); stopUnavailable();
+    vi.mocked(ipcRenderer.invoke).mockReset();
+    vi.mocked(ipcRenderer.invoke).mockImplementation(async () => ({ status: "ok", data: null }));
+  });
+
   it("routes browserOpenUrl through the arca:browser-open channel", () => {
     void (exposed.api!.browserOpenUrl as (url: string) => Promise<unknown>)("https://example.test/");
     expect(vi.mocked(ipcRenderer.invoke)).toHaveBeenCalledWith(

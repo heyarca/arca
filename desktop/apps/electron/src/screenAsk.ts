@@ -31,8 +31,8 @@ export interface ScreenAskDeps {
   capturer: { getSources(options: { types: ["screen"]; thumbnailSize: { width: number; height: number } }): Promise<ScreenAskSource[]> };
   permission(): boolean;
   openPermissionSettings(): Promise<void> | void;
-  /// Delivers a channel payload to the renderer once it can receive it.
-  send(channel: string, payload?: unknown): void;
+  /// Tells the renderer a result is waiting; it takes it with take-captured / take-unavailable.
+  send(channel: string): void;
   /// Brings Arca forward; called only after the capture (or its failure).
   present(): void;
   /// The persisted product setting ("the shortcut is enabled"), owned by the shell.
@@ -47,10 +47,16 @@ export type ScreenAskStatus = {
   accelerator: string;
 };
 
+export type ScreenAskCapture = { name: string; bytes: Uint8Array };
+
 export function createScreenAsk(deps: ScreenAskDeps) {
   let enabled = deps.pref.read();
   let live = false;
   let capturing = false;
+  // The renderer may not listen yet (the shortcut just created the window), so
+  // the last result waits here until the renderer takes it.
+  let heldCapture: ScreenAskCapture | null = null;
+  let heldUnavailable = false;
 
   const status = (): ScreenAskStatus => ({
     enabled,
@@ -69,9 +75,12 @@ export function createScreenAsk(deps: ScreenAskDeps) {
   function deactivate(): void {
     if (live) deps.shortcut.unregister(SCREEN_ASK_ACCELERATOR);
     live = false;
+    heldCapture = null;
+    heldUnavailable = false;
   }
 
   function unavailable(): void {
+    heldUnavailable = true;
     deps.present();
     deps.send(SCREEN_ASK_UNAVAILABLE);
   }
@@ -94,8 +103,9 @@ export function createScreenAsk(deps: ScreenAskDeps) {
       const png = pickSource(sources, String(display.id))?.thumbnail.toPNG();
       if (!png?.length) { unavailable(); return; }
       // Arca comes forward only after the selected display has been captured.
+      heldCapture = { name: CAPTURE_NAME, bytes: new Uint8Array(png) };
       deps.present();
-      deps.send(SCREEN_ASK_CAPTURED, { name: CAPTURE_NAME, bytes: new Uint8Array(png) });
+      deps.send(SCREEN_ASK_CAPTURED);
     } catch {
       if (live) unavailable();
     } finally {
@@ -129,6 +139,18 @@ export function createScreenAsk(deps: ScreenAskDeps) {
         return status();
       }
       throw new Error("Unknown screen-ask operation");
+    },
+    /// The capture waiting for the renderer, handed over once.
+    takeCaptured(): ScreenAskCapture | null {
+      const capture = heldCapture;
+      heldCapture = null;
+      return capture;
+    },
+    /// Whether an unavailable notice is waiting for the renderer, handed over once.
+    takeUnavailable(): boolean {
+      const held = heldUnavailable;
+      heldUnavailable = false;
+      return held;
     },
     stop(): void { deactivate(); },
   };

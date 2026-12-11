@@ -152,20 +152,28 @@ contextBridge.exposeInMainWorld(
       enable: () => ipcRenderer.invoke("arca:screen-ask", "enable"),
       disable: () => ipcRenderer.invoke("arca:screen-ask", "disable"),
       openPermissionSettings: () => ipcRenderer.invoke("arca:screen-ask", "permission-settings"),
+      // Like onOpenMeeting: main holds the result, and a subscribe also drains
+      // one that arrived before React mounted.
       onCaptured: listener => {
-        const forward = (_event: IpcRendererEvent, capture: unknown) => {
-          if (capture === null || typeof capture !== "object" || !("name" in capture) || !("bytes" in capture)) return;
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:screen-ask", "take-captured").then((capture: unknown) => {
+          if (!active || capture === null || typeof capture !== "object" || !("name" in capture) || !("bytes" in capture)) return;
           if (typeof capture.name === "string" && capture.bytes instanceof Uint8Array) {
             listener({ name: capture.name, bytes: Uint8Array.from(capture.bytes) });
           }
-        };
+        }); };
         ipcRenderer.on("arca:screen-ask:captured", forward);
-        return () => ipcRenderer.removeListener("arca:screen-ask:captured", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:screen-ask:captured", forward); };
       },
       onUnavailable: listener => {
-        const forward = (): void => listener();
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:screen-ask", "take-unavailable").then((held: unknown) => {
+          if (active && held === true) listener();
+        }); };
         ipcRenderer.on("arca:screen-ask:unavailable", forward);
-        return () => ipcRenderer.removeListener("arca:screen-ask:unavailable", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:screen-ask:unavailable", forward); };
       },
     },
   } satisfies ArcaBridge,

@@ -33,7 +33,7 @@ function fixture({ permission = true, registers = true, pref = false, sources }:
     capturer: { getSources: vi.fn(async () => sources ?? [source("2"), source("1")]) },
     permission: () => permission,
     openPermissionSettings: vi.fn(async () => { events.push("permission-settings"); }),
-    send: vi.fn((channel: string, sent?: unknown) => { events.push(`send:${channel}`); payload = sent; }),
+    send: vi.fn((channel: string, ...sent: unknown[]) => { events.push(`send:${channel}`); payload = sent[0]; }),
     present: vi.fn(() => { events.push("present"); }),
     pref: {
       read: () => prefValue,
@@ -115,7 +115,37 @@ describe("screen ask", () => {
     expect(env.events.indexOf("present")).toBeLessThan(env.events.indexOf("send:arca:screen-ask:captured"));
     const [options] = vi.mocked(env.deps.capturer.getSources).mock.calls[0]!;
     expect(options).toEqual({ types: ["screen"], thumbnailSize: { width: 3200, height: 1800 } });
-    expect(env.payload).toEqual({ name: "Screen capture.png", bytes: new Uint8Array([7, 7, 7]) });
+    expect(env.payload).toBeUndefined();
+    // The renderer takes the held capture once, whenever it starts listening.
+    expect(controller.takeCaptured()).toEqual({ name: "Screen capture.png", bytes: new Uint8Array([7, 7, 7]) });
+    expect(controller.takeCaptured()).toBeNull();
+  });
+
+  it("holds a capture and an unavailable notice for a renderer that is not listening yet", async () => {
+    const env = fixture({ pref: true });
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    env.trigger?.();
+    await vi.waitFor(() => expect(env.events).toContain("send:arca:screen-ask:captured"));
+    const denied = fixture({ pref: true, permission: false });
+    const deniedController = createScreenAsk(denied.deps);
+    deniedController.start();
+    denied.trigger?.();
+    await vi.waitFor(() => expect(denied.events).toContain("send:arca:screen-ask:unavailable"));
+    // Nothing subscribed when the send went out; both results are still there.
+    expect(controller.takeCaptured()?.name).toBe("Screen capture.png");
+    expect(deniedController.takeUnavailable()).toBe(true);
+    expect(deniedController.takeUnavailable()).toBe(false);
+  });
+
+  it("drops a held capture when the shortcut is turned off", async () => {
+    const env = fixture({ pref: true });
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    env.trigger?.();
+    await vi.waitFor(() => expect(env.events).toContain("send:arca:screen-ask:captured"));
+    await controller.handle("disable");
+    expect(controller.takeCaptured()).toBeNull();
   });
 
   it("a denied permission is an unavailable notice, never an image", async () => {
