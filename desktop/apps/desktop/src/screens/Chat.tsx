@@ -147,12 +147,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
   const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
   // Restore the thread's mode as soon as its message preview is visible. An explicit
-  // composer choice applies to this draft only and survives a late detail response.
+  // composer choice applies to this conversation only (a new chat: its project, whichever
+  // folder or worktree it runs in) and survives a late detail response.
+  const planScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId])]);
   const [planChoice, setPlanChoice] = useState<{ scope: string; enabled: boolean } | null>(null);
   const recordedMode = (chat.detail?.id === chat.selectedId ? chat.detail : selected)?.interactionMode;
-  const planMode = planChoice?.scope === draftScope ? planChoice.enabled : recordedMode === "plan";
-  const togglePlanMode = () => setPlanChoice({ scope: draftScope, enabled: !planMode });
-  useEffect(() => { setPlanChoice(choice => choice?.scope === draftScope ? choice : null); }, [draftScope]);
+  const planMode = planChoice?.scope === planScope ? planChoice.enabled : recordedMode === "plan";
+  const togglePlanMode = () => setPlanChoice({ scope: planScope, enabled: !planMode });
+  useEffect(() => { setPlanChoice(choice => choice?.scope === planScope ? choice : null); }, [planScope]);
   // `/clear`: the next message starts a fresh agent session without the earlier conversation.
   const [freshNext, setFreshNext] = useState(false);
   const turnSelection = (): ChatSelection => ({ ...selection, interactionMode: planMode ? "plan" : "default", ...(freshNext ? { freshContext: true } : {}), ...(isMain ? { captain: true } : {}) });
