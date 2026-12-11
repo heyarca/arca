@@ -17,6 +17,11 @@ function failureCopy(error: unknown): StringKey {
   }
 }
 
+/** Open and snoozed promises are still owed, so their deadline can be corrected; closed ones keep theirs. */
+export function dueEditable(head: PromiseStateHead | undefined): head is PromiseStateHead {
+  return head?.status === "open" || head?.status === "snoozed";
+}
+
 /** The due date a receipted promise is tracked against: the ledger, not the note. */
 export function effectiveDue(promiseStates: LocalDetail["promiseStates"], receipt: string | null | undefined) {
   const head = receipt ? promiseStates?.[receipt] : undefined;
@@ -43,7 +48,7 @@ export function MeetingPromiseDue({ api, detail, receipt }: {
   const [notice, setNotice] = useState<Notice>(null);
   const head: PromiseStateHead | undefined = receipt ? detail.promiseStates?.[receipt] : undefined;
   useEffect(() => { if (open) modal.current?.showModal(); }, [open]);
-  if (!api.editPromiseDue || !receipt || !head || head.status !== "open") return null;
+  if (!api.editPromiseDue || !receipt || !head || !dueEditable(head)) return null;
   const close = () => { modal.current?.close(); };
   async function save(due: string | null) {
     if (!receipt || !head || busy) return;

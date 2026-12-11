@@ -35,7 +35,7 @@ import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingSh
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import { MeetingNoteCorrection } from "../components/MeetingNoteCorrection";
 import { MeetingPeople } from "../components/MeetingPeopleEditor";
-import { MeetingPromiseDue, effectiveDue, withEffectiveDues } from "../components/MeetingPromiseDue";
+import { MeetingPromiseDue, dueEditable, effectiveDue, withEffectiveDues } from "../components/MeetingPromiseDue";
 import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -466,7 +466,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                 {todos.map(({ p, i }) => {
                   const span = m.segments[p.segment];
                   const { head, due: effective } = effectiveDue(value.promiseStates, p.receipt);
-                  const corrected = head?.status === "open" && head.dueLocalDate !== p.due;
+                  const corrected = dueEditable(head) && head.dueLocalDate !== p.due;
                   return (
                     <div key={i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
@@ -494,7 +494,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                           </button>
                         )}
                       </small>
-                      {done && p.receipt && head?.status === "open" && (
+                      {done && p.receipt && dueEditable(head) && (
                         <MeetingPromiseDue api={api} detail={value} receipt={p.receipt} />
                       )}
                       {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} effectiveDue={effective} />}

@@ -104,6 +104,25 @@ it("shares, prints and copies the corrected due date, not the note's extraction"
   expect(copyMarkdownCode.mock.calls[0]![0]).not.toContain("2026-12-04");
 });
 
+it("corrects the due date of a snoozed promise the meeting still lists", async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  const snoozed: LocalDetail = { ...detail, promiseStates: { "p-1": { ...detail.promiseStates!["p-1"]!, status: "snoozed" } } };
+  const api: LocalMeetings = {
+    list: vi.fn().mockResolvedValue({ meetings: [{ id: "m1", createdAt: detail.meeting.createdAt, phase: "complete", title: "Planning", tldr: null, provider: null, model: null }], promises: [] }),
+    detail: vi.fn(async () => snoozed),
+    import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),
+    editPromiseDue: vi.fn(async (_id, input) => ({ ...snoozed.promiseStates!["p-1"]!, seq: input.expectedSeq + 1, dueLocalDate: input.due })),
+  };
+  render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
+  fireEvent.click(await screen.findByRole("button", { name: en.meetingDueEdit }));
+  const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
+  expect(row.querySelector(".meeting-due-corrected")).not.toBeNull();
+  const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
+  fireEvent.change(within(dialog).getByLabelText(en.todoDueLabel), { target: { value: "2026-12-22" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
+  expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: "2026-12-22", expectedSeq: 7 }));
+});
+
 it("does not put a cleared deadline back into a worker or calendar draft", () => {
   const open = vi.fn();
   const openCalendar = vi.fn();
