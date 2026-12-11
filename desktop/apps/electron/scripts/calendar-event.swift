@@ -3,9 +3,12 @@ import Foundation
 
 // How the calendar helper sets a confirmed event's times. No store access here.
 
-/// The civil day `YYYY-MM-DD` as midnight to the next midnight in `calendar`;
-/// nil when it is not a real date.
-func civilDay(_ date: String, in calendar: Calendar) -> (start: Date, end: Date)? {
+/// The civil day `YYYY-MM-DD` (a Gregorian date, whatever calendar the Mac
+/// shows) as midnight to the next midnight in `timeZone`; nil when it is not a
+/// real date.
+func civilDay(_ date: String, in timeZone: TimeZone) -> (start: Date, end: Date)? {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
     let parts = date.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
     guard parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2],
           let start = calendar.date(from: DateComponents(year: year, month: month, day: day)),

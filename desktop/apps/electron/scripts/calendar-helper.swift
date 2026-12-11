@@ -79,7 +79,7 @@ func readRequest() -> WriteRequest {
           let zone = TimeZone(identifier: timeZone),
           let markerUrl = URL(string: marker), markerUrl.scheme != nil
     else { fail(65) }
-    let day = allDay ? civilDay(date, in: Calendar.current) : nil
+    let day = allDay ? civilDay(date, in: Calendar.current.timeZone) : nil
     if allDay && day == nil { fail(65) }
     return WriteRequest(calendarId: calendarId, title: title,
                         start: Date(timeIntervalSince1970: Double(startMs) / 1000),
