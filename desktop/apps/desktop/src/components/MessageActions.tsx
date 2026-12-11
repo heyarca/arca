@@ -42,7 +42,10 @@ export function MessageActions({ text, noteKey, data, onFork, onOpenNote }: {
     try {
       const noteId = await replyNoteId(noteKey);
       // Saved on an earlier visit, or the first reply was lost: keep that note and any edits to it.
-      const saved = await data.myNotes.read(noteId).then(() => true, () => false);
+      const saved = await data.myNotes.read(noteId).then(() => true, (error: unknown) => {
+        if ((error as { code?: unknown } | null)?.code === "notFound") return false;
+        throw error;
+      });
       if (!saved) await data.myNotes.save(noteId, text);
       setSave({ status: "saved", noteId });
     } catch {

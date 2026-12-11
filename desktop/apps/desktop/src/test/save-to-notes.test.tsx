@@ -27,7 +27,7 @@ function notesApi() {
     api: {
       list: vi.fn(async () => [...notes.values()].sort((a, b) => b.updatedAt - a.updatedAt).map(rowOf)),
       search: vi.fn(async (q: string) => [...notes.values()].filter((n) => n.markdown.includes(q)).map(rowOf)),
-      read: vi.fn(async (id: string) => { const n = notes.get(id); if (!n) throw new Error("missing"); return { ...n }; }),
+      read: vi.fn(async (id: string) => { const n = notes.get(id); if (!n) throw { code: "notFound", message: "no such note" }; return { ...n }; }),
       save: vi.fn(async (id: string, markdown: string) => {
         const prev = notes.get(id);
         const n: MyNote = { id, markdown, title: markdown.split("\n")[0]!.replace(/^#+\s*/, ""), preview: "", createdAt: prev?.createdAt ?? Date.now(), updatedAt: Date.now(), sorting: prev?.sorting ?? null };
@@ -122,6 +122,27 @@ describe("saving a finished reply to My Notes", () => {
     expect(notes.get(id!)!.markdown).toBe("Edited in Memory");
   });
 
+  it("never overwrites a saved note when the note cannot be read for another reason", async () => {
+    const { api, notes } = notesApi();
+    const other = { ...thread(), id: "t3-other", title: "Other chat", messages: [{ id: "q9", role: "user" as const, markdown: "hi", createdAt: at }] };
+    await openChat(fixtureData({ listChatThreads: async () => [thread(), other],
+      readChatThread: async (id: string) => structuredClone(id === "t3-other" ? other : thread()), myNotes: api }));
+    let group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    await waitFor(() => expect(within(group).getByRole("status").textContent).toBe(labels.noteSavedToNotes));
+    const [id] = [...notes.keys()];
+    await api.save(id!, "Edited in Memory");
+    fireEvent.click(await screen.findByRole("button", { name: "Other chat" }));
+    await screen.findByText("hi");
+    fireEvent.click(await screen.findByRole("button", { name: "Launch plan" }));
+    await waitFor(async () => expect((await screen.findAllByRole("group", { name: labels.messageActions })).length).toBe(2));
+    api.read.mockRejectedValueOnce({ code: "unavailable", message: "" });
+    group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    expect((await within(group).findByRole("alert")).textContent).toBe(labels.noteSaveToNotesFailed);
+    expect(notes.get(id!)!.markdown).toBe("Edited in Memory");
+  });
+
   it("saves the reply as shown, without Arca's hidden choice block", async () => {
     const { api } = notesApi();
     const fence = "`".repeat(3);
@@ -138,11 +159,12 @@ describe("saving a finished reply to My Notes", () => {
   it("does not open a blank editor when a saved note cannot be read", async () => {
     const { api } = notesApi();
     api.list.mockResolvedValue([]);
-    api.read.mockRejectedValue(new Error("daemon unavailable"));
     await openChat(fixtureData({ listChatThreads: async () => [thread()], readChatThread: async () => structuredClone(thread()), myNotes: api }));
     const group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
     fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
-    fireEvent.click(await within(group).findByRole("button", { name: labels.noteOpenInMemoryTitle }));
+    const open = await within(group).findByRole("button", { name: labels.noteOpenInMemoryTitle });
+    api.read.mockRejectedValue(new Error("daemon unavailable"));
+    fireEvent.click(open);
     expect(await screen.findByText(labels.noteLoadError)).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: labels.memoryMyNote })).toBeNull();
     expect(api.settle).not.toHaveBeenCalled();
