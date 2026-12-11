@@ -40,6 +40,7 @@ function calendarApi(overrides: Partial<CalendarEventApi> = {}, outcomes: Calend
 }
 
 const promiseA = "arca:meeting-calendar:" + JSON.stringify(["synthetic-organization:synthetic-user", "sample-meeting", "receipt-1"]);
+const promiseD = "arca:meeting-calendar:" + JSON.stringify(["synthetic-organization:synthetic-user", "sample-meeting", 3]);
 
 async function openFirstPromise() {
   fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
@@ -201,6 +202,46 @@ it("shows a promise's event a lost reply already saved instead of offering anoth
   await dialog.findByText(new RegExp(en.calendarDraftDuplicate.replace("{calendar}", "Work")));
   expect(readCalendarReceipt(promiseA)).toEqual({ eventId: "event-9", calendarId: "cal-work" });
   expect(created).toEqual([]);
+});
+
+it("takes focus, keeps Tab inside, closes on Escape and returns focus to the opener", async () => {
+  const { api } = calendarApi();
+  promiseScreen(api);
+  const opener = (await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!;
+  opener.focus();
+  fireEvent.click(opener);
+  const dialogEl = await screen.findByRole("dialog", { name: en.calendarDraftTitle });
+  expect(dialogEl.contains(document.activeElement)).toBe(true);
+  await within(dialogEl).findByLabelText(en.calendarDraftStart);
+  const close = within(dialogEl).getByRole("button", { name: en.closeSheet });
+  fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey: true });
+  const last = document.activeElement;
+  expect(dialogEl.contains(last)).toBe(true);
+  fireEvent.keyDown(last!, { key: "Tab" });
+  expect(document.activeElement).toBe(close);
+  // Escape where focus is closes the form and hands focus back.
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: en.calendarDraftTitle })).toBeNull());
+  expect(document.activeElement).toBe(opener);
+});
+
+it("opens a new form for another promise's request, so its receipt is filed under the event it wrote", async () => {
+  const { api, created } = calendarApi({}, [{ status: "created", eventId: "event-D", calendarId: "cal-home" }]);
+  promiseScreen(api);
+  const buttons = await screen.findAllByRole("button", { name: en.meetingAddCalendar });
+  fireEvent.click(buttons[0]!);
+  await screen.findByRole("dialog", { name: en.calendarDraftTitle });
+  fireEvent.click(buttons[buttons.length - 1]!);
+  const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
+  await waitFor(() => expect((dialog.getByLabelText(en.calendarDraftEventTitle) as HTMLInputElement).value).toBe("기술 지원 범위 조사"));
+  await dialog.findByLabelText(en.calendarDraftStart);
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftDate), { target: { value: "2026-12-15" } });
+  fillTimes(dialog);
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+  await dialog.findByText(new RegExp(en.calendarDraftCreated.replace("{calendar}", "Home")));
+  expect(created[0]).toMatchObject({ title: "기술 지원 범위 조사", subject: promiseD });
+  expect(readCalendarReceipt(promiseA)).toBeNull();
+  expect(readCalendarReceipt(promiseD)).toEqual({ eventId: "event-D", calendarId: "cal-home" });
 });
 
 it("asks for calendar access explicitly when the Mac has not granted it", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { draftProblem, draftReview, writeCalendarReceipt, type CalendarAuthorization, type CalendarDraft, type CalendarEventApi, type CalendarListEntry, type CalendarWriteOutcome, type CalendarWriteRequest } from "../data/calendarEvents";
 import { asErrorBody } from "../data/harness";
 import { useLanguage } from "../strings/language";
@@ -15,7 +15,9 @@ import "../styles/calendar-draft.css";
 // ask (or the way to System Settings); read access is never treated as
 // consent to write.
 
-export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritten }: {
+const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+type DraftProps = {
   api: CalendarEventApi;
   /** Fields known before the form opened; the rest start empty and block the confirm. */
   initial: CalendarDraft;
@@ -23,7 +25,14 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
   receiptKey?: string;
   onWritten?: (outcome: CalendarWriteOutcome) => void;
   onClose: () => void;
-}) {
+};
+
+/** One form per request: another promise's request opens its own draft and receipt. */
+export function CalendarEventDraft(props: DraftProps) {
+  return <DraftForm key={props.receiptKey ?? ""} {...props} />;
+}
+
+function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps) {
   const { lang, t } = useLanguage();
   const [draft, setDraft] = useState(initial);
   const [calendars, setCalendars] = useState<CalendarListEntry[] | null>(null);
@@ -40,8 +49,26 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
   const [sent, setSent] = useState<CalendarWriteRequest | null>(null);
   // A promise's form waits for what the daemon already holds for it.
   const [claimRead, setClaimRead] = useState(!receiptKey);
+  const panel = useRef<HTMLDivElement>(null);
+  const dismiss = useRef<(() => void) | null>(null);
+  dismiss.current = busy ? null : onClose;
   const problem = draftProblem(draft);
   const calendarTitle = calendars?.find((entry) => entry.id === draft.calendarId)?.title ?? null;
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && dismiss.current) {
+        event.preventDefault();
+        dismiss.current();
+      } else if (event.key === "Tab" && panel.current) {
+        keepFocusIn(panel.current, event);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); previous?.focus?.(); };
+  }, []);
 
   const loadCalendars = useCallback(() => {
     let active = true;
@@ -174,8 +201,7 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
 
   return (
     <div className="calendar-draft-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <div className="calendar-draft" role="dialog" aria-modal="true" aria-label={t("calendarDraftTitle")} tabIndex={-1}
-        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && !busy) { event.preventDefault(); onClose(); } }}>
+      <div ref={panel} className="calendar-draft" role="dialog" aria-modal="true" aria-label={t("calendarDraftTitle")} tabIndex={-1}>
         <button type="button" className="icon-button calendar-draft-close" onClick={onClose} disabled={busy} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <h2>{t("calendarDraftTitle")}</h2>
         {result ? (
@@ -270,6 +296,18 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
 
 /** Refusals the daemon answers before any write is attempted. */
 const NO_WRITE = new Set(["calendarNeedsAccess", "calendarMissing", "calendarAmbiguousTime", "badRequest"]);
+
+/** Tab and Shift-Tab cycle inside the open form instead of reaching the page behind it. */
+function keepFocusIn(panel: HTMLElement, event: KeyboardEvent) {
+  const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  if (items.length === 0) { event.preventDefault(); panel.focus(); return; }
+  const first = items[0]!, last = items[items.length - 1]!;
+  const inside = panel.contains(document.activeElement);
+  if (event.shiftKey ? !inside || document.activeElement === first || document.activeElement === panel : !inside || document.activeElement === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
 
 /** The zones the form offers: the current one first, then the standard IANA list. */
 function timeZones(current: string): string[] {
