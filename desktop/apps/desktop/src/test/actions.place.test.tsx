@@ -77,16 +77,76 @@ describe("To-dos", () => {
     const data = fixtureData({ memoryIndex: async () => index([promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC" })]),
       actions: api({ changePromise, asks: async () => [{ id: "k1", threadId: "t1", messageId: "m", action: "Write the summary", doneWhen: "", quote: "", state: "open", evidence: null, reason: null, dueLocalDate: dayOf(0), createdAt: Date.now(), overdue: false }] }) });
     render(<Place data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do a` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do a") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeTomorrow }));
     await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "snooze", until: expect.any(Number) }));
     // Arca's own asks wait in a folded group, apart from the person's list.
     expect(screen.queryByText("Write the summary")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupArca}`) }));
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Write the summary` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Write the summary") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeWeek }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem("arcaTodoSnooze") ?? "{}")["a:k1"]).toBeGreaterThan(Date.now()));
     expect(changePromise).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a typed to-do from its menu and keeps the choice off other promises", async () => {
+    const changePromise = vi.fn(async () => promise("x"));
+    const data = fixtureData({ memoryIndex: async () => index([
+      promise("typed", { beneficiaryId: "arca", todo: true, dueLocalDate: dayOf(0), dueTimezone: "UTC" }),
+      promise("meeting", { beneficiaryId: "hana", dueLocalDate: dayOf(0), dueTimezone: "UTC" }),
+    ]), actions: api({ changePromise }) });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do typed") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.todoDiscard }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("typed", { action: "discard" }));
+    // A promise from a meeting has no discard choice.
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do meeting") }));
+    expect(screen.queryByRole("menuitem", { name: labels.todoDiscard })).toBeNull();
+    expect(changePromise).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists recently completed typed to-dos and reopens one through the daemon", async () => {
+    const changePromise = vi.fn(async () => promise("x"));
+    const data = fixtureData({
+      memoryIndex: async () => index([]),
+      actions: api({ changePromise, kept: async () => [
+        { id: "k-meeting", action: "Send the deck", closedAt: 2, byUser: true, withId: "hana", withName: "Hana", arca: false, todo: false, source: null },
+        { id: "k-typed", action: "Call the bank", closedAt: 1, byUser: true, withId: null, withName: null, arca: false, todo: true, source: null },
+      ] }),
+    });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupCompleted}`) }));
+    const section = screen.getByRole("region", { name: new RegExp(`^${labels.todoGroupCompleted}`) });
+    expect(within(section).getByText("Call the bank")).toBeTruthy();
+    expect(within(section).queryByText("Send the deck")).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: labels.todoReopen }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("k-typed", { action: "reopen" }));
+  });
+
+  it("shows a to-do again when it is reopened after completing it in the same visit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let status: MemoryPromise["status"] = "open";
+    const row = () => promise("a", { action: "Call the bank", todo: true, status });
+    const changePromise = vi.fn(async (_id: string, change: { action: string }) => {
+      status = change.action === "done" ? "done" : change.action === "reopen" ? "open" : status;
+      return row();
+    });
+    const data = fixtureData({
+      memoryIndex: async () => index(status === "done" ? [] : [row()]),
+      actions: api({ changePromise: changePromise as ActionsApi["changePromise"], kept: async () => status === "done"
+        ? [{ id: "a", action: "Call the bank", closedAt: Date.now(), byUser: true, withId: null, withName: null, arca: false, todo: true, source: null }] : [] }),
+    });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoCheck.replace("{title}", "Call the bank") }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 100); });
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "done" }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupCompleted}`) }));
+    const section = screen.getByRole("region", { name: new RegExp(`^${labels.todoGroupCompleted}`) });
+    fireEvent.click(within(section).getByRole("button", { name: labels.todoReopen }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "reopen" }));
+    const check = await screen.findByRole("button", { name: labels.todoCheck.replace("{title}", "Call the bank") });
+    expect(check.closest("li")!.getAttribute("data-state")).toBeNull();
+    expect((check as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("adds a to-do with a due day through the quick add", async () => {

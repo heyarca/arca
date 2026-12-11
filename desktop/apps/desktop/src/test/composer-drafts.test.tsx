@@ -5,7 +5,9 @@ import { Composer } from "../components/Composer";
 import { stepRecall } from "../data/promptDrafts";
 import type { ChatThread } from "../data/contract";
 import { catalogs } from "../strings/catalog";
+import { App } from "../App";
 import { fixtureData } from "./fixtures";
+import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
 const at = "2026-12-03T12:00:00Z";
@@ -65,4 +67,22 @@ it("keeps an unsent draft across a reload, and Plan mode sends the plan flag and
   const call = sendChatMessage.mock.calls[0]! as unknown[];
   expect(call[1]).toBe("PLEASE IMPLEMENT THIS PLAN:\n# Plan\n1. Do it");
   expect(call[3]).toMatchObject({ interactionMode: "default", sourcePlanId: "plan-1" });
+});
+
+it("keeps Plan mode on when a new chat switches between folder and worktree", async () => {
+  const created: Record<string, unknown>[] = [];
+  render(<App data={fixtureData({
+    listProjects: async () => [{ id: "a", title: "Alpha", workspaceRoot: "/a", canWorktree: true }],
+    createChatThread: async (selection) => { created.push(selection as Record<string, unknown>); return { id: "n1", title: "x", createdAt: at, updatedAt: at, messages: [] }; },
+  })} />);
+  await newChatInProject("Alpha");
+  const plan = () => screen.getByRole("button", { name: labels.planMode });
+  fireEvent.click(plan());
+  fireEvent.click(screen.getByRole("radio", { name: labels.runInWorktree }));
+  await waitFor(() => expect(screen.getByRole("radio", { name: labels.runInWorktree, checked: true })).toBeTruthy());
+  expect(plan().getAttribute("aria-pressed")).toBe("true");
+  fireEvent.input(field(), { target: { value: "plan the migration" } });
+  fireEvent.click(screen.getByRole("button", { name: labels.send }));
+  await waitFor(() => expect(created.length).toBe(1));
+  expect(created[0]).toMatchObject({ workspace: "worktree", interactionMode: "plan" });
 });

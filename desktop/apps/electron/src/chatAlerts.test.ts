@@ -44,6 +44,17 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"finished","thread":"${hex}","id":"run-1","notify":false}`)).toBeNull();
   });
 
+  it("parses meeting events for canonical meeting ids with an outcome", () => {
+    const uuid = "0e8c4e58-8bc0-4d6e-9d36-4a8ba1d0f3aa";
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"${uuid}:notes","outcome":"notes"}`))
+      .toEqual({ kind: "meeting", thread: uuid, id: `${uuid}:notes`, outcome: "notes" });
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid.toUpperCase()}","id":"x","outcome":"notes"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${hex}","id":"x","outcome":"notes"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x","outcome":"finished"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x","outcome":"failed","notify":true}`)).toBeNull();
+  });
+
   it("rejects malformed payloads and oversized ids", () => {
     expect(readChatSignal("listening 9323")).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}"}`)).toBeNull();
@@ -54,13 +65,14 @@ describe("readChatSignal", () => {
 type Host = Parameters<typeof chatAlertCoordinator>[0];
 
 function host(overrides: Partial<Host> = {}) {
-  const calls = { badge: [] as number[], show: [] as string[], open: [] as string[], refresh: [] as string[] };
+  const calls = { badge: [] as number[], show: [] as string[], open: [] as string[], openMeeting: [] as string[], refresh: [] as string[] };
   const h: Host = {
     enabled: () => true,
     focused: () => false,
     badge: (n) => calls.badge.push(n),
-    show: (kind, open) => { calls.show.push(kind); open(); },
+    show: (kind, open, meeting) => { calls.show.push(meeting ? `${kind}:${meeting}` : kind); open(); },
     open: (thread) => calls.open.push(thread),
+    openMeeting: (id) => calls.openMeeting.push(id),
     refresh: (thread) => calls.refresh.push(thread),
     ...overrides,
   };
@@ -125,6 +137,31 @@ describe("chatAlertCoordinator", () => {
     chatAlertCoordinator(h).receive(signal("brief-4"));
     expect(calls.show).toEqual(["briefing"]);
     expect(calls.open).toEqual([BRIEFING_THREAD_ID]);
+  });
+
+  it("alerts a finished meeting and opens the Library item, not a chat thread", () => {
+    const { h, calls } = host();
+    const alerts = chatAlertCoordinator(h);
+    const uuid = "0e8c4e58-8bc0-4d6e-9d36-4a8ba1d0f3aa";
+    alerts.receive({ kind: "meeting", thread: uuid, id: `${uuid}:notes`, outcome: "notes" });
+    expect(calls.show).toEqual(["meeting:notes"]);
+    expect(calls.openMeeting).toEqual([uuid]);
+    expect(calls.open).toEqual([]);
+    // Meeting events never refresh a chat thread.
+    expect(calls.refresh).toEqual([]);
+    const failed = host({ enabled: () => false });
+    chatAlertCoordinator(failed.h).receive({ kind: "meeting", thread: uuid, id: `${uuid}:failed`, outcome: "failed" });
+    expect(failed.calls.show).toEqual([]);
+  });
+
+  it("alerts a retried meeting that fails again in the same session", () => {
+    const { h, calls } = host();
+    const alerts = chatAlertCoordinator(h);
+    const uuid = "0e8c4e58-8bc0-4d6e-9d36-4a8ba1d0f3aa";
+    const line = "chat-event " + JSON.stringify({ kind: "meeting", thread: uuid, id: `${uuid}:failed`, outcome: "failed" });
+    alerts.receive(readChatSignal(line)!);
+    alerts.receive(readChatSignal(line)!);
+    expect(calls.show).toEqual(["meeting:failed", "meeting:failed"]);
   });
 });
 

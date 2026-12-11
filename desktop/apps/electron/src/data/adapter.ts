@@ -17,7 +17,7 @@ import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
-import { electronAgentSkillLinks, electronBriefings, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
+import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
 
@@ -57,6 +57,8 @@ export interface ArcaElectronBridge {
   printPdf?: ArcaBridge["printPdf"];
   saveRecordingTranscript?: ArcaBridge["saveRecordingTranscript"];
   system?: ArcaBridge["system"];
+  profileCloud?: ArcaBridge["profileCloud"];
+  screenAsk?: ArcaBridge["screenAsk"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -145,6 +147,8 @@ export async function createElectronRuntime(
     client: local ?? client,
     baseUrl: endpoint.chatBaseUrl ?? daemonBaseUrl,
     signIn,
+    cloudOrigin,
+    profileCloud: resolved.profileCloud,
     shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
@@ -158,12 +162,20 @@ export async function createElectronRuntime(
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
         const receipt = await desktop.dispatchGesture!(request);
-        if (request.kind === "highlight" && request.action !== "execute" && receipt.status !== "rejected" && receipt.memoryRef) {
+        // A fresh acceptance writes the mirror once. A deduplicated replay (and a
+        // rejected gesture) writes nothing: a mirror of a forgotten quote must never
+        // come back through a replayed command id.
+        if (request.kind === "highlight" && request.action !== "execute" && receipt.status === "accepted" && receipt.memoryRef) {
           await resolved.notes?.saveHighlight?.(receipt.memoryRef, request.target.quote);
         }
         return receipt;
       },
+      // Forgetting exists only on the bundled private chat daemon, and the whole
+      // operation runs host-side (daemon revoke, then hashed mirror cleanup).
+      ...(local && resolved.notes?.forgetWriting ? { forgetWriting: (claimId: string, expectedRevision: number) =>
+        resolved.notes!.forgetWriting!(claimId, expectedRevision) } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
+      ...(resolved.screenAsk ? { screenAsk: resolved.screenAsk } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
         openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),
@@ -199,6 +211,9 @@ export async function createElectronRuntime(
       // Briefings and project skill links are private-chat routes. Do not
       // advertise the capabilities on a configured-only daemon or probe it.
       ...(local ? { briefings: electronBriefings(local), agentSkillLinks: electronAgentSkillLinks(local) } : {}),
+      // Reviewed calendar events are private-chat routes with the calendar
+      // helper beside the daemon; never advertised on a configured-only daemon.
+      ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
 
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),

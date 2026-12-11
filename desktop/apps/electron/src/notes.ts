@@ -379,6 +379,12 @@ export function createNotesService(options: NotesServiceOptions) {
       await fs.mkdir(highlights, { recursive: true, mode: 0o700 });
       await writeMarkdown(join(highlights, `${fileKey(id)}.md`), quote);
     },
+    /** Removes one highlight mirror. The path is the hash of the claim id, so no other file is
+     * touchable. Called only by the host-side authorized forget operation, never over IPC directly. */
+    async removeHighlight(id: string) {
+      await folder();
+      await fs.rm(join(options.memoryRoot, "Highlights", `${fileKey(id)}.md`), { force: true });
+    },
     snapshot,
     async connect(vaultId?: string): Promise<NotesSnapshot> {
       let path: string | null;

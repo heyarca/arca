@@ -137,13 +137,15 @@ impl super::brain::Memory {
             let with = (*other != self.arca && *other != self.owner)
                 .then(|| self.store.get_entity(other).ok())
                 .flatten();
+            let promise_row = self.promise_json(&p);
             rows.push((
                 closed_at,
                 json!({"id": p.id, "action": p.action, "closedAt": closed_at, "byUser": by_user,
                        "withId": with.as_ref().map(|e| e.id.clone()),
                        "withName": with.map(|e| e.display_name),
-                       "source": self.promise_json(&p)["source"].clone(),
-                       "arca": p.promisor_id == self.arca}),
+                       "source": promise_row["source"].clone(),
+                       "arca": p.promisor_id == self.arca,
+                       "todo": promise_row["todo"]}),
             ));
         }
         rows.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -429,6 +431,16 @@ mod tests {
             "Arca is not a person"
         );
         assert_eq!(rows[1]["source"]["quote"], "Pay rent");
+        assert_eq!(
+            rows[1]["todo"].as_bool(),
+            Some(true),
+            "a typed to-do is marked so Actions can offer reopen"
+        );
+        assert_eq!(
+            rows[0]["todo"].as_bool(),
+            Some(false),
+            "an ask is not a to-do"
+        );
         assert!(
             rows.iter().all(|r| r["id"] != open.as_str()),
             "an open promise is not kept"

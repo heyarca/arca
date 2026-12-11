@@ -214,6 +214,7 @@ async fn recognize(
 
 // Taking the worker out of its slot while writing/reading is deliberate: a
 // cancelled request drops the pipes and child instead of reusing a partial reply.
+// Live capture captions reuse this decoder through its own slot (meetings/live.rs).
 pub(super) struct TalkDecoder {
     child: tokio::process::Child,
     input: tokio::process::ChildStdin,
@@ -221,7 +222,7 @@ pub(super) struct TalkDecoder {
 }
 
 impl TalkDecoder {
-    async fn acquire(s: &MeetingsApp, cached: Option<Self>) -> Result<Self> {
+    pub(super) async fn acquire(s: &MeetingsApp, cached: Option<Self>) -> Result<Self> {
         use tokio::io::AsyncBufReadExt;
         if let Some(mut worker) = cached
             && worker.child.try_wait()?.is_none()
@@ -256,7 +257,7 @@ impl TalkDecoder {
         })
     }
 
-    async fn transcribe(&mut self, pcm: &[u8]) -> Result<Value> {
+    pub(super) async fn transcribe(&mut self, pcm: &[u8]) -> Result<Value> {
         use tokio::io::AsyncWriteExt;
         self.input
             .write_all(&(pcm.len() as u32).to_le_bytes())
@@ -270,6 +271,22 @@ impl TalkDecoder {
             .ok_or(Failure("local speech engine stopped"))?;
         serde_json::from_str(&reply).map_err(|_| Failure("invalid speech result"))
     }
+}
+
+/// True when the local speech engine and model are already on disk. Live
+/// captions start only with what is installed; checking never downloads.
+pub(super) fn local_ready(s: &MeetingsApp) -> bool {
+    let exe = s
+        .chat
+        .binary
+        .parent()
+        .and_then(FsPath::parent)
+        .is_some_and(|dir| dir.join("whisper/talk-decoder").is_file());
+    exe && s
+        .model_dir
+        .join("large-v3-turbo-q5_0.bin")
+        .metadata()
+        .is_ok_and(|meta| meta.len() == MODEL_BYTES)
 }
 
 pub(super) async fn prepare(State(s): State<MeetingsApp>) -> Result<Json<bool>> {

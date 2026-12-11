@@ -337,3 +337,51 @@ describe("electronRecordingData", () => {
     expect(() => unsubscribe()).not.toThrow();
   });
 });
+
+describe("the cloud profile", () => {
+  const saved = { displayName: "Junho", headline: "Founder", company: "Arca Labs", avatarUrl: "", companyUrl: null, sources: [] };
+  const empty = { displayName: "", headline: "", company: "", avatarUrl: "", companyUrl: null, sources: [] };
+  type ProfileCloudOption = Parameters<typeof electronDesktopData>[0]["profileCloud"];
+  const data = (profileCloud?: ProfileCloudOption) => electronDesktopData({
+    signIn: signIn(),
+    shell: { openExternal: async () => undefined },
+    clipboard: { writeText: async () => undefined },
+    cloudOrigin: "https://arca.test",
+    ...(profileCloud ? { profileCloud } : {}),
+  });
+
+  it("reads the saved row through the main-process client and fills absent fields", async () => {
+    const profileCloud = vi.fn(async () => ({ kind: "ok" as const, status: 200, body: JSON.stringify({ profile: { displayName: "Junho", headline: "Founder", company: "Arca Labs" } }) }));
+    const cloud = data(profileCloud);
+    expect(await cloud.cloudProfile()).toEqual(saved);
+    expect(profileCloud).toHaveBeenCalledWith("read", "https://arca.test");
+  });
+
+  it("maps null rows, server statuses, oversized replies and bad payloads to typed failures", async () => {
+    const ok = (status: number, body: string) => vi.fn(async () => ({ kind: "ok" as const, status, body }));
+    expect(await data(ok(200, JSON.stringify({ profile: null }))).cloudProfile()).toEqual(empty);
+    await expect(data(ok(503, "")).cloudProfile()).rejects.toEqual({ kind: "cloud", error: { kind: "server", endpoint: "profile", status: 503 } });
+    await expect(data(ok(200, "not json")).cloudProfile()).rejects.toEqual({ kind: "cloud", error: { kind: "invalidResponse", endpoint: "profile" } });
+    // A sources field the cloud did not send reads as empty, like the Rust client's defaults.
+    expect(await data(ok(200, JSON.stringify({ profile: { sources: "none" } }))).cloudProfile()).toEqual(empty);
+    const notLinked = vi.fn(async () => ({ kind: "notLinked" as const }));
+    await expect(data(notLinked).cloudProfile()).rejects.toEqual({ kind: "notLinked" });
+    const tooLarge = vi.fn(async () => ({ kind: "tooLarge" as const }));
+    await expect(data(tooLarge).cloudProfile()).rejects.toEqual({ kind: "cloud", error: { kind: "invalidResponse", endpoint: "profile" } });
+  });
+
+  it("saves the edited row and returns the row the server confirmed", async () => {
+    const profileCloud = vi.fn(async () => ({ kind: "ok" as const, status: 200, body: JSON.stringify({ profile: { displayName: "Junho Yeo", headline: "", company: "Arca Labs" } }) }));
+    const cloud = data(profileCloud);
+    const confirmed = await cloud.saveCloudProfile!(saved);
+    // The confirmed row is exactly what the server answered, headline normalized.
+    expect(confirmed).toEqual({ ...saved, displayName: "Junho Yeo", headline: "" });
+    expect(profileCloud).toHaveBeenCalledWith("save", "https://arca.test", saved);
+  });
+
+  it("stays not configured without the main-process client", async () => {
+    const cloud = data();
+    await expect(cloud.cloudProfile()).rejects.toEqual({ kind: "notConfigured" });
+    expect(cloud.saveCloudProfile).toBeUndefined();
+  });
+});

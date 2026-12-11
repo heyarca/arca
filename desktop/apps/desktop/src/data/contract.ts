@@ -5,6 +5,7 @@ import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as N
 
 import type { GestureReceipt, GestureRequest } from "./brain";
 import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
+import type { ScreenAskData } from "./screenAsk";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
 export type { Meeting_Serialize as Meeting, MeetingSummary_Serialize as MeetingSummary, TranscriptSegment_Serialize as MeetingSegment } from "../bindings";
@@ -413,7 +414,9 @@ export interface DesktopData {
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
-  memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  memoryWritings?(): Promise<{ writings: MemoryClaim[]; highlights?: MemoryClaim[] }>;
+  /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */
+  forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
   memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
   summarizeDay?(day: string, offsetMinutes: number, lang: string): Promise<{ summary?: string | null; generated: boolean; deferred?: boolean }>;
   signInState(): Promise<SignInSnapshot>;
@@ -445,12 +448,16 @@ export interface DesktopData {
   /** Electron-only: log folder, start at login, updates. */
   system?: import("./admin").SystemData;
   snapshots?: import("./snapshots").SnapshotData;
+  /** "Ask about a screen": the global shortcut into a chat draft (the Electron shell). */
+  screenAsk?: ScreenAskData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
     setEnabled(value: boolean): Promise<void>;
     /** How many threads need the person now; the Dock badge shows it. */
     setAttention?(count: number): Promise<void>;
     onOpen(listener: (thread: string) => void): () => void;
+    /** A finished or failed background recording; opens the Library item. Absent on older shells. */
+    onOpenMeeting?(listener: (meetingId: string) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
   };
   /** The daemon's briefing store; absent where the host has no briefing routes. */
@@ -468,6 +475,8 @@ export interface DesktopData {
   chatActivityDays?(): Promise<string[]>;
   /** The Actions place's daemon routes: asks, to-dos, promise state, kept promises and recaps. */
   actions?: import("./actionsApi").ActionsApi;
+  /** Reviewed calendar events: writable calendars and one confirmed write per draft. */
+  calendarEvents?: import("./calendarEvents").CalendarEventApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
   worldAgents?(): Promise<WorldDepartment[]>;
   /** Running, blocked and recently active threads and which of them collide (`GET /v3/chat/map`). */
@@ -612,6 +621,8 @@ export interface DesktopData {
   /** Notes the person writes in Memory, kept in the local Brain (desktop_chat/notes.rs). */
   myNotes?: import("./myNotes").MyNotesData;
   cloudProfile(): Promise<CloudProfile>;
+  /** Confirms the profile (name, one-line intro, company) and returns the saved row. */
+  saveCloudProfile?(profile: CloudProfile): Promise<CloudProfile>;
   connectCards(): Promise<ConnectOwnerCard[]>;
   peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
   /** GET /v3/brain/people: the people on this Mac's brain. */
@@ -670,6 +681,7 @@ export const desktopData: DesktopData = {
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
   memoryGraph: () => unwrap(commands.memoryListNodes()),
   cloudProfile: () => unwrap(commands.profileGet()),
+  saveCloudProfile: (profile) => unwrap(commands.profileSave(profile)),
   connectCards: () => unwrap(commands.connectListCards()),
   peoplePage: (query, offset) => unwrap(commands.peopleList(query, offset)),
 };

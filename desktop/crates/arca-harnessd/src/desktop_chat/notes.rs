@@ -729,6 +729,23 @@ mod tests {
     }
 
     #[test]
+    fn notes_stay_scoped_to_one_owner_store() {
+        let dir = std::env::temp_dir().join(format!("arca-notes-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = Memory::open(&dir.join("mine.sqlite"), PathBuf::from("/nonexistent")).unwrap();
+        let theirs =
+            Memory::open(&dir.join("theirs.sqlite"), PathBuf::from("/nonexistent")).unwrap();
+        mine.store.save_note("n1", "My saved reply", 1_000).unwrap();
+        assert_eq!(
+            theirs.store.list_notes().unwrap().len(),
+            0,
+            "a second local profile never sees another profile's notes"
+        );
+        assert_eq!(mine.store.list_notes().unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_sorter_reply_is_read_leniently_and_bounded() {
         let x = parse_sorting(
             "Sure!\n```json\n{\"kind\":\"Follow-up\",\"title\":\"  Pilot   kickoff \",\"tags\":[\"#Pilot\",\"\",\"budget\",\"x\",\"y\"],\

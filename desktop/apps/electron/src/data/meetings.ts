@@ -1,4 +1,4 @@
-import type { RecordingData, RecordingStatus } from "../../../desktop/src/data/recording";
+import type { LiveRecordingStatus, RecordingData } from "../../../desktop/src/data/recording";
 import type { LocalMeetingAudio, LocalMeetings } from "../../../desktop/src/data/localMeetings";
 import type { DaemonClient } from "./daemon";
 
@@ -30,6 +30,11 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
     } } : {}),
     recordingText: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/recording-text"),
+    draft: {
+      read: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/draft"),
+      save: (id, text, includeInNotes) =>
+        client.json("POST", base + "/" + encodeURIComponent(id) + "/draft", { text, includeInNotes }),
+    },
     saveTranscript,
     deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
     retry: (id, request) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", request),
@@ -38,6 +43,12 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       ask: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/conversation", input),
     },
     resummarize: (id, request) => client.json("POST", base + "/" + encodeURIComponent(id) + "/resummarize", request),
+    correctNote: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/correct", input),
+    applyNoteCorrection: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/apply", input),
+    undoNoteCorrection: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/undo", input),
+    editParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/edit", input),
+    removeParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/remove", input),
+    editPromiseDue: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/promises/due", input),
     renameSpeaker: (id, revision, speakerId, name) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name }),
     resplitSpeakers: (id, revision) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/resplit", { revision }),
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
@@ -48,6 +59,12 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    audioStorage: () => client.json("GET", base + "/storage"),
+    cleanAudio: () => client.json("POST", base + "/storage/clean"),
+    audioRetention: async () => (await client.json<{ audioRetentionDays: number }>("GET", base + "/settings")).audioRetentionDays,
+    setAudioRetention: async (days) =>
+      (await client.json<{ audioRetentionDays: number }>("POST", base + "/settings", { audioRetentionDays: days }))
+        .audioRetentionDays,
     share: {
       state: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/share"),
       approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),
@@ -60,7 +77,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
   const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : choice());
-  const listeners = new Set<(state: RecordingStatus) => void>();
+  const listeners = new Set<(state: LiveRecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let idle = true;
   function schedule(immediate = false) {
@@ -73,7 +90,7 @@ export function localCapture(client: DaemonClient, generation: () => number, mic
   const onVisibility = () => schedule(true);
   async function state(action: string) {
     const epoch = generation();
-    const value = { ...(await call<Omit<RecordingStatus, "generation">>(action)), generation: epoch };
+    const value = { ...(await call<Omit<LiveRecordingStatus, "generation">>(action)), generation: epoch };
     if (epoch === generation()) {
       idle = value.phase === "idle";
       for (const listen of listeners) listen(value);

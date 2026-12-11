@@ -169,6 +169,99 @@
   font-size: .8rem;
 }
 
+.meeting-correction-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-block: 10px 2px;
+}
+.meeting-correction-open {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--link, var(--ink));
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.meeting-correction-dialog form {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.meeting-correction-dialog textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+}
+.meeting-correction-changes {
+  display: grid;
+  gap: 10px;
+}
+.meeting-correction-change {
+  display: grid;
+  gap: 4px;
+}
+.meeting-correction-change p {
+  white-space: pre-line;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-correction-change [data-before] {
+  color: var(--mute);
+  text-decoration: line-through;
+}
+.meeting-correction-change [data-after] {
+  font-weight: 550;
+}
+.meeting-correction-hint {
+  color: var(--mute);
+  margin: 0;
+}
+.meeting-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.meeting-person {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.meeting-person-edit {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--mute);
+  cursor: pointer;
+}
+.meeting-person-edit:hover { color: var(--ink); }
+.meeting-person-edit .icon { width: 14px; height: 14px; }
+.meeting-person small {
+  color: var(--mute);
+}
+.meeting-person small[data-confirmed] { color: var(--ink); }
+.meeting-promise-due-edit {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--mute);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+.meeting-due-corrected { color: var(--ink); }
+.meeting-todo-row { margin-block: 1em; overflow-wrap: anywhere; }
+
+.meeting-document .meeting-promise-actions { display: inline-flex; align-items: center; gap: .35rem; }
+.meeting-document .meeting-calendar-link { color: var(--mute); margin-inline-start: .65rem; font-size: .8rem; }
+
 .meeting-model { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); }
 .meeting-model .provider-logo { flex: none; }
 .meeting-summary-list { font: 400 16px/24px var(--font); }

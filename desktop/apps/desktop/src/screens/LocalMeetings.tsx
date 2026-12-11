@@ -25,6 +25,9 @@ import type { DesktopData } from "../data/contract";
 import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
+import type { RecordingController, RecordingStatus } from "../data/recording";
+import { LiveCaptureCard, LiveCaptureStage, activeCapture } from "./LiveCapture";
+import { MeetingDraftEditor } from "../components/MeetingDraft";
 
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
@@ -32,6 +35,9 @@ import "../styles/local-meetings.css";
 import "../styles/settings-admin.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
+import { MeetingNoteCorrection } from "../components/MeetingNoteCorrection";
+import { MeetingPeople } from "../components/MeetingPeopleEditor";
+import { MeetingPromiseDue, dueEditable, effectiveDue, withEffectiveDues } from "../components/MeetingPromiseDue";
 import { meetingActionFailureCopy, MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -65,14 +71,15 @@ const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
 function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0, preserve = false) {
-  const [state, set] = useState<{ value?: T; error?: boolean }>({});
+  // `revision` on the state is the one the shown value was read under.
+  const [state, set] = useState<{ value?: T; error?: boolean; revision?: number }>({});
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function update() {
       try {
         const value = await read();
-        if (active) set({ value });
+        if (active) set({ value, revision });
       } catch {
         if (active) set((previous) => ({ ...previous, error: true }));
       }
@@ -287,7 +294,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
     </div>
   );
 }
-type RecordingPage = { kind: "recording"; id: string } | { kind: "people" | "projects"; name: string };
+type RecordingPage = { kind: "recording"; id: string } | { kind: "live" } | { kind: "people" | "projects"; name: string };
 
 export function LocalLibrary({
   api,
@@ -296,6 +303,8 @@ export function LocalLibrary({
   data,
   initial = null,
   onOpenPerson,
+  recording,
+  recordingControl,
 }: {
   api: LocalMeetings;
   data: NoteData;
@@ -304,6 +313,9 @@ export function LocalLibrary({
   query: string;
   initial?: string | null;
   onOpenPerson?: (personId: string, meetingId: string) => void;
+  /** The shell's one capture subscription; the live entry rides on it without a second poll. */
+  recording?: RecordingStatus;
+  recordingControl?: RecordingController;
 }) {
   const { t, lang } = useLanguage();
   const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
@@ -334,6 +346,14 @@ export function LocalLibrary({
     [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
       .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
+  const live = activeCapture(recording);
+  // Once the capture stops, its live page becomes the meeting it recorded.
+  const [liveSession, setLiveSession] = useState(live?.sessionId ?? null);
+  if ((live?.sessionId ?? null) !== liveSession) {
+    setLiveSession(live?.sessionId ?? null);
+    const stopped = liveSession;
+    if (!live && stopped) navigate(pages => pages.map(page => page.kind === "live" ? { kind: "recording", id: stopped } : page));
+  }
   const page = history.at(-1) ?? (filtered[0] && { kind: "recording", id: filtered[0].id } satisfies RecordingPage);
   const id = page?.kind === "recording" ? page.id : undefined;
   const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
@@ -342,6 +362,7 @@ export function LocalLibrary({
     <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
         {chrome}
+        {live && <LiveCaptureCard recording={live} current={page?.kind === "live"} onOpen={() => open({ kind: "live" })} />}
         <label className="button meeting-import">
           {t("meetingImport")}
           <input
@@ -383,9 +404,11 @@ export function LocalLibrary({
       </aside>
       <section className="swiftLib-detail">
         {history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
-        {id ? (
+        {page?.kind === "live" && live ? (
+            <LiveCaptureStage key={live.sessionId} api={api} recording={live} control={recordingControl} />
+          ) : id ? (
             <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} onOpenPerson={onOpenPerson} />
-          ) : page && page.kind !== "recording" ? (
+          ) : page && page.kind !== "recording" && page.kind !== "live" ? (
             <article className="meeting-document">
               <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
               <h2>{page.name}</h2>
@@ -409,7 +432,9 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const read = useCallback(() => api.detail(id), [api, id]);
   const [detailRevision, setDetailRevision] = useState(0);
   const refreshDetail = useCallback(() => setDetailRevision((previous) => previous + 1), []);
-  const { value, error } = useRead<LocalDetail>(read, true, detailRevision, true);
+  const { value, error, revision: readRevision } = useRead<LocalDetail>(read, true, detailRevision, true);
+  // After a saved edit, the next edit waits for a detail read made after it, so it never sends a stale revision.
+  const edits = { onSaved: refreshDetail, settling: readRevision !== detailRevision };
   const speakers = useSpeakerControls(api, id, value?.speakers, refreshDetail);
   const action = useMeetingResummarize({ api, detail: value });
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
@@ -440,7 +465,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
     return () => { active = false; clearTimeout(timer); };
   }, [readIndex, id, receipts]);
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
-  const done = value?.meeting.phase === "complete" ? value.meeting : null;
+  const done = value?.meeting.phase === "complete" ? withEffectiveDues(value.meeting, value.promiseStates) : null;
   const pdfDiagram = value?.diagramStale ? null : value?.diagram;
   const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, pdfDiagram ?? null, lang]) : "";
   const pdf = useMemo<MeetingPdf | undefined>(() => {
@@ -454,6 +479,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const sent = withEffectiveDues(m, value.promiseStates);
   const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
@@ -464,7 +490,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const processingError = m.error && meetingActionFailureCopy({ message: m.error }, "meetingFailedHelp");
   const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
-    <RecordingDetailTools api={api} data={data} meeting={m} title={title}
+    <RecordingDetailTools api={api} data={data} meeting={sent} title={title}
       ask={<MeetingChatButton api={api} data={data} meeting={m} />}
       summarize={readyToGenerate ? undefined : action.item} redoSpeakers={speakers.redo}>
       {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
@@ -474,14 +500,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
-      {people.length ? (
-        <section className="meeting-links">
-          <strong>{t("memoryPeople")}</strong>
-          {people.map(({ name, personId }) =>
-            <button type="button" className="meeting-citation" key={personId ?? name}
-              onClick={() => personId && onOpenPerson ? onOpenPerson(personId, id) : open({ kind: "people", name })}>{name}</button>)}
-        </section>
-      ) : null}
+      <MeetingPeople api={api} detail={value} {...edits} people={people} onOpenPerson={onOpenPerson} open={open} />
       {row?.projects?.length ? (
         <section className="meeting-links">
           <strong>{t("memoryProjects")}</strong>
@@ -568,19 +587,36 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {speakers.dialog}
         </section>
       ) : (
-        notes && (
+        <>
+          {api.draft && (
+            <section className="swiftLib-card meeting-draft-card">
+              <h3>{t("meetingDraftTitle")}</h3>
+              <MeetingDraftEditor draft={api.draft} meetingId={m.id} />
+            </section>
+          )}
+          {notes && (
           <>
+            <div className="meeting-correction-row">
+              <MeetingNoteCorrection api={api} detail={value} {...edits} />
+            </div>
             {todos.length > 0 && (
               <section className="swiftLib-card meeting-todos" data-note-ref="todos">
                 <h3>{t("todosTitle")}</h3>
                 {todos.map(({ p, i }) => {
                   const span = m.segments[p.segment];
+                  const { head, due: effective } = effectiveDue(value.promiseStates, p.receipt);
+                  const corrected = dueEditable(head) && head.dueLocalDate !== p.due;
                   return (
-                    <p key={i} data-note-ref={"promise:" + i}>
+                    <div key={i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
                       <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
                       <br />
                       <small>
-                        {p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {(effective === undefined ? p.due : effective) ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {corrected && (
+                          <span className="meeting-due-corrected" title={p.due ? t("meetingDueOriginal").replace("{date}", p.due) : undefined}>
+                            {t("meetingDueCorrected")}{t("actionsUi.separator")}
+                          </span>
+                        )}
                         {span && (
                           <button
                             className="meeting-citation"
@@ -597,8 +633,11 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                           </button>
                         )}
                       </small>
-                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} />}
-                    </p>
+                      {done && p.receipt && dueEditable(head) && (
+                        <MeetingPromiseDue api={api} detail={value} {...edits} receipt={p.receipt} />
+                      )}
+                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} effectiveDue={effective} />}
+                    </div>
                   );
                 })}
               </section>
@@ -607,7 +646,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <h3>{t("summary")}</h3>
               <MeetingSummary data={data} text={notes.tldr} />
             </section>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} openLink={data.openMarkdownLink} />}
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
             {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
@@ -640,6 +679,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                 ))}
               </section>
             )}
+
             {notes.topics.map((topic, i) => ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (
               <section key={i} className="swiftLib-card" data-note-ref={"topic:" + i}>
                 <h3>{topic.title}</h3>
@@ -647,7 +687,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               </section>
             ))}
           </>
-        )
+          )}
+        </>
       )}
     </article>}
     </RecordingDetailTools>

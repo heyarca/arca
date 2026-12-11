@@ -687,6 +687,14 @@ impl BrainStore {
         })
     }
 
+    /// One claim by id, including superseded and evidence-revoked rows.
+    pub fn get_claim(&self, claim_id: &str) -> Result<Claim, BrainError> {
+        self.with_tx(|tx, _| {
+            fetch_claim_tx(tx, claim_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("claim {claim_id}")))
+        })
+    }
+
     /// All evidence rows of one claim, including contradicting ones.
     pub fn claim_evidence(&self, claim_id: &str) -> Result<Vec<ClaimEvidence>, BrainError> {
         self.with_tx(|tx, _| {

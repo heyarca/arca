@@ -290,10 +290,12 @@ async fn draw(s: &MeetingsApp, id: Uuid, redraw: bool, step: Duration) -> Result
                 {
                     return Ok(());
                 }
+                let sent = super::promises::effective_notes(s, &current)?
+                    .ok_or(Failure("meeting notes are not ready"))?;
                 let notes = current
                     .notes
                     .ok_or(Failure("meeting notes are not ready"))?;
-                let reply = s.call(&prompt(&notes)).await;
+                let reply = s.call(&prompt(&sent)).await;
                 break (guard, notes, reply);
             }
         }

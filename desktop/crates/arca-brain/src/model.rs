@@ -208,12 +208,15 @@ impl Provenance {
 }
 
 stored_enum!(
-    /// Lifecycle status of a promise, per `promise_history`.
+    /// Lifecycle status of a promise, per `promise_history`. `discarded` is
+    /// the desktop to-do's retirement: the owner takes an accidentally typed
+    /// to-do off the list without a done or broken verdict.
     PromiseStatus {
         Open => "open",
         Done => "done",
         Broken => "broken",
         Snoozed => "snoozed",
+        Discarded => "discarded",
     }
 );
 

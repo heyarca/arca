@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { formatBytes, type AdminData, type CleanupKeep, type EngineSettings, type StorageInfo, type StorageRules } from "../../data/admin";
+import type { LocalMeetings, RecordingAudioCleanup, RecordingAudioStorage } from "../../data/localMeetings";
 import { useLoad } from "../../data/useLoad";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
@@ -11,9 +12,71 @@ const KEEP: { id: CleanupKeep; label: "saKeepAny" | "saKeepUncommitted" | "saKee
   { id: "any-local-files", label: "saKeepAny" }, { id: "uncommitted-changes", label: "saKeepUncommitted" }, { id: "tracked-changes", label: "saKeepTracked" },
 ];
 const AGES = [null, 7, 14, 30, 90] as const;
+const AUDIO_AGES = [0, 7, 30, 90] as const;
+
+/** Recording audio on this profile: how much there is, what the saved rule can reclaim. */
+function Recordings({ meetings }: { meetings: LocalMeetings }) {
+  const { t, lang } = useLanguage();
+  const audio = useLoad<RecordingAudioStorage>(meetings.audioStorage ? () => meetings.audioStorage!() : undefined);
+  const retention = useLoad<number>(meetings.audioRetention ? () => meetings.audioRetention!() : undefined);
+  const [savedDays, setSavedDays] = useState<number>();
+  const [confirming, setConfirming] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [last, setLast] = useState<RecordingAudioCleanup & { at: string }>();
+  const days = savedDays ?? retention.value;
+  const canClean = !running && !audio.failed && (days ?? 0) > 0
+    && Boolean(meetings.cleanAudio) && (audio.value?.eligibleMeetings ?? 0) > 0;
+  const changeAge = async (next: number) => {
+    setConfirming(false);
+    setRunning(true);
+    setFailed(false);
+    try {
+      setSavedDays(await meetings.setAudioRetention!(next));
+      await audio.reload();
+    } catch { setFailed(true); } finally { setRunning(false); }
+  };
+  const clean = async () => {
+    if (!canClean) return;
+    setRunning(true); setFailed(false);
+    try {
+      const result = await meetings.cleanAudio!();
+      setLast({ ...result, at: new Date().toISOString() });
+      await audio.reload();
+      setConfirming(false);
+    } catch { setFailed(true); } finally { setRunning(false); }
+  };
+  const eligible = audio.value?.entries.filter(entry => entry.eligible) ?? [];
+  const rowTitle = (entry: { title: string | null }) => entry.title?.trim() || t("saRecUntitled");
+  return <section className="sa-section" aria-label={t("saRecordings")}>
+    <h3>{t("saRecordings")}</h3>
+    <p className="sa-note">{t("saRecNote")}</p>
+    <div className="sa-grid">
+      <div className="sa-stat"><b>{audio.value ? formatBytes(audio.value.audioBytes) : "—"}</b><span>{t("saRecAudio")}</span></div>
+      <div className="sa-stat"><b>{audio.value ? formatBytes(audio.value.eligibleBytes) : "—"}</b><span>{t("saRecEligible")}</span></div>
+    </div>
+    <label className="sa-row"><span>{t("saRecAge")}</span>
+      <select aria-label={t("saRecAge")} value={String(days ?? "")} disabled={running || !meetings.setAudioRetention || days === undefined || !audio.value}
+        onChange={event => void changeAge(Number(event.currentTarget.value))}>
+        {AUDIO_AGES.map(age => <option key={age} value={age}>{age === 0 ? t("saRecKeepForever") : t("saAfterDays").replace("{days}", String(age))}</option>)}
+      </select></label>
+    <details>
+      <summary>{t("saRecPreview")}</summary>
+      {audio.value && eligible.length === 0 ? <p className="sa-note">{t("saRecEmpty")}</p> : <ul className="sa-list">
+        {eligible.map(entry => <li key={entry.id}><div>{rowTitle(entry)}<small>{[dateAndTime(new Date(entry.createdAt).toISOString(), lang), formatBytes(entry.bytes)].join(DOT)}</small></div></li>)}
+      </ul>}
+    </details>
+    {confirming ? <div className="sa-actions">
+      <button type="button" className="button danger" disabled={!canClean} onClick={() => void clean()}>{t("saRecCleanupConfirm")}</button>
+      <button type="button" className="button" disabled={running} onClick={() => setConfirming(false)}>{t("cancel")}</button>
+    </div> : <div className="sa-actions"><button type="button" className="button" disabled={!canClean} onClick={() => setConfirming(true)}>{t("saRecCleanupRun")}</button></div>}
+    {last && <p className="sa-note" role="status">{t("saRecResult").replace("{time}", dateAndTime(last.at, lang)).replace("{removed}", String(last.removed)).replace("{failed}", String(last.failed))}</p>}
+    {(failed || audio.failed || retention.failed) && <p className="sa-error" role="alert">{t(failed ? "saActionFailed" : "loadError")}</p>}
+  </section>;
+}
 
 /** Disk the app uses and when old worktrees, browser files and logs are removed. */
-export function StoragePage({ admin }: { admin: AdminData }) {
+export function StoragePage({ admin, meetings }: { admin: AdminData; meetings?: LocalMeetings }) {
   const { t, lang } = useLanguage();
   const info = useLoad<StorageInfo>(() => admin.storage());
   const settings = useLoad<EngineSettings>(() => admin.settings());
@@ -40,6 +103,7 @@ export function StoragePage({ admin }: { admin: AdminData }) {
       </div>
       {info.failed && !info.value && <p className="sa-error" role="alert">{t("loadError")}</p>}
     </section>
+    {meetings && <Recordings meetings={meetings} />}
     <section className="sa-section" aria-label={t("saRules")}>
       <h3>{t("saRules")}</h3>
       <p className="sa-note">{t("saRulesNote")}</p>

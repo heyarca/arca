@@ -9,12 +9,14 @@ import "../styles/account-sheet.css";
 
 // Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
 // This is the only way into Settings.
-export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClose, onOpenPeople, skillProjectId }: {
+export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloadCloudProfile, onClose, onOpenPeople, skillProjectId }: {
   data: DesktopData;
   section: "profile" | "settings";
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   cloudProfile?: CloudProfile | null;
+  /** Reads the saved profile again after the editor saved one. */
+  reloadCloudProfile?: () => void;
   onClose: () => void;
   onOpenPeople: () => void;
   skillProjectId?: string;
@@ -35,8 +37,8 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, onClo
       <div ref={panel} className="account-sheet" role="dialog" aria-modal="true" aria-label={t("account")} tabIndex={-1}>
         <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <div className="account-sheet-body">
-          <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} initialSection={section}
-            onOpenPeople={onOpenPeople} skillProjectId={skillProjectId} />
+          <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile}
+            initialSection={section} onOpenPeople={onOpenPeople} skillProjectId={skillProjectId} />
         </div>
       </div>
     </div>

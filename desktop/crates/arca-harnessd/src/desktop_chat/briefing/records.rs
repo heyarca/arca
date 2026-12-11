@@ -561,6 +561,28 @@ mod tests {
     }
 
     #[test]
+    fn a_discarded_todo_never_becomes_a_deadline_candidate() {
+        let (_dir, memory) = memory();
+        let text = format!("Remember to {ACTION}.");
+        let event = seed(&memory.store, &text, &[]);
+        let promise = raw_promise(
+            &memory.store,
+            &event,
+            "d1",
+            Some(DueSpec::At(now() + 3_600_000)),
+        );
+        memory
+            .store
+            .discard_promise(
+                &Commit::new("briefing-tests", "d1-discard", hash("d1-discard")),
+                &promise.id,
+                promise.seq,
+            )
+            .unwrap();
+        assert!(deadline_candidates(&memory, now()).unwrap().is_empty());
+    }
+
+    #[test]
     fn local_date_promises_are_due_at_the_end_of_their_own_day() {
         let (_dir, memory) = memory();
         let text = format!("Remember to {ACTION}.");

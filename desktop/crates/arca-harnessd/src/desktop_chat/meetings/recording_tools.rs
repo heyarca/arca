@@ -23,11 +23,11 @@ pub(super) async fn text(
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
     Ok(Json(
-        json!({"createdAt":m.created_at,"notes":m.notes,"segments":speakers::export_segments(&s, &m)?}),
+        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"segments":speakers::export_segments(&s, &m)?}),
     ))
 }
 
-fn capture_sessions(s: &Meetings) -> Result<Option<OwnerSessions>> {
+pub(super) fn capture_sessions(s: &Meetings) -> Result<Option<OwnerSessions>> {
     match OwnerSessions::open_existing(&s.chat.state, "desktop") {
         Ok(sessions) => Ok(Some(sessions)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -77,12 +77,23 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "share.json"
                     | "speakers.json"
                     | "meeting-conversation.json"
+                    | "note-correction.json"
+                    | "participants-user.json"
                     | "import.wav"
                     | "library-upload.part"
+                    | "draft.json"
             ) || speakers::is_work_file(name)
-                || ["meeting", "diagram", "share", "meeting-conversation"]
-                    .iter()
-                    .any(|stem| temp_for(name, stem)))
+                || [
+                    "meeting",
+                    "diagram",
+                    "share",
+                    "meeting-conversation",
+                    "draft",
+                    "note-correction",
+                    "participants-user",
+                ]
+                .iter()
+                .any(|stem| temp_for(name, stem)))
         {
             return Err(invalid());
         }
@@ -211,6 +222,24 @@ mod tests {
 
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+
+    #[test]
+    fn deletion_guard_accepts_correction_files_and_refuses_arbitrary_data() {
+        let tmp = tempdir().unwrap();
+        let folder = tmp.path().join("m");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("meeting.json"), b"{}").unwrap();
+        std::fs::write(folder.join("note-correction.json"), b"{}").unwrap();
+        std::fs::write(folder.join("participants-user.json"), b"{}").unwrap();
+        let correction_tmp = format!("note-correction.{}.tmp", Uuid::new_v4());
+        std::fs::write(folder.join(&correction_tmp), b"{}").unwrap();
+        let roster_tmp = format!("participants-user.{}.tmp", Uuid::new_v4());
+        std::fs::write(folder.join(&roster_tmp), b"{}").unwrap();
+        verify_folder(&folder).unwrap();
+        // Everything else stays refused, so a delete never walks unknown data.
+        std::fs::write(folder.join("unrecognized.txt"), b"nope").unwrap();
+        assert!(verify_folder(&folder).is_err());
     }
 
     #[tokio::test]
@@ -408,6 +437,22 @@ mod tests {
             "deleted"
         );
         assert_eq!(fs::read_dir(retired(&app, m.id)).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_typed_draft_file_is_part_of_a_deletable_recording() {
+        let tmp = tempdir().unwrap();
+        let app = service(tmp.path());
+        let m = fixture(&app);
+        app.save(&m).unwrap();
+        fs::write(app.folder(m.id).join("draft.json"), b"{\"text\":\"typed\"}").unwrap();
+        fs::write(
+            app.folder(m.id)
+                .join("draft.0196e3c1-7a2b-7c30-9a1f-3b5d8e2f4a6b.tmp"),
+            b"partial write",
+        )
+        .unwrap();
+        verify_folder(&app.folder(m.id)).unwrap();
     }
 
     #[tokio::test]

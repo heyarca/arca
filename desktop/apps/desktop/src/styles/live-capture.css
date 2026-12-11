@@ -1,0 +1,103 @@
+/* Live capture (#286-#288): the mic-only source warning, the live text projection,
+   and the draft typed beside a recording. */
+
+.meeting-live-block {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 2px;
+}
+.meeting-live-card {
+  width: 100%;
+  cursor: pointer;
+}
+.meeting-live-warning {
+  margin: 0;
+  font: 400 12.5px/1.45 var(--font);
+  color: var(--ember);
+}
+.meeting-live-stage .meeting-back {
+  align-self: flex-start;
+}
+.meeting-live-controls {
+  margin: 10px 0 2px;
+}
+.meeting-live-idle,
+.meeting-live-empty {
+  margin: 8px 0 0;
+  color: var(--mute);
+}
+.meeting-live-lines {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.meeting-live-line {
+  display: grid;
+  gap: 2px;
+}
+.meeting-live-lineHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--mute);
+}
+.meeting-live-lineHead small {
+  font-weight: 600;
+  color: var(--dim);
+}
+.meeting-live-line p {
+  margin: 0;
+  line-height: 1.55;
+}
+.meeting-live-provisional {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  color: var(--dim);
+  font-style: italic;
+}
+.meeting-live-provisional p {
+  margin: 0 0 4px;
+  line-height: 1.55;
+}
+.meeting-live-provisional small {
+  font-style: normal;
+  color: var(--mute);
+}
+
+.meeting-draft {
+  display: grid;
+  gap: 8px;
+}
+.meeting-draft-text {
+  min-height: 96px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 13.5px/1.55 var(--font);
+}
+.meeting-draft-text:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.meeting-draft-issue {
+  color: var(--ember);
+}
+.meeting-draft-optin {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.meeting-draft-privacy {
+  color: var(--mute);
+}
+.meeting-draft-card .meeting-draft {
+  margin-top: 8px;
+}

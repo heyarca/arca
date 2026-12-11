@@ -6,8 +6,8 @@
 use super::brain::{Memory, brain_err, commit, hash, local_timezone, now_ms};
 use super::*;
 use arca_brain::{
-    BrainError, Citation, DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, NewSearchDoc,
-    Promise, PromiseState, PromiseStatus, SourceSpan,
+    BrainError, Citation, DueSpec, Event, EventChannel, EventTrust, NewEvent, NewPromise,
+    NewSearchDoc, Promise, PromiseState, PromiseStatus, SourceSpan,
 };
 
 const MAX_ACTION: usize = 300;
@@ -17,6 +17,8 @@ pub(super) enum Refusal {
     NotFound,
     /// Arca's own asks close from the chat checklist, not from here.
     Arca,
+    /// Only a to-do the owner typed can be discarded or reopened.
+    NotTodo,
     Closed,
     Changed,
     Store(BrainError),
@@ -75,6 +77,8 @@ pub(super) enum StateAction {
     Done,
     Snooze(i64),
     Wake,
+    Discard,
+    Reopen,
 }
 
 /// The body of `POST /v3/brain/promises/{id}/state`, checked against `now`.
@@ -85,6 +89,8 @@ pub(super) fn state_action(
     match body["action"].as_str() {
         Some("done") => Ok(StateAction::Done),
         Some("wake") => Ok(StateAction::Wake),
+        Some("discard") => Ok(StateAction::Discard),
+        Some("reopen") => Ok(StateAction::Reopen),
         Some("snooze") => match body["until"].as_i64() {
             Some(until) if until > now && until <= now + MAX_SNOOZE_MS => {
                 Ok(StateAction::Snooze(until))
@@ -95,7 +101,28 @@ pub(super) fn state_action(
     }
 }
 
+/// The source event of a to-do typed in Actions: a `user`-channel event on
+/// the "todo" segment recorded by this desktop. Note sorting writes its
+/// to-dos on the "ask-note-sort" segment, chat turns land on the "t3"
+/// channel, and meetings on theirs, so those promises never match.
+pub(super) fn is_todo_event(e: &Event) -> bool {
+    e.channel == EventChannel::User && e.segment_key == "todo" && e.source_account == "desktop"
+}
+
 impl Memory {
+    /// True when the promise is a to-do the owner typed in Actions: the owner
+    /// owes the keeper of the list and cites the quick-add event. Only these
+    /// can be discarded or reopened.
+    fn is_manual_todo(&self, p: &Promise) -> bool {
+        p.promisor_id == self.owner
+            && p.beneficiary_id == self.arca
+            && self
+                .store
+                .get_event(&p.source_event_id)
+                .map(|e| is_todo_event(&e))
+                .unwrap_or(false)
+    }
+
     /// Add one to-do. The same `commandId` always returns the first promise it made.
     pub(super) fn add_todo(&self, t: &Todo) -> std::result::Result<Value, BrainError> {
         let key = format!("todo\u{1f}{}", t.command_id);
@@ -148,7 +175,9 @@ impl Memory {
         Ok(self.promise_json(&promise.value))
     }
 
-    /// Done, snooze or wake one promise, for the owner's to-dos and meeting promises.
+    /// Done, snooze, wake, discard or reopen one promise, for the owner's
+    /// to-dos and meeting promises. Discarding and reopening are for to-dos
+    /// the owner typed; every other promise keeps them unavailable.
     pub(super) fn set_todo_state(
         &self,
         id: &str,
@@ -163,7 +192,16 @@ impl Memory {
         if p.promisor_id == self.arca {
             return Err(Refusal::Arca);
         }
-        if matches!(p.status, PromiseStatus::Done | PromiseStatus::Broken) {
+        // Discard and reopen are only for to-dos the owner typed here.
+        // Reopen targets a done promise, so it is checked before the closed
+        // gate below; the store refuses reopening anything but a done row.
+        if matches!(action, StateAction::Discard | StateAction::Reopen) && !self.is_manual_todo(&p)
+        {
+            return Err(Refusal::NotTodo);
+        }
+        if !matches!(action, StateAction::Reopen)
+            && matches!(p.status, PromiseStatus::Done | PromiseStatus::Broken)
+        {
             return Err(Refusal::Closed);
         }
         let step = |op: &str, next: PromiseState| -> std::result::Result<Promise, Refusal> {
@@ -173,10 +211,25 @@ impl Memory {
                 .set_promise_state(&commit("todo-state", &key), id, p.seq, next)?
                 .value)
         };
+        let scoped = |op: &str| -> std::result::Result<Promise, Refusal> {
+            let key = format!("todo-{op}\u{1f}{id}\u{1f}{}", p.seq);
+            let outcome = match action {
+                StateAction::Reopen => {
+                    self.store
+                        .reopen_promise(&commit("todo-state", &key), id, p.seq)
+                }
+                _ => self
+                    .store
+                    .discard_promise(&commit("todo-state", &key), id, p.seq),
+            }
+            .map_err(Refusal::from)?;
+            Ok(outcome.value)
+        };
         let next = match action {
             StateAction::Done => {
                 let text = "Marked done by you";
-                let key = format!("todo-done\u{1f}{id}");
+                // The seq keeps a second completion, after a reopen, its own event.
+                let key = format!("todo-done\u{1f}{id}\u{1f}{}", p.seq);
                 let event = self
                     .store
                     .record_event(
@@ -185,7 +238,7 @@ impl Memory {
                             channel: EventChannel::User,
                             source_account: "desktop".into(),
                             source_object: id.into(),
-                            source_revision: "done".into(),
+                            source_revision: format!("done-{}", p.seq),
                             // "ask-" segments are the ledger's own bookkeeping, hidden from the days feed.
                             segment_key: "ask-todo-done".into(),
                             thread_key: None,
@@ -218,6 +271,8 @@ impl Memory {
             StateAction::Snooze(until) => step("snooze", PromiseState::Snoozed { until: *until })?,
             StateAction::Wake if p.status == PromiseStatus::Open => p.clone(),
             StateAction::Wake => step("wake", PromiseState::Open)?,
+            StateAction::Discard => scoped("discard")?,
+            StateAction::Reopen => scoped("reopen")?,
         };
         Ok(self.promise_json(&next))
     }
@@ -238,6 +293,11 @@ fn refuse(r: Refusal) -> Response {
             StatusCode::CONFLICT,
             "conflict",
             "Arca's own asks are closed from the chat checklist",
+        ),
+        Refusal::NotTodo => (
+            StatusCode::CONFLICT,
+            "conflict",
+            "only a to-do you typed can be discarded or reopened",
         ),
         Refusal::Closed => (
             StatusCode::CONFLICT,
@@ -523,6 +583,381 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    /// A promise that did not come from the quick-add: `channel` and
+    /// `segment` decide what its source event pretends to be.
+    fn foreign_promise(m: &Memory, channel: EventChannel, segment: &str, account: &str) -> String {
+        let chan = channel.as_str();
+        let hana = m
+            .store
+            .create_entity(
+                &commit("entity", "hana"),
+                arca_brain::EntityKind::Person,
+                "Hana",
+            )
+            .unwrap()
+            .value
+            .id;
+        let event = m
+            .store
+            .record_event(
+                &commit("event", &format!("{chan}{segment}{account}")),
+                NewEvent {
+                    channel,
+                    source_account: account.into(),
+                    source_object: "obj".into(),
+                    source_revision: "1".into(),
+                    segment_key: segment.into(),
+                    thread_key: None,
+                    occurred_at: now_ms(),
+                    trust: EventTrust::Direct,
+                    source_ref: json!({"title": "Somewhere else"}),
+                    content_hash: hash("word"),
+                },
+            )
+            .unwrap()
+            .value
+            .id;
+        m.store
+            .add_promise(
+                &commit("promise", &format!("{chan}{segment}{account}-p")),
+                NewPromise {
+                    commitment_key: hash(&format!("key-{chan}")),
+                    promisor_id: m.owner.clone(),
+                    beneficiary_id: hana,
+                    action: "Send the proposal".into(),
+                    source_event_id: event,
+                    source_span: SourceSpan::Record,
+                    due: None,
+                },
+                None,
+            )
+            .unwrap()
+            .value
+            .id
+    }
+
+    /// The owner owing the keeper with the wrong source shape (a promise
+    /// that looks like a to-do but was not typed in Actions).
+    fn lookalike_promise(
+        m: &Memory,
+        channel: EventChannel,
+        segment: &str,
+        account: &str,
+    ) -> String {
+        let chan = channel.as_str();
+        let event = m
+            .store
+            .record_event(
+                &commit("event", &format!("look{chan}{segment}{account}")),
+                NewEvent {
+                    channel,
+                    source_account: account.into(),
+                    source_object: "obj".into(),
+                    source_revision: "1".into(),
+                    segment_key: segment.into(),
+                    thread_key: None,
+                    occurred_at: now_ms(),
+                    trust: EventTrust::Direct,
+                    source_ref: json!({"title": "Not the quick-add"}),
+                    content_hash: hash("word"),
+                },
+            )
+            .unwrap()
+            .value
+            .id;
+        m.store
+            .add_promise(
+                &commit("promise", &format!("look{chan}{segment}{account}-p")),
+                NewPromise {
+                    commitment_key: hash(&format!("look-key-{chan}")),
+                    promisor_id: m.owner.clone(),
+                    beneficiary_id: m.arca.clone(),
+                    action: "Pretend to-do".into(),
+                    source_event_id: event,
+                    source_span: SourceSpan::Record,
+                    due: None,
+                },
+                None,
+            )
+            .unwrap()
+            .value
+            .id
+    }
+
+    fn status_of(m: &Memory, id: &str) -> String {
+        m.store
+            .list_promises(None)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .status
+            .as_str()
+            .to_owned()
+    }
+
+    fn history_of(m: &Memory, id: &str) -> Vec<String> {
+        m.store
+            .promise_history(id)
+            .unwrap()
+            .iter()
+            .map(|h| h.status.as_str().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn discard_takes_a_typed_todo_off_the_list_without_a_verdict() {
+        let m = memory();
+        let id = m
+            .add_todo(&todo("c1", "Call the bank", Some("2026-12-05")))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let row = m.set_todo_state(&id, &StateAction::Discard).ok().unwrap();
+        assert_eq!(row["status"], "discarded");
+        assert_eq!(row["dueLocalDate"], "2026-12-05", "the due day stays");
+        assert_eq!(row["snoozeUntil"], Value::Null);
+        assert!(indexed(&m).is_empty(), "the discarded row leaves the list");
+        let stored = m.store.list_promises(None).unwrap().remove(0);
+        assert_eq!(stored.status, PromiseStatus::Discarded);
+        assert!(
+            stored.evidence_event_id.is_none(),
+            "no done or broken evidence"
+        );
+        // Nothing about it moves again: no nudge state, no verdict.
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Done),
+            Err(Refusal::Closed)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Snooze(now_ms() + 1000)),
+            Err(Refusal::Closed)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Wake),
+            Err(Refusal::Closed)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Discard),
+            Err(Refusal::Closed)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Reopen),
+            Err(Refusal::Closed)
+        ));
+    }
+
+    #[test]
+    fn reopen_restores_a_done_todo_with_its_id_due_and_history() {
+        let m = memory();
+        let id = m
+            .add_todo(&todo("c1", "Call the bank", Some("2026-12-05")))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        m.set_todo_state(&id, &StateAction::Done).ok().unwrap();
+        let row = m.set_todo_state(&id, &StateAction::Reopen).ok().unwrap();
+        assert_eq!(row["id"], id, "the same promise, not a copy");
+        assert_eq!(row["status"], "open");
+        assert_eq!(row["dueLocalDate"], "2026-12-05");
+        assert_eq!(row["dueTimezone"], local_timezone());
+        assert_eq!(indexed(&m).len(), 1, "the row is back on the list");
+        assert_eq!(history_of(&m, &id), ["open", "done", "open"]);
+        // Reopening twice, or discarding a done row, is refused.
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Reopen),
+            Err(Refusal::Closed)
+        ));
+        // Completing again records its own evidence, not the first one's.
+        let first_evidence = m.store.list_promises(None).unwrap()[0]
+            .evidence_event_id
+            .clone();
+        assert!(first_evidence.is_none(), "reopened row carries no evidence");
+        m.set_todo_state(&id, &StateAction::Done).ok().unwrap();
+        let again = m.store.list_promises(None).unwrap().remove(0);
+        assert_eq!(again.status, PromiseStatus::Done);
+        assert_eq!(history_of(&m, &id), ["open", "done", "open", "done"]);
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Discard),
+            Err(Refusal::Closed)
+        ));
+    }
+
+    #[test]
+    fn discard_and_reopen_only_touch_todos_the_owner_typed() {
+        let m = memory();
+        // Meeting promise by the owner.
+        let meeting = foreign_promise(&m, EventChannel::Meeting, "transcript", "desktop");
+        assert!(matches!(
+            m.set_todo_state(&meeting, &StateAction::Discard),
+            Err(Refusal::NotTodo)
+        ));
+        // A lookalike: owner owes the keeper but the event is a chat turn.
+        let chat = lookalike_promise(&m, EventChannel::T3, "turn", "desktop-chat");
+        assert!(matches!(
+            m.set_todo_state(&chat, &StateAction::Discard),
+            Err(Refusal::NotTodo)
+        ));
+        // The same shape with a "todo" segment from another account.
+        let phone = lookalike_promise(&m, EventChannel::User, "todo", "phone");
+        assert!(matches!(
+            m.set_todo_state(&phone, &StateAction::Discard),
+            Err(Refusal::NotTodo)
+        ));
+        // A note-derived to-do: beneficiary is the keeper, segment is not "todo".
+        let asks = super::super::asks::parse_asks(
+            r#"{"asks":[{"action":"Create a.txt","quote":"a.txt"}]}"#,
+        );
+        m.record_asks("t1", "m1", "create a.txt", asks).unwrap();
+        // Meeting promises and lookalikes also never reopen once done.
+        let meeting_row = m.store.list_promises(None).unwrap().remove(0);
+        assert_eq!(meeting_row.id, meeting);
+        let seq = meeting_row.seq;
+        let done = m
+            .store
+            .set_promise_state(
+                &commit(
+                    "done-meeting",
+                    &format!("todo-state\u{1f}{meeting}\u{1f}{seq}"),
+                ),
+                &meeting,
+                seq,
+                PromiseState::Done {
+                    evidence: Citation {
+                        event_id: foreign_promise_event(&m),
+                        span: SourceSpan::Record,
+                    },
+                },
+            )
+            .unwrap()
+            .value;
+        assert_eq!(done.status, PromiseStatus::Done);
+        assert!(matches!(
+            m.set_todo_state(&meeting, &StateAction::Reopen),
+            Err(Refusal::NotTodo)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&chat, &StateAction::Reopen),
+            Err(Refusal::NotTodo)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&phone, &StateAction::Reopen),
+            Err(Refusal::NotTodo)
+        ));
+    }
+
+    fn foreign_promise_event(m: &Memory) -> String {
+        m.store
+            .record_event(
+                &commit("event", "evidence-for-meeting"),
+                NewEvent {
+                    channel: EventChannel::User,
+                    source_account: "desktop".into(),
+                    source_object: "evidence".into(),
+                    source_revision: "1".into(),
+                    segment_key: "note".into(),
+                    thread_key: None,
+                    occurred_at: now_ms(),
+                    trust: EventTrust::Derived,
+                    source_ref: json!({"title": "Done"}),
+                    content_hash: hash("done"),
+                },
+            )
+            .unwrap()
+            .value
+            .id
+    }
+
+    #[test]
+    fn a_note_sorting_todo_is_not_a_typed_todo() {
+        let m = memory();
+        m.store
+            .save_note("n1", "- send the estimate", 1_000)
+            .unwrap();
+        let x = super::super::notes::parse_sorting(
+            r#"{"kind":"todo","todos":[{"action":"Send the estimate"}]}"#,
+        )
+        .unwrap();
+        let sorting = m.apply_sorting("n1", &hash("note"), x, 2_000).unwrap();
+        let id = sorting["todos"][0]["id"].as_str().unwrap().to_owned();
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Discard),
+            Err(Refusal::NotTodo)
+        ));
+        m.set_todo_state(&id, &StateAction::Done).ok().unwrap();
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Reopen),
+            Err(Refusal::NotTodo)
+        ));
+        assert_eq!(status_of(&m, &id), "done");
+    }
+
+    #[test]
+    fn reopening_survives_a_cold_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("brain.sqlite3");
+        let id = {
+            let m = super::super::brain::Memory::open(&path, dir.path().join("thread")).unwrap();
+            let id = m
+                .add_todo(&todo("c1", "Call the bank", Some("2026-12-05")))
+                .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            m.set_todo_state(&id, &StateAction::Done).ok().unwrap();
+            id
+        };
+        let m = super::super::brain::Memory::open(&path, dir.path().join("thread")).unwrap();
+        let row = m.set_todo_state(&id, &StateAction::Reopen).ok().unwrap();
+        assert_eq!(row["id"], id);
+        assert_eq!(row["status"], "open");
+        assert_eq!(row["dueLocalDate"], "2026-12-05");
+        assert_eq!(history_of(&m, &id), ["open", "done", "open"]);
+        assert_eq!(indexed(&m).len(), 1);
+    }
+
+    #[test]
+    fn discarding_a_done_todo_is_refused_so_settled_promises_stay_terminal() {
+        let m = memory();
+        let id = m.add_todo(&todo("c1", "Call the bank", None)).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        m.set_todo_state(&id, &StateAction::Done).ok().unwrap();
+        assert!(matches!(
+            m.set_todo_state(&id, &StateAction::Discard),
+            Err(Refusal::Closed)
+        ));
+        // An Arca ask is refused before the gate as before.
+        let asks = super::super::asks::parse_asks(
+            r#"{"asks":[{"action":"Create a.txt","quote":"a.txt"}]}"#,
+        );
+        let ids = m.record_asks("t1", "m1", "create a.txt", asks).unwrap();
+        assert!(matches!(
+            m.set_todo_state(&ids[0], &StateAction::Discard),
+            Err(Refusal::Arca)
+        ));
+        assert!(matches!(
+            m.set_todo_state(&ids[0], &StateAction::Reopen),
+            Err(Refusal::Arca)
+        ));
+    }
+
+    #[test]
+    fn the_state_body_accepts_discard_and_reopen() {
+        let now = 1_000_000_000_000;
+        assert_eq!(
+            state_action(&json!({"action":"discard"}), now),
+            Ok(StateAction::Discard)
+        );
+        assert_eq!(
+            state_action(&json!({"action":"reopen"}), now),
+            Ok(StateAction::Reopen)
         );
     }
 }

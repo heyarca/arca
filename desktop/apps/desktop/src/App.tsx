@@ -16,11 +16,13 @@ import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/comm
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
 import { MeetingHandoffContext, type MeetingRunTarget } from "./data/meetingHandoff";
+import { CALENDAR_RECEIPT_EVENT, emptyDraft, type CalendarDraftRequest } from "./data/calendarEvents";
+import { CalendarEventDraft } from "./components/CalendarEventDraft";
 import { nativeHarnessData } from "./data/harness";
 import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
-import type { RecordingData, RecordingStatus } from "./data/recording";
+import type { RecordingController, RecordingData, RecordingStatus } from "./data/recording";
 import { useSidebarPrefs } from "./data/sidebarPrefs";
 import { queueNewChatFiles } from "./data/sidebarDrafts";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
@@ -74,6 +76,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [memoryPromiseId, setMemoryPromiseId] = useState<string>();
+  const [memoryNoteId, setMemoryNoteId] = useState<string>();
   // ⌘I: a count the Memory screen takes once to open a new blank note (0: none pending).
   const [newNote, setNewNote] = useState(0);
   const takeNewNote = useCallback(() => setNewNote(0), []);
@@ -93,7 +96,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
   const memory = useMemory(data);
-  const cloudProfile = useCloudProfile(data, identity);
+  const { profile: cloudProfile, reload: reloadCloudProfile } = useCloudProfile(data, identity);
   const chat = useChat(data);
   // Recaps are written locally for each finished day, week and month; a new one raises a toast, a system notice and the Actions badge.
   const [recapToOpen, setRecapToOpen] = useState<string | null>(null);
@@ -125,7 +128,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   // Settings imported sessions: the sidebar reads the engine's threads and projects again.
   useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  const selectPlace = useCallback((next: Place) => { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryNoteId(undefined); setMemoryEntry((entry) => entry + 1); } }, []);
   // `/agent-skills` opens Settings on Agent Skills for the chat's project. The project rides on
   // this one sheet, so Settings opened any other way starts with no project chosen.
   const openAgentSkills = useCallback((projectId: string | undefined) => {
@@ -133,6 +136,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1, skillProjectId: projectId }));
   }, []);
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
+  // A memoized chat row receives this; it must keep one identity while replies stream.
+  const openNote = useCallback((id: string) => { selectPlace("memory"); setMemoryNoteId(id); }, [selectPlace]);
   const startNote = useCallback(() => {
     if (!data.myNotes) return;
     setSheet(null);
@@ -167,6 +172,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   // Arca in the notch: a meeting row opens it in the library; files dropped there start a new chat.
   const notch = data.system?.notch;
   useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
+  // A finished or failed background recording raises a native alert; its click opens the same item.
+  useEffect(() => data.chatAlerts?.onOpenMeeting?.(openLibrary), [data.chatAlerts, openLibrary]);
   // The notch draws the same Arca in the same saved color.
   const { characterId } = useAppearance();
   useEffect(() => { notch?.setCharacter?.(characterId === DEFAULT_CHARACTER_ID ? null : characterHue(characterId)); }, [notch, characterId]);
@@ -174,6 +181,18 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     openChat(null);
     queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));
   }), [notch, openChat]);
+  // "Ask about a screen": the shell captured first and only then came forward;
+  // the picture waits in a new chat draft until Send.
+  const screenAsk = data.screenAsk;
+  useEffect(() => screenAsk?.onCaptured(capture => {
+    openChat(null);
+    queueNewChatFiles([new File([capture.bytes], capture.name, { type: "image/png" })]);
+  }), [screenAsk, openChat]);
+  const openSettingsSection = useCallback((id: string) => {
+    requestSettingsSection(id);
+    setSheet(current => ({ section: "settings", entry: (current?.entry ?? 0) + 1 }));
+  }, []);
+  useEffect(() => screenAsk?.onUnavailable(() => openSettingsSection("screenAsk")), [screenAsk, openSettingsSection]);
   function trySkill(text: string) {
     openChat(null);
     setDraft(text);
@@ -347,16 +366,16 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
-            localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-            memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
+            harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingControl={capture}
+            localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+            memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state}
-              localViews={views} cloudProfile={cloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-              memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
+              harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingControl={capture}
+              localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+              memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
               newNote={newNote} onNewNoteTaken={takeNewNote}
               onAgentSkills={openAgentSkills} />}
@@ -382,9 +401,12 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
-  onRecord: () => void; recordingState: RecordingStatus; localViews?: LocalViewData;
-  cloudProfile?: CloudProfile | null; openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
-  memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
+  onRecord: () => void; recordingState: RecordingStatus; recordingControl?: RecordingController; localViews?: LocalViewData;
+  cloudProfile?: CloudProfile | null; reloadCloudProfile?: () => void;
+  openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
+  memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void;
+  /** Opens Memory on one My Notes note (a chat reply saved with Save). */
+  memoryNoteId?: string; onOpenNote: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
   /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
   onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null; librarySearch: boolean;
   /** World's "Try it": a new chat with the prompt in the composer, not sent. */
@@ -408,6 +430,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   const { data, signIn, place, relay, harness, chat, sheet } = props;
   const [meetingTarget, setMeetingTarget] = useState<MeetingRunTarget | null>(null);
   const takeMeetingTarget = useCallback(() => setMeetingTarget(null), []);
+  const [calendarRequest, setCalendarRequest] = useState<CalendarDraftRequest | null>(null);
   const meetingHandoff = {
     owner: props.owner,
     ownerName: props.cloudProfile?.displayName.trim() || (signIn.state.status === "linked" ? signIn.state.identity.name : null),
@@ -416,20 +439,24 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
       setMeetingTarget(target);
       props.onNavigate("actions");
     },
+    // A promise's reviewed calendar draft opens over the current place.
+    openCalendar: data.calendarEvents ? setCalendarRequest : undefined,
   };
   return <MeetingHandoffContext.Provider value={meetingHandoff}>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "chat" ? <div className="chat-stage">
         <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
-          welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} />
+          onCalendarDraft={data.calendarEvents ? () => setCalendarRequest({ draft: emptyDraft() }) : undefined}
+          welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
         <QuestPanel key={signIn.ownerGeneration} data={data} harness={harness} chat={chat} onOpenPromise={props.onOpenPromise} onOpenActions={() => props.onNavigate("actions")} onOpenChat={props.onOpenChat} />
       </div>
         : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
+          recordingControl={props.recordingControl}
           focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
           : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
-            recording={props.recordingState} startWiki promiseId={props.memoryPromiseId} onOpenChat={props.onOpenChat}
+            recording={props.recordingState} recordingControl={props.recordingControl} startWiki promiseId={props.memoryPromiseId} noteId={props.memoryNoteId} onOpenChat={props.onOpenChat}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
-          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
+          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} initialNoteId={props.memoryNoteId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
               onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} onOpenMeeting={props.onOpenLibrary} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
@@ -438,6 +465,8 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
                   : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
+      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
+    {calendarRequest && data.calendarEvents && <CalendarEventDraft api={data.calendarEvents} initial={calendarRequest.draft} receiptKey={calendarRequest.receiptKey}
+      onWritten={() => window.dispatchEvent(new Event(CALENDAR_RECEIPT_EVENT))} onClose={() => setCalendarRequest(null)} />}
   </MeetingHandoffContext.Provider>;
 }

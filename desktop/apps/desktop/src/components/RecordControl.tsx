@@ -61,6 +61,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
         <button type="button" aria-label={t("recordStop")} title={t("recordStop")} disabled={busy || phase === "stopping"} onClick={recording.stop}><Icon name="stop" /></button>
       </div>}
       {recoverable && <button type="button" className="button recover-recording" disabled={busy || !canManage} onClick={recording.recover}>{t("recordRecover")}</button>}
+      {recording.state.systemAudio === false && <p className="recording-mic-only" role="status">{t("recordErrorSystemAudio")}</p>}
     </div>;
   }
   const stopButton = (
@@ -78,6 +79,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
           {t("recordRecover")}
         </button>
       )}
+      {recording.state.systemAudio === false && <p className="recording-mic-only" role="status">{t("recordErrorSystemAudio")}</p>}
       {phase === "recording" ? (
         <>
           <button type="button" className="button" disabled={busy} onClick={recording.pause}>{t("recordPause")}</button>

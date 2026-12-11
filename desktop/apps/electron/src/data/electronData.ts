@@ -51,6 +51,8 @@ import type {
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { MyNoteRow, MyNotesData } from "../../../desktop/src/data/myNotes";
 import type { ElectronSignIn } from "./electronSignIn";
+import type { CloudProfile } from "../../../desktop/src/data/contract";
+import type { ProfileCloudOperation, ProfileCloudResult } from "../profileCloud";
 
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
 
@@ -265,6 +267,17 @@ export function electronBriefings(client: DaemonClient): NonNullable<DesktopData
   };
 }
 
+export function electronCalendarEvents(client: DaemonClient): NonNullable<DesktopData["calendarEvents"]> {
+  return {
+    calendars: async () => client.json("GET", "/v3/chat/calendars"),
+    grantAccess: async () => client.json("POST", "/v3/chat/calendar-access"),
+    create: async (request) =>
+      client.json("POST", "/v3/chat/calendar-events", request),
+    claim: async (subject) => client.json("GET", "/v3/chat/calendar-events/claim?" + new URLSearchParams({ subject })),
+    release: async (request) => client.json("POST", "/v3/chat/calendar-events/release", request),
+  };
+}
+
 export function electronAgentSkillLinks(client: DaemonClient): NonNullable<DesktopData["agentSkillLinks"]> {
   return {
     preview: (projectId) => client.json("GET", "/v3/chat/skill-links?" + new URLSearchParams({ projectId })),
@@ -277,6 +290,10 @@ export interface ElectronDesktopOptions {
   /** The proxy base URL the client talks to, for URLs the page loads itself (images). */
   baseUrl?: string;
   signIn: ElectronSignIn;
+  /** The cloud origin of the sign-in flow; the profile routes share it. */
+  cloudOrigin?: string;
+  /** The main-process profile client (the stored device credential stays there). */
+  profileCloud?(operation: ProfileCloudOperation, origin: string, profile?: unknown): Promise<ProfileCloudResult>;
   shell: { system?: DesktopData["system"]; loginInTerminal?(driver: string): Promise<void>; providerLogin?: DesktopData["providerLogin"]; focusApp?(): Promise<void>; openExternal(url: string): Promise<void>; pickFolder?(): Promise<string | null>; revealPath?(threadId: string): Promise<void>; revealProject?(projectId: string): Promise<void>; shareText?(text: string): Promise<void>; printPdf?: DesktopData["printPdf"] };
   clipboard: { writeText(text: string): Promise<void> };
 }
@@ -296,6 +313,35 @@ function* terminalChunks(text: string) {
     end += char.length;
   }
   if (end > start) yield text.slice(start);
+}
+
+/** The typed failures the shared UI models for the cloud commands (bindings.ts). */
+const invalidProfileReply = { kind: "cloud", error: { kind: "invalidResponse", endpoint: "profile" } };
+
+/** The row the cloud returned; absent fields read as empty, like the Rust client, and null means "nothing saved yet". */
+export function parseCloudProfileReply(result: ProfileCloudResult): CloudProfile {
+  if (result.kind === "notLinked") throw { kind: "notLinked" };
+  if (result.kind === "tooLarge") throw invalidProfileReply;
+  if (result.status < 200 || result.status >= 300) {
+    throw { kind: "cloud", error: { kind: "server", endpoint: "profile", status: result.status } };
+  }
+  let value: unknown;
+  try { value = JSON.parse(result.body); } catch { throw invalidProfileReply; }
+  const row = value && typeof value === "object" && "profile" in value ? value.profile : value;
+  if (row === null || row === undefined) {
+    return { displayName: "", headline: "", company: "", avatarUrl: "", companyUrl: null, sources: [] };
+  }
+  if (typeof row !== "object") throw invalidProfileReply;
+  const source = row as Record<string, unknown>;
+  const text = (field: unknown) => typeof field === "string" ? field : "";
+  return {
+    displayName: text(source.displayName),
+    headline: text(source.headline),
+    company: text(source.company),
+    avatarUrl: text(source.avatarUrl),
+    companyUrl: typeof source.companyUrl === "string" ? source.companyUrl : null,
+    sources: Array.isArray(source.sources) ? source.sources as CloudProfile["sources"] : [],
+  };
 }
 
 // Notes written in Memory, over the private chat daemon (desktop_chat/notes.rs).
@@ -606,7 +652,12 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
     memoryGraph: notConfigured,
-    cloudProfile: notConfigured,
+    cloudProfile: options.profileCloud && options.cloudOrigin
+      ? async () => parseCloudProfileReply(await options.profileCloud!("read", options.cloudOrigin!))
+      : notConfigured,
+    saveCloudProfile: options.profileCloud && options.cloudOrigin
+      ? async (profile) => parseCloudProfileReply(await options.profileCloud!("save", options.cloudOrigin!, profile))
+      : undefined,
     connectCards: notConfigured,
     peoplePage: notConfigured,
     copyMarkdownCode: async (code) => {

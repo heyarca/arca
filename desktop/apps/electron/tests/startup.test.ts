@@ -35,6 +35,15 @@ vi.mock("electron", () => ({
   ShareMenu: class { popup = popup; },
   safeStorage: {},
   shell: {},
+  // The screen-ask shell wiring: off by default, and the shortcut stays free.
+  screen: {
+    getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+    getDisplayNearestPoint: () => ({ id: 1, size: { width: 10, height: 10 }, scaleFactor: 1 }),
+    getPrimaryDisplay: () => ({ id: 1, size: { width: 10, height: 10 }, scaleFactor: 1 }),
+  },
+  desktopCapturer: { getSources: vi.fn(async () => []) },
+  globalShortcut: { register: vi.fn(() => false), unregister: vi.fn() },
+  systemPreferences: { getMediaAccessStatus: () => "granted" },
 }));
 
 // The phone link lives outside this package and would load an unmocked electron.
