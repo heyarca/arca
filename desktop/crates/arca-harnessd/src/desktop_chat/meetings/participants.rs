@@ -461,17 +461,30 @@ async fn roster(
         // suggestion on a later extraction goes, but a participant the
         // transcript independently evidences stays even with an overlapping name.
         let calendar_only = list[index].source == Source::Calendar;
-        overrides
+        // A corrected row is removed under the extraction identity its edit
+        // came from, so a fresh extraction of that person goes too.
+        let mut removed: Vec<Identity> = overrides
             .edits
-            .retain(|edit| edit.from != captured && edit.from != request.from);
+            .iter()
+            .filter(|edit| edit.to == captured)
+            .map(|edit| edit.from.clone())
+            .collect();
+        if removed.is_empty() {
+            removed.push(captured.clone());
+        }
+        overrides.edits.retain(|edit| {
+            edit.to != captured && edit.from != captured && edit.from != request.from
+        });
         overrides
             .removals
-            .retain(|removal| !removal.same_person(&captured));
-        overrides.removals.push(Removal {
-            name: captured.name.clone(),
-            email: captured.email.clone(),
-            calendar_only,
-        });
+            .retain(|removal| !removed.iter().any(|identity| removal.same_person(identity)));
+        overrides
+            .removals
+            .extend(removed.into_iter().map(|identity| Removal {
+                name: identity.name,
+                email: identity.email,
+                calendar_only,
+            }));
         list.remove(index);
     } else {
         let to = request
@@ -984,6 +997,38 @@ mod tests {
         let rows = s.get(m.id).unwrap().participants.unwrap();
         assert_eq!(names(&rows), ["Kim Lee<>"]);
         assert!(rows[0].confirmed);
+        assert!(!person_pages(&s).contains(&"Kim Park".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_removed_corrected_participant_stays_removed_after_regeneration() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.segments[0].text = "Thanks Kim, I will send the report.".into();
+        m.participants = Some(vec![
+            transcript_row("Kim", None),
+            calendar_row("Lee", Some("lee@a.example")),
+        ]);
+        s.save(&m).unwrap();
+        rename(&s, m.id, ("Kim", None), ("Kim Park", None)).await;
+        let b = Some("lee@b.example");
+        rename(&s, m.id, ("Lee", Some("lee@a.example")), ("Lee Park", b)).await;
+        for from in [("Kim Park", None), ("Lee Park", b)] {
+            let _ = remove(
+                State(s.clone()),
+                AxumPath(m.id),
+                request(&head(&s, m.id), from, None),
+            )
+            .await
+            .unwrap();
+        }
+        assert!(load_overrides(&s, m.id).unwrap().edits.is_empty());
+        let rows = regenerate(&s, m.id, "Lee", Some("lee@a.example"), Source::Calendar);
+        assert!(rows.is_empty(), "{:?}", names(&rows));
+        summarize_again(&s, m.id, "Kim").await;
+        assert!(s.get(m.id).unwrap().participants.unwrap().is_empty());
         assert!(!person_pages(&s).contains(&"Kim Park".to_owned()));
     }
 }
