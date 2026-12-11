@@ -1993,7 +1993,7 @@
   "todoCheck": "{title} 완료하기",
   "todoDoneNote": "완료했어요",
   "todoUndo": "되돌리기",
-  "todoSnooze": "미루기",
+  "todoMoreActions": "더 보기: {title}",
   "todoSnoozeTomorrow": "내일 아침",
   "todoSnoozeWeek": "다음 주",
   "todoSnoozeMonth": "다음 달",

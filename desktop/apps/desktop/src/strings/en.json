@@ -1993,7 +1993,7 @@
   "todoCheck": "Mark done: {title}",
   "todoDoneNote": "Done",
   "todoUndo": "Undo",
-  "todoSnooze": "Snooze",
+  "todoMoreActions": "More actions: {title}",
   "todoSnoozeTomorrow": "Tomorrow morning",
   "todoSnoozeWeek": "Next week",
   "todoSnoozeMonth": "Next month",

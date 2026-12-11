@@ -181,7 +181,7 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, completed, o
                       : <span className="todo-meta">{chips(todo).map((chip) => <span key={chip.key} className="todo-chip" data-tone={chip.tone}>{chip.text}</span>)}{source(todo)}</span>}
                   </div>
                   {state === "checking" ? <button type="button" className="todo-undo" onClick={() => undo(todo)}>{t("todoUndo")}</button>
-                    : <button type="button" className="todo-more" aria-label={`${t("todoSnooze")}: ${todo.title}`} aria-haspopup="menu" aria-expanded={menu === todo.key}
+                    : <button type="button" className="todo-more" aria-label={t("todoMoreActions").replace("{title}", todo.title)} aria-haspopup="menu" aria-expanded={menu === todo.key}
                       onClick={() => setMenu(menu === todo.key ? null : todo.key)}><Icon name="more" /></button>}
                   {menu === todo.key && <div className="todo-menu" role="menu">
                     {group === "snoozed" ? <button type="button" role="menuitem" onClick={() => void snooze(todo, null)}>{t("todoWake")}</button> : <>

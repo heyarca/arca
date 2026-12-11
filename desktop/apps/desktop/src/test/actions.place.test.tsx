@@ -77,13 +77,13 @@ describe("To-dos", () => {
     const data = fixtureData({ memoryIndex: async () => index([promise("a", { dueLocalDate: dayOf(0), dueTimezone: "UTC" })]),
       actions: api({ changePromise, asks: async () => [{ id: "k1", threadId: "t1", messageId: "m", action: "Write the summary", doneWhen: "", quote: "", state: "open", evidence: null, reason: null, dueLocalDate: dayOf(0), createdAt: Date.now(), overdue: false }] }) });
     render(<Place data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do a` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do a") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeTomorrow }));
     await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "snooze", until: expect.any(Number) }));
     // Arca's own asks wait in a folded group, apart from the person's list.
     expect(screen.queryByText("Write the summary")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupArca}`) }));
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Write the summary` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Write the summary") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoSnoozeWeek }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem("arcaTodoSnooze") ?? "{}")["a:k1"]).toBeGreaterThan(Date.now()));
     expect(changePromise).toHaveBeenCalledTimes(1);
@@ -96,11 +96,11 @@ describe("To-dos", () => {
       promise("meeting", { beneficiaryId: "hana", dueLocalDate: dayOf(0), dueTimezone: "UTC" }),
     ]), actions: api({ changePromise }) });
     render(<Place data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do typed` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do typed") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.todoDiscard }));
     await waitFor(() => expect(changePromise).toHaveBeenCalledWith("typed", { action: "discard" }));
     // A promise from a meeting has no discard choice.
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.todoSnooze}: Do meeting` }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoMoreActions.replace("{title}", "Do meeting") }));
     expect(screen.queryByRole("menuitem", { name: labels.todoDiscard })).toBeNull();
     expect(changePromise).toHaveBeenCalledTimes(1);
   });
