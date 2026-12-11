@@ -790,7 +790,7 @@ private struct ChatTabContent: View {
     }
 
     private func sendOnIPhone(_ text: String, image: Data?) {
-        let allowsCloud = !link.isLinked && !link.showsMac
+        let allowsCloud = true // phone-side answers always prefer the cloud; Apple Intelligence is the offline fallback
         if link.showsMac { openPhone(PhoneChatStorage.mainID) }
         if !chat.isOnDeviceConversation {
             let wasVoice = voiceReplySession === chat
