@@ -84,6 +84,19 @@ pub(super) fn heads(
     Ok(heads)
 }
 
+/// The note as it is rendered or sent: each receipted promise carries its ledger deadline.
+pub(super) fn effective_notes(s: &Meetings, m: &Meeting) -> Result<Option<Notes>> {
+    let heads = heads(s, m)?;
+    Ok(m.notes.clone().map(|mut notes| {
+        for p in &mut notes.promises {
+            if let Some(head) = p.receipt.as_ref().and_then(|r| heads.get(r)) {
+                p.due = head.due_local_date.clone();
+            }
+        }
+        notes
+    }))
+}
+
 pub(super) async fn edit_due(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
@@ -164,6 +177,67 @@ mod tests {
             .into_iter()
             .find(|p| p.id == receipt)
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn qa_diagram_and_copied_notes_use_the_corrected_or_cleared_due_date() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let prompts = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = prompts.clone();
+        s.set_model_call(move |prompt| {
+            seen.lock().unwrap().push(prompt);
+            Ok(json!({"kind":"owes","title":"Who owes what","nodes":[
+                {"id":"mina","label":"Mina"},{"id":"alex","label":"Alex"}],"edges":[]})
+            .to_string())
+        });
+        let m = receipted(&s);
+        let receipt = m.notes.as_ref().unwrap().promises[0]
+            .receipt
+            .clone()
+            .unwrap();
+        let seq = ledger_row(&s, &receipt).seq;
+        let Json(_) = edit_due(
+            State(s.clone()),
+            AxumPath(m.id),
+            None,
+            edit(&receipt, Some("2026-12-18"), seq),
+        )
+        .await
+        .unwrap();
+        let question = serde_json::from_value(
+            json!({"id": Uuid::new_v4(), "after": null, "question": "When is it due?"}),
+        )
+        .unwrap();
+        let Json(_) = actions::ask(State(s.clone()), AxumPath(m.id), None, Json(question))
+            .await
+            .unwrap();
+        diagram::ensure(&s, &m, false);
+        while diagram::cached(&s, m.id).1 {
+            tokio::task::yield_now().await;
+        }
+        let sent = prompts.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        for prompt in &sent {
+            assert!(prompt.contains("2026-12-18"), "{prompt}");
+            assert!(!prompt.contains("2026-12-04"), "{prompt}");
+        }
+        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id))
+            .await
+            .unwrap();
+        assert_eq!(text["notes"]["promises"][0]["due"], "2026-12-18");
+        let Json(_) = edit_due(
+            State(s.clone()),
+            AxumPath(m.id),
+            None,
+            edit(&receipt, None, ledger_row(&s, &receipt).seq),
+        )
+        .await
+        .unwrap();
+        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id))
+            .await
+            .unwrap();
+        assert!(text["notes"]["promises"][0]["due"].is_null());
     }
 
     #[tokio::test]

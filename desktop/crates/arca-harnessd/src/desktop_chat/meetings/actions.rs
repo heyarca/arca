@@ -158,7 +158,7 @@ pub(super) struct Question {
     question: String,
 }
 
-fn chat_prompt(m: &Meeting, turns: &[Exchange], question: &str) -> String {
+fn chat_prompt(m: &Meeting, notes: Option<&Notes>, turns: &[Exchange], question: &str) -> String {
     let mut remaining = CHAT_HISTORY_BYTES;
     let mut conversation = Vec::new();
     for turn in turns.iter().rev() {
@@ -170,7 +170,7 @@ fn chat_prompt(m: &Meeting, turns: &[Exchange], question: &str) -> String {
         conversation.push(json!({"question":turn.question,"answer":turn.answer}));
     }
     conversation.reverse();
-    let notes = m.notes.as_ref().map(|n| {
+    let notes = notes.map(|n| {
         // Never send receipts, recipient addresses, or anything from the share files.
         let public = json!({"title":n.title,"summary":n.tldr,"topics":n.topics,"decisions":n.decisions,
             "actionItems":n.promises.iter().map(|p|json!({"who":p.who,"what":p.what,"due":p.due})).collect::<Vec<_>>()});
@@ -217,7 +217,13 @@ pub(super) async fn ask(
         return Err(Failure("this meeting conversation has reached its limit"));
     }
     let snapshot = revision(&m)?;
-    let answer = run_model(&s, &chat_prompt(&m, &history.turns, question), false).await?;
+    let notes = super::promises::effective_notes(&s, &m)?;
+    let answer = run_model(
+        &s,
+        &chat_prompt(&m, notes.as_ref(), &history.turns, question),
+        false,
+    )
+    .await?;
     let _save = s.worker.lock().await;
     if revision(&meeting(&s, id)?)? != snapshot {
         return Err(Failure(

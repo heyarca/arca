@@ -23,7 +23,7 @@ pub(super) async fn text(
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
     Ok(Json(
-        json!({"createdAt":m.created_at,"notes":m.notes,"segments":speakers::export_segments(&s, &m)?}),
+        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"segments":speakers::export_segments(&s, &m)?}),
     ))
 }
 
