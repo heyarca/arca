@@ -35,7 +35,7 @@ import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingSh
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import { MeetingNoteCorrection } from "../components/MeetingNoteCorrection";
 import { MeetingPeople } from "../components/MeetingPeopleEditor";
-import { MeetingPromiseDue, effectiveDue } from "../components/MeetingPromiseDue";
+import { MeetingPromiseDue, effectiveDue, withEffectiveDues } from "../components/MeetingPromiseDue";
 import { MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -340,7 +340,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
     return () => { active = false; clearTimeout(timer); };
   }, [readIndex, id, receipts]);
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
-  const done = value?.meeting.phase === "complete" ? value.meeting : null;
+  const done = value?.meeting.phase === "complete" ? withEffectiveDues(value.meeting, value.promiseStates) : null;
   const pdfDiagram = value?.diagramStale ? null : value?.diagram;
   const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, pdfDiagram ?? null, lang]) : "";
   const pdf = useMemo<MeetingPdf | undefined>(() => {
@@ -354,12 +354,13 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const sent = withEffectiveDues(m, value.promiseStates);
   const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
   const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
-    <RecordingDetailTools api={api} data={data} meeting={m} title={title}
+    <RecordingDetailTools api={api} data={data} meeting={sent} title={title}
       ask={<MeetingChatButton api={api} data={data} meeting={m} />}
       summarize={action.item} redoSpeakers={speakers.redo}>
       {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
@@ -506,7 +507,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <h3>{t("summary")}</h3>
               <MeetingSummary data={data} text={notes.tldr} />
             </section>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} openLink={data.openMarkdownLink} />}
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
             {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">

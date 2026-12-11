@@ -75,6 +75,35 @@ it("saves a corrected date against the seen ledger head and clears it explicitly
   expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: null, expectedSeq: 7 }));
 });
 
+it("shares, prints and copies the corrected due date, not the note's extraction", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:arca/pdf");
+  URL.revokeObjectURL = vi.fn();
+  const printPdf = vi.fn(async (_html: string) => ({ base64: btoa("%PDF-1.7 synthetic"), pages: 1, bytes: 18 }));
+  const copyMarkdownCode = vi.fn(async (_text: string) => {});
+  const api: LocalMeetings = {
+    list: vi.fn().mockResolvedValue({ meetings: [{ id: "m1", createdAt: detail.meeting.createdAt, phase: "complete", title: "Planning", tldr: null, provider: null, model: null }], promises: [] }),
+    detail: vi.fn(async () => detail),
+    import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),
+    share: {
+      state: vi.fn().mockResolvedValue({ shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: true, slack: false }),
+      approve: vi.fn(), settings: vi.fn(), setSettings: vi.fn(),
+      slack: vi.fn().mockResolvedValue({ connected: false, me: null, channels: [] }),
+    },
+  };
+  render(<LocalLibrary data={{ ...fixtureData({ printPdf }), copyMarkdownCode }} api={api} chrome={null} query="" />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(en.meetingShareSummary);
+  expect(summary.value).toContain("2026-12-18");
+  expect(summary.value).not.toContain("2026-12-04");
+  await vi.waitFor(() => expect(printPdf).toHaveBeenCalled());
+  expect(printPdf.mock.calls[0]![0]).toContain("2026-12-18");
+  expect(printPdf.mock.calls[0]![0]).not.toContain("2026-12-04");
+  fireEvent.click(screen.getByRole("button", { name: en.recordingToolsNoteActions }));
+  fireEvent.click(screen.getByRole("menuitem", { name: en.recordingToolsCopyMarkdown }));
+  await vi.waitFor(() => expect(copyMarkdownCode).toHaveBeenCalled());
+  expect(copyMarkdownCode.mock.calls[0]![0]).toContain("2026-12-18");
+  expect(copyMarkdownCode.mock.calls[0]![0]).not.toContain("2026-12-04");
+});
+
 it("does not put a cleared deadline back into a worker or calendar draft", () => {
   const open = vi.fn();
   const openCalendar = vi.fn();

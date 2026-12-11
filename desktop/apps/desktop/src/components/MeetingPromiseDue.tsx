@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { LocalDetail, LocalMeetings, PromiseStateHead } from "../data/localMeetings";
+import type { LocalDetail, LocalMeeting, LocalMeetings, PromiseStateHead } from "../data/localMeetings";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 
@@ -21,6 +21,15 @@ function failureCopy(error: unknown): StringKey {
 export function effectiveDue(promiseStates: LocalDetail["promiseStates"], receipt: string | null | undefined) {
   const head = receipt ? promiseStates?.[receipt] : undefined;
   return { head, due: head?.dueLocalDate };
+}
+
+/** The meeting as it is shared, printed and copied: each receipted promise carries its ledger deadline. */
+export function withEffectiveDues(meeting: LocalMeeting, promiseStates: LocalDetail["promiseStates"]): LocalMeeting {
+  if (!meeting.notes || !promiseStates) return meeting;
+  return { ...meeting, notes: { ...meeting.notes, promises: meeting.notes.promises.map((p) => {
+    const { head } = effectiveDue(promiseStates, p.receipt);
+    return head ? { ...p, due: head.dueLocalDate } : p;
+  }) } };
 }
 
 export function MeetingPromiseDue({ api, detail, receipt }: {
