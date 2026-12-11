@@ -29,6 +29,7 @@ import { baseName } from "../data/modelFilter";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
+import "../styles/settings-admin.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import { meetingActionFailureCopy, MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
@@ -121,11 +122,11 @@ function MeetingGatewaySetting({ read, save, onChange }: {
     void submit({ origin: trimmed || null, ...(token.trim() ? { token: token.trim() } : {}) });
   }}>
     <label htmlFor={originId}>{t("meetingGateway")}</label>
-    <input id={originId} type="url" inputMode="url" autoComplete="off" spellCheck={false} aria-describedby={helpId}
+    <input id={originId} className="sa-input" type="url" inputMode="url" autoComplete="off" spellCheck={false} aria-describedby={helpId}
       placeholder={t("meetingGatewayThisMac")} value={address} disabled={busy || !current}
       onChange={e => setOrigin(e.currentTarget.value)} />
     <label htmlFor={tokenId}>{t("meetingGatewayToken")}</label>
-    <input id={tokenId} type="password" autoComplete="off" value={token} disabled={busy || !current}
+    <input id={tokenId} className="sa-input" type="password" autoComplete="off" value={token} disabled={busy || !current}
       placeholder={current?.hasToken ? t("meetingGatewayTokenSaved") : t("meetingGatewayTokenNone")}
       onChange={e => setToken(e.currentTarget.value)} />
     <small id={helpId}>{t("meetingGatewayHelp")}</small>
