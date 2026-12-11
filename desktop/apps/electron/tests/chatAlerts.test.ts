@@ -29,7 +29,7 @@ it("only alerts for background visible chat, counts each event once and opens it
   expect(host.badge).toHaveBeenLastCalledWith(0);
 });
 
-it("alerts a background meeting outcome once and opens the Library item", () => {
+it("alerts each background meeting outcome and opens the Library item", () => {
   const host = { enabled: () => true, focused: () => false, badge: vi.fn(), show: vi.fn(), open: vi.fn(), openMeeting: vi.fn(), refresh: vi.fn() };
   const coordinator = chatAlertCoordinator(host);
   const meeting = "0e8c4e58-8bc0-4d6e-9d36-4a8ba1d0f3aa";
@@ -37,7 +37,6 @@ it("alerts a background meeting outcome once and opens the Library item", () => 
     const event = readChatSignal("chat-event " + JSON.stringify({ kind: "meeting", id: meeting + ":" + outcome, thread: meeting, outcome }));
     if (event) coordinator.receive(event);
   };
-  receive("notes");
   receive("notes");
   expect(host.show).toHaveBeenCalledTimes(1);
   expect(host.show.mock.calls[0]![2]).toBe("notes");

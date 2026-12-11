@@ -60,11 +60,15 @@ export function chatAlertCoordinator(host: {
       if (s.kind !== "finished" && s.kind !== "meeting") host.refresh(s.thread);
       if (s.kind === "refresh") return;
       // The stable briefing message id is the dedupe key: a crash-replayed
-      // event for a committed message never alerts twice.
-      const key = JSON.stringify([s.kind, s.thread, s.id]);
-      if (seen.has(key)) return;
-      seen.add(key);
-      if (seen.size > 1024) seen.delete(seen.values().next().value!);
+      // event for a committed message never alerts twice. The daemon prints a
+      // meeting line once per processing run, so a repeated line is a retry's
+      // new outcome and alerts again.
+      if (s.kind !== "meeting") {
+        const key = JSON.stringify([s.kind, s.thread, s.id]);
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (seen.size > 1024) seen.delete(seen.values().next().value!);
+      }
       if (s.notify === false) return;
       if (!host.enabled() || host.focused()) return;
       host.badge(++count);
