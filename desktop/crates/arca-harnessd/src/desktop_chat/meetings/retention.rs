@@ -16,6 +16,7 @@ const MAX_DAYS: u64 = 3650;
 const DAY_MS: i64 = 86_400_000;
 /// Bounds the preview payload; the totals still count every meeting.
 const PREVIEW_ENTRIES: usize = 50;
+const PASS_EVERY: Duration = Duration::from_secs(60 * 60);
 
 pub(super) fn days(value: &Value) -> Result<u32> {
     let raw = value
@@ -306,22 +307,31 @@ pub(super) async fn clean(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     Ok(Json(clean_locked(&s, None)?))
 }
 
-/// Applies the saved policy shortly after startup, so a chosen period also
-/// removes old audio without anyone opening Settings.
+/// Applies the saved policy at startup and then every hour, so a chosen
+/// period also removes old audio without anyone opening Settings, and a pass
+/// deferred by a busy lock runs again later.
 pub(super) fn autorun(s: &MeetingsApp) {
+    repeat(s, PASS_EVERY);
+}
+
+fn repeat(s: &MeetingsApp, period: Duration) -> tokio::task::JoinHandle<()> {
     let app = s.clone();
     tokio::spawn(async move {
-        match apply(&app) {
-            Ok(report) if report["removed"].as_u64().unwrap_or_default() > 0 => {
-                eprintln!(
-                    "Arca meetings: removed audio from {} recordings",
-                    report["removed"]
-                );
+        let mut tick = tokio::time::interval(period);
+        loop {
+            tick.tick().await;
+            match apply(&app) {
+                Ok(report) if report["removed"].as_u64().unwrap_or_default() > 0 => {
+                    eprintln!(
+                        "Arca meetings: removed audio from {} recordings",
+                        report["removed"]
+                    );
+                }
+                Err(e) => eprintln!("Arca meetings: audio retention cleanup failed ({})", e.0),
+                _ => {}
             }
-            Err(e) => eprintln!("Arca meetings: audio retention cleanup failed ({})", e.0),
-            _ => {}
         }
-    });
+    })
 }
 
 #[cfg(test)]
@@ -756,6 +766,36 @@ mod tests {
             .unwrap();
         // The next pass, with every lock free, applies the saved period.
         assert_eq!(apply(&s).unwrap()["removed"], 1);
+    }
+
+    #[tokio::test]
+    async fn the_automatic_pass_repeats_after_a_deferred_start() {
+        use std::time::Duration;
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        set_retention(&s, 7);
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        age(&mut m, 30);
+        s.save(&m).unwrap();
+        import_audio(&s, m.id, b"old audio");
+        let import = s.folder(m.id).join("import.wav");
+
+        // A resumed transcription defers the first pass.
+        let transcription = s.worker.lock().await;
+        let passes = repeat(&s, Duration::from_millis(20));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(import.exists(), "a busy worker defers the pass");
+        drop(transcription);
+
+        let removed = tokio::time::timeout(Duration::from_secs(3), async {
+            while import.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        passes.abort();
+        assert!(removed.is_ok(), "a later pass applies the saved period");
     }
 
     #[test]
