@@ -6,6 +6,35 @@ enum PhoneChatRoute: Equatable {
     case mac(String)
     case iPhone
 
+    enum Model: Equatable {
+        case cloud
+        case onDevice
+    }
+
+    @MainActor
+    static func model(allowsCloud: Bool, hasModelKey: () -> Bool,
+                      enroll: () async -> Void) async -> Model {
+        guard allowsCloud else { return .onDevice }
+        if !hasModelKey() { await enroll() }
+        return hasModelKey() ? .cloud : .onDevice
+    }
+
+    static func canFallBack(after error: Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return false }
+        switch URLError.Code(rawValue: error.code) {
+        case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .timedOut:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func usesMacThread(isShowingMac: Bool, hasImage: Bool) -> Bool {
+        isShowingMac && !hasImage
+    }
+
     static func shouldLookUpMac(isOnDeviceConversation: Bool, hasImage: Bool) -> Bool {
         !isOnDeviceConversation && !hasImage
     }

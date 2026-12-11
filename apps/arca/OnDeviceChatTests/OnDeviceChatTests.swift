@@ -16,6 +16,60 @@ final class OnDeviceChatTests: XCTestCase {
     }
 
     @MainActor
+    func testCloudKeyUsesCloudWithoutEnrollment() async {
+        let model = await PhoneChatRoute.model(allowsCloud: true, hasModelKey: { true }) {
+            XCTFail("An existing model key should skip enrollment")
+        }
+        XCTAssertEqual(model, .cloud)
+    }
+
+    @MainActor
+    func testPhotoInAnUnlinkedPhoneChatUsesCloud() async {
+        XCTAssertFalse(PhoneChatRoute.usesMacThread(isShowingMac: false, hasImage: true))
+        XCTAssertFalse(PhoneChatRoute.usesMacThread(isShowingMac: true, hasImage: true))
+        XCTAssertTrue(PhoneChatRoute.usesMacThread(isShowingMac: true, hasImage: false))
+        let model = await PhoneChatRoute.model(allowsCloud: true, hasModelKey: { true }) {
+            XCTFail("An existing model key should skip enrollment")
+        }
+        XCTAssertEqual(model, .cloud)
+    }
+
+    @MainActor
+    func testFirstSendEnrollsThenUsesCloud() async {
+        var hasGrant = false
+        let model = await PhoneChatRoute.model(allowsCloud: true, hasModelKey: { hasGrant }) {
+            hasGrant = true
+        }
+        XCTAssertEqual(model, .cloud)
+    }
+
+    @MainActor
+    func testFailedEnrollmentUsesOnDevice() async {
+        var attempted = false
+        let model = await PhoneChatRoute.model(allowsCloud: true, hasModelKey: { false }) {
+            attempted = true
+        }
+        XCTAssertTrue(attempted)
+        XCTAssertEqual(model, .onDevice)
+    }
+
+    @MainActor
+    func testLinkedMacKeepsPhoneRepliesOnDevice() async {
+        let model = await PhoneChatRoute.model(allowsCloud: false, hasModelKey: { true }) {
+            XCTFail("A linked Mac should keep the existing route")
+        }
+        XCTAssertEqual(model, .onDevice)
+    }
+
+    func testOnlyNetworkErrorsFallBackToOnDevice() {
+        XCTAssertTrue(PhoneChatRoute.canFallBack(after: URLError(.notConnectedToInternet)))
+        XCTAssertTrue(PhoneChatRoute.canFallBack(after: URLError(.networkConnectionLost)))
+        XCTAssertTrue(PhoneChatRoute.canFallBack(after: URLError(.timedOut)))
+        XCTAssertFalse(PhoneChatRoute.canFallBack(after: URLError(.cancelled)))
+        XCTAssertFalse(PhoneChatRoute.canFallBack(after: NSError(domain: "Provider", code: 429)))
+    }
+
+    @MainActor
     func testAvailabilityProvidesTheNextStepInBothLanguages() {
         let model = StubModel()
         let chat = OnDeviceChat(model: model)

@@ -208,8 +208,8 @@ public struct ComposioEmailSender: Sendable {
         let (data, response) = try await ArcaConnectorAuthorization.data(for: request, body: payload)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let message = String(data: data, encoding: .utf8) ?? ""
-            throw EmailError.http((response as? HTTPURLResponse)?.statusCode ?? 0,
-                                  String(message.prefix(300)))
+            throw EmailError.gmailToolHTTP(status: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                                            body: message)
         }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let successful = json["successful"] as? Bool, successful == false {
@@ -364,11 +364,24 @@ public struct ComposioEmailSender: Sendable {
         case http(Int, String)
         case tool(String)
         case invalidRecipient(String)
+        case gmailNotConnected
+
+        static func gmailToolHTTP(status: Int, body: String) -> Self {
+            let text = body.lowercased()
+            if status == 404, text.contains("connectedaccountnotfound")
+                || (text.contains("no connected account found") && text.contains("gmail")) {
+                return .gmailNotConnected
+            }
+            return .http(status, String(body.prefix(300)))
+        }
 
         public var errorDescription: String? {
             switch self {
             case .http(let status, let body): return "Couldn't send the email (HTTP \(status)). \(body)"
             case .tool(let message): return "Couldn't send the email. \(message)"
+            case .gmailNotConnected:
+                return L("Gmail이 연결돼 있지 않아요. 연결하면 바로 보낼 수 있어요.",
+                         "Gmail isn’t connected. Connect it to send the email.")
             case .invalidRecipient(let raw):
                 return L("메일 주소가 올바르지 않아요: \(raw.debugDescription)", "Not a valid email address: \(raw.debugDescription)")
             }

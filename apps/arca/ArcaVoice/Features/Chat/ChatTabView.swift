@@ -773,14 +773,14 @@ private struct ChatTabContent: View {
     }
 
     /// A Mac thread takes the message (now, or from the outbox when the Mac is back); the phone's
-    /// own chat answers on the phone. Photos stay on the phone.
+    /// own chat stays in its local history, including photos.
     private func sendDraft() {
         guard !SidebarFixtureMode.isActive, !chat.isThinking,
               ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else { return }
         let text = chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let image = pendingImage
         guard !text.isEmpty || image != nil else { return }
-        if link.showsMac, image == nil {
+        if PhoneChatRoute.usesMacThread(isShowingMac: link.showsMac, hasImage: image != nil) {
             guard !link.streaming else { return }
             chat.draftText = ""
             link.send(text)
@@ -790,6 +790,7 @@ private struct ChatTabContent: View {
     }
 
     private func sendOnIPhone(_ text: String, image: Data?) {
+        let allowsCloud = !link.isLinked && !link.showsMac
         if link.showsMac { openPhone(PhoneChatStorage.mainID) }
         if !chat.isOnDeviceConversation {
             let wasVoice = voiceReplySession === chat
@@ -798,8 +799,9 @@ private struct ChatTabContent: View {
             voiceReplySession = wasVoice ? chat : nil
         }
         chat.draftText = text
-        chat.sendOnDevice(text, image: image)
-        if chat.draftText.isEmpty { pendingImage = nil }
+        if chat.sendOnPhone(text, image: image, allowsCloud: allowsCloud) {
+            pendingImage = nil
+        }
         revealLatest()
     }
 
