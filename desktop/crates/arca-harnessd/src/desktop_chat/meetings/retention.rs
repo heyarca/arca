@@ -260,12 +260,15 @@ fn clean_locked(s: &Meetings, active: Option<Uuid>) -> Result<Value> {
     Ok(report)
 }
 
-/// The saved policy, applied once on its own: the automatic pass at startup.
-/// With no period chosen nothing is eligible, so this never removes anything;
-/// while a recording is live the pass defers instead of holding the capture
-/// slot away from the frame loop.
-async fn apply(s: &MeetingsApp) -> Result<Value> {
+/// The saved policy, applied on its own: the automatic pass. With no period
+/// chosen it takes no lock at all. Like Clean now it never waits for a lock:
+/// a live recording or a busy meeting job defers the pass, so it can never
+/// hold one meeting lock while waiting for another.
+fn apply(s: &MeetingsApp) -> Result<Value> {
     let none = || json!({"removed": 0, "failed": 0, "bytesFreed": 0, "entries": []});
+    if retention_days(s)? == 0 {
+        return Ok(none());
+    }
     let Ok(slot) = s.capture.try_lock() else {
         return Ok(none());
     };
@@ -273,9 +276,13 @@ async fn apply(s: &MeetingsApp) -> Result<Value> {
         return Ok(none());
     }
     drop(slot);
-    let _worker = s.worker.lock().await;
-    let _action = s.recording_action.lock().await;
-    let _speakers = s.speaker_worker.lock().await;
+    let (Ok(_worker), Ok(_action), Ok(_speakers)) = (
+        s.worker.try_lock(),
+        s.recording_action.try_lock(),
+        s.speaker_worker.try_lock(),
+    ) else {
+        return Ok(none());
+    };
     clean_locked(s, None)
 }
 
@@ -304,7 +311,7 @@ pub(super) async fn clean(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
 pub(super) fn autorun(s: &MeetingsApp) {
     let app = s.clone();
     tokio::spawn(async move {
-        match apply(&app).await {
+        match apply(&app) {
             Ok(report) if report["removed"].as_u64().unwrap_or_default() > 0 => {
                 eprintln!(
                     "Arca meetings: removed audio from {} recordings",
@@ -476,7 +483,7 @@ mod tests {
             report["eligibleMeetings"], 1,
             "only the finished own session"
         );
-        let cleaned = apply(&s).await.unwrap();
+        let cleaned = apply(&s).unwrap();
         assert_eq!(cleaned["removed"], 1);
         assert_eq!(
             fs::read(foreign_capture.path().join("part-1/microphone.caf")).unwrap(),
@@ -594,7 +601,7 @@ mod tests {
         // The explicit clean refuses while frames are being serviced.
         assert!(clean(State(s.clone())).await.is_err());
         // The automatic pass defers with an empty report.
-        let deferred = apply(&s).await.unwrap();
+        let deferred = apply(&s).unwrap();
         assert_eq!(deferred["removed"], 0);
         assert_eq!(
             fs::read(s.folder(m.id).join("import.wav")).unwrap(),
@@ -645,7 +652,7 @@ mod tests {
         let report = measure(&s);
         assert_eq!(report["audioMeetings"], 1);
         assert_eq!(report["eligibleMeetings"], 0);
-        apply(&s).await.unwrap();
+        apply(&s).unwrap();
         assert_eq!(
             fs::read(s.folder(replica.id).join("import.wav")).unwrap(),
             b"relayed audio stays",
@@ -679,7 +686,7 @@ mod tests {
         age(&mut m, 8);
         s.save(&m).unwrap();
         import_audio(&s, m.id, b"old audio");
-        apply(&s).await.unwrap();
+        apply(&s).unwrap();
         assert!(
             s.folder(m.id)
                 .join("import.wav")
@@ -693,11 +700,62 @@ mod tests {
         s.save(&keep).unwrap();
         import_audio(&s, keep.id, b"kept forever");
         set_retention(&s, 0);
-        apply(&s).await.unwrap();
+        apply(&s).unwrap();
         assert_eq!(
             fs::read(s.folder(keep.id).join("import.wav")).unwrap(),
             b"kept forever"
         );
+    }
+
+    #[tokio::test]
+    async fn the_automatic_pass_never_waits_on_a_meeting_lock() {
+        use std::time::Duration;
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        set_retention(&s, 7);
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        age(&mut m, 30);
+        s.save(&m).unwrap();
+        import_audio(&s, m.id, b"old audio");
+        s.set_model_call(|_| Ok("An answer.".into()));
+
+        // A transcription resumed at startup holds the worker while the
+        // automatic pass starts and a question takes the recording action.
+        let transcription = s.worker.lock().await;
+        let retention = tokio::spawn({
+            let s = s.clone();
+            async move { apply(&s).map(|report| report["removed"].clone()) }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let question: super::super::actions::Question = serde_json::from_value(
+            json!({"id": Uuid::new_v4(), "after": null, "question": "Who sends it?"}),
+        )
+        .unwrap();
+        let ask = tokio::spawn({
+            let s = s.clone();
+            async move {
+                super::super::actions::ask(State(s), Path(m.id), None, Json(question))
+                    .await
+                    .map(|_| ())
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(transcription);
+
+        let removed = tokio::time::timeout(Duration::from_secs(3), retention)
+            .await
+            .expect("the automatic pass defers instead of waiting")
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed, 0, "busy locks defer the pass");
+        tokio::time::timeout(Duration::from_secs(3), ask)
+            .await
+            .expect("the question is never blocked by retention")
+            .unwrap()
+            .unwrap();
+        // The next pass, with every lock free, applies the saved period.
+        assert_eq!(apply(&s).unwrap()["removed"], 1);
     }
 
     #[test]
