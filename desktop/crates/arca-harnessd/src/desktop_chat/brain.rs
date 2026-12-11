@@ -646,7 +646,7 @@ TURN>>>"#,
         } else {
             "taste"
         };
-        let key = json!([
+        let target = json!([
             self.owner,
             g.collection_id,
             g.target.thread_id,
@@ -658,23 +658,34 @@ TURN>>>"#,
         ])
         .to_string();
         // Each gesture family owns its evidence event, so forgetting a Remember
-        // never revokes a Taste on the same words.
-        let event = self.store.record_event(
-            &commit("event", &key),
-            NewEvent {
-                channel: EventChannel::T3,
-                source_account: "desktop-chat".into(),
-                source_object: g.target.thread_id.clone(),
-                source_revision: g.target.source_revision.clone(),
-                segment_key: format!("highlight:{family}:{}:{}-{}", g.target.message_id, g.target.start_byte, g.target.end_byte),
-                thread_key: Some(g.target.thread_id.clone()),
-                occurred_at: now_ms(),
-                trust: EventTrust::Direct,
-                source_ref: json!({"threadId": g.target.thread_id, "messageId": g.target.message_id, "title": quote.chars().take(80).collect::<String>()}),
-                content_hash: self::hash(quote),
-            },
-        )?;
-        let event_id = event.value.id;
+        // never revokes a Taste on the same words. A forgotten save stays
+        // revoked; saving the same words again writes the next generation.
+        let mut generation = 0;
+        let (key, event_id) = loop {
+            let (key, segment) = match generation {
+                0 => (target.clone(), String::new()),
+                n => (format!("{target}\u{1f}{n}"), format!("#{n}")),
+            };
+            let event = self.store.record_event(
+                &commit("event", &key),
+                NewEvent {
+                    channel: EventChannel::T3,
+                    source_account: "desktop-chat".into(),
+                    source_object: g.target.thread_id.clone(),
+                    source_revision: g.target.source_revision.clone(),
+                    segment_key: format!("highlight:{family}:{}:{}-{}{segment}", g.target.message_id, g.target.start_byte, g.target.end_byte),
+                    thread_key: Some(g.target.thread_id.clone()),
+                    occurred_at: now_ms(),
+                    trust: EventTrust::Direct,
+                    source_ref: json!({"threadId": g.target.thread_id, "messageId": g.target.message_id, "title": quote.chars().take(80).collect::<String>()}),
+                    content_hash: self::hash(quote),
+                },
+            )?;
+            if !self.store.event_is_revoked(&event.value.id)? {
+                break (key, event.value.id);
+            }
+            generation += 1;
+        };
         self.store.add_search_doc(
             &commit("doc", &key),
             NewSearchDoc {
@@ -2400,6 +2411,38 @@ mod tests {
             m.forget_writing(&preference, revision).unwrap_err(),
             BrainError::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn remember_after_forget_saves_the_same_words_again() {
+        let m = memory();
+        let mut first = highlight("remember", "cmd-1", "Hana Kim prefers evening calls");
+        first.target.author = Some("user".into());
+        let claim = done(m.gesture(&first).unwrap())["memoryRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let revision = m.store.get_claim(&claim).unwrap().recorded_from;
+        m.forget_writing(&claim, revision).unwrap();
+        let mut again = highlight("remember", "cmd-2", "Hana Kim prefers evening calls");
+        again.target.author = Some("user".into());
+        let receipt = done(m.gesture(&again).unwrap());
+        assert_eq!(receipt["status"], "accepted");
+        let fresh = receipt["memoryRef"].as_str().unwrap().to_owned();
+        assert_ne!(fresh, claim, "the forgotten claim stays forgotten");
+        let writings = m.writings_json().unwrap();
+        let rows = writings["writings"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], fresh);
+        // One more Remember on the same words keeps the one saved claim.
+        let mut third = highlight("remember", "cmd-3", "Hana Kim prefers evening calls");
+        third.target.author = Some("user".into());
+        assert_eq!(
+            done(m.gesture(&third).unwrap())["memoryRef"],
+            fresh.as_str()
+        );
+        // The replayed first command still answers its own, forgotten save.
+        assert_eq!(done(m.gesture(&first).unwrap())["status"], "deduplicated");
     }
 
     #[test]
