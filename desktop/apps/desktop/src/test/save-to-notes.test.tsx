@@ -122,6 +122,19 @@ describe("saving a finished reply to My Notes", () => {
     expect(notes.get(id!)!.markdown).toBe("Edited in Memory");
   });
 
+  it("saves the reply as shown, without Arca's hidden choice block", async () => {
+    const { api } = notesApi();
+    const fence = "`".repeat(3);
+    const choice = [reply, "", "Which one should we ship first?", "", fence + "arca-choice",
+      JSON.stringify({ kind: "choices", title: "Ship first", options: [{ label: "Checklist" }, { label: "Brief" }] }), fence].join("\n");
+    const withChoice = () => ({ ...thread(), messages: [thread().messages[0]!, { ...thread().messages[1]!, markdown: choice }] });
+    await openChat(fixtureData({ listChatThreads: async () => [withChoice()], readChatThread: async () => withChoice(), myNotes: api }));
+    const group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save.mock.calls[0]![1]).toBe(`${reply}\n\nWhich one should we ship first?`);
+  });
+
   it("does not open a blank editor when a saved note cannot be read", async () => {
     const { api } = notesApi();
     api.list.mockResolvedValue([]);

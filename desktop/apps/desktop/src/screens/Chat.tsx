@@ -789,6 +789,9 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const choice = useMemo(() => message.role === "assistant" && !briefingThread && !split
     ? readChatChoice(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply, split]);
   const markdown = split?.markdown ?? choice?.markdown ?? source;
+  // Copy and Save take the reply without its hidden blocks; a choice read from a plain list keeps the list.
+  const actionText = useMemo(() => message.role === "assistant" ? (readSplit(source, false) ?? readChatChoice(source, false))?.markdown ?? source : source,
+    [message.role, source]);
   if (message.note) return <li data-role="note" data-fresh={fresh || undefined}>
     <div className="chat-note" data-kind={message.note.kind}>
       <span>{t(message.note.kind === "result" ? "resultFrom" : "noteFrom").replace("{title}", message.note.fromTitle)}</span>
@@ -798,7 +801,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const reaction = !briefingThread && message.role === "user" && !message.sender &&
     (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
   const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
-    ? <MessageActions text={message.markdown} noteKey={`${threadId}\u001f${message.id}`} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
+    ? <MessageActions text={actionText} noteKey={`${threadId}\u001f${message.id}`} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
     : null;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}
