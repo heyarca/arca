@@ -1031,4 +1031,97 @@ mod tests {
         assert!(s.get(m.id).unwrap().participants.unwrap().is_empty());
         assert!(!person_pages(&s).contains(&"Kim Park".to_owned()));
     }
+
+    #[tokio::test]
+    async fn the_first_notes_summarize_again_reapplies_stored_corrections() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::TranscriptReady;
+        m.notes = None;
+        m.segments[0].text = "Thanks Mina, I will send the report.".into();
+        m.participants = Some(vec![transcript_row("Mina", None)]);
+        s.save(&m).unwrap();
+        rename(&s, m.id, ("Mina", None), ("Mina Park", None)).await;
+        s.set_model_call(|_| {
+            Ok(json!({"title":"Report","tldr":"- The report will go out.",
+                "participants":[{"name":"Mina","segment":0}],
+                "topics":[],"decisions":[],"promises":[]})
+            .to_string())
+        });
+        let body: actions::Resummarize =
+            serde_json::from_value(json!({"expectedRevision": head(&s, m.id)})).unwrap();
+        let _ = actions::resummarize(State(s.clone()), AxumPath(m.id), None, Json(body))
+            .await
+            .unwrap();
+        let rows = s.get(m.id).unwrap().participants.unwrap();
+        assert_eq!(names(&rows), ["Mina Park<>"]);
+        assert!(!person_pages(&s).contains(&"Mina".to_owned()));
+    }
+
+    /// A calendar that always suggests the same invited guests for the meeting.
+    struct Invites(Value);
+
+    #[async_trait::async_trait]
+    impl share::Connections for Invites {
+        fn connected(&self, _: &str) -> bool {
+            false
+        }
+        async fn tool(
+            &self,
+            _: &str,
+            _: &str,
+            _: Value,
+        ) -> std::result::Result<Value, share::ToolError> {
+            Ok(Value::Null)
+        }
+        async fn calendar(&self) -> Vec<arca_connectors::Item> {
+            let end = self.0["endAt"].as_i64().unwrap();
+            vec![arca_connectors::Item {
+                account: "a".into(),
+                id: "sync".into(),
+                at: end - 1_800_000,
+                body: "Sync".into(),
+                participants: self.0["invited"].as_array().unwrap().clone(),
+                candidates: vec![],
+                reference: json!({"endAt": end}),
+            }]
+        }
+    }
+
+    #[tokio::test]
+    async fn retrying_notes_keeps_stored_corrections_of_calendar_guests() {
+        let dir = tempdir().unwrap();
+        let created_at = now();
+        let invited = json!({"endAt": created_at, "invited": [
+            {"name":"Ghost","email":"ghost@calendar.example"},
+            {"name":"Kim","email":"kim@a.example"},
+        ]});
+        let s = service_with(dir.path(), share::Share::new(Arc::new(Invites(invited))));
+        std::fs::write(s.dir.join("preferences.json"), r#"{"disabled":true}"#).unwrap();
+        let mut m = fixture(&s);
+        m.created_at = created_at;
+        m.notes = None;
+        process_notes(&s, &mut m).await.unwrap();
+        assert_eq!(
+            names(&s.get(m.id).unwrap().participants.unwrap()),
+            ["Ghost<ghost@calendar.example>", "Kim<kim@a.example>"]
+        );
+        let ghost = ("Ghost", Some("ghost@calendar.example"));
+        let _ = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(&head(&s, m.id), ghost, None),
+        )
+        .await
+        .unwrap();
+        let b = Some("kim@b.example");
+        rename(&s, m.id, ("Kim", Some("kim@a.example")), ("Kim Park", b)).await;
+        // Retry writes the notes again from the saved transcript.
+        let mut m = s.get(m.id).unwrap();
+        process_notes(&s, &mut m).await.unwrap();
+        let rows = s.get(m.id).unwrap().participants.unwrap();
+        assert_eq!(names(&rows), ["Kim Park<kim@b.example>"]);
+        assert!(rows[0].confirmed);
+    }
 }

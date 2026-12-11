@@ -424,6 +424,7 @@ pub(super) async fn resummarize(
     let Some(notes) = current.notes.as_mut() else {
         let draft = draft.ok_or(Failure("missing generated notes"))?;
         context.collect(&mut current, draft.participants);
+        participants::apply_user_overrides(&mut current, &participants::load_overrides(&s, id)?);
         // Persist the draft before Brain writes. Its ordered commitments are the idempotency
         // keys for recovery after an interruption. Never go back to ASR or to the model on save retry.
         diagram::before_resummarize(&s, id, &draft.notes)?;

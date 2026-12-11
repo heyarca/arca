@@ -695,6 +695,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.notes.is_none() {
         let context = participants::Context::load(s, m).await?;
         context.collect(m, vec![]);
+        participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
         if s.prefs()?.disabled {
             notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
