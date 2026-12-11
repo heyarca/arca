@@ -173,7 +173,7 @@ public enum MeetingShare {
     public static func isDefiniteFailure(_ error: Error) -> Bool {
         if let email = error as? ComposioEmailSender.EmailError {
             switch email {
-            case .invalidRecipient, .tool: return true
+            case .invalidRecipient, .tool, .gmailNotConnected: return true
             case .http(let status, _): return (400..<500).contains(status) && status != 408
             }
         }

@@ -45,6 +45,7 @@ struct ParticipantsCard: View {
     let calendarError: String?
     let suggestedEvent: CalendarEventInfo?
     let onFetchCalendar: () -> Void
+    let onConnectCalendar: (() -> Void)?
     #endif
 
     @State private var editRequest: SpeakerEditRequest?
@@ -194,6 +195,13 @@ struct ParticipantsCard: View {
                 .foregroundStyle(.orange)
                 #endif
         }
+        #if os(iOS)
+        if let onConnectCalendar {
+            Button(L("Google Calendar 연결하기", "Connect Google Calendar"), action: onConnectCalendar)
+                .arcaText(.caption)
+                .foregroundStyle(ArcaTheme.link)
+        }
+        #endif
     }
 
     private var calendarButton: some View {

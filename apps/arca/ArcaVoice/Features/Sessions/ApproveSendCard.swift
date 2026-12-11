@@ -21,7 +21,7 @@ enum MeetingShareSend {
                         slackChannel: String?, context: ModelContext) async -> MeetingShare.Outcome {
         let mail = ComposioEmailSender.fromArcaConfig()
         if mail == nil, !recipients.isEmpty {
-            return .blocked(L("Gmail을 먼저 연결해 주세요.", "Connect Gmail first."))
+            return .blocked(ComposioEmailSender.EmailError.gmailNotConnected.localizedDescription)
         }
         let note = noteFor(session)
         let title = session.title
@@ -218,8 +218,8 @@ struct ApproveSendCard: View {
             }
             .arcaTypography(size: 14, lineHeight: 20)
         case false?:
-            Text(L("프로필 › 연결된 앱에서 Slack을 연결하면 채널에도 보낼 수 있어요.",
-                   "Connect Slack in Profile › Connected apps to post to a channel too."))
+            Text(L("설정 › 연결된 앱에서 Slack을 연결하면 채널에도 보낼 수 있어요.",
+                   "Connect Slack in Settings › Connected apps to post to a channel too."))
                 .arcaTypography(size: 12, lineHeight: 17).foregroundStyle(ArcaTheme.mute)
         case nil:
             EmptyView()
