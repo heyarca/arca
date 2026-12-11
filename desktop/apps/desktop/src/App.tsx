@@ -128,7 +128,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   // Settings imported sessions: the sidebar reads the engine's threads and projects again.
   useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  function selectPlace(next: Place) { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryNoteId(undefined); setMemoryEntry((entry) => entry + 1); } }
+  const selectPlace = useCallback((next: Place) => { setPlace(next); setSheet(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryNoteId(undefined); setMemoryEntry((entry) => entry + 1); } }, []);
   // `/agent-skills` opens Settings on Agent Skills for the chat's project. The project rides on
   // this one sheet, so Settings opened any other way starts with no project chosen.
   const openAgentSkills = useCallback((projectId: string | undefined) => {
@@ -136,7 +136,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1, skillProjectId: projectId }));
   }, []);
   function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
-  function openNote(id: string) { selectPlace("memory"); setMemoryNoteId(id); }
+  // A memoized chat row receives this; it must keep one identity while replies stream.
+  const openNote = useCallback((id: string) => { selectPlace("memory"); setMemoryNoteId(id); }, [selectPlace]);
   const startNote = useCallback(() => {
     if (!data.myNotes) return;
     setSheet(null);
