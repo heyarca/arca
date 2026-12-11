@@ -153,6 +153,28 @@ it("saves the rough draft to this capture before the stop goes out", async () =>
   } finally { vi.useRealTimers(); }
 });
 
+it("sends one stop while the draft is still saving", async () => {
+  vi.useFakeTimers();
+  try {
+    let release!: () => void;
+    const draft = draftFake();
+    draft.save.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ text: "", includeInNotes: false, updatedAt: 1 }); }));
+    const control = controlFake(liveStatus());
+    render(<LocalLibrary data={fixtureData()} api={apiWith([], { draft })} chrome={null} query="" recording={liveStatus()} recordingControl={control} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.change(screen.getByRole("textbox", { name: labels.meetingDraftTitle }), { target: { value: "note" } });
+    const stop = screen.getByRole("button", { name: labels.recordStop }) as HTMLButtonElement;
+    fireEvent.click(stop);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(stop.disabled).toBe(true);
+    fireEvent.click(stop);
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(10); });
+    expect(control.stop).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
 it("never carries a draft from one capture to the next", async () => {
   vi.useFakeTimers();
   try {

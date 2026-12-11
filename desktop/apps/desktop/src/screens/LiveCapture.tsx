@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { LocalMeetings } from "../data/localMeetings";
 import type { LiveLine, LiveRecordingStatus, RecordingController } from "../data/recording";
 import type { Translate } from "../strings/catalog";
@@ -53,12 +53,18 @@ export function LiveCaptureStage({ api, recording, control }: {
   const { t, lang } = useLanguage();
   const live = recording.live ?? null;
   const paused = recording.phase === "paused";
-  const busy = control?.busy ?? false;
+  const [stopping, setStopping] = useState(false);
+  const busy = (control?.busy ?? false) || stopping;
   const flushDraft = useRef<DraftFlush>({ current: null });
   const stop = async () => {
-    // The rough text reaches this recording before the stop does.
-    await flushDraft.current.current?.();
-    await control?.stop();
+    setStopping(true);
+    try {
+      // The rough text reaches this recording before the stop does.
+      await flushDraft.current.current?.();
+      await control?.stop();
+    } finally {
+      setStopping(false);
+    }
   };
   return (
     <article className="swiftLib-noteInner meeting-document meeting-live-stage">
