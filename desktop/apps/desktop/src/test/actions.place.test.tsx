@@ -123,6 +123,32 @@ describe("To-dos", () => {
     await waitFor(() => expect(changePromise).toHaveBeenCalledWith("k-typed", { action: "reopen" }));
   });
 
+  it("shows a to-do again when it is reopened after completing it in the same visit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let status: MemoryPromise["status"] = "open";
+    const row = () => promise("a", { action: "Call the bank", todo: true, status });
+    const changePromise = vi.fn(async (_id: string, change: { action: string }) => {
+      status = change.action === "done" ? "done" : change.action === "reopen" ? "open" : status;
+      return row();
+    });
+    const data = fixtureData({
+      memoryIndex: async () => index(status === "done" ? [] : [row()]),
+      actions: api({ changePromise: changePromise as ActionsApi["changePromise"], kept: async () => status === "done"
+        ? [{ id: "a", action: "Call the bank", closedAt: Date.now(), byUser: true, withId: null, withName: null, arca: false, todo: true, source: null }] : [] }),
+    });
+    render(<Place data={data} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.todoCheck.replace("{title}", "Call the bank") }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 100); });
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "done" }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.todoGroupCompleted}`) }));
+    const section = screen.getByRole("region", { name: new RegExp(`^${labels.todoGroupCompleted}`) });
+    fireEvent.click(within(section).getByRole("button", { name: labels.todoReopen }));
+    await waitFor(() => expect(changePromise).toHaveBeenCalledWith("a", { action: "reopen" }));
+    const check = await screen.findByRole("button", { name: labels.todoCheck.replace("{title}", "Call the bank") });
+    expect(check.closest("li")!.getAttribute("data-state")).toBeNull();
+    expect((check as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("adds a to-do with a due day through the quick add", async () => {
     const addTodo = vi.fn(async () => promise("new"));
     render(<Place data={fixtureData({ memoryIndex: async () => index([]), actions: api({ addTodo }) })} />);

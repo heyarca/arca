@@ -42,6 +42,14 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, completed, o
   const finish = useRef<(todo: Todo) => void>(() => {});
   const grouped = useMemo(() => groupTodos(todos, now), [todos, now]);
   const stateOf = useCallback((key: string) => rows[key], [rows]);
+  // A completed row can come back through Reopen; forget that it was leaving once it is off the list.
+  useEffect(() => {
+    const live = new Set(todos.map((todo) => todo.key));
+    setRows((r) => {
+      const gone = Object.keys(r).filter((key) => r[key] === "leaving" && !live.has(key));
+      return gone.length ? Object.fromEntries(Object.entries(r).filter(([key]) => !gone.includes(key))) : r;
+    });
+  }, [todos]);
 
   const commit = useCallback(async (todo: Todo) => {
     timers.current.delete(todo.key);
