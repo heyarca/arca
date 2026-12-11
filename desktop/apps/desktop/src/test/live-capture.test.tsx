@@ -81,6 +81,16 @@ it("shows live text with provisional wording apart from the final lines", async 
   expect(stage.querySelector(".meeting-live-line")?.textContent).not.toContain(labels.libraryUiProvisional);
 });
 
+it("says live text is off when no recognizer can run instead of promising text", async () => {
+  const api = apiWith([]);
+  library({ api, recording: liveStatus({ live: { active: false, unavailable: true, lines: [], provisional: [] } }) });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+  const stage = await screen.findByRole("article");
+  expect(within(stage).getByText(labels.libraryUiLiveUnavailable)).toBeTruthy();
+  expect(within(stage).queryByText(labels.libraryUiLiveWaiting)).toBeNull();
+  expect(within(stage).queryByText(labels.libraryUiLiveIdle)).toBeNull();
+});
+
 it("returns to the same live capture after opening an earlier meeting", async () => {
   const row: MeetingRow = { id: "earlier-meeting", title: "Earlier meeting", tldr: "", phase: "complete", createdAt: 0, provider: null, model: null };
   const api = apiWith([row]);

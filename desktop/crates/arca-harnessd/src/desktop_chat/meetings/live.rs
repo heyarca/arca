@@ -50,6 +50,9 @@ struct State {
     lines: Vec<Line>,
     provisional: Vec<Line>,
     active: bool,
+    /// No recognizer can run (no local speech model, or it stepped back
+    /// after failures): live text is off, so the panel stops promising it.
+    unavailable: bool,
 }
 
 /// What the status endpoint reads (a cached projection, never audio or disk
@@ -62,18 +65,24 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// The cached projection, or `None` before the first recognized window and
-    /// after the recording it belonged to ended.
+    /// The cached projection, or `None` before the first round and after the
+    /// recording it belonged to ended.
     pub(super) fn snapshot(&self, id: Uuid) -> Option<Value> {
         let state = self.state.lock().ok()?;
         if state.id != Some(id)
-            || (!state.active && state.lines.is_empty() && state.provisional.is_empty())
+            || (!state.active
+                && !state.unavailable
+                && state.lines.is_empty()
+                && state.provisional.is_empty())
         {
             return None;
         }
-        Some(
-            json!({"active": state.active, "lines": state.lines, "provisional": state.provisional}),
-        )
+        Some(json!({
+            "active": state.active,
+            "unavailable": state.unavailable,
+            "lines": state.lines,
+            "provisional": state.provisional,
+        }))
     }
 
     fn edit(&self, f: impl FnOnce(&mut State)) {
@@ -108,7 +117,14 @@ impl Shared {
         });
     }
 
-    fn publish(&self, id: Uuid, lines: Vec<Line>, provisional: Vec<Line>, active: bool) {
+    fn publish(
+        &self,
+        id: Uuid,
+        lines: Vec<Line>,
+        provisional: Vec<Line>,
+        active: bool,
+        unavailable: bool,
+    ) {
         self.edit(move |state| {
             if state.id != Some(id) {
                 return;
@@ -119,6 +135,7 @@ impl Shared {
             state.lines.drain(..cut);
             state.provisional = if active { provisional } else { Vec::new() };
             state.active = active;
+            state.unavailable = unavailable;
         });
     }
 
@@ -222,9 +239,9 @@ async fn round(s: &MeetingsApp, id: Uuid, progress: &mut [u64; 2], failures: &mu
     let Some(capture) = guard.as_ref().filter(|capture| capture.id() == id) else {
         return Round::Ended;
     };
-    let active =
-        capture.phase() == arca_audio::Phase::Recording && !unavailable && *failures < MAX_FAILURES;
-    s.live.publish(id, lines, provisional, active);
+    let unavailable = unavailable || *failures >= MAX_FAILURES;
+    let active = capture.phase() == arca_audio::Phase::Recording && !unavailable;
+    s.live.publish(id, lines, provisional, active, unavailable);
     Round::Published
 }
 
@@ -593,8 +610,13 @@ mod tests {
         assert_eq!(progress, [CHUNK, 0]);
         let id = Uuid::new_v4();
         s.live.begin(id);
-        s.live
-            .publish(id, lines, [provisional, sys_provisional].concat(), true);
+        s.live.publish(
+            id,
+            lines,
+            [provisional, sys_provisional].concat(),
+            true,
+            false,
+        );
         let snapshot = s.live.snapshot(id).unwrap();
         assert_eq!(snapshot["active"], true);
         assert_eq!(snapshot["lines"].as_array().unwrap().len(), 1);
@@ -675,7 +697,8 @@ mod tests {
         let old = Uuid::new_v4();
         let new = Uuid::new_v4();
         s.live.begin(old);
-        s.live.publish(old, lines, vec![line(0, "now")], true);
+        s.live
+            .publish(old, lines, vec![line(0, "now")], true, false);
         let snapshot = s.live.snapshot(old).unwrap();
         let lines = snapshot["lines"].as_array().unwrap();
         assert_eq!(lines.len(), STATUS_LINES);
@@ -687,8 +710,9 @@ mod tests {
         assert_eq!(paused["provisional"], json!([]));
         s.live.begin(new);
         s.live
-            .publish(new, vec![line(0, "new recording")], vec![], true);
-        s.live.publish(old, vec![line(999, "stale")], vec![], true);
+            .publish(new, vec![line(0, "new recording")], vec![], true, false);
+        s.live
+            .publish(old, vec![line(999, "stale")], vec![], true, false);
         s.live.clear(old);
         assert_eq!(s.live.snapshot(old), None);
         assert_eq!(
@@ -702,6 +726,48 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn without_a_speech_model_the_status_says_live_text_is_unavailable() {
+        use arca_audio::fake::{FixtureSource, ManualClock};
+        use arca_audio::{PcmPacket, Recording, SourceEvent};
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path());
+        s.set_capture_recorder(Arc::new(|_system: bool| {
+            let speech = FixtureSource::new([vec![SourceEvent::Pcm(PcmPacket {
+                sample_rate: 16000,
+                channels: 1,
+                samples: vec![0.1; 1600],
+            })]]);
+            Recording::new(Box::new(speech), None, Box::new(ManualClock::default()))
+        }));
+        let command = |action: &str| {
+            capture::command(
+                axum::extract::State(s.clone()),
+                axum::extract::Path(action.to_owned()),
+                axum::Json(Choice::default()),
+            )
+        };
+        let axum::Json(started) = command("start").await.unwrap();
+        let id: Uuid = serde_json::from_value(started["sessionId"].clone()).unwrap();
+        assert!(!inference::local_ready(&s));
+        let mut progress = [0u64; 2];
+        let mut failures = 0u32;
+        // A round that meets the frame loop on the capture slot is discarded.
+        loop {
+            match round(&s, id, &mut progress, &mut failures).await {
+                Round::Published => break,
+                Round::Discarded => tokio::time::sleep(Duration::from_millis(10)).await,
+                Round::Ended => panic!("the recording is still running"),
+            }
+        }
+        let axum::Json(status) = command("status").await.unwrap();
+        assert_eq!(
+            status["live"],
+            json!({"active": false, "unavailable": true, "lines": [], "provisional": []})
+        );
+        let _ = command("stop").await.unwrap();
     }
 
     #[test]

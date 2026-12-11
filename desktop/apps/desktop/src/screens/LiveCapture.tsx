@@ -90,8 +90,10 @@ export function LiveCaptureStage({ api, recording, control }: {
       )}
       <section className="swiftLib-card">
         <h3>{t("libraryUiLiveTranscript")}</h3>
-        {live && !live.active && (live.lines.length > 0 || live.provisional.length > 0) &&
-          <p className="meeting-live-idle" role="status">{t("libraryUiLiveIdle")}</p>}
+        {live?.unavailable
+          ? <p className="meeting-live-idle" role="status">{t("libraryUiLiveUnavailable")}</p>
+          : live && !live.active && (live.lines.length > 0 || live.provisional.length > 0) &&
+            <p className="meeting-live-idle" role="status">{t("libraryUiLiveIdle")}</p>}
         {live && live.lines.length > 0 ? (
           <ol className="meeting-live-lines">
             {live.lines.map((line, i) => (
@@ -104,7 +106,7 @@ export function LiveCaptureStage({ api, recording, control }: {
               </li>
             ))}
           </ol>
-        ) : !live?.provisional.length ? (
+        ) : !live?.provisional.length && !live?.unavailable ? (
           <p className="meeting-live-empty">{t("libraryUiLiveWaiting")}</p>
         ) : null}
         {live && live.provisional.length > 0 && (

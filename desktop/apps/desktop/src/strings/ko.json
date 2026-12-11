@@ -406,6 +406,7 @@
   "libraryUiLiveTranscript": "실시간 받아쓰기",
   "libraryUiLiveWaiting": "아르카가 듣는 대로 문장이 여기에 보여요.",
   "libraryUiLiveIdle": "실시간 문장이 잠시 멈췄어요.",
+  "libraryUiLiveUnavailable": "이 녹음은 실시간 문장이 꺼져 있어요. 녹음을 멈추면 받아쓰기는 그대로 만들어요.",
   "libraryUiProvisional": "받아 적는 중",
   "libraryUiPaused": "일시 중지",
   "libraryUiThisMac": "이 Mac",

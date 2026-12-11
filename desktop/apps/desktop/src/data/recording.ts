@@ -9,12 +9,17 @@ export type RecordingPhase = RecordingStatus["phase"];
 /** One recognized live line; the wire fields of the capture service's projection. */
 export interface LiveLine { channel: string; startMs: number; endMs: number; text: string; }
 /** Display-only speech recognition while a recording runs; never part of the saved transcript. */
-export interface LiveTranscript { active: boolean; lines: LiveLine[]; provisional: LiveLine[]; }
+export interface LiveTranscript {
+  active: boolean;
+  /** True when no recognizer can run (no local speech model, or it stepped back): live text is off. */
+  unavailable?: boolean;
+  lines: LiveLine[]; provisional: LiveLine[];
+}
 /** Capture status with the source and live-text fields the local capture service reports. */
 export type LiveRecordingStatus = RecordingStatus & {
   /** False is the recorder's microphone-only fallback; present only while a recording is active. */
   systemAudio?: boolean;
-  /** The live projection, or null before the first recognized window and after the recording ends. */
+  /** The live projection, or null before the first live round and after the recording ends. */
   live?: LiveTranscript | null;
 };
 

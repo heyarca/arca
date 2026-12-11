@@ -406,6 +406,7 @@
   "libraryUiLiveTranscript": "Live transcript",
   "libraryUiLiveWaiting": "Speech will appear here as Arca hears it.",
   "libraryUiLiveIdle": "Live text is paused.",
+  "libraryUiLiveUnavailable": "Live text is off for this recording. Arca still transcribes it after you stop.",
   "libraryUiProvisional": "Hearing",
   "libraryUiPaused": "Paused",
   "libraryUiThisMac": "This Mac",
