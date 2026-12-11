@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
+import type { PrintedPdf } from "../data/contract";
 import type { LocalDetail, LocalMeetings } from "../data/localMeetings";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
 import type { HarnessData } from "../data/harness";
@@ -92,8 +93,8 @@ it("saves a corrected date against the seen ledger head and clears it against th
 it("shares, prints and copies the corrected due date, not the note's extraction", async () => {
   URL.createObjectURL = vi.fn(() => "blob:arca/pdf");
   URL.revokeObjectURL = vi.fn();
-  const printPdf = vi.fn(async (_html: string) => ({ base64: btoa("%PDF-1.7 synthetic"), pages: 1, bytes: 18 }));
-  const copyMarkdownCode = vi.fn(async (_text: string) => {});
+  const printPdf = vi.fn<(html: string) => Promise<PrintedPdf>>().mockResolvedValue({ base64: btoa("%PDF-1.7 synthetic"), pages: 1, bytes: 18 });
+  const copyMarkdownCode = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   const api: LocalMeetings = {
     list: vi.fn().mockResolvedValue({ meetings: [{ id: "m1", createdAt: detail.meeting.createdAt, phase: "complete", title: "Planning", tldr: null, provider: null, model: null }], promises: [] }),
     detail: vi.fn(async () => detail),
