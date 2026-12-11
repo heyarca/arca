@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 /// until the user cleans it.
 const MAX_DAYS: u64 = 3650;
 const DAY_MS: i64 = 86_400_000;
-/// Bounds the preview payload; the totals still count every meeting.
+/// Bounds the preview of eligible audio; the totals still count every meeting.
 const PREVIEW_ENTRIES: usize = 50;
 const PASS_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -186,8 +186,8 @@ fn measure_of(s: &Meetings) -> Result<Value> {
         if cleanable {
             eligible_bytes += bytes;
             eligible_meetings += 1;
+            rows.push(entry(id, &m, bytes, true));
         }
-        rows.push(entry(id, &m, bytes, cleanable));
     }
     rows.sort_by_key(|row| std::cmp::Reverse(row["createdAt"].as_i64()));
     Ok(json!({
@@ -796,6 +796,36 @@ mod tests {
         .await;
         passes.abort();
         assert!(removed.is_ok(), "a later pass applies the saved period");
+    }
+
+    #[test]
+    fn the_preview_lists_eligible_audio_behind_newer_recordings() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        set_retention(&s, 30);
+        let mut old = fixture(&s);
+        old.phase = Phase::Complete;
+        age(&mut old, 45);
+        s.save(&old).unwrap();
+        import_audio(&s, old.id, b"old audio that Clean now removes");
+        for _ in 0..PREVIEW_ENTRIES {
+            let mut recent = fixture(&s);
+            recent.phase = Phase::Complete;
+            age(&mut recent, 2);
+            s.save(&recent).unwrap();
+            import_audio(&s, recent.id, b"recent audio");
+        }
+        let report = measure(&s);
+        assert_eq!(report["audioMeetings"], PREVIEW_ENTRIES + 1);
+        assert_eq!(report["eligibleMeetings"], 1);
+        let shown = report["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["eligible"] == true)
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(shown, [old.id.to_string()]);
     }
 
     #[test]
