@@ -23,7 +23,7 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [last, setLast] = useState<RecordingAudioCleanup>();
+  const [last, setLast] = useState<RecordingAudioCleanup & { at: string }>();
   const days = savedDays ?? retention.value;
   const canClean = !running && !audio.failed && (days ?? 0) > 0
     && Boolean(meetings.cleanAudio) && (audio.value?.eligibleMeetings ?? 0) > 0;
@@ -40,7 +40,8 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
     if (!canClean) return;
     setRunning(true); setFailed(false);
     try {
-      setLast(await meetings.cleanAudio!());
+      const result = await meetings.cleanAudio!();
+      setLast({ ...result, at: new Date().toISOString() });
       await audio.reload();
       setConfirming(false);
     } catch { setFailed(true); } finally { setRunning(false); }
@@ -69,8 +70,8 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
       <button type="button" className="button danger" disabled={!canClean} onClick={() => void clean()}>{t("saRecCleanupConfirm")}</button>
       <button type="button" className="button" disabled={running} onClick={() => setConfirming(false)}>{t("cancel")}</button>
     </div> : <div className="sa-actions"><button type="button" className="button" disabled={!canClean} onClick={() => setConfirming(true)}>{t("saRecCleanupRun")}</button></div>}
-    {last && <p className="sa-note" role="status">{t("saRecResult").replace("{time}", dateAndTime(new Date().toISOString(), lang)).replace("{removed}", String(last.removed)).replace("{failed}", String(last.failed))}</p>}
-    {(failed || audio.failed) && <p className="sa-error" role="alert">{t(failed ? "saActionFailed" : "loadError")}</p>}
+    {last && <p className="sa-note" role="status">{t("saRecResult").replace("{time}", dateAndTime(last.at, lang)).replace("{removed}", String(last.removed)).replace("{failed}", String(last.failed))}</p>}
+    {(failed || audio.failed || retention.failed) && <p className="sa-error" role="alert">{t(failed ? "saActionFailed" : "loadError")}</p>}
   </section>;
 }
 
