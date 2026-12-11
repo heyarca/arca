@@ -273,6 +273,8 @@ export function electronCalendarEvents(client: DaemonClient): NonNullable<Deskto
     grantAccess: async () => client.json("POST", "/v3/chat/calendar-access"),
     create: async (request) =>
       client.json("POST", "/v3/chat/calendar-events", request),
+    claim: async (subject) => client.json("GET", "/v3/chat/calendar-events/claim?" + new URLSearchParams({ subject })),
+    release: async (request) => client.json("POST", "/v3/chat/calendar-events/release", request),
   };
 }
 

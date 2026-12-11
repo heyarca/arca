@@ -2,15 +2,18 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
 import { draftFromPromise, draftProblem, draftReview, emptyDraft, isDate, readCalendarReceipt } from "../data/calendarEvents";
-import type { CalendarEventApi, CalendarWriteOutcome, CalendarWriteRequest } from "../data/calendarEvents";
+import type { CalendarClaim, CalendarEventApi, CalendarWriteOutcome, CalendarWriteRequest } from "../data/calendarEvents";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 import { meetingHandoffFixture } from "./meeting-handoff-fixture";
 
 const en = catalogs.en;
 
+// A stub daemon: answers each create with the next outcome, and keeps a
+// promise's request pending while its outcome is unknown, like the ledger.
 function calendarApi(overrides: Partial<CalendarEventApi> = {}, outcomes: CalendarWriteOutcome[] = []) {
   const created: CalendarWriteRequest[] = [];
+  const pending = new Map<string, CalendarWriteRequest>();
   const api: CalendarEventApi = {
     calendars: vi.fn<CalendarEventApi["calendars"]>(async () => ({ authorization: "fullAccess", calendars: [
       { id: "cal-home", title: "Home" }, { id: "cal-work", title: "Work" },
@@ -19,11 +22,36 @@ function calendarApi(overrides: Partial<CalendarEventApi> = {}, outcomes: Calend
     create: vi.fn(async (request: CalendarWriteRequest) => {
       created.push(request);
       const outcome = outcomes[created.length - 1];
+      if (request.subject && (!outcome || outcome.status === "unconfirmed")) pending.set(request.subject, request);
+      else if (request.subject) pending.delete(request.subject);
       if (!outcome) throw { code: "unavailable", message: "" };
       return { ...outcome, calendarId: request.calendarId };
     }),
+    claim: vi.fn(async (subject: string): Promise<CalendarClaim> => {
+      const request = pending.get(subject);
+      return request ? { status: "pending", request } : { status: "none" };
+    }),
+    release: vi.fn(async (request: CalendarWriteRequest): Promise<CalendarWriteOutcome> => {
+      if (request.subject) pending.delete(request.subject);
+      return { status: "released", eventId: null, calendarId: request.calendarId };
+    }),
   };
   return { api: { ...api, ...overrides }, created };
+}
+
+const promiseA = "arca:meeting-calendar:" + JSON.stringify(["synthetic-organization:synthetic-user", "sample-meeting", "receipt-1"]);
+
+async function openFirstPromise() {
+  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
+  const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
+  await dialog.findByLabelText(en.calendarDraftStart);
+  return dialog;
+}
+
+function fillTimes(dialog: ReturnType<typeof within>, start = "14:00", end = "15:30") {
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftCalendar), { target: { value: "cal-home" } });
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: start } });
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: end } });
 }
 
 function promiseScreen(api: CalendarEventApi) {
@@ -84,14 +112,12 @@ it("retries a lost reply with the same key and never creates a second event", as
   ];
   const { api, created } = calendarApi({}, outcomes as CalendarWriteOutcome[]);
   promiseScreen(api);
-  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
-  const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "14:00" } });
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "15:30" } });
+  const dialog = await openFirstPromise();
+  fillTimes(dialog);
   fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
   await dialog.findByText(en.calendarDraftUnavailable);
   // The retry keeps the key, and the daemon answers with the recorded event.
-  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftRecheck }));
   await dialog.findByText(new RegExp(en.calendarDraftDuplicate.replace("{calendar}", "Home")));
   expect(created).toHaveLength(2);
   expect(created[0]!.idempotencyKey).toBe(created[1]!.idempotencyKey);
@@ -105,18 +131,76 @@ it("reports an unconfirmed outcome and keeps the key for a read-only recheck", a
   ];
   const { api, created } = calendarApi({}, outcomes as CalendarWriteOutcome[]);
   promiseScreen(api);
-  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
-  const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "09:00" } });
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "10:00" } });
+  const dialog = await openFirstPromise();
+  fillTimes(dialog, "09:00", "10:00");
   fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
   await dialog.findByText(en.calendarDraftUnconfirmed);
   expect(created).toHaveLength(1);
-  // The recheck adopts the marker without a second write offer.
-  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+  // The fields lock on the sent draft; the recheck adopts the marker without a second write offer.
+  expect((dialog.getByLabelText(en.calendarDraftStart) as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftRecheck }));
   await dialog.findByText(new RegExp(en.calendarDraftCreated.replace("{calendar}", "Home")));
   expect(created).toHaveLength(2);
   expect(created[1]!.idempotencyKey).toBe(created[0]!.idempotencyKey);
+});
+
+for (const first of ["unconfirmed", "lost"] as const) {
+  it(`reopening a promise after a ${first} reply replays the same request instead of writing it again`, async () => {
+    const reply: CalendarWriteOutcome | null = first === "lost" ? null : { status: "unconfirmed", eventId: null, calendarId: "cal-home" };
+    const { api, created } = calendarApi({}, [reply, { status: "adopted", eventId: "event-1", calendarId: "cal-home" }] as CalendarWriteOutcome[]);
+    promiseScreen(api);
+    const dialog = await openFirstPromise();
+    fillTimes(dialog);
+    fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+    await dialog.findByText(first === "lost" ? en.calendarDraftUnavailable : en.calendarDraftUnconfirmed);
+    fireEvent.click(dialog.getByRole("button", { name: en.cancel }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: en.calendarDraftTitle })).toBeNull());
+    // The promise still offers Add; the reopened form shows the sent draft, locked.
+    const reopened = await openFirstPromise();
+    expect(api.claim).toHaveBeenLastCalledWith(promiseA);
+    await reopened.findByText(en.calendarDraftUnconfirmed);
+    expect((reopened.getByLabelText(en.calendarDraftStart) as HTMLInputElement).value).toBe("14:00");
+    expect((reopened.getByLabelText(en.calendarDraftStart) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(reopened.getByRole("button", { name: en.calendarDraftRecheck }));
+    await reopened.findByText(new RegExp(en.calendarDraftCreated.replace("{calendar}", "Home")));
+    expect(created).toHaveLength(2);
+    expect(created[1]).toEqual(created[0]);
+    expect(created[0]!.subject).toBe(promiseA);
+    expect(readCalendarReceipt(promiseA)).toEqual({ eventId: "event-1", calendarId: "cal-home" });
+  });
+}
+
+it("releases an unconfirmed draft only on request, then lets the person edit and confirm it", async () => {
+  const { api, created } = calendarApi({}, [
+    { status: "unconfirmed", eventId: null, calendarId: "cal-home" },
+    { status: "created", eventId: "event-2", calendarId: "cal-home" },
+  ]);
+  promiseScreen(api);
+  const dialog = await openFirstPromise();
+  fillTimes(dialog);
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+  await dialog.findByText(en.calendarDraftUnconfirmed);
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftRelease }));
+  await dialog.findByText(en.calendarDraftReleased);
+  expect(api.release).toHaveBeenCalledWith(created[0]);
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "16:00" } });
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "17:00" } });
+  fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftConfirm }));
+  await dialog.findByText(new RegExp(en.calendarDraftCreated.replace("{calendar}", "Home")));
+  expect(created[1]).toMatchObject({ startTime: "16:00", subject: promiseA });
+  expect(created[1]!.idempotencyKey).not.toBe(created[0]!.idempotencyKey);
+});
+
+it("shows a promise's event a lost reply already saved instead of offering another write", async () => {
+  const { api, created } = calendarApi({
+    claim: vi.fn(async (): Promise<CalendarClaim> => ({ status: "created", eventId: "event-9", calendarId: "cal-work" })),
+  });
+  promiseScreen(api);
+  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
+  const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
+  await dialog.findByText(new RegExp(en.calendarDraftDuplicate.replace("{calendar}", "Work")));
+  expect(readCalendarReceipt(promiseA)).toEqual({ eventId: "event-9", calendarId: "cal-work" });
+  expect(created).toEqual([]);
 });
 
 it("asks for calendar access explicitly when the Mac has not granted it", async () => {

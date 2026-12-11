@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { draftProblem, draftReview, writeCalendarReceipt, type CalendarAuthorization, type CalendarDraft, type CalendarEventApi, type CalendarListEntry, type CalendarWriteOutcome } from "../data/calendarEvents";
+import { useCallback, useEffect, useState } from "react";
+import { draftProblem, draftReview, writeCalendarReceipt, type CalendarAuthorization, type CalendarDraft, type CalendarEventApi, type CalendarListEntry, type CalendarWriteOutcome, type CalendarWriteRequest } from "../data/calendarEvents";
 import { asErrorBody } from "../data/harness";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
@@ -7,11 +7,13 @@ import "../styles/calendar-draft.css";
 
 // The one reviewed write: the destination calendar, title, date, time or
 // all-day, and time zone are all shown. Confirm is the only writer, cancel
-// writes nothing, and one idempotency key rides with the confirmed draft, so
-// a retry after a lost reply either adopts the saved event or reports it
-// unconfirmed - never a second save. Without Full Calendar Access the form
-// offers the one explicit ask (or the way to System Settings); read access is
-// never treated as consent to write.
+// writes nothing, and the confirmed request keeps one idempotency key until its
+// outcome is known: the fields lock, a retry only rechecks, and a promise's
+// form reads the waiting request back from the daemon when it opens again.
+// Only the person releases an unconfirmed request, after the daemon rechecked
+// it once more. Without Full Calendar Access the form offers the one explicit
+// ask (or the way to System Settings); read access is never treated as
+// consent to write.
 
 export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritten }: {
   api: CalendarEventApi;
@@ -29,12 +31,15 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
   const [loadCode, setLoadCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [released, setReleased] = useState(false);
   const [granting, setGranting] = useState(false);
   const [result, setResult] = useState<CalendarWriteOutcome | null>(null);
   const [busy, setBusy] = useState(false);
-  // One key per confirmed draft: a retry after a lost reply replays it, and
-  // the daemon answers with the event it already saved or reports unconfirmed.
-  const key = useRef<string | null>(null);
+  // The request already sent whose outcome is not known yet: replayed as is,
+  // so a retry rechecks the same key and the same draft.
+  const [sent, setSent] = useState<CalendarWriteRequest | null>(null);
+  // A promise's form waits for what the daemon already holds for it.
+  const [claimRead, setClaimRead] = useState(!receiptKey);
   const problem = draftProblem(draft);
   const calendarTitle = calendars?.find((entry) => entry.id === draft.calendarId)?.title ?? null;
 
@@ -55,37 +60,89 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
   }, [api]);
   useEffect(() => loadCalendars(), [loadCalendars]);
 
+  useEffect(() => {
+    if (!receiptKey) return;
+    let active = true;
+    api.claim(receiptKey).then((claim) => {
+      if (!active) return;
+      if (claim.status === "pending") {
+        const request = claim.request;
+        setSent(request);
+        setDraft({ calendarId: request.calendarId, title: request.title, date: request.date, startTime: request.startTime,
+          endTime: request.endTime, allDay: request.allDay, timeZone: request.timeZone });
+        setUnconfirmed(true);
+      } else if (claim.status === "created" && claim.eventId) {
+        // The event was saved, but its reply never reached a form.
+        writeCalendarReceipt(receiptKey, { eventId: claim.eventId, calendarId: claim.calendarId });
+        setDraft((current) => ({ ...current, calendarId: claim.calendarId }));
+        setResult({ status: "duplicate", eventId: claim.eventId, calendarId: claim.calendarId });
+      }
+      setClaimRead(true);
+    }, (cause) => {
+      if (active) setLoadCode(asErrorBody(cause).code);
+    });
+    return () => { active = false; };
+  }, [api, receiptKey]);
+
+  function settled(outcome: CalendarWriteOutcome) {
+    setSent(null);
+    if (receiptKey && outcome.eventId) {
+      writeCalendarReceipt(receiptKey, { eventId: outcome.eventId, calendarId: outcome.calendarId });
+    }
+    onWritten?.(outcome);
+    setResult(outcome);
+  }
+
   async function confirm() {
-    if (problem || !draft.calendarId) return;
-    key.current ??= crypto.randomUUID();
+    if (!sent && (problem || !draft.calendarId)) return;
+    const request: CalendarWriteRequest = sent ?? {
+      idempotencyKey: crypto.randomUUID(), subject: receiptKey ?? null, calendarId: draft.calendarId!, title: draft.title.trim(),
+      date: draft.date, startTime: draft.allDay ? null : draft.startTime,
+      endTime: draft.allDay ? null : draft.endTime, allDay: draft.allDay, timeZone: draft.timeZone,
+    };
+    setSent(request);
     setBusy(true);
     setError(null);
-    setUnconfirmed(false);
+    setReleased(false);
     try {
-      const outcome = await api.create({
-        idempotencyKey: key.current, calendarId: draft.calendarId, title: draft.title.trim(),
-        date: draft.date, startTime: draft.allDay ? null : draft.startTime,
-        endTime: draft.allDay ? null : draft.endTime, allDay: draft.allDay, timeZone: draft.timeZone,
-      });
-      if (outcome.status === "unconfirmed") {
-        // Still unknown: nothing was written again, and the key stays for the
-        // next read-only recheck.
-        setUnconfirmed(true);
-        return;
-      }
-      key.current = null;
-      if (receiptKey && outcome.eventId) {
-        writeCalendarReceipt(receiptKey, { eventId: outcome.eventId, calendarId: outcome.calendarId });
-      }
-      onWritten?.(outcome);
-      setResult(outcome);
+      const outcome = await api.create(request);
+      // Still unknown: nothing was written again, and the request stays for
+      // the next read-only recheck.
+      setUnconfirmed(outcome.status === "unconfirmed");
+      if (outcome.status !== "unconfirmed") settled(outcome);
     } catch (cause) {
       const code = asErrorBody(cause).code;
       setError(code);
-      if (code === "calendarMissing") {
+      // A fresh request refused before any write can change again; a replay
+      // stays locked, because its first attempt may have saved the event.
+      if (NO_WRITE.has(code) && !sent) {
+        setSent(null);
+        setUnconfirmed(false);
+      }
+      if (code === "calendarMissing" && !sent) {
         setDraft((current) => ({ ...current, calendarId: null }));
         loadCalendars();
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function release() {
+    if (!sent) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const outcome = await api.release(sent);
+      setUnconfirmed(false);
+      if (outcome.status === "released") {
+        setSent(null);
+        setReleased(true);
+      } else {
+        settled(outcome);
+      }
+    } catch (cause) {
+      setError(asErrorBody(cause).code);
     } finally {
       setBusy(false);
     }
@@ -111,6 +168,9 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
     : code === "calendarUnsupported" ? t("calendarDraftUnsupported")
     : code === "calendarDraftConflict" ? t("calendarDraftConflict")
     : t("calendarDraftUnavailable");
+
+  const locked = Boolean(sent) || busy;
+  const ready = authorization === "fullAccess" && claimRead;
 
   return (
     <div className="calendar-draft-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
@@ -140,43 +200,43 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
                   )}
                 </div>
               )
-              : calendars ? (
+              : calendars && claimRead ? (
                 <div className="calendar-draft-fields">
                   <label>{t("calendarDraftCalendar")}
-                    <select value={draft.calendarId ?? ""} onChange={(event) => set({ calendarId: event.target.value || null })}>
+                    <select value={draft.calendarId ?? ""} disabled={locked} onChange={(event) => set({ calendarId: event.target.value || null })}>
                       {calendars.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
                     </select>
                   </label>
                   <label>{t("calendarDraftEventTitle")}
-                    <input type="text" value={draft.title} maxLength={200} onChange={(event) => set({ title: event.target.value })} />
+                    <input type="text" value={draft.title} maxLength={200} disabled={locked} onChange={(event) => set({ title: event.target.value })} />
                   </label>
                   <div className="calendar-draft-row">
                     <label>{t("calendarDraftDate")}
-                      <input type="date" value={draft.date} onChange={(event) => set({ date: event.target.value })} />
+                      <input type="date" value={draft.date} disabled={locked} onChange={(event) => set({ date: event.target.value })} />
                     </label>
                     <label className="calendar-draft-allday">
-                      <input type="checkbox" checked={draft.allDay} onChange={(event) => set({ allDay: event.target.checked })} />
+                      <input type="checkbox" checked={draft.allDay} disabled={locked} onChange={(event) => set({ allDay: event.target.checked })} />
                       {t("calendarDraftAllDay")}
                     </label>
                   </div>
                   {!draft.allDay && (
                     <div className="calendar-draft-row">
                       <label>{t("calendarDraftStart")}
-                        <input type="time" value={draft.startTime ?? ""} onChange={(event) => set({ startTime: event.target.value || null })} />
+                        <input type="time" value={draft.startTime ?? ""} disabled={locked} onChange={(event) => set({ startTime: event.target.value || null })} />
                       </label>
                       <label>{t("calendarDraftEnd")}
-                        <input type="time" value={draft.endTime ?? ""} onChange={(event) => set({ endTime: event.target.value || null })} />
+                        <input type="time" value={draft.endTime ?? ""} disabled={locked} onChange={(event) => set({ endTime: event.target.value || null })} />
                       </label>
                     </div>
                   )}
                   <label>{t("calendarDraftTimeZone")}
-                    <select value={draft.timeZone} onChange={(event) => set({ timeZone: event.target.value })}>
+                    <select value={draft.timeZone} disabled={locked} onChange={(event) => set({ timeZone: event.target.value })}>
                       {timeZones(draft.timeZone).map((zone) => <option key={zone} value={zone}>{zone}</option>)}
                     </select>
                   </label>
                 </div>
               ) : <p role="status">{t("calendarDraftUnavailable")}</p>}
-            {authorization === "fullAccess" && (
+            {ready && (
               <p className="calendar-draft-review" data-testid="calendar-review">
                 <strong>{t("calendarDraftReview")}</strong>
                 {draftReview(draft, calendarTitle, lang)}
@@ -184,16 +244,20 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
             )}
             {error && <p role="alert">{errorLine(error)}</p>}
             {unconfirmed && <p role="alert">{t("calendarDraftUnconfirmed")}</p>}
-            {problem && authorization === "fullAccess" && (
+            {released && <p role="status">{t("calendarDraftReleased")}</p>}
+            {problem && !sent && ready && (
               <p className="calendar-draft-incomplete">
                 {problem === "order" ? t("calendarDraftTimeOrder") : t("calendarDraftIncomplete")}
               </p>
             )}
-            {authorization === "fullAccess" && (
+            {ready && (
               <div className="calendar-draft-actions">
                 <button type="button" className="button" onClick={onClose} disabled={busy}>{t("cancel")}</button>
-                <button type="button" className="button primary" disabled={Boolean(problem) || busy} onClick={() => void confirm()}>
-                  {t("calendarDraftConfirm")}
+                {sent && unconfirmed && (
+                  <button type="button" className="button" disabled={busy} onClick={() => void release()}>{t("calendarDraftRelease")}</button>
+                )}
+                <button type="button" className="button primary" disabled={(!sent && Boolean(problem)) || busy} onClick={() => void confirm()}>
+                  {sent && !busy ? t("calendarDraftRecheck") : t("calendarDraftConfirm")}
                 </button>
               </div>
             )}
@@ -203,6 +267,9 @@ export function CalendarEventDraft({ api, initial, receiptKey, onClose, onWritte
     </div>
   );
 }
+
+/** Refusals the daemon answers before any write is attempted. */
+const NO_WRITE = new Set(["calendarNeedsAccess", "calendarMissing", "calendarAmbiguousTime", "badRequest"]);
 
 /** The zones the form offers: the current one first, then the standard IANA list. */
 function timeZones(current: string): string[] {

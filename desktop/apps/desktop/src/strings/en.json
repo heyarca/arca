@@ -2276,6 +2276,9 @@
   "calendarDraftAskAccess": "Arca needs Full Calendar Access to list your calendars and add confirmed events.",
   "calendarDraftGrant": "Grant calendar access",
   "calendarDraftGranting": "Waiting for the system dialog…",
-  "calendarDraftUnconfirmed": "Not confirmed. Check your calendar before trying again; nothing was saved twice.",
-  "calendarDraftConflict": "This draft changed after it was confirmed. Close the form and start a new one."
+  "calendarDraftUnconfirmed": "Not confirmed yet. Check your calendar. Checking again only looks for this event; it never saves a second one.",
+  "calendarDraftConflict": "An earlier confirmed event for this is still waiting for an answer. Close the form and open it again to check that one.",
+  "calendarDraftReleased": "Nothing was saved. You can change the draft and confirm it again.",
+  "calendarDraftRelease": "It's not in my calendar",
+  "calendarDraftRecheck": "Check again"
 }

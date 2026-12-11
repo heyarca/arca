@@ -30,6 +30,8 @@ export type CalendarDraft = {
 
 export type CalendarWriteRequest = {
   idempotencyKey: string;
+  /** The promise the event is for; the daemon never writes it twice under a new key. */
+  subject: string | null;
   calendarId: string;
   title: string;
   date: string;
@@ -41,11 +43,19 @@ export type CalendarWriteRequest = {
 
 export type CalendarWriteOutcome = {
   /** "created" after a fresh save; "adopted"/"duplicate" when the retry found the first one;
-   *  "unconfirmed" when the outcome is still unknown and nothing more is written. */
-  status: "created" | "adopted" | "duplicate" | "unconfirmed";
+   *  "unconfirmed" when the outcome is still unknown and nothing more is written;
+   *  "released" when the person found no event and the draft may be confirmed again. */
+  status: "created" | "adopted" | "duplicate" | "unconfirmed" | "released";
   eventId: string | null;
   calendarId: string;
 };
+
+/** What a promise already holds in the daemon: a confirmed draft still waiting on its
+ *  outcome (shown again under its own key), or the event a lost reply already saved. */
+export type CalendarClaim =
+  | { status: "none" }
+  | { status: "pending"; request: CalendarWriteRequest }
+  | { status: "created"; eventId: string | null; calendarId: string };
 
 /** What opens the review form: the known fields and, for a promise, the receipt key to keep. */
 export type CalendarDraftRequest = { draft: CalendarDraft; receiptKey?: string };
@@ -55,6 +65,9 @@ export interface CalendarEventApi {
   /** The one explicit ask for Full Calendar Access; only ever started from the form. */
   grantAccess(): Promise<{ authorization: CalendarAuthorization }>;
   create(request: CalendarWriteRequest): Promise<CalendarWriteOutcome>;
+  claim(subject: string): Promise<CalendarClaim>;
+  /** After one more read-only recheck, drops an unconfirmed draft the person did not find. */
+  release(request: CalendarWriteRequest): Promise<CalendarWriteOutcome>;
 }
 
 /** A draft opens with only the known fields; nothing else is guessed. */

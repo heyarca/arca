@@ -544,8 +544,12 @@ impl Calendar {
             }),
             Some(entry) => {
                 let key = draft.key.clone();
-                if let Some(adopted) = self.recheck(draft, entry).await? {
-                    return Ok(adopted);
+                // A calendar that is gone cannot hold the event either.
+                match self.recheck(draft, entry).await {
+                    Ok(Some(adopted)) => return Ok(adopted),
+                    Ok(None)
+                    | Err(CalendarCreateError::Provider(ProviderError::MissingCalendar)) => {}
+                    Err(error) => return Err(error),
                 }
                 ledger_edit(&self.ledger_path, &key, None)
                     .map_err(CalendarCreateError::Provider)?;
@@ -1531,6 +1535,46 @@ mod tests {
             ledger_read(&path, other).unwrap().unwrap().status,
             "created"
         );
+        // A calendar that is gone cannot hold the event: its claim is released.
+        let gone = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let mut request = a_request(gone);
+        request.calendar_id = "gone".into();
+        let draft = prepare(&request).unwrap();
+        ledger_edit(
+            &path,
+            gone,
+            Some(LedgerEntry {
+                status: "pending".into(),
+                fingerprint: fingerprint(&draft),
+                event_id: None,
+                calendar_id: "gone".into(),
+                written_at: now_ms(),
+                subject: None,
+                request: Some(request.clone()),
+            }),
+        )
+        .unwrap();
+        struct Gone;
+        impl CalendarProvider for Gone {
+            fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+                Err(ProviderError::Unsupported)
+            }
+            fn request_access(&self) -> ProviderResult<Authorization> {
+                Err(ProviderError::Unsupported)
+            }
+            fn write(&self, _draft: &WriteDraft) -> ProviderResult<Written> {
+                Err(ProviderError::Unsupported)
+            }
+            fn find(&self, _draft: &WriteDraft) -> ProviderResult<Option<String>> {
+                Err(ProviderError::MissingCalendar)
+            }
+        }
+        let released = Calendar::with_provider(Arc::new(Gone), path.clone())
+            .release(request)
+            .await
+            .unwrap();
+        assert_eq!(released.status, "released");
+        assert!(ledger_read(&path, gone).unwrap().is_none());
     }
 
     #[tokio::test]

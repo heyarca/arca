@@ -2276,6 +2276,9 @@
   "calendarDraftAskAccess": "Arca에 캘린더 전체 접근 권한이 있어야 캘린더를 보고 확인한 일정을 추가할 수 있어요.",
   "calendarDraftGrant": "캘린더 접근 허용하기",
   "calendarDraftGranting": "시스템 창을 기다리는 중…",
-  "calendarDraftUnconfirmed": "저장이 확인되지 않았어요. 캘린더를 먼저 확인해 주세요. 일정을 두 번 저장하지 않았어요.",
-  "calendarDraftConflict": "확인한 뒤에 일정 내용이 바뀌었어요. 창을 닫고 새로 시작해 주세요."
+  "calendarDraftUnconfirmed": "아직 저장이 확인되지 않았어요. 캘린더를 확인해 주세요. 다시 확인하면 이 일정을 찾기만 하고 두 번 저장하지 않아요.",
+  "calendarDraftConflict": "이 항목에 답을 기다리는 이전 일정이 있어요. 창을 닫았다가 다시 열어 그 일정을 먼저 확인해 주세요.",
+  "calendarDraftReleased": "저장된 일정이 없어요. 내용을 고쳐 다시 추가할 수 있어요.",
+  "calendarDraftRelease": "캘린더에 없어요",
+  "calendarDraftRecheck": "다시 확인"
 }
