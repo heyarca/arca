@@ -7,11 +7,13 @@ import { StoragePage } from "../components/settings/StoragePage";
 import { UsagePage } from "../components/settings/UsagePage";
 import { LanguageProvider } from "../strings/language";
 import type { AdminData, EngineSettings, ProjectSettings, ProviderInstance } from "../data/admin";
+import type { LocalMeetings } from "../data/localMeetings";
 import { formatBytes, formatCost, formatTokens, usageBy, usageTotals, usageWindow } from "../data/admin";
 import type { ChatProvider, ChatThread } from "../data/contract";
 import { chordFor, chordLabel, chordOf, conflictFor, resolveChoice, savable, setShortcuts } from "../data/shortcuts";
 import { DEFAULT_TYPOGRAPHY, readTypography, terminalFont, TYPOGRAPHY_KEY } from "../design/typography";
 import { catalogs } from "../strings/catalog";
+import { dateAndTime } from "../strings/format";
 import { fixtureData } from "./fixtures";
 
 const en = catalogs.en;
@@ -114,6 +116,75 @@ describe("the Settings pages the engine backs", () => {
     expect(within(screen.getByRole("list", { name: en.saByModel })).getByText("5.8K")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: en.saMonth }));
     await waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows recording audio, saves the retention age, and cleans only after a second press", async () => {
+    const storage = { audioBytes: 3 * 1024 ** 2, eligibleBytes: 2 * 1024 ** 2, audioMeetings: 2, eligibleMeetings: 1,
+      entries: [{ id: "old", title: "Retro", createdAt: 0, bytes: 2 * 1024 ** 2, eligible: true },
+        { id: "new", title: null, createdAt: 1, bytes: 1024 ** 2, eligible: false }] };
+    let savedDays = 0;
+    const setRetention = vi.fn(async (days: number) => { savedDays = days; return days; });
+    const audioStorage = vi.fn(async () => savedDays ? storage : { ...storage, eligibleBytes: 0, eligibleMeetings: 0, entries: [] });
+    const clean = vi.fn(async () => ({ removed: 1, failed: 0, bytesFreed: 2 * 1024 ** 2, entries: [] }));
+    const meetings = {
+      audioStorage, audioRetention: async () => savedDays, setAudioRetention: setRetention, cleanAudio: clean,
+    } as unknown as LocalMeetings;
+    render(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
+    expect(await screen.findByText(formatBytes(3 * 1024 ** 2))).toBeTruthy();
+    const age = screen.getByRole("combobox", { name: en.saRecAge }) as HTMLSelectElement;
+    expect(age.value).toBe("0");
+    const startClean = screen.getByRole("button", { name: en.saRecCleanupRun }) as HTMLButtonElement;
+    expect(startClean.disabled).toBe(true);
+    fireEvent.change(age, { target: { value: "30" } });
+    await waitFor(() => expect(startClean.disabled).toBe(false));
+    expect(setRetention).toHaveBeenCalledWith(30);
+    expect(audioStorage).toHaveBeenCalledTimes(2);
+    expect(within(screen.getByRole("region", { name: en.saRecordings })).getByText(formatBytes(2 * 1024 ** 2))).toBeTruthy();
+    fireEvent.click(startClean);
+    expect(clean).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: en.saRecCleanupConfirm }));
+    await waitFor(() => expect(clean).toHaveBeenCalledOnce());
+    const status = await screen.findByRole("status");
+    const tail = en.saRecResult.slice(en.saRecResult.indexOf("{removed}")).replace("{removed}", "1").replace("{failed}", "0");
+    expect(status.textContent).toContain(tail);
+  });
+
+  it("reports a failed retention read instead of a blank control", async () => {
+    const storage = { audioBytes: 0, eligibleBytes: 0, audioMeetings: 0, eligibleMeetings: 0, entries: [] };
+    const meetings = {
+      audioStorage: async () => storage, audioRetention: async () => { throw new Error("offline"); },
+      setAudioRetention: vi.fn(), cleanAudio: vi.fn(),
+    } as unknown as LocalMeetings;
+    render(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
+    const region = await screen.findByRole("region", { name: en.saRecordings });
+    expect((await within(region).findByRole("alert")).textContent).toBe(en.loadError);
+  });
+
+  it("shows when the audio cleanup ran, not when the page last rendered", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const ranAt = new Date("2026-03-04T05:06:00Z");
+      vi.setSystemTime(ranAt);
+      const storage = { audioBytes: 1024, eligibleBytes: 1024, audioMeetings: 1, eligibleMeetings: 1,
+        entries: [{ id: "old", title: "Retro", createdAt: 0, bytes: 1024, eligible: true }] };
+      const meetings = {
+        audioStorage: async () => storage, audioRetention: async () => 30, setAudioRetention: vi.fn(),
+        cleanAudio: async () => ({ removed: 1, failed: 0, bytesFreed: 1024, entries: [] }),
+      } as unknown as LocalMeetings;
+      const { rerender } = render(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
+      const startClean = await screen.findByRole("button", { name: en.saRecCleanupRun }) as HTMLButtonElement;
+      await waitFor(() => expect(startClean.disabled).toBe(false));
+      fireEvent.click(startClean);
+      fireEvent.click(screen.getByRole("button", { name: en.saRecCleanupConfirm }));
+      const region = screen.getByRole("region", { name: en.saRecordings });
+      const shown = (await within(region).findByRole("status")).textContent;
+      vi.setSystemTime(new Date("2026-05-06T07:08:00Z"));
+      rerender(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
+      expect(within(region).getByRole("status").textContent).toBe(shown);
+      expect(shown).toContain(dateAndTime(ranAt.toISOString(), "en"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("changes cleanup rules and runs a cleanup only after a second press", async () => {

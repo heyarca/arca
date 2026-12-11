@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { locale } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
-import { addDays, dueChip, GROUPS, groupTodos, localDay, snoozeTargets, weekEnd, type Todo, type TodoGroup } from "../../data/todos";
+import { addDays, dueChip, groupTodos, GROUPS, localDay, snoozeTargets, weekEnd, type CompletedTodo, type Todo, type TodoGroup } from "../../data/todos";
 import { ArcaPet } from "../ArcaPet";
 import { Icon } from "../Icon";
 
@@ -15,10 +15,14 @@ const FOLDED: readonly TodoGroup[] = ["snoozed", "arca"];
 type RowState = "checking" | "leaving";
 const dropKey = (rows: Record<string, RowState>, key: string) => Object.fromEntries(Object.entries(rows).filter(([k]) => k !== key));
 
-export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, onSnooze, onAdd, onOpen, onOpenMeeting, onOpenChat, meetingIds }: {
+export function TodoList({ todos, now, loaded, unavailable, canAdd, completed, onComplete, onSnooze, onDiscard, onReopen, onAdd, onOpen, onOpenMeeting, onOpenChat, meetingIds }: {
   todos: Todo[]; now: Date; loaded: boolean; unavailable: boolean; canAdd: boolean;
+  /** Typed to-dos that ended as done recently; reopening restores the same row. */
+  completed: CompletedTodo[];
   onComplete: (todo: Todo) => Promise<void>;
   onSnooze: (todo: Todo, until: number | null) => Promise<void>;
+  onDiscard: (todo: Todo) => Promise<void>;
+  onReopen: (id: string) => Promise<void>;
   onAdd: (text: string, dueLocalDate: string | null) => Promise<void>;
   onOpen: (todo: Todo) => void;
   /** The source chip: a meeting's notes page or a chat. */
@@ -32,10 +36,20 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
   const [failed, setFailed] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<TodoGroup>>(new Set());
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [reopening, setReopening] = useState<string | null>(null);
   const timers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; todo: Todo }>());
   const finish = useRef<(todo: Todo) => void>(() => {});
   const grouped = useMemo(() => groupTodos(todos, now), [todos, now]);
   const stateOf = useCallback((key: string) => rows[key], [rows]);
+  // A completed row can come back through Reopen; forget that it was leaving once it is off the list.
+  useEffect(() => {
+    const live = new Set(todos.map((todo) => todo.key));
+    setRows((r) => {
+      const gone = Object.keys(r).filter((key) => r[key] === "leaving" && !live.has(key));
+      return gone.length ? Object.fromEntries(Object.entries(r).filter(([key]) => !gone.includes(key))) : r;
+    });
+  }, [todos]);
 
   const commit = useCallback(async (todo: Todo) => {
     timers.current.delete(todo.key);
@@ -82,6 +96,18 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
     setMenu(null);
     setFailed(false);
     try { await onSnooze(todo, until); } catch { setFailed(true); }
+  };
+
+  const discard = async (todo: Todo) => {
+    setMenu(null);
+    setFailed(false);
+    try { await onDiscard(todo); } catch { setFailed(true); }
+  };
+
+  const reopen = async (id: string) => {
+    setFailed(false);
+    setReopening(id);
+    try { await onReopen(id); } catch { setFailed(true); } finally { setReopening(null); }
   };
 
   function chips(todo: Todo) {
@@ -155,13 +181,14 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
                       : <span className="todo-meta">{chips(todo).map((chip) => <span key={chip.key} className="todo-chip" data-tone={chip.tone}>{chip.text}</span>)}{source(todo)}</span>}
                   </div>
                   {state === "checking" ? <button type="button" className="todo-undo" onClick={() => undo(todo)}>{t("todoUndo")}</button>
-                    : <button type="button" className="todo-more" aria-label={`${t("todoSnooze")}: ${todo.title}`} aria-haspopup="menu" aria-expanded={menu === todo.key}
+                    : <button type="button" className="todo-more" aria-label={t("todoMoreActions").replace("{title}", todo.title)} aria-haspopup="menu" aria-expanded={menu === todo.key}
                       onClick={() => setMenu(menu === todo.key ? null : todo.key)}><Icon name="more" /></button>}
                   {menu === todo.key && <div className="todo-menu" role="menu">
                     {group === "snoozed" ? <button type="button" role="menuitem" onClick={() => void snooze(todo, null)}>{t("todoWake")}</button> : <>
                       <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.tomorrow)}>{t("todoSnoozeTomorrow")}</button>
                       <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.nextWeek)}>{t("todoSnoozeWeek")}</button>
                       <button type="button" role="menuitem" onClick={() => void snooze(todo, targets.nextMonth)}>{t("todoSnoozeMonth")}</button></>}
+                    {todo.manual && <button type="button" role="menuitem" data-tone="danger" onClick={() => void discard(todo)}>{t("todoDiscard")}</button>}
                   </div>}
                 </div>
               </li>;
@@ -169,6 +196,23 @@ export function TodoList({ todos, now, loaded, unavailable, canAdd, onComplete, 
           </ul>}
         </section>;
       })}
+      {completed.length > 0 && <section className="todo-group" data-group="completed"
+        aria-label={t("todoListLabel").replace("{group}", t("todoGroupCompleted")).replace("{count}", String(completed.length))}>
+        <button type="button" className="todo-group-head todo-group-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted((v) => !v)}>
+          <span>{t("todoGroupCompleted")}</span><span className="todo-count">{completed.length}</span><Icon name="chevron" /></button>
+        {showCompleted && <ul className="todo-list">
+          {completed.map((row) => <li key={row.id} className="todo-row" data-kind="done">
+            <div className="todo-row-inner">
+              <span className="todo-run" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6.5 12.5 3.8 3.8 7.2-8" /></svg></span>
+              <span className="todo-body">
+                <span className="todo-title">{row.title}</span>
+                <span className="todo-meta"><span className="todo-chip" data-tone="done">{t("todoDoneNote")}</span></span>
+              </span>
+              <button type="button" className="todo-reopen" disabled={reopening === row.id} onClick={() => void reopen(row.id)}>{t("todoReopen")}</button>
+            </div>
+          </li>)}
+        </ul>}
+      </section>}
     </div>
   );
 }

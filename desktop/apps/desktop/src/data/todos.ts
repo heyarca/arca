@@ -32,9 +32,22 @@ export type Todo = {
   snoozeUntil: number | null;
   /** A run's state in words ("Needs approval"); null for the rest. */
   note: string | null;
+  /** A to-do typed here, so its row can offer discard. */
+  manual: boolean;
 };
 export type TodoGroup = "overdue" | "today" | "week" | "later" | "snoozed" | "arca";
 export const GROUPS: readonly TodoGroup[] = ["overdue", "today", "week", "later", "snoozed", "arca"];
+
+/** A to-do this screen wrote that ended as done, so it can be reopened. */
+export type CompletedTodo = { id: string; title: string; closedAt: number };
+
+/** The typed to-dos among the kept promises, newest first. */
+export function completedTodos(kept: KeptPromise[]): CompletedTodo[] {
+  return kept
+    .filter((k) => k.todo === true)
+    .map((k) => ({ id: k.id, title: k.action, closedAt: k.closedAt }))
+    .sort((a, b) => b.closedAt - a.closedAt);
+}
 
 export function localDay(date: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -83,6 +96,7 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
         threadId: p.source?.threadId ?? null, meetingId: p.source?.meetingId ?? null, channel: p.source?.channel ?? null,
         sourceTitle: p.source?.title ?? null, quote: p.source?.quote ?? null,
         capturedAt: p.source?.occurredAt ?? null, snoozeUntil: p.status === "snoozed" ? p.snoozeUntil ?? null : null, note: null,
+        manual: p.todo === true,
       });
     }
   }
@@ -91,7 +105,7 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
     const key = `a:${ask.id}`;
     todos.push({
       key, kind: "ask", id: ask.id, title: ask.action, dueDay: ask.dueLocalDate, dueAt: null, overdue: ask.overdue, person: null,
-      threadId: ask.threadId, meetingId: null, channel: "chat", sourceTitle: null, quote: ask.quote || null, capturedAt: ask.createdAt, snoozeUntil: localSnooze[key] ?? null, note: null,
+      threadId: ask.threadId, meetingId: null, channel: "chat", sourceTitle: null, quote: ask.quote || null, capturedAt: ask.createdAt, snoozeUntil: localSnooze[key] ?? null, note: null, manual: false,
     });
   }
   for (const item of runs) {
@@ -101,7 +115,7 @@ export function buildTodos({ index, asks, runs, now, localSnooze = {}, runTitle,
       key, kind: "run", id: item.run.runId, title: runTitle?.(item) ?? item.title ?? item.run.runId, dueDay: null, dueAt: null,
       overdue: false, person: null, threadId: item.run.threadId, meetingId: null, channel: null, sourceTitle: null, quote: null,
       capturedAt: Date.parse(item.run.updatedAt) || null, snoozeUntil: localSnooze[key] ?? null,
-      note: runNote?.(item.run.state) ?? null,
+      note: runNote?.(item.run.state) ?? null, manual: false,
     });
   }
   return todos;

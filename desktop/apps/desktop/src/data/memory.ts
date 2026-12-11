@@ -1,5 +1,5 @@
 import type {
-  BrainData, ClaimPredicate, EventChannel, Evidence, Fact, MutualPromise, PersonDossier, PersonSummary, RecentConversation,
+  BrainData, ClaimPredicate, EventChannel, Evidence, Fact, MutualPromise, PersonDossier, PersonSummary, PromiseState, RecentConversation,
 } from "./brain";
 
 // The local Brain as the Memory screen reads it: GET /v3/memory (index),
@@ -37,13 +37,15 @@ export type MemoryPromise = {
   beneficiaryId: string;
   projectIds: string[];
   action: string;
-  status: "open" | "snoozed" | "done" | "broken";
+  status: "open" | "snoozed" | "done" | "broken" | "discarded";
   /** Epoch ms a snoozed promise wakes at (absent on older daemons). */
   snoozeUntil?: number | null;
   dueAt: number | null;
   dueLocalDate: string | null;
   dueTimezone: string | null;
   source: MemorySource | null;
+  /** A to-do typed in Actions; only these offer discard and reopen. */
+  todo?: boolean;
 };
 
 export type MemoryClaim = {
@@ -57,6 +59,8 @@ export type MemoryClaim = {
   validTo: number | null;
   provenance: "ai" | "user" | "verified";
   superseded: boolean;
+  /** The store sequence this claim generation was recorded at; a forget request names it. */
+  revision?: number;
   why: string | null;
   decidedBy: string | null;
   evidence: MemorySource[];
@@ -129,7 +133,10 @@ export interface MemoryData {
   memoryIndex(): Promise<MemoryIndex>;
   memoryEntity(id: string): Promise<MemoryPage>;
   memorySearch(query: string): Promise<{ claims: MemoryClaim[] }>;
-  memoryWritings?(): Promise<{ writings: MemoryClaim[] }>;
+  /** Writings are the person's own words; highlights are quotes saved from an assistant reply. */
+  memoryWritings?(): Promise<{ writings: MemoryClaim[]; highlights?: MemoryClaim[] }>;
+  /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */
+  forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
   /** Days strictly before `before` (YYYY-MM-DD), newest first, a page at a time. */
   memoryDays?(before: string | null, offsetMinutes: number, lang?: string): Promise<{ days: MemoryDay[] }>;
   /** Writes a missing day's entry on the subscription engine. */
@@ -289,7 +296,8 @@ function factOf(claim: MemoryClaim): Fact {
   };
 }
 
-function mutualOf(promise: MemoryPromise, personId: string): MutualPromise {
+/** The mutual book maps live states; callers leave retired (discarded) rows out. */
+function mutualOf(promise: MemoryPromise & { status: PromiseState }, personId: string): MutualPromise {
   const theyOwe = promise.promisorId === personId;
   return {
     id: promise.id,
@@ -306,7 +314,10 @@ function mutualOf(promise: MemoryPromise, personId: string): MutualPromise {
 
 export function dossierOf(page: MemoryPage, ownerId: string, org: { name: string } | null = null): PersonDossier {
   const lastAt = page.events[0]?.occurredAt ?? null;
-  const promises = [...page.owedBy, ...page.owedTo].filter((p) => p.promisorId === ownerId || p.beneficiaryId === ownerId).map((p) => mutualOf(p, page.entity.id));
+  // A discarded to-do is retired, so it stays out of the mutual promise book.
+  const promises = [...page.owedBy, ...page.owedTo]
+    .filter((p): p is MemoryPromise & { status: PromiseState } => (p.promisorId === ownerId || p.beneficiaryId === ownerId) && p.status !== "discarded")
+    .map((p) => mutualOf(p, page.entity.id));
   const conversations: RecentConversation[] = page.events.map((event) => ({
     eventId: event.eventId,
     channel: event.channel,

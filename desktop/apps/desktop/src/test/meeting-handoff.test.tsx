@@ -53,7 +53,9 @@ it("opens an editable contextual draft, requires confirmation, and reopens the s
   const getRun = vi.spyOn(fx.harness, "getRun");
   openMeeting(fx);
   const link = await screen.findByRole("button", { name: en.stateSucceeded });
-  expect(within(link.closest("p")!).queryByRole("button", { name: en.meetingArcaIt })).toBeNull();
+  const promiseRow = link.closest<HTMLElement>('[data-note-ref^="promise:"]');
+  expect(promiseRow).not.toBeNull();
+  expect(within(promiseRow!).queryByRole("button", { name: en.meetingArcaIt })).toBeNull();
   getRun.mockClear();
   fireEvent.click(link);
   await waitFor(() => expect(getRun).toHaveBeenCalledWith(run.runId));

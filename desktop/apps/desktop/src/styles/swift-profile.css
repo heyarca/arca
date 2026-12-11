@@ -141,3 +141,27 @@
   font: 500 15px/20px var(--font);
   letter-spacing: -.15px;
 }
+
+/* The account profile editor: one labeled field per line, in the picker's voice. */
+.profile-editor { gap: 10px; }
+.profile-editor-field {
+  display: grid;
+  gap: 6px;
+  font: 400 15px/20px var(--font);
+  letter-spacing: -.15px;
+}
+.profile-editor-field input {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface2);
+  color: var(--ink);
+  font: 500 15px/20px var(--font);
+  letter-spacing: -.15px;
+}
+.profile-editor-field input:focus-visible {
+  outline: 2px solid var(--accent, var(--ink));
+  outline-offset: 1px;
+}
+.profile-editor .actions { display: flex; gap: 8px; }

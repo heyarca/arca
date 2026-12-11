@@ -125,6 +125,21 @@ describe("notes service", () => {
     expect(readFileSync(join(highlights, readdirSync(highlights)[0]!), "utf8")).toBe("A saved thought");
   });
 
+  it("removes exactly one highlight mirror and nothing else", async () => {
+    const { service, memoryRoot } = setup();
+    const highlights = join(memoryRoot, "Highlights");
+    await service.saveHighlight("claim-1", "A saved thought");
+    await service.saveHighlight("claim-2", "Another thought");
+    expect(readdirSync(highlights)).toHaveLength(2);
+    await service.removeHighlight("claim-1");
+    expect(readdirSync(highlights)).toHaveLength(1);
+    expect(readFileSync(join(highlights, readdirSync(highlights)[0]!), "utf8")).toBe("Another thought");
+    // An unknown claim id and a repeat are both fine: the mirror is already gone.
+    await service.removeHighlight("claim-9");
+    await service.removeHighlight("claim-1");
+    expect(readdirSync(highlights)).toHaveLength(1);
+  });
+
   it("offers the detected vault without reading it until it is connected", async () => {
     const { vault, service } = setup();
     put(vault, "People/Ada Example.md", "# Ada");

@@ -101,7 +101,9 @@ export function NoteEditor(props: NoteEditorProps) {
         return true;
       },
     },
-    onUpdate: ({ editor: e }) => autosave.change(() => e.getMarkdown()),
+    onUpdate: ({ editor: e, transaction }) => {
+      if (transaction.docChanged) autosave.change(() => e.getMarkdown());
+    },
   }, [id]);
   editorRef.current = editor;
 

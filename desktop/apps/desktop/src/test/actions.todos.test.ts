@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AskRow } from "../data/actionsApi";
+import type { AskRow, KeptPromise } from "../data/actionsApi";
 import type { MemoryIndex, MemoryPromise } from "../data/memory";
-import { buildTodos, dueChip, groupTodos, ledger, snoozeTargets, streaks, weekDelta } from "../data/todos";
+import { buildTodos, completedTodos, dueChip, groupTodos, ledger, snoozeTargets, streaks, weekDelta } from "../data/todos";
 
 // Wednesday 2026-12-02, noon local time. The week runs Mon 11-30 to Sun 12-06.
 const now = new Date(2026, 11, 2, 12, 0, 0);
@@ -74,6 +74,37 @@ describe("grouping to-dos", () => {
     expect(new Date(targets.tomorrow)).toEqual(new Date(2026, 11, 3, 9));
     expect(new Date(targets.nextWeek)).toEqual(new Date(2026, 11, 7, 9));
     expect(new Date(targets.nextMonth)).toEqual(new Date(2027, 0, 1, 9));
+  });
+
+  it("marks only typed to-dos as manual, so discard stays theirs", () => {
+    const todos = buildTodos({ now, asks: [], runs: [], index: index([
+      promise("typed", { beneficiaryId: "arca", todo: true }),
+      promise("from-meeting", { promisorId: "me", beneficiaryId: "hana" }),
+      promise("from-note", { beneficiaryId: "arca" }),
+    ]) });
+    const byId = Object.fromEntries(todos.map((t) => [t.id, t]));
+    expect(byId.typed!.manual).toBe(true);
+    expect(byId["from-meeting"]!.manual).toBe(false);
+    expect(byId["from-note"]!.manual).toBe(false);
+  });
+});
+
+describe("recently completed to-dos", () => {
+  const kept = (id: string, extra: Partial<KeptPromise> = {}): KeptPromise => ({
+    id, action: `Do ${id}`, closedAt: 1, byUser: true, withId: null, withName: null, arca: false, source: null, ...extra,
+  });
+  it("lists only typed to-dos, newest first, for reopen", () => {
+    const rows = completedTodos([
+      kept("meeting", { todo: false, closedAt: 300 }),
+      kept("typed-old", { todo: true, closedAt: 100 }),
+      kept("ask", { arca: true, closedAt: 200 }),
+      kept("typed-new", { todo: true, closedAt: 400 }),
+      kept("unmarked"),
+    ]);
+    expect(rows).toEqual([
+      { id: "typed-new", title: "Do typed-new", closedAt: 400 },
+      { id: "typed-old", title: "Do typed-old", closedAt: 100 },
+    ]);
   });
 });
 

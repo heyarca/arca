@@ -223,6 +223,17 @@ struct NotchView: View {
                 }
                 Spacer(minLength: 0)
             }
+            // The recorder itself fell back to the microphone; say so while the meeting runs.
+            if capture != nil, capture?.systemAudio == false {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(copy.micOnlyRecording, systemImage: "mic.fill")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(ember)
+                    Text(copy.micOnlyHint)
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(dim)
+                }
+                .padding(.leading, 4)
+                .accessibilityElement(children: .combine)
+            }
             if model.recordFailed {
                 Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(ember).padding(.leading, 4)
             }

@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type { Commitment } from "./localMeetings";
 import type { HarnessData } from "./harness";
+import type { CalendarDraftRequest } from "./calendarEvents";
 
 export type MeetingRunTarget =
   | { kind: "draft"; text: string; promiseKey: string }
@@ -11,6 +12,8 @@ export const MeetingHandoffContext = createContext<{
   ownerName: string | null;
   harness: HarnessData;
   open: (target: MeetingRunTarget) => void;
+  /** Opens the reviewed calendar draft for a promise; present where the daemon serves calendar writes. */
+  openCalendar?: (request: CalendarDraftRequest) => void;
 } | null>(null);
 
 const ownerAliases = new Set(["", "me", "i", "myself", "owner", "unassigned", "나", "저", "본인", "미정", "미배정", "담당자 미정"]);
@@ -22,6 +25,12 @@ export function canHandOff(promise: Commitment, ownerName: string | null) {
   const who = promise.who.trim().toLowerCase();
   return (ownerAliases.has(who) || who === ownerName?.trim().toLowerCase())
     && digital.test(promise.what) && !inPerson.test(promise.what);
+}
+
+// A calendar follow-up is personal: the owner's own promises, whatever the work is.
+export function canCalendar(promise: Commitment, ownerName: string | null) {
+  const who = promise.who.trim().toLowerCase();
+  return ownerAliases.has(who) || who === ownerName?.trim().toLowerCase();
 }
 
 // The daemon keys older, unreceipted commitments by meeting ID and ordinal.

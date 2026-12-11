@@ -36,5 +36,6 @@ export function useNotes(api: NotesData | undefined) {
   }, [api, apply]);
   const connect = useCallback((vaultId?: string) => api?.connect(vaultId).then(apply, () => undefined), [api, apply]);
   const disconnect = useCallback(() => api?.disconnect().then(apply, () => undefined), [api, apply]);
-  return { snap, connect, disconnect };
+  const rescan = useCallback(() => { void api?.snapshot().then(apply, () => undefined); }, [api, apply]);
+  return { snap, connect, disconnect, rescan };
 }

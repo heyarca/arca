@@ -28,6 +28,7 @@ const icons = {
   thumbUp: <path d="M7 21H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3m0 10h10.5a2 2 0 0 0 2-1.6l1.5-7a2 2 0 0 0-2-2.4h-5l1-4a2.1 2.1 0 0 0-4-1.2L7 11v10Z" />,
   check: <path d="m5 12 4 4 10-10" />,
   insights: <g><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2V16h5v-.1c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" /></g>,
+  calendar: <g><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 9.5h17M8 2.8v4.2M16 2.8v4.2" /></g>,
   store: <g><path d="M4.5 8h15l-1.2 11.2a2 2 0 0 1-2 1.8H7.7a2 2 0 0 1-2-1.8Z" /><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3" /></g>,
   star: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z" fill="currentColor" />,
   mic: <g><path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" /></g>,

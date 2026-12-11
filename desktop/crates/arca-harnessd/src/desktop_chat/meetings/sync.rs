@@ -7,9 +7,9 @@ const MAX_RECORD: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Replica {
-    wire: Value,
+    pub(super) wire: Value,
     // Allows a later native retry to replace its projection without erasing phone-only fields.
-    projection: Value,
+    pub(super) projection: Value,
 }
 
 const SHARE_KEYS: [&str; 4] = [

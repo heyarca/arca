@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { RecordControl } from "../components/RecordControl";
-import type { RecordingStatus } from "../data/recording";
+import type { LiveRecordingStatus, RecordingStatus } from "../data/recording";
 import { catalogs } from "../strings/catalog";
 
 const labels = catalogs.en;
@@ -32,9 +32,9 @@ vi.mock("../bindings", () => ({
   },
 }));
 
-let deliver: ((event: { payload: RecordingStatus }) => void) | undefined;
+let deliver: ((event: { payload: LiveRecordingStatus }) => void) | undefined;
 // The mocked listener receives the Tauri event envelope, like the real one.
-const emit = (state: RecordingStatus) => deliver?.({ payload: state });
+const emit = (state: LiveRecordingStatus) => deliver?.({ payload: state });
 const idle: RecordingStatus = { phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false, generation: 7 };
 const recording = (elapsedMs = 3200): RecordingStatus => ({ phase: "recording", elapsedMs, sessionId: "session-1", recoverable: false, generation: 7 });
 
@@ -118,6 +118,18 @@ it("finishes through the stop button and offers a new recording", async () => {
   await act(async () => emit({ ...recording(9600), phase: "finished" }));
   expect(screen.getByText(labels.recordBadgeFinished)).toBeTruthy();
   expect(await screen.findByRole("button", { name: labels.record })).toBeTruthy();
+});
+
+it("keeps warning that only the microphone is captured while the recording runs", async () => {
+  render(<RecordControl />);
+  await screen.findByRole("button", { name: labels.record });
+  await act(async () => emit({ ...recording(), systemAudio: false }));
+  expect(screen.getByText(labels.recordErrorSystemAudio)).toBeTruthy();
+  await act(async () => emit({ ...recording(9600), systemAudio: true }));
+  expect(screen.queryByText(labels.recordErrorSystemAudio)).toBeNull();
+  // Idle has no sources to report.
+  await act(async () => emit(idle));
+  expect(screen.queryByText(labels.recordErrorSystemAudio)).toBeNull();
 });
 
 it("offers resume while a capture source is recovering", async () => {

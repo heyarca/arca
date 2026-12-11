@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld(
         queueMicrotask(() => { if (active) forward(); });
         return () => { active = false; ipcRenderer.removeListener("arca:open-chat", forward); };
       },
+      onOpenMeeting: listener => {
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(meeting => {
+          if (active && typeof meeting === "string") listener(meeting);
+        }); };
+        ipcRenderer.on("arca:open-meeting", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:open-meeting", forward); };
+      },
       onQuestionsChanged: listener => {
         const forward = (_event: IpcRendererEvent, thread: string) => listener(thread);
         ipcRenderer.on("arca:question-changed", forward);
@@ -72,6 +81,7 @@ contextBridge.exposeInMainWorld(
       snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
       openFolder: () => ipcRenderer.invoke("arca:notes", "open-folder"),
       saveHighlight: (id: string, quote: string) => ipcRenderer.invoke("arca:notes", "save-highlight", { id, quote }),
+      forgetWriting: (claimId: string, expectedRevision: number) => ipcRenderer.invoke("arca:notes", "forget-writing", { claimId, expectedRevision }),
       connect: (vaultId?: string) => ipcRenderer.invoke("arca:notes", "connect", vaultId),
       disconnect: () => ipcRenderer.invoke("arca:notes", "disconnect"),
       search: (query: string) => ipcRenderer.invoke("arca:notes", "search", query),
@@ -135,6 +145,36 @@ contextBridge.exposeInMainWorld(
       const forward = (): void => listener();
       ipcRenderer.on("arca:linked", forward);
       return () => ipcRenderer.removeListener("arca:linked", forward);
+    },
+    profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),
+    screenAsk: {
+      status: () => ipcRenderer.invoke("arca:screen-ask", "status"),
+      enable: () => ipcRenderer.invoke("arca:screen-ask", "enable"),
+      disable: () => ipcRenderer.invoke("arca:screen-ask", "disable"),
+      openPermissionSettings: () => ipcRenderer.invoke("arca:screen-ask", "permission-settings"),
+      // Like onOpenMeeting: main holds the result, and a subscribe also drains
+      // one that arrived before React mounted.
+      onCaptured: listener => {
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:screen-ask", "take-captured").then((capture: unknown) => {
+          if (!active || capture === null || typeof capture !== "object" || !("name" in capture) || !("bytes" in capture)) return;
+          if (typeof capture.name === "string" && capture.bytes instanceof Uint8Array) {
+            listener({ name: capture.name, bytes: Uint8Array.from(capture.bytes) });
+          }
+        }); };
+        ipcRenderer.on("arca:screen-ask:captured", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:screen-ask:captured", forward); };
+      },
+      onUnavailable: listener => {
+        let active = true;
+        const forward = () => { void ipcRenderer.invoke("arca:screen-ask", "take-unavailable").then((held: unknown) => {
+          if (active && held === true) listener();
+        }); };
+        ipcRenderer.on("arca:screen-ask:unavailable", forward);
+        queueMicrotask(() => { if (active) forward(); });
+        return () => { active = false; ipcRenderer.removeListener("arca:screen-ask:unavailable", forward); };
+      },
     },
   } satisfies ArcaBridge,
 );

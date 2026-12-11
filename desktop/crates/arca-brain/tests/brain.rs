@@ -885,6 +885,377 @@ fn promise_lifecycle_and_optimistic_concurrency() {
     );
 }
 
+/// A promise owed to the keeper with a local-calendar day, the quick-add shape.
+fn typed_todo(s: &BrainStore, tag: &str, owner: &str, keeper: &str, due: &str) -> Promise {
+    s.add_promise(
+        &commit(tag),
+        NewPromise {
+            commitment_key: format!("key-{tag}"),
+            promisor_id: owner.to_string(),
+            beneficiary_id: keeper.to_string(),
+            action: "Call the bank".to_string(),
+            source_event_id: event(s, &format!("ev-{tag}"), BASE).id,
+            source_span: SourceSpan::Record,
+            due: Some(DueSpec::LocalDate {
+                date: due.to_string(),
+                timezone: "Asia/Seoul".to_string(),
+            }),
+        },
+        None,
+    )
+    .unwrap()
+    .value
+}
+
+#[test]
+fn an_open_promise_is_discarded_without_a_verdict_and_stays_retired() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let keeper = s
+        .create_entity(&commit("keeper"), EntityKind::Topic, "Arca")
+        .unwrap()
+        .value;
+    let promise = typed_todo(&s, "pr-20", &owner.id, &keeper.id, "2026-12-05");
+
+    let stale = s.discard_promise(&commit("pr-21"), &promise.id, promise.seq - 1);
+    assert!(matches!(
+        stale,
+        Err(arca_brain::BrainError::VersionConflict { .. })
+    ));
+
+    let discarded = s
+        .discard_promise(&commit("pr-21"), &promise.id, promise.seq)
+        .unwrap();
+    assert_eq!(discarded.value.status, PromiseStatus::Discarded);
+    assert_eq!(
+        discarded.value.due_local_date.as_deref(),
+        Some("2026-12-05")
+    );
+    assert_eq!(discarded.value.evidence_event_id, None);
+    // A retry of the same request now carries a stale view, per the ledger contract.
+    assert!(matches!(
+        s.discard_promise(&commit("pr-21"), &promise.id, promise.seq),
+        Err(arca_brain::BrainError::VersionConflict { .. })
+    ));
+
+    // No verdict, and nothing moves afterwards.
+    let done = s.set_promise_state(
+        &commit("pr-22"),
+        &promise.id,
+        discarded.value.seq,
+        PromiseState::Done {
+            evidence: Citation {
+                event_id: event(&s, "ev-done", BASE).id,
+                span: SourceSpan::Record,
+            },
+        },
+    );
+    assert!(matches!(
+        done,
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    let snooze = s.set_promise_state(
+        &commit("pr-23"),
+        &promise.id,
+        discarded.value.seq,
+        PromiseState::Snoozed { until: BASE },
+    );
+    assert!(matches!(
+        snooze,
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    assert!(matches!(
+        s.discard_promise(&commit("pr-24"), &promise.id, discarded.value.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    assert!(matches!(
+        s.reopen_promise(&commit("pr-25"), &promise.id, discarded.value.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    assert!(matches!(
+        s.set_promise_due(&commit("pr-26"), &promise.id, discarded.value.seq, None),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+
+    let history = s.promise_history(&promise.id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].status, PromiseStatus::Open);
+    assert_eq!(history[1].status, PromiseStatus::Discarded);
+    assert_eq!(history[1].due_local_date.as_deref(), Some("2026-12-05"));
+    // The index reads only open and snoozed, so the row is out of the active list.
+    assert!(s.memory_index().unwrap().promises.is_empty());
+    let ledger = s.list_promises(None).unwrap();
+    assert_eq!(ledger.len(), 1, "a discarded promise stays on the ledger");
+}
+
+#[test]
+fn discard_and_reopen_refuse_settled_promises() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let jane = person(&s, "p-2", "Jane Doe");
+    let meeting = event(&s, "ev-1", BASE);
+    let evidence = event(&s, "ev-2", BASE);
+    let promise = open_promise(
+        &s,
+        "pr-30",
+        &owner.id,
+        &jane.id,
+        "Send the proposal",
+        &meeting.id,
+        None,
+    );
+    let done = s
+        .set_promise_state(
+            &commit("pr-31"),
+            &promise.id,
+            promise.seq,
+            PromiseState::Done {
+                evidence: Citation {
+                    event_id: evidence.id.clone(),
+                    span: SourceSpan::Record,
+                },
+            },
+        )
+        .unwrap()
+        .value;
+    // A settled verdict keeps its verdict: no discard, and the generic state
+    // write stays closed.
+    assert!(matches!(
+        s.discard_promise(&commit("pr-32"), &promise.id, done.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    assert!(matches!(
+        s.set_promise_state(&commit("pr-33"), &promise.id, done.seq, PromiseState::Open),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+
+    // A broken verdict refuses both writes the same way.
+    let owed = open_promise(
+        &s,
+        "pr-34",
+        &jane.id,
+        &owner.id,
+        "Return the tools",
+        &meeting.id,
+        None,
+    );
+    let broken = s
+        .set_promise_state(
+            &commit("pr-35"),
+            &owed.id,
+            owed.seq,
+            PromiseState::Broken {
+                evidence: Citation {
+                    event_id: evidence.id.clone(),
+                    span: SourceSpan::Record,
+                },
+            },
+        )
+        .unwrap()
+        .value;
+    assert!(matches!(
+        s.reopen_promise(&commit("pr-36"), &owed.id, broken.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    assert!(matches!(
+        s.discard_promise(&commit("pr-37"), &owed.id, broken.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+    // Open promises reopen nowhere: reopen is only the undo of a done verdict.
+    let second = open_promise(
+        &s,
+        "pr-37",
+        &owner.id,
+        &jane.id,
+        "Review the draft",
+        &meeting.id,
+        None,
+    );
+    assert!(matches!(
+        s.reopen_promise(&commit("pr-38"), &second.id, second.seq),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+}
+
+#[test]
+fn reopen_restores_a_done_promise_with_its_due_and_history() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let keeper = s
+        .create_entity(&commit("keeper"), EntityKind::Topic, "Arca")
+        .unwrap()
+        .value;
+    let promise = typed_todo(&s, "pr-40", &owner.id, &keeper.id, "2026-12-05");
+    let evidence = event(&s, "ev-done", BASE);
+    let done = s
+        .set_promise_state(
+            &commit("pr-41"),
+            &promise.id,
+            promise.seq,
+            PromiseState::Done {
+                evidence: Citation {
+                    event_id: evidence.id.clone(),
+                    span: SourceSpan::Record,
+                },
+            },
+        )
+        .unwrap()
+        .value;
+    let reopened = s
+        .reopen_promise(&commit("pr-42"), &promise.id, done.seq)
+        .unwrap()
+        .value;
+    assert_eq!(reopened.id, promise.id, "the same promise, not a copy");
+    assert_eq!(reopened.status, PromiseStatus::Open);
+    assert_eq!(reopened.due_local_date.as_deref(), Some("2026-12-05"));
+    assert_eq!(reopened.due_timezone.as_deref(), Some("Asia/Seoul"));
+    assert_eq!(reopened.evidence_event_id, None);
+
+    let history = s.promise_history(&promise.id).unwrap();
+    assert_eq!(
+        history.iter().map(|h| h.status).collect::<Vec<_>>(),
+        [
+            PromiseStatus::Open,
+            PromiseStatus::Done,
+            PromiseStatus::Open
+        ]
+    );
+    assert_eq!(s.memory_index().unwrap().promises.len(), 1);
+
+    // A second completion is a fresh verdict with its own evidence.
+    let evidence2 = event(&s, "ev-done-2", BASE + 1);
+    let again = s
+        .set_promise_state(
+            &commit("pr-43"),
+            &promise.id,
+            reopened.seq,
+            PromiseState::Done {
+                evidence: Citation {
+                    event_id: evidence2.id.clone(),
+                    span: SourceSpan::Record,
+                },
+            },
+        )
+        .unwrap()
+        .value;
+    assert_eq!(again.status, PromiseStatus::Done);
+    assert_eq!(again.evidence_event_id, Some(evidence2.id));
+    assert_eq!(s.promise_history(&promise.id).unwrap().len(), 4);
+}
+
+#[test]
+fn reopening_a_done_promise_survives_a_cold_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain.sqlite3");
+    let promise_id = {
+        let s = BrainStore::open(&path).unwrap();
+        let owner = person(&s, "p-1", "Owner");
+        let keeper = s
+            .create_entity(&commit("keeper"), EntityKind::Topic, "Arca")
+            .unwrap()
+            .value;
+        let promise = typed_todo(&s, "pr-50", &owner.id, &keeper.id, "2026-12-05");
+        let evidence = event(&s, "ev-done", BASE);
+        let done = s
+            .set_promise_state(
+                &commit("pr-51"),
+                &promise.id,
+                promise.seq,
+                PromiseState::Done {
+                    evidence: Citation {
+                        event_id: evidence.id.clone(),
+                        span: SourceSpan::Record,
+                    },
+                },
+            )
+            .unwrap()
+            .value;
+        (promise.id, done.seq)
+    };
+    let (promise_id, done_seq) = promise_id;
+    let s = BrainStore::open(&path).unwrap();
+    let reopened = s
+        .reopen_promise(&commit("pr-52"), &promise_id, done_seq)
+        .unwrap()
+        .value;
+    assert_eq!(reopened.status, PromiseStatus::Open);
+    assert_eq!(reopened.due_local_date.as_deref(), Some("2026-12-05"));
+    let history = s.promise_history(&promise_id).unwrap();
+    assert_eq!(history.len(), 3);
+}
+
+#[test]
+fn the_v3_schema_migrates_to_v4_and_keeps_every_promise_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brain-v3.sqlite3");
+    let (promise_id, history_len) = {
+        let s = BrainStore::open(&path).unwrap();
+        let owner = person(&s, "p-1", "Owner");
+        let keeper = s
+            .create_entity(&commit("keeper"), EntityKind::Topic, "Arca")
+            .unwrap()
+            .value;
+        let promise = typed_todo(&s, "pr-60", &owner.id, &keeper.id, "2026-12-05");
+        let id = promise.id;
+        let rows = s.promise_history(&id).unwrap().len();
+        (id, rows)
+    };
+    {
+        // Put the file back on the v3 shape: the old status CHECK, stamp 3.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'promise_history'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let old = sql.replace(",'discarded'", "");
+        assert_ne!(old, sql, "fixture rewrote the status CHECK");
+        conn.execute_batch("PRAGMA writable_schema = ON;").unwrap();
+        conn.execute(
+            "UPDATE sqlite_master SET sql = ?1 WHERE name = 'promise_history'",
+            [old],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA writable_schema = OFF; PRAGMA user_version = 3;")
+            .unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let rejected = conn.execute(
+            "UPDATE promise_history SET status = 'discarded' WHERE promise_id = ?1",
+            [&promise_id],
+        );
+        assert!(
+            rejected.is_err(),
+            "the v3 fixture rejects the discarded status"
+        );
+    }
+    let s = BrainStore::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.promise_history(&promise_id).unwrap().len(), history_len);
+    let owner = person(&s, "p-2", "Owner Again");
+    let keeper = s
+        .create_entity(&commit("keeper-2"), EntityKind::Topic, "Arca")
+        .unwrap()
+        .value;
+    let todo = typed_todo(&s, "pr-61", &owner.id, &keeper.id, "2026-12-06");
+    let discarded = s
+        .discard_promise(&commit("pr-62"), &todo.id, todo.seq)
+        .unwrap()
+        .value;
+    assert_eq!(discarded.status, PromiseStatus::Discarded);
+    assert!(
+        s.memory_index()
+            .unwrap()
+            .promises
+            .iter()
+            .all(|p| p.id != todo.id),
+        "the discarded row leaves the active index"
+    );
+}
+
 #[test]
 fn fts_search_finds_entities_claims_and_short_aliases() {
     let s = store();
@@ -1985,11 +2356,11 @@ fn file_store_reopens_and_keeps_data() {
     let jane_id;
     {
         let s = BrainStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 3);
+        assert_eq!(s.schema_version().unwrap(), 4);
         jane_id = person(&s, "p-1", "Jane Doe").id;
     }
     let reopened = BrainStore::open(&path).unwrap();
-    assert_eq!(reopened.schema_version().unwrap(), 3);
+    assert_eq!(reopened.schema_version().unwrap(), 4);
     let jane = reopened.get_entity(&jane_id).unwrap();
     assert_eq!(jane.display_name, "Jane Doe");
     let search = reopened.search("Jane").unwrap();
@@ -1999,7 +2370,7 @@ fn file_store_reopens_and_keeps_data() {
     let version: i64 = raw
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3, "schema version stamped on the file");
+    assert_eq!(version, 4, "schema version stamped on the file");
 }
 
 #[test]
@@ -2042,7 +2413,7 @@ fn migration_from_v1_preserves_rows_and_stamps_v2() {
     }
 
     let s = BrainStore::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
 
     // Claims gain provenance with the user default and a backfilled evidence row.
     let claims = s.claims_for_subject("legacy-jane", None).unwrap();
@@ -2177,7 +2548,7 @@ fn v2_store_migrates_to_v3_and_keeps_claims_and_links() {
         );
     }
     let s = BrainStore::open(&path).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     let claims = s.claims_for_subject(&jane_id, None).unwrap();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].id, claim_id);
@@ -2255,7 +2626,7 @@ fn memory_index_orders_by_last_interaction_and_carries_the_company_line() {
 #[test]
 fn bundled_sqlite_supports_the_documented_features() {
     let s = store();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     // STRICT tables, json_valid, and trigram FTS5 are the engine features the
     // schema depends on; probe them directly so a bundled downgrade fails
     // loudly here.

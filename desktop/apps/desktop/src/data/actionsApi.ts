@@ -14,10 +14,17 @@ export type AskRow = {
 export type KeptPromise = {
   id: string; action: string; closedAt: number; byUser: boolean;
   withId: string | null; withName: string | null; arca: boolean;
+  /** A to-do typed in Actions, so Actions offers to reopen it. */
+  todo?: boolean;
   source: MemoryPromise["source"];
 };
 
-export type PromiseChange = { action: "done" } | { action: "snooze"; until: number } | { action: "wake" };
+export type PromiseChange =
+  | { action: "done" }
+  | { action: "snooze"; until: number }
+  | { action: "wake" }
+  | { action: "discard" }
+  | { action: "reopen" };
 
 export type RecapKind = "day" | "week" | "month";
 export type RecapDoc = {

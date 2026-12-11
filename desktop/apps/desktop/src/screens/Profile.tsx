@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ChatColorSection } from "../components/ChatColorSection";
+import { ScreenAskSettings } from "../components/ScreenAskSettings";
 import { ScreenSnapshotSettings } from "../components/ScreenSnapshotSettings";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
 import { BriefingSettings } from "../components/BriefingSettings";
@@ -34,7 +35,7 @@ const TypographySection = lazy(() => import("../components/settings/TypographySe
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m => ({ default: m.AgentSkillsPage })));
 
-export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
@@ -52,6 +53,7 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
   recording: { label: "settingsUi.recording", icon: "mic" },
   memory: { label: "settingsMemoryFolder", icon: "library" },
   snapshots: { label: "snapshots.title", icon: "display" },
+  screenAsk: { label: "screenAsk.title", icon: "bolt" },
   devices: { label: "settingsUi.devices", icon: "display" },
   appearance: { label: "settingsUi.appearance", icon: "brush" },
   about: { label: "settingsUi.about", icon: "info" },
@@ -70,16 +72,19 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
           : section === "recording" ? Boolean(data?.localMeetings)
             : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
             : section === "snapshots" ? Boolean(data?.snapshots)
-              : true);
+              : section === "screenAsk" ? Boolean(data?.screenAsk)
+                : true);
 }
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
 // The account row opens Account; ⌘, opens the AI providers (or the first setting when there are none).
-export function Profile({ data, signIn, relay, cloudProfile, initialSection = "profile", onOpenPeople, skillProjectId }: {
+export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, skillProjectId }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
   cloudProfile?: CloudProfile | null;
+  /** Reads the saved row again after the editor saved one. */
+  reloadCloudProfile?: () => void;
   data?: DesktopData;
   initialSection?: "profile" | "settings";
   /** Opens Memory on its People section. */
@@ -117,14 +122,14 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
       <div className="settings-pane" key={section} id="settings-pane" role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
         <h2 className="settings-pane-title">{t(sectionMeta[section].label)}</h2>
         {section === "account" ? <>
-          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} />
+          <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
           : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>
           : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
           : section === "skills" && data ? <Suspense fallback={null}><AgentSkillsPage data={data} initialProjectId={skillProjectId} /></Suspense>
           : section === "usage" && data?.admin ? <Suspense fallback={null}><UsagePage admin={data.admin} /></Suspense>
-          : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} /></Suspense>
+          : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} meetings={data.localMeetings} /></Suspense>
           : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
           : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
           : section === "import" && data?.admin ? <Suspense fallback={null}><ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} /></Suspense>
@@ -135,6 +140,7 @@ export function Profile({ data, signIn, relay, cloudProfile, initialSection = "p
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
+                  : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>
                     : <About appInfo={data?.appInfo} />}

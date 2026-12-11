@@ -16,8 +16,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use crate::error::BrainError;
 use crate::model::{ChangeEvent, Commit, Entity};
 use crate::schema::{
-    LEGACY_IMPORT_EVENT_ID, MIGRATION_V2, MIGRATION_V3, OLDEST_MIGRATABLE_VERSION, SCHEMA,
-    SCHEMA_VERSION,
+    LEGACY_IMPORT_EVENT_ID, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, OLDEST_MIGRATABLE_VERSION,
+    SCHEMA, SCHEMA_VERSION,
 };
 
 /// The Brain data store for one collection.
@@ -192,20 +192,25 @@ impl BrainStore {
                     tx.execute_batch("PRAGMA user_version = 2;")?;
                     tx.commit()?;
                 }
-                // The claims rebuild needs foreign keys off for its duration
-                // (the pragma is a no-op inside a transaction), then checks
+                // The table rebuilds need foreign keys off for their duration
+                // (the pragma is a no-op inside a transaction), then check
                 // every reference before the version stamp commits.
                 conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
                 let migrated = (|| {
                     let tx = conn.transaction()?;
-                    tx.execute_batch(MIGRATION_V3)?;
+                    if version < 3 {
+                        tx.execute_batch(MIGRATION_V3)?;
+                    }
+                    if version < 4 {
+                        tx.execute_batch(MIGRATION_V4)?;
+                    }
                     let broken: Option<String> = tx
                         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
                         .optional()
                         .map_err(BrainError::from)?;
                     if let Some(table) = broken {
                         return Err(BrainError::Internal(format!(
-                            "schema v3 migration left a broken reference in {table}"
+                            "schema migration left a broken reference in {table}"
                         )));
                     }
                     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;

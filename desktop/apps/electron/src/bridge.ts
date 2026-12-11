@@ -44,7 +44,11 @@ export type ArcaBridge = {
   // Whether the microphone is allowed; asks macOS the first time. Recording starts only after this is true.
   microphoneAccess(): Promise<boolean>;
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
-  notes: import("../../desktop/src/data/notes").NotesData & { saveHighlight?(id: string, quote: string): Promise<void> };
+  notes: import("../../desktop/src/data/notes").NotesData & {
+    saveHighlight?(id: string, quote: string): Promise<void>;
+    /** One host-side authorized forget of a saved quote: the private daemon revokes the claim, then the hashed mirror goes. */
+    forgetWriting?(claimId: string, expectedRevision: number): Promise<{ forgotten: true; revision: number }>;
+  };
   revealPath(threadId: string): Promise<void>;
   revealProject(projectId: string): Promise<void>;
   // The macOS share menu (Messages, Mail, AirDrop, Notes) for plain text, at the pointer.
@@ -56,6 +60,12 @@ export type ArcaBridge = {
   system: import("../../desktop/src/data/admin").SystemData;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.
   onLinked(listener: () => void): () => void;
+  // The cloud profile routes of the main process: the stored device credential
+  // stays there, and the reply crosses as raw `{status, body}` for the renderer
+  // to parse into its typed CloudProfile.
+  profileCloud(operation: "read" | "save", origin: string, profile?: unknown): Promise<import("./profileCloud").ProfileCloudResult>;
+  // "Ask about a screen": the global shortcut capture into a chat draft.
+  screenAsk?: import("../../desktop/src/data/screenAsk").ScreenAskData;
 };
 
 // The browser launcher result mirrors the Tauri typedError envelope for a

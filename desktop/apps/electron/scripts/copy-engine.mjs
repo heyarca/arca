@@ -18,6 +18,11 @@ export default async ({ appOutDir, packager, arch }) => {
   await fs.access(path.join(resources, "notch", "arca-notch"), fs.constants.X_OK);
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   await stageSpeakerDiarizer(path.join(resources, "speaker-diarizer"));
+  // The calendar writer runs beside the daemon; compiled, never an interpreter.
+  execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos15.0",
+    path.join(packager.projectDir, "scripts/calendar-helper.swift"),
+    path.join(packager.projectDir, "scripts/calendar-event.swift"),
+    "-o", path.join(resources, "harnessd", "arca-calendar-helper")]);
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/talk-voice.swift"), "-o", path.join(resources, "talk-voice")]);
   await fs.copyFile(path.join(packager.projectDir, "dist/electron/screen-snapshot"), path.join(resources, "screen-snapshot"));

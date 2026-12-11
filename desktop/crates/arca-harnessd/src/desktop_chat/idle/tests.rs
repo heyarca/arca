@@ -22,6 +22,10 @@ async fn fixture() -> (tempfile::TempDir, App, rusqlite::Connection) {
         briefing: briefing::Briefing::for_tests(path, memory.clone(), "local"),
         memory,
         voice_sessions: Default::default(),
+        calendar: calendar::Calendar::with_provider(
+            Arc::new(calendar::tests_support::Refusing),
+            path.join("calendar-writes.json"),
+        ),
     });
     drop(s.engine().await.unwrap());
     let db = rusqlite::Connection::open(path.join("engine/userdata/statev2.sqlite")).unwrap();
