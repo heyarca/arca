@@ -103,6 +103,33 @@ describe("forgetting one saved quote in Memory", () => {
     expect(screen.getByRole("button", { name: /Ship the pilot on Friday/ })).toBeTruthy();
   });
 
+  it("offers Forget again when the quote left Memory but its mirror cleanup failed, and rescans the notes", async () => {
+    const s = store();
+    let cleaned = false;
+    const forgetWriting = vi.fn(async (claimId: string, expectedRevision: number) => {
+      if (s.rows.some((r) => r.id === claimId)) s.forgetWriting(claimId, expectedRevision);
+      if (!cleaned) { cleaned = true; throw new Error("could not remove the mirror"); }
+      return { forgotten: true as const, revision: 9 };
+    });
+    const snapshot = vi.fn(async () => ({ vault: null, detected: [], notes: [], truncated: false }));
+    const notes = { snapshot, connect: snapshot, disconnect: snapshot, search: async () => [], read: async () => { throw new Error("unused"); } };
+    render(<MemoryWiki data={s.data({ forgetWriting, notes })} />);
+    await openWriting("Hana Kim prefers evening calls");
+    const page = screen.getByRole("article");
+    await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    expect((await within(page).findByRole("alert")).textContent).toBe(labels.memoryForgetCleanupFailed);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    // The writings poll has dropped the quote; the page and its Forget stay for the retry.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Hana Kim prefers evening calls/ })).toBeNull(), { timeout: 5000 });
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    fireEvent.click(within(page).getByRole("button", { name: labels.memoryForget }));
+    expect((await within(page).findByRole("status")).textContent).toBe(labels.memoryForgotten);
+    expect(forgetWriting).toHaveBeenNthCalledWith(2, "c1", 2);
+    expect(snapshot).toHaveBeenCalledTimes(3);
+  });
+
   it("reports a failed write and keeps the row when the forget is refused", async () => {
     const s = store();
     const refused = vi.fn(async () => Promise.reject(new Error("version conflict")));

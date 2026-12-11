@@ -2220,6 +2220,7 @@
   "memoryForgetQuestion": "이 기억을 지울까요? 원래 대화에는 그대로 남아요.",
   "memoryForgotten": "잊었어요. 원래 대화에는 그대로 남아요.",
   "memoryForgetFailed": "이 기억을 지우지 못했어요. 아직 저장되어 있어요.",
+  "memoryForgetCleanupFailed": "메모리에서는 잊었지만 Highlights 폴더에 파일 사본이 남아 있어요. 다시 잊기를 눌러 주세요.",
   "meetingCorrectNote": "노트 수정",
   "meetingCorrectNoteTitle": "이 노트 수정하기",
   "meetingCorrectNoteHint": "무엇이 잘못되었는지 적어 주세요. Arca가 바뀌는 부분을 보여 주고, 적용을 누르기 전에는 노트가 바뀌지 않아요.",

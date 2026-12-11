@@ -99,7 +99,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const [imported, setImported] = useState<ImportedDocument[]>([]);
   const notesApi = data.notes;
   const importApi = data.memoryImport;
-  const { snap, connect, disconnect } = useNotes(notesApi);
+  const { snap, connect, disconnect, rescan } = useNotes(notesApi);
   const mineApi = data.myNotes;
   const mine = useMyNotes(mineApi);
   const [mineHits, setMineHits] = useState<MyNoteRow[]>([]);
@@ -177,7 +177,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
     title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
     : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
       snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
+    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan}
       onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
     : segment === "biography" && !searching && (memory || notesApi) ? <BiographyRecap memory={memory} index={index}
         notes={noteRows.filter((n) => n.section === "biography")} snap={snap} dayKey={null}
@@ -225,7 +225,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
             title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
             : selection?.kind === "biography" ? <BiographyRecap memory={memory} index={index} notes={noteRows.filter((n) => n.section === "biography")}
               snap={snap} dayKey={selection.id} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-            : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open}
+            : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan}
             onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
             : <p className="memory-pick">{t("memoryPick")}</p>)}
         </article>
@@ -543,12 +543,14 @@ function SearchList({ index, query, notes, noteHits, imported = [], mine = [], s
   </>;
 }
 
-function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary }: {
+function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary, onForgot }: {
   memory: MemoryData; index: MemoryIndex; selection: NonNullable<Selection>; onOpen: (s: Selection) => void;
   onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
+  /** A forget ran (either way): the notes list rescans so a removed mirror leaves it. */
+  onForgot: () => void;
 }) {
   const brain = useMemo(() => liveBrain(memory, index.ownerId), [memory, index.ownerId]);
-  if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onOpenChat={onOpenChat} />;
+  if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onOpenChat={onOpenChat} onForgot={onForgot} />;
   if (selection.kind === "promise") {
     const promise = index.promises.find((p) => p.id === selection.id);
     return promise ? <PromisePage index={index} promise={promise} onOpen={onOpen} onOpenChat={onOpenChat} /> : null;
@@ -565,25 +567,31 @@ function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary }:
   return <EntityPage memory={memory} index={index} id={selection.id} onOpen={onOpen} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />;
 }
 
-function WritingPage({ memory, id, onOpenChat }: { memory: MemoryData; id: string; onOpenChat?: (threadId: string) => void }) {
+function WritingPage({ memory, id, onOpenChat, onForgot }: { memory: MemoryData; id: string; onOpenChat?: (threadId: string) => void; onForgot: () => void }) {
   const { t, lang } = useLanguage();
   const groups = useWritings(memory);
-  const writing = groups?.writings.find((c) => c.id === id) ?? groups?.highlights.find((c) => c.id === id);
+  // Once a forget starts the page stays, so a failed mirror cleanup can be retried here.
+  const [kept, setKept] = useState<{ writing: MemoryClaim; inWritings: boolean } | null>(null);
+  const listed = groups?.writings.find((c) => c.id === id) ?? groups?.highlights.find((c) => c.id === id);
+  const writing = listed ?? kept?.writing;
   if (!writing) return null;
-  const inWritings = groups!.writings.some((c) => c.id === id);
+  const inWritings = listed ? groups!.writings.some((c) => c.id === id) : kept!.inWritings;
   return <div className="memory-page">
     <p className="memory-eyebrow">{t(inWritings ? "memoryWritings" : "memorySavedHighlights")}</p>
     <p className="memory-writing">{writing.value}</p>
     <p className="memory-meta">{day(writing.validFrom, lang)}{" "}<SourceLink source={writing.evidence[0] ?? null} onOpenChat={onOpenChat} /></p>
-    <ForgetWriting memory={memory} writing={writing} />
+    <ForgetWriting memory={memory} writing={writing} onStart={() => setKept({ writing, inWritings })} onSettled={onForgot} />
   </div>;
 }
 
 /** Forget one saved quote: confirm first, then revoke it through the adapter's write path.
- * Cancel writes nothing; a failed write says so instead of hiding the row. */
-function ForgetWriting({ memory, writing }: { memory: MemoryData; writing: MemoryClaim }) {
+ * Cancel writes nothing; a failed write says so instead of hiding the row. A failure after the
+ * quote already left Memory means only the mirror cleanup failed; the same request finishes it. */
+function ForgetWriting({ memory, writing, onStart, onSettled }: {
+  memory: MemoryData; writing: MemoryClaim; onStart: () => void; onSettled: () => void;
+}) {
   const { t } = useLanguage();
-  const [stage, setStage] = useState<"idle" | "confirm" | "busy" | "forgotten" | "failed">("idle");
+  const [stage, setStage] = useState<"idle" | "confirm" | "busy" | "forgotten" | "failed" | "cleanupFailed">("idle");
   const forget = memory.forgetWriting;
   if (!forget) return null;
   if (stage === "forgotten") return <p className="memory-forget-note" role="status">{t("memoryForgotten")}</p>;
@@ -593,17 +601,22 @@ function ForgetWriting({ memory, writing }: { memory: MemoryData; writing: Memor
       <button type="button" className="memory-forget-confirm" disabled={stage === "busy"} onClick={async () => {
         if (writing.revision === undefined) { setStage("failed"); return; }
         setStage("busy");
+        onStart();
         try {
           await forget(writing.id, writing.revision);
           setStage("forgotten");
-        } catch { setStage("failed"); }
+        } catch {
+          const saved = await memory.memoryWritings?.().then((r) => [...r.writings, ...(r.highlights ?? [])].some((c) => c.id === writing.id), () => true) ?? true;
+          setStage(saved ? "failed" : "cleanupFailed");
+        }
+        onSettled();
       }}>{t("memoryForget")}</button>
       <button type="button" disabled={stage === "busy"} onClick={() => setStage("idle")}>{t("cancel")}</button>
     </div>
   </div>;
   return <div className="memory-forget-actions">
     <button type="button" className="memory-forget-start" onClick={() => setStage("confirm")}>{t("memoryForget")}</button>
-    {stage === "failed" && <p className="memory-forget-note" role="alert">{t("memoryForgetFailed")}</p>}
+    {(stage === "failed" || stage === "cleanupFailed") && <p className="memory-forget-note" role="alert">{t(stage === "failed" ? "memoryForgetFailed" : "memoryForgetCleanupFailed")}</p>}
   </div>;
 }
 

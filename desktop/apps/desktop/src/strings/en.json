@@ -2220,6 +2220,7 @@
   "memoryForgetQuestion": "Forget this saved quote? The original chat keeps it.",
   "memoryForgotten": "Forgotten. It stays in the original chat.",
   "memoryForgetFailed": "Couldn't forget this quote. It is still saved.",
+  "memoryForgetCleanupFailed": "Forgotten in Memory, but its file copy is still in the Highlights folder. Try Forget again.",
   "meetingCorrectNote": "Correct note",
   "meetingCorrectNoteTitle": "Correct this note",
   "meetingCorrectNoteHint": "Describe what is wrong. Arca proposes the exact change and applies it only when you choose Apply.",
