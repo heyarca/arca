@@ -798,7 +798,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const reaction = !briefingThread && message.role === "user" && !message.sender &&
     (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
   const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
-    ? <MessageActions text={message.markdown} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
+    ? <MessageActions text={message.markdown} noteKey={`${threadId}\u001f${message.id}`} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
     : null;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
     {showTime && !pendingReply && <time className="chat-time" dateTime={message.createdAt}>{dateAndTime(message.createdAt, lang)}</time>}

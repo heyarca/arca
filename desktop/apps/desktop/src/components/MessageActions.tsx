@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import type { DesktopData } from "../data/contract";
-import { newNoteId } from "../data/myNotes";
 import { useLanguage } from "../strings/language";
 import "../styles/chat-runs.css";
 
-type SaveState = { status: "idle" | "saving" | "failed"; noteId: string | null } | { status: "saved"; noteId: string };
+type SaveState = { status: "idle" | "saving" | "failed" } | { status: "saved"; noteId: string };
+
+/** The note one reply saves to: the same reply always names the same note (64 hex digits, a valid note id). */
+async function replyNoteId(noteKey: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(noteKey));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /// Copy the whole message, save a finished reply as one My Notes note, and fork the conversation
 /// from a finished reply (T3 timeline actions). `onOpenNote` arrives only for a completed
 /// assistant reply in a chat that can reach Memory; without it there is no Save button.
-export function MessageActions({ text, data, onFork, onOpenNote }: {
+export function MessageActions({ text, noteKey, data, onFork, onOpenNote }: {
   text: string;
+  /** Names the reply (its thread and message) for Save. */
+  noteKey: string;
   data: Pick<DesktopData, "copyMarkdownCode" | "myNotes">;
   onFork?: () => Promise<void>;
   onOpenNote?: (noteId: string) => void;
@@ -18,8 +25,8 @@ export function MessageActions({ text, data, onFork, onOpenNote }: {
   const { t } = useLanguage();
   const [copy, setCopy] = useState<"copied" | "clipboardUnavailable" | null>(null);
   const [forking, setForking] = useState(false);
-  const [save, setSave] = useState<SaveState>({ status: "idle", noteId: null });
-  const noteWrite = useRef<{ id: string; pending: boolean } | null>(null);
+  const [save, setSave] = useState<SaveState>({ status: "idle" });
+  const saving = useRef(false);
   useEffect(() => {
     if (!copy) return;
     const timer = setTimeout(() => setCopy(null), 1800);
@@ -29,18 +36,19 @@ export function MessageActions({ text, data, onFork, onOpenNote }: {
     if (!data.myNotes) return;
     // One note per reply: a repeat click after saving opens it instead of writing a second copy.
     if (save.status === "saved") { onOpenNote?.(save.noteId); return; }
-    if (noteWrite.current?.pending) return;
-    const attempt = noteWrite.current ??= { id: newNoteId(), pending: false };
-    const noteId = attempt.id;
-    attempt.pending = true;
-    setSave({ status: "saving", noteId });
+    if (saving.current) return;
+    saving.current = true;
+    setSave({ status: "saving" });
     try {
-      await data.myNotes.save(noteId, text);
+      const noteId = await replyNoteId(noteKey);
+      // Saved on an earlier visit, or the first reply was lost: keep that note and any edits to it.
+      const saved = await data.myNotes.read(noteId).then(() => true, () => false);
+      if (!saved) await data.myNotes.save(noteId, text);
       setSave({ status: "saved", noteId });
     } catch {
-      setSave({ status: "failed", noteId });
+      setSave({ status: "failed" });
     } finally {
-      attempt.pending = false;
+      saving.current = false;
     }
   };
   return <div className="message-actions" role="group" aria-label={t("messageActions")}>

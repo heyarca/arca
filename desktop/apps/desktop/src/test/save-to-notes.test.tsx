@@ -101,6 +101,27 @@ describe("saving a finished reply to My Notes", () => {
     expect(screen.queryByRole("textbox", { name: labels.memoryMyNote })).toBeNull();
   });
 
+  it("keeps one note for a reply saved again after leaving the chat", async () => {
+    const { api, notes } = notesApi();
+    const other = { ...thread(), id: "t3-other", title: "Other chat", messages: [{ id: "q9", role: "user" as const, markdown: "hi", createdAt: at }] };
+    await openChat(fixtureData({ listChatThreads: async () => [thread(), other],
+      readChatThread: async (id: string) => structuredClone(id === "t3-other" ? other : thread()), myNotes: api }));
+    let group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    await waitFor(() => expect(within(group).getByRole("status").textContent).toBe(labels.noteSavedToNotes));
+    const [id] = [...notes.keys()];
+    await api.save(id!, "Edited in Memory");
+    fireEvent.click(await screen.findByRole("button", { name: "Other chat" }));
+    await screen.findByText("hi");
+    fireEvent.click(await screen.findByRole("button", { name: "Launch plan" }));
+    await waitFor(async () => expect((await screen.findAllByRole("group", { name: labels.messageActions })).length).toBe(2));
+    group = (await screen.findAllByRole("group", { name: labels.messageActions }))[1]!;
+    fireEvent.click(within(group).getByRole("button", { name: labels.noteSaveToNotes }));
+    await waitFor(() => expect(within(group).getByRole("status").textContent).toBe(labels.noteSavedToNotes));
+    expect([...notes.keys()]).toEqual([id]);
+    expect(notes.get(id!)!.markdown).toBe("Edited in Memory");
+  });
+
   it("does not open a blank editor when a saved note cannot be read", async () => {
     const { api } = notesApi();
     api.list.mockResolvedValue([]);
