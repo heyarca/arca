@@ -123,7 +123,7 @@ enum SessionClipboardText {
     }
 
     /// The note in the shape of where it's going: markdown (Notion, Obsidian),
-    /// Slack mrkdwn, or plain text with no symbols (mail, messengers, PDF).
+    /// Slack mrkdwn, or plain text for mail and messengers.
     /// Before a summary exists, the transcript — still what the user has.
     static func text(for session: RecordingSession, as format: MeetingNoteFormat) -> String {
         MeetingNoteExport.text(for: session, as: format) ?? transcript(for: session)

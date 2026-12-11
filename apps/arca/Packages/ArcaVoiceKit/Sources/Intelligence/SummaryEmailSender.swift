@@ -93,6 +93,12 @@ public struct ComposioEmailSender: Sendable {
     /// attachment.
     public func send(to recipient: String, subject: String, htmlBody: String,
                      threadId: String?, attachment: Attachment?) async throws {
+        _ = try await sendWithReceipt(to: recipient, subject: subject, htmlBody: htmlBody,
+                                      threadId: threadId, attachment: attachment)
+    }
+
+    private func sendWithReceipt(to recipient: String, subject: String, htmlBody: String,
+                                 threadId: String?, attachment: Attachment?) async throws -> String? {
         try Self.requirePlainAddress(recipient)
         guard !apiKey.isEmpty else {
             // Handler-injected (test) instance has no transport for these —
@@ -102,7 +108,7 @@ public struct ComposioEmailSender: Sendable {
                 throw EmailError.tool("attachment/thread transport unavailable on handler-injected sender")
             }
             try await sendHandler(recipient, subject, htmlBody)
-            return
+            return nil
         }
         var uploaded: [String: Any]?
         if let attachment {
@@ -118,7 +124,7 @@ public struct ComposioEmailSender: Sendable {
                 "is_html": true,
             ]
             if let uploaded { arguments["attachment"] = uploaded }
-            try await Self.executeGmailTool(slug: "GMAIL_REPLY_TO_THREAD", apiKey: apiKey,
+            return try await Self.executeGmailTool(slug: "GMAIL_REPLY_TO_THREAD", apiKey: apiKey,
                                             userId: userId, connectedAccountId: connectedAccountId,
                                             arguments: arguments)
         } else {
@@ -129,7 +135,7 @@ public struct ComposioEmailSender: Sendable {
                 "is_html": true,
             ]
             if let uploaded { arguments["attachment"] = uploaded }
-            try await Self.executeGmailTool(slug: "GMAIL_SEND_EMAIL", apiKey: apiKey,
+            return try await Self.executeGmailTool(slug: "GMAIL_SEND_EMAIL", apiKey: apiKey,
                                             userId: userId, connectedAccountId: connectedAccountId,
                                             arguments: arguments)
         }
@@ -253,18 +259,12 @@ public struct ComposioEmailSender: Sendable {
 
     /// Same mail as `sendSummary`, returning Composio's receipt as evidence.
     public func sendSummaryWithReceipt(to recipient: String, sessionTitle: String,
-                                       notes: MeetingNotes, date: Date) async throws -> String? {
+                                       notes: MeetingNotes, date: Date,
+                                       attachment: Attachment? = nil) async throws -> String? {
         let subject = "📝 \(notes.title.isEmpty ? sessionTitle : notes.title)"
-        let html = Self.html(sessionTitle: sessionTitle, notes: notes, date: date)
-        try Self.requirePlainAddress(recipient)
-        guard !apiKey.isEmpty else {
-            try await sendHandler(recipient, subject, html)
-            return nil
-        }
-        return try await Self.executeGmailTool(
-            slug: "GMAIL_SEND_EMAIL", apiKey: apiKey, userId: userId,
-            connectedAccountId: connectedAccountId,
-            arguments: ["recipient_email": recipient, "subject": subject, "body": html, "is_html": true])
+        return try await sendWithReceipt(to: recipient, subject: subject,
+                                         htmlBody: Self.html(sessionTitle: sessionTitle, notes: notes, date: date),
+                                         threadId: nil, attachment: attachment)
     }
 
     public func sendSummary(to recipients: [String], sessionTitle: String,

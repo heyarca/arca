@@ -26,6 +26,11 @@ enum MeetingShareSend {
         let note = noteFor(session)
         let title = session.title
         let date = session.createdAt
+        let pdf = recipients.isEmpty ? nil
+            : MeetingNoteExport.pdfFile(for: session, approvedSummary: notes.summaryMarkdown)
+        defer {
+            if let pdf { try? FileManager.default.removeItem(at: pdf.deletingLastPathComponent()) }
+        }
         let channel = slackChannel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let outcome = await MeetingShare.approveAndSend(
             note: note,
@@ -33,7 +38,9 @@ enum MeetingShareSend {
             recipients: recipients, slackChannel: channel,
             email: { to in
                 guard let mail else { throw MeetingShare.SendRefused(L("Gmail이 연결돼 있지 않아요.", "Gmail isn't connected.")) }
-                return try await mail.sendSummaryWithReceipt(to: to, sessionTitle: title, notes: notes, date: date)
+                guard let pdf else { throw MeetingShare.SendRefused(L("PDF를 만들지 못했어요.", "Couldn’t create the PDF.")) }
+                return try await mail.sendSummaryWithReceipt(to: to, sessionTitle: title, notes: notes, date: date,
+                                                             attachment: .init(fileURL: pdf))
             },
             slack: channel.isEmpty ? nil : { channel in try await postSlack(channel, title: title, notes: notes) },
             relay: RelaySync.shared.shareGate(for: session),
@@ -49,11 +56,18 @@ enum MeetingShareSend {
         let mail = ComposioEmailSender.fromArcaConfig()
         let title = session.title
         let date = session.createdAt
+        let pdf = mail == nil ? nil
+            : MeetingNoteExport.pdfFile(for: session, approvedSummary: notes.summaryMarkdown)
+        defer {
+            if let pdf { try? FileManager.default.removeItem(at: pdf.deletingLastPathComponent()) }
+        }
         let outcome = await MeetingShare.resend(
             note: noteFor(session), target: target, acceptDuplicateRisk: acceptDuplicateRisk,
             email: { to in
                 guard let mail else { throw MeetingShare.SendRefused(L("Gmail을 먼저 연결해 주세요.", "Connect Gmail first.")) }
-                return try await mail.sendSummaryWithReceipt(to: to, sessionTitle: title, notes: notes, date: date)
+                guard let pdf else { throw MeetingShare.SendRefused(L("PDF를 만들지 못했어요.", "Couldn’t create the PDF.")) }
+                return try await mail.sendSummaryWithReceipt(to: to, sessionTitle: title, notes: notes, date: date,
+                                                             attachment: .init(fileURL: pdf))
             },
             slack: { channel in try await postSlack(channel, title: title, notes: notes) },
             persist: { session.touch(); try context.save() })
