@@ -334,6 +334,13 @@ fn matches_row(row: &Participant, identity: &Identity) -> bool {
     }
 }
 
+/// A stored edit matches like a request, except that an edit saved without an
+/// email never takes a row that has one: a same-name guest the calendar
+/// suggests later is a different person.
+fn matches_stored(row: &Participant, identity: &Identity) -> bool {
+    matches_row(row, identity) && (identity.email.is_some() || row.email.is_none())
+}
+
 fn overrides_path(s: &Meetings, id: Uuid) -> PathBuf {
     s.folder(id).join("participants-user.json")
 }
@@ -369,7 +376,7 @@ pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
         if let Some(edit) = overrides
             .edits
             .iter()
-            .find(|edit| matches_row(row, &edit.from))
+            .find(|edit| matches_stored(row, &edit.from))
         {
             row.name = edit.to.name.trim().to_owned();
             row.email = edit.to.email.clone();
@@ -1123,5 +1130,23 @@ mod tests {
         let rows = s.get(m.id).unwrap().participants.unwrap();
         assert_eq!(names(&rows), ["Kim Park<kim@b.example>"]);
         assert!(rows[0].confirmed);
+    }
+
+    #[tokio::test]
+    async fn a_name_only_correction_leaves_a_new_same_name_guest_with_an_email_apart() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.segments[0].text = "Thanks Kim, I will send the report.".into();
+        m.participants = Some(vec![transcript_row("Kim", Some("person/kim-transcript"))]);
+        s.save(&m).unwrap();
+        rename(&s, m.id, ("Kim", None), ("Kim Park", None)).await;
+        // A changed calendar suggestion brings a different Kim with an email.
+        let rows = regenerate(&s, m.id, "Kim", Some("kim@other.example"), Source::Calendar);
+        assert_eq!(names(&rows), ["Kim Park<>", "Kim<kim@other.example>"]);
+        assert_eq!(rows[0].person_id.as_deref(), Some("person/kim-transcript"));
+        assert!(rows[0].confirmed);
+        assert!(!rows[1].confirmed);
     }
 }
