@@ -28,7 +28,7 @@ const now = new Date();
 const dayOf = (offset: number) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const at = (daysAgo: number, hour = 10) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hour).getTime();
 const iso = (daysAgo: number, hour = 10) => new Date(at(daysAgo, hour)).toISOString();
-const source = (daysAgo: number, title: string, quote: string) => ({ eventId: `e${daysAgo}${title}`, channel: "recording" as const, occurredAt: at(daysAgo), threadId: null, title, quote, before: "", after: "" });
+const source = (daysAgo: number, title: string, quote: string) => ({ eventId: `e${daysAgo}${title}`, channel: "recording" as const, occurredAt: at(daysAgo), threadId: null, meetingId: `m-${daysAgo}`, title, quote, before: "", after: "" });
 
 const people = [["hana", T("Hana Kim", "김하나")], ["leo", T("Leo Park", "박준")], ["sara", T("Sara Lee", "이서연")]] as const;
 const promise = (id: string, action: string, extra: Partial<MemoryPromise> = {}): MemoryPromise => ({
@@ -70,9 +70,9 @@ const recap: RecapDoc = {
 };
 const older = (kind: RecapDoc["kind"], id: string, lineEn: string, lineKo: string): RecapDoc => ({ ...recap, id, kind, line: T(lineEn, lineKo), start: dayOf(-3), end: dayOf(-3) });
 const api: ActionsApi = {
-  asks: async () => [{ id: "a1", threadId: "t0", messageId: "m", action: T("Fix the save button on the login screen", "로그인 화면 저장 버튼 고치기"), doneWhen: "", quote: "", state: "open", evidence: null, reason: null, dueLocalDate: dayOf(0), createdAt: at(0), overdue: false }],
+  asks: async () => [{ id: "a0", threadId: "t0", messageId: "m", action: T("Ask what's on the user's plate today, then give a short plan for the day", "오늘 할 일을 물어보고 하루 계획 짜기"), doneWhen: "", quote: "", state: "open", evidence: null, reason: null, dueLocalDate: dayOf(-2), createdAt: at(3), overdue: true }, { id: "a1", threadId: "t0", messageId: "m", action: T("Fix the save button on the login screen", "로그인 화면 저장 버튼 고치기"), doneWhen: "", quote: "", state: "open", evidence: null, reason: null, dueLocalDate: dayOf(0), createdAt: at(0), overdue: false }],
   actOnAsk: async () => {}, addTodo: async () => index.promises[0]!, changePromise: async () => index.promises[0]!,
-  kept: async () => kept, recaps: async () => [{ id: recap.id, doc: recap }, { id: "day-f", doc: older("day", "day-f", "A quiet day with two calls.", "전화 두 통으로 차분했던 하루.") }],
+  kept: async () => kept, recaps: async () => [{ id: recap.id, doc: recap }, { id: "day-g", doc: { ...older("day", "day-g", "Two meetings with five people, eight promises made, and a weekly sync set.", "회의 두 번, 사람 다섯 명, 약속 여덟 개."), start: dayOf(-1), end: dayOf(-1) } }, { id: "day-f", doc: older("day", "day-f", "A quiet day with two calls.", "전화 두 통으로 차분했던 하루.") }],
   saveRecap: async () => {}, recapLine: async () => ({ line: null, deferred: false }),
 };
 const harness = { listRuns: async () => [{ title: T("Approve the push to main", "main에 푸시 승인하기"), run: { runId: "r1", state: "awaitingApproval", projectId: "arca-app", threadId: null, createdAt: iso(0), updatedAt: iso(0), lastEventSequence: 1 } }] } as unknown as HarnessData;

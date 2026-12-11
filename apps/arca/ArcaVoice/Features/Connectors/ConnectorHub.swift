@@ -143,7 +143,7 @@ final class ConnectorHub {
 
     // MARK: - Discovery
 
-    func refresh() async {
+    func refresh(includingIdentities: Bool = true) async {
         guard let apiKey, let userId else {
             lastError = ConnectorError.notConfigured.errorDescription
             accounts = [:]
@@ -166,7 +166,7 @@ final class ConnectorHub {
             accounts = mapped
             identities = identities.filter { mapped[$0.key] != nil }
             lastError = nil
-            await refreshIdentities()
+            if includingIdentities { await refreshIdentities() }
         } catch {
             lastError = L("커넥터를 불러오지 못했어요. \(UserFacingError.message(for: error))",
                           "Couldn't load connectors. \(UserFacingError.message(for: error))")

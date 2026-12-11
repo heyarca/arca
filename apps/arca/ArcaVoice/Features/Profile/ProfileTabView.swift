@@ -135,6 +135,18 @@ struct ProfileTabView: View {
                 .buttonStyle(.plain)
                 }
                 #endif
+                #if os(iOS)
+                if mode == .connect {
+                    ArcaListCard {
+                        NavigationLink { ProfileConnectionsView(hub: hub) } label: {
+                            ProfileSettingsRow(title: L("연결된 앱", "Connected apps"),
+                                               value: hub.lastError == nil ? "\(hub.accounts.count)" : "—",
+                                               separator: false)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
                 if mode != .connect {
                 ArcaListCard {
                     ProfileCardTitle(title: L("설정", "Settings"), symbol: "gearshape")
@@ -1199,6 +1211,18 @@ private enum ProfilePersonDate {
         [person.lastPlace, person.lastMetAt.map(shortDate)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
+
+#if os(iOS)
+struct ProfileConnectionsSheet: View {
+    @State private var hub = ConnectorHub()
+
+    var body: some View {
+        NavigationStack {
+            ProfileConnectionsView(hub: hub)
+        }
+    }
+}
+#endif
 
 struct ProfileConnectionsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

@@ -139,6 +139,16 @@ impl Briefing {
         *self.app.write().expect("briefing service") = Some(app);
     }
 
+    pub(super) fn display_name(&self) -> Option<String> {
+        let (_, settings) = self
+            .store
+            .lock()
+            .ok()?
+            .read_settings(self.clock().now_ms())
+            .ok()?;
+        Some(settings.display_name)
+    }
+
     pub(super) fn app(&self) -> Option<App> {
         self.app.read().expect("briefing service").clone()
     }

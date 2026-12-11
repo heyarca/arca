@@ -52,6 +52,31 @@ import Testing
         #endif
     }
 
+    @Test func missingGmailProducesASafeFailureAndAllowsRetry() async {
+        let body = """
+        {"error":{"message":"No connected account found for user ID fixture-user toolkit gmail",
+        "slug":"ActionExecute_ConnectedAccountNotFound"}}
+        """
+        let error = ComposioEmailSender.EmailError.gmailToolHTTP(status: 404, body: body)
+        let unrelated = ComposioEmailSender.EmailError.gmailToolHTTP(status: 404, body: "{}")
+        guard case .gmailNotConnected = error else {
+            Issue.record("Expected the Gmail connection error")
+            return
+        }
+        guard case .http(404, _) = unrelated else {
+            Issue.record("An unrelated 404 must remain a generic transport error")
+            return
+        }
+        let note = SessionNote()
+        let outcome = await send(note, ["reader@example.com"], email: { _ in throw error })
+        #expect(outcome.failed.count == 1)
+        #expect(outcome.failed.first?.error == error.localizedDescription)
+        #expect(outcome.failed.first?.error?.contains("fixture-user") == false)
+        #expect(note.sharedAt == nil)
+        let retry = await send(note, ["reader@example.com"])
+        #expect(retry.sent.count == 1)
+    }
+
     // MARK: P1-6 validation
 
     @Test func recipientsWithCRLFOrDisplayNamesOrListsAreRejected() async {

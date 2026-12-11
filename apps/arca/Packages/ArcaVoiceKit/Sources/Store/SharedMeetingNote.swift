@@ -31,6 +31,7 @@ public struct SharedMeetingNote: Codable, Sendable {
     public var decisions: [String]
     public var actions: [Action]
     public var transcript: [Turn]
+    public var durationSeconds: TimeInterval? = nil
 
     public func render(as format: MeetingNoteFormat) -> String {
         precondition(schemaVersion == 1, "unsupported_note_version")

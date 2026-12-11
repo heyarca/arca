@@ -29,8 +29,9 @@ export function localWeekStart(day: Date) {
 
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
-export interface Commitment { who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
+export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
+  participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null }[];
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
@@ -117,7 +118,7 @@ export interface LocalMeetings {
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: { name: string; bytes: number } }
 export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
-export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null; adoptableConnections?: string[] }
+export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
 export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */
 export interface ShareAttachment { name: string; /** base64 */ data: string }
@@ -128,7 +129,8 @@ export interface MeetingSharing {
   approve(id: string, approval: ShareApproval): Promise<SharedNotes>;
   settings(): Promise<ShareSettings>;
   setSettings(settings: ShareSettings): Promise<ShareSettings>;
-  adopt?(): Promise<{ adopted: boolean; connectedToolkits: string[] }>;
+  /** Starts connecting Gmail or Slack for this account on the server: the page to open in the browser. Rejects when that is not possible here. */
+  connect?(toolkit: "GMAIL" | "SLACK"): Promise<{ url: string }>;
   slack(): Promise<SlackTargets>;
 }
 

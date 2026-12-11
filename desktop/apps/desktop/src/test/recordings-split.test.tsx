@@ -131,7 +131,7 @@ it("keeps meeting notes on the theme ink in both themes (no light paper palette,
 });
 
 it("renders a settled note's markdown with the theme variant, not a fading streaming state", async () => {
-  render(<LocalLibrary data={fixtureData()} api={api()} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={api()} chrome={null} query="" />);
   const heading = await screen.findByRole("heading", { name: "Actions before Friday" });
   const root = heading.closest(".arca-markdown")!;
   expect(root.className).toContain("arca-markdown-wiki");
@@ -155,7 +155,7 @@ it("shows the meeting's diagram, jumps to the note part a node points at, and re
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;
   const meetings = api({ diagram: spec });
-  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" />);
   const figure = await screen.findByRole("group", { name: "Release" });
   expect(within(figure).getAllByRole("button")).toHaveLength(2);
   fireEvent.click(within(figure).getByRole("button", { name: "Mina sends the report" }));
@@ -170,7 +170,7 @@ it("shows the meeting's diagram, jumps to the note part a node points at, and re
 });
 
 it("shows no diagram box when there is no diagram (failed or not drawn)", async () => {
-  render(<LocalLibrary data={fixtureData()} api={api({ diagram: null })} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={api({ diagram: null })} chrome={null} query="" />);
   await screen.findByRole("heading", { name: "Actions before Friday" });
   expect(document.querySelector(".meeting-diagram-card")).toBeNull();
   expect(document.querySelector(".meeting-diagram")).toBeNull();
@@ -179,7 +179,7 @@ it("shows no diagram box when there is no diagram (failed or not drawn)", async 
 
 it("offers a first diagram for an explicitly generated note without drawing on render", async () => {
   const meetings = api({ diagram: null, diagramNeedsDraw: true });
-  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData()} api={meetings} chrome={null} query="" />);
   const draw = await screen.findByRole("button", { name: "Draw diagram" });
   expect(meetings.redrawDiagram).not.toHaveBeenCalled();
   fireEvent.click(draw);
@@ -191,7 +191,7 @@ it("keeps a stale diagram visible in the note but omits it from the PDF", async 
   URL.revokeObjectURL = vi.fn();
   const printPdf = vi.fn<(html: string) => Promise<PrintedPdf>>().mockResolvedValue(printed);
   const local = { ...api({ diagram: spec, diagramStale: true }), share: sharing(vi.fn()) };
-  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" />);
   expect(await screen.findByRole("group", { name: "Release" })).toBeTruthy();
   await screen.findByRole("button", { name: "Open Juniper review.pdf" });
   expect(printPdf).toHaveBeenCalledOnce();
@@ -257,4 +257,45 @@ it("draws the diagram with theme tokens only", () => {
   expect(diagramCss).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
   render(<MeetingDiagram spec={spec} />);
   expect(screen.queryAllByRole("button")).toHaveLength(0);
+});
+
+it("hides a to-do on the notes page unless the Brain still has it open or snoozed", async () => {
+  const two = { ...notes, promises: [
+    { receipt: "open-1", who: "Mina", what: "Send report", due: null, segment: 0, beneficiary: null },
+    { receipt: "done-1", who: "Mina", what: "Book room", due: null, segment: 0, beneficiary: null },
+    { receipt: "gone-1", who: "Mina", what: "Email Sam", due: null, segment: 0, beneficiary: null },
+    { receipt: "snooze-1", who: "Mina", what: "Call Lee", due: null, segment: 0, beneficiary: null },
+  ] };
+  const promise = (id: string, status: "open" | "snoozed" | "done") => ({ id, status, promisorId: "me", beneficiaryId: "me", projectIds: [], action: id, dueAt: null, dueLocalDate: null, dueTimezone: null, source: null });
+  // The Brain only lists open and snoozed promises, so a finished one is simply absent.
+  const memoryIndex = async () => ({ ownerId: "me", entries: [], decisions: [], promises: [promise("open-1", "open"), promise("snooze-1", "snoozed"), promise("done-1", "done")] });
+  render(<LocalLibrary data={fixtureData({ memoryIndex })} api={api({ meeting: { ...meeting, notes: two } })} chrome={null} query="" />);
+  expect(await screen.findByText(/Send report/)).toBeTruthy();
+  expect(screen.getByText(/Call Lee/)).toBeTruthy();
+  expect(screen.queryByText(/Book room/)).toBeNull();
+  expect(screen.queryByText(/Email Sam/)).toBeNull();
+});
+
+it("updates the notes page's to-dos while it is open: a new one appears and a finished one leaves on the next read", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const todo = (receipt: string, what: string) => ({ receipt, who: "Mina", what, due: null, segment: 0, beneficiary: null });
+    const withNew = { ...notes, promises: [todo("a-1", "Send report"), todo("b-1", "Book room")] };
+    const promise = (id: string) => ({ id, status: "open" as const, promisorId: "me", beneficiaryId: "me", projectIds: [], action: id, dueAt: null, dueLocalDate: null, dueTimezone: null, source: null });
+    const reads = [["a-1", "b-1"], ["a-1", "b-1"], ["a-1", "c-1"]];
+    const memoryIndex = vi.fn(async () => ({ ownerId: "me", entries: [], decisions: [], promises: (reads.shift() ?? ["a-1", "c-1"]).map(promise) }));
+    const sharing = api({ meeting: { ...meeting, notes: withNew } });
+    const detail = sharing.detail as ReturnType<typeof vi.fn>;
+    render(<LocalLibrary data={fixtureData({ memoryIndex })} api={sharing} chrome={null} query="" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(screen.getByText(/Send report/)).toBeTruthy();
+    expect(screen.getByText(/Book room/)).toBeTruthy();
+    // A to-do the notes just gained is not in the Brain yet (hidden), then the next read shows it; the finished one leaves.
+    detail.mockResolvedValue({ meeting: { ...meeting, notes: { ...withNew, promises: [...withNew.promises, todo("c-1", "Call Lee")] } }, downloaded: 0, total: 0 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(screen.getByText(/Call Lee/)).toBeTruthy();
+    expect(screen.queryByText(/Book room/)).toBeNull();
+    expect(memoryIndex.mock.calls.length).toBeGreaterThan(2);
+  } finally { vi.useRealTimers(); }
 });

@@ -85,3 +85,5 @@
   .meeting-pdf-chip:active:not(:disabled) { transform: none; }
   .meeting-pdf-chip[aria-busy] small { animation: none; }
 }
+.meeting-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; font-size: inherit; cursor: pointer; }

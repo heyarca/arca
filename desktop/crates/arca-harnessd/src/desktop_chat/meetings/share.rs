@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
+/// Arca's server-side connector proxy: it picks the account from the device sign-in.
+const ARCA_CLOUD: &str = "https://arca-the-zone-bio.vercel.app/api/arca/cloud/composio";
 const MAX_RECIPIENTS: usize = 25;
 const MAX_SUMMARY: usize = 200_000;
 /// The meeting PDF the card attaches to the email. Gmail allows 25 MB; notes stay far below this.
@@ -117,6 +119,7 @@ struct AttachmentRecord {
 /// A failed tool call. `maybe_sent` is true when the request may have reached
 /// Gmail or Slack anyway (timeout, dropped connection, 5xx). `message` is ours,
 /// short and generic: upstream error text never reaches share.json or the UI.
+#[derive(Debug)]
 pub(super) struct ToolError {
     message: String,
     maybe_sent: bool,
@@ -152,6 +155,13 @@ pub(super) trait Connections: Send + Sync {
         Err(ToolError::not_sent("attachments are not supported"))
     }
     async fn calendar(&self) -> Vec<arca_connectors::Item>;
+    /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
+    async fn refresh(&self) {}
+    /// The page that connects `toolkit` for this account, when the server can do that. An Err
+    /// means "not here": the UI sends the user to Settings.
+    async fn connect(&self, _toolkit: &str) -> std::result::Result<String, ToolError> {
+        Err(ToolError::not_sent("connecting is not available"))
+    }
 }
 
 /// A file sent with the approval, already checked.
@@ -227,18 +237,36 @@ impl Share {
                 .unwrap_or_default(),
         }))
     }
+    /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
+    /// Composio links the Swift app keeps in ~/.arca/connections.json.
+    pub(super) fn for_owner(owner: &str) -> Self {
+        if owner == "local" {
+            return Self::composio();
+        }
+        Self::new(Arc::new(Cloud::new(
+            ARCA_CLOUD,
+            owner,
+            Box::new(arca_relay_link::device_credential),
+        )))
+    }
     /// The tools, bound to this daemon's owner and profile.
     fn tools(&self, s: &Meetings) -> &dyn Connections {
         self.tools.bind(&s.chat.owner, &s.chat.state);
         &*self.tools
     }
+    /// The tools with what is connected read again (rate-limited by the tools themselves).
+    async fn fresh(&self, s: &Meetings) -> &dyn Connections {
+        let tools = self.tools(s);
+        tools.refresh().await;
+        tools
+    }
     /// The Gmail account's own address; cached once known.
-    async fn owner(&self, s: &Meetings) -> Option<String> {
+    pub(super) async fn owner(&self, s: &Meetings) -> Option<String> {
         let cached = self.owner.lock().ok().and_then(|o| o.clone());
         if cached.is_some() {
             return cached;
         }
-        let tools = self.tools(s);
+        let tools = self.fresh(s).await;
         if !tools.connected("GMAIL") {
             return None;
         }
@@ -269,98 +297,17 @@ struct Composio {
     base: String,
     http: reqwest::Client,
 }
-/// Where the owner's Composio links live. The daemon is per account: the
-/// signed-out daemon ("local") is this Mac's own user, whose links the Swift
-/// app keeps in ~/.arca/connections.json. A signed-in owner reads only
-/// `connections.json` in its own profile (the account-scoped state directory
-/// every other per-account file uses) and never falls back to the shared file,
-/// so one account can never send through another's Gmail or Slack. Nothing
-/// writes the per-account file yet, so signed-in sharing stays off until it does.
-fn connections_path(owner: &str, state: &FsPath, home: Option<PathBuf>) -> Option<PathBuf> {
-    if owner == "local" {
-        home.filter(|h| h.is_absolute())
-            .map(|h| h.join(".arca/connections.json"))
-    } else {
-        Some(state.join("connections.json"))
-    }
-}
-
-fn home_connections(home: Option<PathBuf>) -> Option<PathBuf> {
-    home.filter(|h| h.is_absolute())
+/// Where the signed-out Mac user's Composio links live: the Swift app keeps them in
+/// ~/.arca/connections.json. A signed-in owner never reads any file on this Mac: its Gmail and
+/// Slack are connected server-side (`Cloud`), so one account can never send through another's.
+fn connections_path(owner: &str, home: Option<PathBuf>) -> Option<PathBuf> {
+    (owner == "local")
+        .then_some(home)
+        .flatten()
+        .filter(|h| h.is_absolute())
         .map(|h| h.join(".arca/connections.json"))
 }
 
-fn adoptable(s: &Meetings) -> Option<Vec<String>> {
-    if s.chat.owner == "local" || s.dir.join("connections.json").is_file() {
-        return None;
-    }
-    let path = home_connections(std::env::home_dir())?;
-    let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    let accounts = value.get("connectedAccounts")?.as_object()?;
-    let mut toolkits: Vec<String> = accounts
-        .iter()
-        .filter_map(|(name, id)| {
-            id.as_str()
-                .filter(|id| !id.is_empty())
-                .map(|_| name.clone())
-        })
-        .collect();
-    toolkits.sort();
-    (!toolkits.is_empty()).then_some(toolkits)
-}
-
-fn adopt_connections(s: &Meetings) -> Result<Vec<String>> {
-    if s.chat.owner == "local" {
-        return Err(Failure(
-            "meeting sharing adoption requires a signed-in account",
-        ));
-    }
-    let target = s.dir.join("connections.json");
-    if target.exists() {
-        return Err(Failure("meeting sharing is already connected"));
-    }
-    let source = home_connections(std::env::home_dir())
-        .ok_or(Failure("home connections are unavailable"))?;
-    let value: Value = serde_json::from_slice(
-        &fs::read(source).map_err(|_| Failure("home connections are unavailable"))?,
-    )
-    .map_err(|_| Failure("home connections are invalid"))?;
-    let mut copied = serde_json::Map::new();
-    for key in [
-        "composioApiKey",
-        "connectedAccounts",
-        "authConfigs",
-        "userId",
-    ] {
-        if let Some(value) = value.get(key) {
-            copied.insert(key.into(), value.clone());
-        }
-    }
-    if copied
-        .get("composioApiKey")
-        .and_then(Value::as_str)
-        .is_none()
-        || copied
-            .get("connectedAccounts")
-            .and_then(Value::as_object)
-            .is_none()
-    {
-        return Err(Failure("home connections are incomplete"));
-    }
-    let temp = target.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    fs::write(
-        &temp,
-        serde_json::to_vec(&Value::Object(copied))
-            .map_err(|_| Failure("could not serialize connections"))?,
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
-    }
-    fs::rename(&temp, &target)?;
-    Ok(adoptable(s).unwrap_or_default())
-}
 impl Composio {
     /// Read on every call so connecting a toolkit later needs no restart.
     fn config(&self) -> Option<Config> {
@@ -370,9 +317,9 @@ impl Composio {
 }
 #[async_trait]
 impl Connections for Composio {
-    fn bind(&self, owner: &str, state: &FsPath) {
+    fn bind(&self, owner: &str, _state: &FsPath) {
         self.path
-            .get_or_init(|| connections_path(owner, state, std::env::home_dir()));
+            .get_or_init(|| connections_path(owner, std::env::home_dir()));
     }
     fn connected(&self, toolkit: &str) -> bool {
         self.config().is_some_and(|c| {
@@ -407,30 +354,8 @@ impl Connections for Composio {
             .json(&json!({"user_id":config.user_id.unwrap_or_default(),"connected_account_id":account,"arguments":args}))
             .send()
             .await
-            .map_err(|e| ToolError {
-                // Only a refused connection proves the request never left.
-                maybe_sent: !e.is_connect(),
-                message: "could not reach Composio".into(),
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(ToolError {
-                maybe_sent: status.is_server_error(),
-                message: format!("Composio refused the request (HTTP {})", status.as_u16()),
-            });
-        }
-        let body: Value = response.json().await.unwrap_or(Value::Null);
-        if body["successful"] == false {
-            return Err(ToolError::not_sent(format!(
-                "{toolkit} refused the message (HTTP {})",
-                status.as_u16()
-            )));
-        }
-        let mut data = body["data"].clone();
-        if let (Some(fields), Some(log)) = (data.as_object_mut(), body["log_id"].as_str()) {
-            fields.insert("log_id".into(), log.into());
-        }
-        Ok(data)
+            .map_err(unreached)?;
+        tool_result(response, toolkit).await
     }
     /// Composio's presigned upload (the flow the Swift app verified): ask for an upload URL with
     /// the file's md5, PUT the bytes there, then pass `{name, mimetype, s3key}` to the tool.
@@ -440,7 +365,6 @@ impl Connections for Composio {
         slug: &str,
         file: &Attachment,
     ) -> std::result::Result<Value, ToolError> {
-        use md5::{Digest as _, Md5};
         let config = self
             .config()
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
@@ -448,75 +372,308 @@ impl Connections for Composio {
             .composio_api_key
             .filter(|k| !k.is_empty())
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
-        let md5 = Md5::digest(&file.bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        let failed = || ToolError::not_sent("could not upload the attachment");
+        let md5 = md5_hex(&file.bytes);
+        let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5});
         let response = self
             .http
             .post(format!("{}/files/upload/request", self.base))
             .header("x-api-key", key)
-            .json(&json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5}))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|_| ToolError::not_sent("could not upload the attachment"))?;
+        put_presigned(&self.http, response, file).await
+    }
+    /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
+    /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
+    async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        calendar_via(self).await
+    }
+}
+
+fn unreached(e: reqwest::Error) -> ToolError {
+    ToolError {
+        // Only a refused connection proves the request never left.
+        maybe_sent: !e.is_connect(),
+        message: "could not reach Composio".into(),
+    }
+}
+/// A tool call's answer, the same from Composio directly and through Arca's server.
+async fn tool_result(
+    response: reqwest::Response,
+    toolkit: &str,
+) -> std::result::Result<Value, ToolError> {
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ToolError {
+            maybe_sent: status.is_server_error(),
+            message: format!("Composio refused the request (HTTP {})", status.as_u16()),
+        });
+    }
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    if body["successful"] == false {
+        return Err(ToolError::not_sent(format!(
+            "{toolkit} refused the message (HTTP {})",
+            status.as_u16()
+        )));
+    }
+    let mut data = body["data"].clone();
+    if let (Some(fields), Some(log)) = (data.as_object_mut(), body["log_id"].as_str()) {
+        fields.insert("log_id".into(), log.into());
+    }
+    Ok(data)
+}
+fn md5_hex(bytes: &[u8]) -> String {
+    use md5::{Digest as _, Md5};
+    Md5::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+/// Second half of Composio's presigned upload: PUT the bytes where `response` says, then give the
+/// tool `{name, mimetype, s3key}`. `http` carries no account credential: the URL is S3's.
+async fn put_presigned(
+    http: &reqwest::Client,
+    response: reqwest::Response,
+    file: &Attachment,
+) -> std::result::Result<Value, ToolError> {
+    let failed = || ToolError::not_sent("could not upload the attachment");
+    if !response.status().is_success() {
+        return Err(failed());
+    }
+    let body: Value = response.json().await.map_err(|_| failed())?;
+    let (Some(s3key), Some(url)) = (
+        body["key"].as_str(),
+        body["new_presigned_url"]
+            .as_str()
+            .or(body["newPresignedUrl"].as_str()),
+    ) else {
+        return Err(failed());
+    };
+    let put = http
+        .put(url)
+        .header("content-type", file.mimetype)
+        .body(file.bytes.clone())
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    if !put.status().is_success() {
+        return Err(failed());
+    }
+    Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":s3key}))
+}
+/// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
+/// account isn't added to macOS Calendar), the connected Google Calendar.
+async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
+    let local =
+        tokio::task::spawn_blocking(|| arca_connectors::Calendar.for_meeting().unwrap_or_default())
+            .await
+            .unwrap_or_default();
+    if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
+        return local;
+    }
+    let rfc = |ms: i64| {
+        time::OffsetDateTime::from_unix_timestamp(ms / 1000)
+            .ok()
+            .and_then(|t| {
+                t.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+    };
+    let now = now();
+    let (Some(from), Some(to)) = (rfc(now - 7 * 86_400_000), rfc(now + 86_400_000)) else {
+        return local;
+    };
+    let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
+    match c
+        .tool("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args)
+        .await
+    {
+        Ok(data) => google_events(&data),
+        Err(_) => local,
+    }
+}
+
+/// Gmail and Slack for a signed-in account, connected on Arca's server: the server decides which
+/// account from the device sign-in, so nothing on this Mac (no Composio key, no connections file)
+/// is read or copied, and no other account's links are reachable.
+struct Cloud {
+    base: String,
+    /// The account this daemon was started for; the server refuses calls once the device is
+    /// linked to a different account.
+    owner: String,
+    /// The device sign-in the shell keeps fresh in the daemon; None while signed out.
+    token: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    http: reqwest::Client,
+    /// The account's active toolkits (name -> connected account id), and when they were read.
+    active: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>>,
+}
+/// How long a read of the active toolkits is reused: the card polls, the server is shared.
+const CLOUD_FRESH: Duration = Duration::from_secs(3);
+impl Cloud {
+    fn new(base: &str, owner: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
+        Self {
+            base: base.into(),
+            owner: owner.into(),
+            token,
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                // The device credential never follows a redirect.
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_default(),
+            active: Default::default(),
+        }
+    }
+    fn authorized(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<reqwest::RequestBuilder, ToolError> {
+        let token = (self.token)().ok_or_else(|| ToolError::not_sent("sign in to Arca first"))?;
+        Ok(request
+            .header("x-arca-device", token)
+            .header("x-arca-expected-owner", &self.owner))
+    }
+    async fn json(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<Value, ToolError> {
+        let failed = || ToolError::not_sent("could not reach Arca");
+        let response = self
+            .authorized(request)?
             .send()
             .await
             .map_err(|_| failed())?;
         if !response.status().is_success() {
             return Err(failed());
         }
-        let body: Value = response.json().await.map_err(|_| failed())?;
-        let (Some(s3key), Some(url)) = (
-            body["key"].as_str(),
-            body["new_presigned_url"]
-                .as_str()
-                .or(body["newPresignedUrl"].as_str()),
-        ) else {
-            return Err(failed());
+        response.json().await.map_err(|_| failed())
+    }
+}
+#[async_trait]
+impl Connections for Cloud {
+    fn connected(&self, toolkit: &str) -> bool {
+        self.active
+            .lock()
+            .ok()
+            .and_then(|a| a.as_ref().map(|(_, m)| m.contains_key(toolkit)))
+            .unwrap_or(false)
+    }
+    async fn refresh(&self) {
+        let fresh = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|a| a.as_ref().map(|(at, _)| at.elapsed() < CLOUD_FRESH))
+            .unwrap_or(false);
+        if fresh {
+            return;
+        }
+        // Unreachable keeps what was known; a signed-out device clears it.
+        let Some(_) = (self.token)() else {
+            if let Ok(mut a) = self.active.lock() {
+                *a = None;
+            }
+            return;
         };
-        let put = self
-            .http
-            .put(url)
-            .header("content-type", file.mimetype)
-            .body(file.bytes.clone())
+        let Ok(list) = self
+            .json(self.http.get(format!("{}/connected_accounts", self.base)))
+            .await
+        else {
+            return;
+        };
+        let mut active = HashMap::new();
+        for item in list["items"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(slug), true) = (
+                item["id"].as_str().filter(|i| !i.is_empty()),
+                item["toolkit"]["slug"].as_str(),
+                item["status"]
+                    .as_str()
+                    .is_some_and(|st| st.eq_ignore_ascii_case("ACTIVE")),
+            ) {
+                active
+                    .entry(slug.to_ascii_uppercase())
+                    .or_insert_with(|| id.to_owned());
+            }
+        }
+        if let Ok(mut a) = self.active.lock() {
+            *a = Some((std::time::Instant::now(), active));
+        }
+    }
+    async fn tool(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        args: Value,
+    ) -> std::result::Result<Value, ToolError> {
+        let account = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|a| a.as_ref().and_then(|(_, m)| m.get(toolkit).cloned()))
+            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        let response = self
+            .authorized(
+                self.http
+                    .post(format!("{}/tools/execute/{slug}", self.base))
+                    .json(&json!({"connected_account_id":account,"arguments":args})),
+            )?
             .send()
             .await
-            .map_err(|_| failed())?;
-        if !put.status().is_success() {
-            return Err(failed());
-        }
-        Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":s3key}))
+            .map_err(unreached)?;
+        tool_result(response, toolkit).await
     }
-    /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
-    /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        use arca_connectors::Source;
-        let local =
-            tokio::task::spawn_blocking(|| arca_connectors::Calendar.read().unwrap_or_default())
-                .await
-                .unwrap_or_default();
-        if !local.is_empty() || !self.connected("GOOGLECALENDAR") {
-            return local;
-        }
-        let rfc = |ms: i64| {
-            time::OffsetDateTime::from_unix_timestamp(ms / 1000)
-                .ok()
-                .and_then(|t| {
-                    t.format(&time::format_description::well_known::Rfc3339)
-                        .ok()
-                })
-        };
-        let now = now();
-        let (Some(from), Some(to)) = (rfc(now - 7 * 86_400_000), rfc(now + 86_400_000)) else {
-            return local;
-        };
-        let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
-        match self
-            .tool("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args)
+    async fn upload(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        file: &Attachment,
+    ) -> std::result::Result<Value, ToolError> {
+        let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5_hex(&file.bytes)});
+        let response = self
+            .authorized(
+                self.http
+                    .post(format!("{}/files/upload/request", self.base))
+                    .json(&request),
+            )?
+            .send()
             .await
-        {
-            Ok(data) => google_events(&data),
-            Err(_) => local,
+            .map_err(|_| ToolError::not_sent("could not upload the attachment"))?;
+        // S3, not Arca: a plain client, so the device credential stays with Arca's server.
+        put_presigned(&reqwest::Client::new(), response, file).await
+    }
+    async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        calendar_via(self).await
+    }
+    async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
+        let failed = |m: &str| ToolError::not_sent(m.to_owned());
+        let slug = toolkit.to_ascii_lowercase();
+        let configs = self
+            .json(
+                self.http
+                    .get(format!("{}/auth_configs?toolkit_slug={slug}", self.base)),
+            )
+            .await?;
+        let auth = configs["items"][0]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failed("this app is not set up for connecting"))?;
+        let link = self
+            .json(
+                self.http
+                    .post(format!("{}/connected_accounts/link", self.base))
+                    .json(&json!({"auth_config_id": auth})),
+            )
+            .await?;
+        // Read again soon: the link becomes active once the page is done.
+        if let Ok(mut a) = self.active.lock() {
+            *a = None;
         }
+        link["redirect_url"]
+            .as_str()
+            .filter(|u| u.starts_with("https://"))
+            .map(str::to_owned)
+            .ok_or_else(|| failed("could not start the connection"))
     }
 }
 
@@ -551,12 +708,18 @@ fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|p| p["self"] != true)
+                .filter(|p| {
+                    p["self"] != true && p["resource"] != true && p["responseStatus"] != "declined"
+                })
                 .map(|p| {
                     let email = p["email"].as_str().unwrap_or_default();
                     json!({"name": p["displayName"].as_str().unwrap_or(email), "email": email})
                 })
                 .collect();
+            let recorder = e["attendees"]
+                .as_array()
+                .and_then(|a| a.iter().find(|p| p["self"] == true))
+                .map(|p| json!({"name":p["displayName"],"email":p["email"]}));
             Some(arca_connectors::Item {
                 account: "google".into(),
                 id: e["id"].as_str().unwrap_or_default().into(),
@@ -564,13 +727,13 @@ fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
                 body: e["summary"].as_str().unwrap_or_default().into(),
                 participants,
                 candidates: vec![],
-                reference: json!({"endAt": end}),
+                reference: json!({"endAt": end,"recorder":recorder}),
             })
         })
         .collect()
 }
 
-fn valid_email(raw: &str) -> bool {
+pub(super) fn valid_email(raw: &str) -> bool {
     let Some((local, domain)) = raw.split_once('@') else {
         return false;
     };
@@ -602,11 +765,14 @@ fn normalized(recipients: impl IntoIterator<Item = String>) -> Vec<String> {
 /// which is non-empty only when exactly one event overlaps and it starts and
 /// ends within TOLERANCE of the recording. Otherwise the most-overlapping event
 /// comes back as an unselected suggestion: (title, emails).
-fn attendees(
+fn matching_events(
     items: &[arca_connectors::Item],
     end: i64,
     duration: i64,
-) -> (Vec<String>, Option<(String, Vec<String>)>) {
+) -> (
+    Option<&arca_connectors::Item>,
+    Option<&arca_connectors::Item>,
+) {
     let start = end - duration.max(60_000);
     let overlapping: Vec<_> = items
         .iter()
@@ -617,6 +783,29 @@ fn attendees(
             (overlap > 0 && until - item.at < 12 * 3_600_000).then_some((overlap, until, item))
         })
         .collect();
+    // The one overlapping event, matched at both ends, or a guest who ran late: the recording
+    // starts inside the slot and stops when the slot does.
+    if let [(_, until, only)] = overlapping.as_slice()
+        && (end - until).abs() <= TOLERANCE
+        && ((only.at - start).abs() <= TOLERANCE || start >= only.at)
+    {
+        return (Some(only), None);
+    }
+    let suggestion = overlapping
+        .iter()
+        .max_by_key(|(overlap, _, _)| *overlap)
+        .map(|(_, _, item)| *item);
+    (None, suggestion)
+}
+
+/// `preselect` is false for a signed-in account: the calendar read here is the Mac's, not
+/// necessarily that account's, so even a matching event is only a suggestion the user must tick.
+fn attendees(
+    items: &[arca_connectors::Item],
+    end: i64,
+    duration: i64,
+    preselect: bool,
+) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let emails = |item: &arca_connectors::Item| -> Vec<String> {
         normalized(
             item.participants
@@ -626,39 +815,30 @@ fn attendees(
                 .map(str::to_owned),
         )
     };
-    // The one overlapping event, matched at both ends, or a guest who ran late: the recording
-    // starts inside the slot and stops when the slot does.
-    if let [(_, until, only)] = overlapping.as_slice()
-        && (end - until).abs() <= TOLERANCE
-        && ((only.at - start).abs() <= TOLERANCE || start >= only.at)
-    {
-        return (emails(only), None);
-    }
-    let suggestion = overlapping
-        .iter()
-        .max_by_key(|(overlap, _, _)| *overlap)
-        .map(|(_, _, item)| (item.body.chars().take(200).collect(), emails(item)))
-        .filter(|(_, list): &(String, Vec<String>)| !list.is_empty());
-    (vec![], suggestion)
+    let (matched, suggestion) = matching_events(items, end, duration);
+    let (matched, suggestion) = if preselect {
+        (matched, suggestion)
+    } else {
+        (None, matched.or(suggestion))
+    };
+    (
+        matched.map(emails).unwrap_or_default(),
+        suggestion
+            .map(|item| (item.body.chars().take(200).collect(), emails(item)))
+            .filter(|(_, list)| !list.is_empty()),
+    )
 }
 
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
 /// invited, so the notes can name people instead of "an advisor". Only the event the share card
 /// would pre-select, so a nearby meeting never lends its names.
 pub(super) async fn invited(s: &Meetings, end: i64, duration: i64) -> Option<Value> {
-    let items = s.share.tools(s).calendar().await;
-    let (picked, _) = attendees(&items, end, duration);
-    let first = picked.first()?;
-    let event = items.iter().find(|i| {
-        i.at < end
-            && i.reference["endAt"]
-                .as_i64()
-                .is_some_and(|u| u > end - duration)
-            && i.participants
-                .iter()
-                .any(|p| p["email"].as_str() == Some(first))
-    })?;
-    Some(json!({"title": event.body, "invited": event.participants}))
+    let items = s.share.fresh(s).await.calendar().await;
+    let (matched, _) = matching_events(&items, end, duration);
+    let event = matched?;
+    Some(
+        json!({"title": event.body, "invited": event.participants, "recorder":event.reference.get("recorder")}),
+    )
 }
 
 /// Same meeting, same target, same text: same key.
@@ -765,7 +945,7 @@ impl SlackTargets {
 }
 /// Read fresh from Slack. Err when Slack is unreachable: callers fail closed.
 async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
-    let tools = s.share.tools(s);
+    let tools = s.share.fresh(s).await;
     if !tools.connected("SLACK") {
         return Err(());
     }
@@ -823,27 +1003,38 @@ async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
 }
 
 pub(super) async fn get_settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    let mut value = serde_json::to_value(checked_settings(&s).await?.0)
-        .map_err(|_| Failure("could not serialize sharing settings"))?;
-    if let Some(toolkits) = adoptable(&s) {
-        value["adoptableConnections"] = json!(toolkits);
-    }
-    Ok(Json(value))
+    Ok(Json(
+        serde_json::to_value(checked_settings(&s).await?.0)
+            .map_err(|_| Failure("could not serialize sharing settings"))?,
+    ))
 }
 
-pub(super) async fn adopt(
+#[derive(Deserialize)]
+pub(super) struct ConnectBody {
+    toolkit: String,
+}
+/// Starts connecting Gmail or Slack for this account on the server (which decides the account
+/// from the device sign-in): the page to open in the browser. The card picks the new link up on
+/// its next read. An Err means "not available here": the UI sends the user to Settings instead.
+pub(super) async fn connect(
     State(s): State<MeetingsApp>,
     phone: Option<Extension<super::super::idle::FromPhone>>,
+    Json(body): Json<ConnectBody>,
 ) -> Result<Json<Value>> {
     if phone.is_some() {
-        return Err(Failure(
-            "meeting sharing adoption is available on this Mac only",
-        ));
+        return Err(Failure("connecting is available on this Mac only"));
     }
-    let toolkits = adopt_connections(&s)?;
-    Ok(Json(
-        json!({"adopted": true, "connectedToolkits": toolkits}),
-    ))
+    let toolkit = body.toolkit.to_ascii_uppercase();
+    if !["GMAIL", "SLACK"].contains(&toolkit.as_str()) {
+        return Err(Failure("unsupported toolkit"));
+    }
+    let url = s
+        .share
+        .tools(&s)
+        .connect(&toolkit)
+        .await
+        .map_err(|_| Failure("could not start connecting"))?;
+    Ok(Json(json!({"url": url})))
 }
 pub(super) async fn set_settings(
     State(s): State<MeetingsApp>,
@@ -864,7 +1055,7 @@ pub(super) async fn set_settings(
 
 /// Slack destinations: the user's own DM and the channels they are in.
 pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    if !s.share.tools(&s).connected("SLACK") {
+    if !s.share.fresh(&s).await.connected("SLACK") {
         return Ok(Json(json!({"connected":false,"me":null,"channels":[]})));
     }
     let targets = slack_targets(&s)
@@ -906,7 +1097,7 @@ pub(super) async fn state(
             }
         }
     }
-    let tools = s.share.tools(&s);
+    let tools = s.share.fresh(&s).await;
     let gmail = tools.connected("GMAIL");
     let slack = tools.connected("SLACK");
     let (settings, channel) = if shared.is_none() && slack {
@@ -921,7 +1112,13 @@ pub(super) async fn state(
         recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
             let items = tools.calendar().await;
-            let (matched, suggested) = attendees(&items, m.created_at, m.duration_ms as i64);
+            let (matched, suggested) = attendees(
+                &items,
+                m.created_at,
+                m.duration_ms as i64,
+                // Only the signed-out Mac user's own calendar is trusted to pick people.
+                s.chat.owner == "local",
+            );
             recipients.extend(matched);
             suggestion = suggested.and_then(|(title, emails)| {
                 let emails: Vec<_> = emails
@@ -941,6 +1138,8 @@ pub(super) async fn state(
         "autoSend": settings.auto_send,
         "gmail": gmail,
         "slack": slack,
+        // Only a signed-in account can start a connection (through the server).
+        "canConnect": s.chat.owner != "local",
     })))
 }
 
@@ -1082,7 +1281,8 @@ pub(super) async fn approve(
     {
         match s
             .share
-            .tools(&s)
+            .fresh(&s)
+            .await
             .upload("GMAIL", "GMAIL_SEND_EMAIL", file)
             .await
         {
@@ -1142,13 +1342,15 @@ pub(super) async fn approve(
                     args["attachment"] = file.clone();
                 }
                 s.share
-                    .tools(&s)
+                    .fresh(&s)
+                    .await
                     .tool("GMAIL", "GMAIL_SEND_EMAIL", args)
                     .await
             }
             None => {
                 s.share
-                    .tools(&s)
+                    .fresh(&s)
+                    .await
                     .tool(
                         "SLACK",
                         "SLACK_SEND_MESSAGE",
@@ -1469,16 +1671,28 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_in_account_never_preselects_calendar_attendees_only_suggests_them() {
+        let (end, duration) = (3_500_000, 2_000_000);
+        let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
+        let (picked, suggested) = attendees(&[close], end, duration, false);
+        assert!(picked.is_empty());
+        assert_eq!(
+            suggested,
+            Some(("Sync".to_owned(), vec!["guest@example.com".to_owned()]))
+        );
+    }
+
+    #[test]
     fn attendees_are_preselected_only_for_one_close_matching_event() {
         // Recording ran [1_500_000, 3_500_000].
         let (end, duration) = (3_500_000, 2_000_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration);
+        let (picked, suggested) = attendees(&[close], end, duration, true);
         assert_eq!(picked, vec!["guest@example.com"]);
         assert!(suggested.is_none());
         // One overlapping event, but it runs an hour past the recording.
         let long = event(1_500_000, 7_200_000, &["late@example.com"]);
-        let (picked, suggested) = attendees(&[long], end, duration);
+        let (picked, suggested) = attendees(&[long], end, duration, true);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1487,12 +1701,12 @@ mod tests {
         // Two overlapping events: suggest the larger overlap, select nobody.
         let a = event(1_000_000, 4_000_000, &["a@example.com"]);
         let b = event(3_000_000, 6_000_000, &["b@example.com"]);
-        let (picked, suggested) = attendees(&[b, a], end, duration);
+        let (picked, suggested) = attendees(&[b, a], end, duration, true);
         assert!(picked.is_empty());
         assert_eq!(suggested.unwrap().1, vec!["a@example.com".to_owned()]);
         // Nothing overlapping: nothing at all.
         let far = event(10_000_000, 11_000_000, &["far@example.com"]);
-        assert_eq!(attendees(&[far], end, duration), (vec![], None));
+        assert_eq!(attendees(&[far], end, duration, true), (vec![], None));
     }
 
     #[test]
@@ -1500,16 +1714,16 @@ mod tests {
         // 12/4: booked 23:30-24:00, the guest ran late, recorded 23:51-24:00 (9 minutes).
         let (slot, min) = (1_796_394_600_000_i64, 60_000);
         let booked = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981);
+        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981, true);
         assert_eq!(picked, vec!["brian@heybaro.com"]);
         assert!(suggested.is_none());
         // A recording that runs well past its slot is another meeting: suggest only.
         let early = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min);
+        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min, true);
         assert!(picked.is_empty());
         // A short recording early in a long block is not that block's meeting.
         let block = event(slot, slot + 4 * 60 * min, &["team@example.com"]);
-        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min);
+        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min, true);
         assert!(picked.is_empty());
     }
 
@@ -1563,6 +1777,71 @@ mod tests {
             read["recipients"],
             json!(["owner@example.com", "brian@heybaro.com"])
         );
+    }
+
+    #[tokio::test]
+    async fn calendar_and_transcript_participants_survive_reload_without_speakers_or_a_topic() {
+        let dir = tempdir().unwrap();
+        let slot = 1_796_394_600_000;
+        let mut booked = event(slot, slot + 1_800_000, &[]);
+        booked.participants = vec![
+            json!({"name":"승호","email":"guest@example.invalid"}),
+            json!({"name":"승호","email":"GUEST@example.invalid"}),
+            json!({"name":"Recording Owner","email":"owner@example.com"}),
+        ];
+        booked.reference["recorder"] = json!({"name":"박민성"});
+        let s = service_with(
+            dir.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![booked],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        m.created_at = slot + 1_800_000;
+        m.duration_ms = 1_800_000;
+        m.segments[0].text = "박민성입니다. 승호님 들어오셨네요. 준호가 말합니다.".into();
+        m.notes = None;
+        write(
+            &s.dir.join("preferences.json"),
+            &Preferences { disabled: true },
+        )
+        .unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(meeting_row(&saved)["people"], json!(["승호"]));
+        assert!(saved.participants.unwrap()[0].person_id.is_some());
+        let raw = json!({"title":"Planning","tldr":"Plans for Friday.","topics":[],"decisions":[],"promises":[],
+            "participants":[{"name":"준호","segment":0},{"name":"승호","segment":0},{"name":"박민성","segment":0},{"name":"Absent","segment":0},{"name":"준호","segment":99}]}).to_string();
+        let draft = notes::parse_note_text(&raw, 0..1).unwrap();
+        participants::Context::load(&s, &m)
+            .await
+            .unwrap()
+            .collect(&mut m, draft.participants);
+        m.notes = Some(draft.notes);
+        for _ in 0..2 {
+            notes::persist(&s, &mut m).unwrap();
+            s.save(&m).unwrap();
+            m = s.get(m.id).unwrap();
+            assert_eq!(meeting_row(&m)["people"], json!(["승호", "준호"]));
+            let people = json!(m.participants);
+            assert_eq!(people[0]["source"], "calendar");
+            assert_eq!(people[0]["email"], "guest@example.invalid");
+            assert_eq!(people[1]["source"], "transcript");
+            for p in people.as_array().unwrap() {
+                let page = s
+                    .chat
+                    .memory
+                    .entity_json(p["personId"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(page["entity"]["name"], p["name"]);
+                assert_eq!(page["events"].as_array().unwrap().len(), 1);
+                assert_eq!(page["events"][0]["meetingId"], json!(m.id));
+            }
+        }
     }
 
     #[tokio::test]
@@ -1738,7 +2017,6 @@ mod tests {
     #[test]
     fn signed_in_owners_never_read_the_shared_connections_file() {
         let home = tempdir().unwrap();
-        let state = tempdir().unwrap();
         let shared = home.path().join(".arca/connections.json");
         fs::create_dir_all(shared.parent().unwrap()).unwrap();
         fs::write(
@@ -1751,16 +2029,14 @@ mod tests {
             base: COMPOSIO.into(),
             http: reqwest::Client::new(),
         };
-        let local = connections_path("local", state.path(), Some(home.path().into()));
+        let local = connections_path("local", Some(home.path().into()));
         assert_eq!(local.as_deref(), Some(shared.as_path()));
         assert!(at(local).connected("GMAIL"));
-        let signed_in = connections_path("user-1", state.path(), Some(home.path().into()));
-        assert_eq!(
-            signed_in.as_deref(),
-            Some(state.path().join("connections.json").as_path())
-        );
+        // A signed-in account has no file on this Mac at all: it sends through Arca's server.
+        let signed_in = connections_path("user-1", Some(home.path().into()));
+        assert_eq!(signed_in, None);
         assert!(!at(signed_in).connected("GMAIL"));
-        assert_eq!(connections_path("local", state.path(), None), None);
+        assert_eq!(connections_path("local", None), None);
         // Never bound: not connected.
         let unbound = Composio {
             path: Default::default(),
@@ -1768,6 +2044,179 @@ mod tests {
             http: reqwest::Client::new(),
         };
         assert!(!unbound.connected("GMAIL"));
+    }
+
+    /// What the stand-in server saw: operation, device sign-in header, body.
+    type Calls = Arc<std::sync::Mutex<Vec<(String, Option<String>, Value, Option<String>)>>>;
+    /// A stand-in for Arca's connector route that records what the daemon sent.
+    async fn cloud_server(calls: Calls, active: Arc<std::sync::atomic::AtomicBool>) -> String {
+        use axum::http::HeaderMap;
+        use axum::routing::get;
+        use std::sync::atomic::Ordering;
+        let note = |calls: Calls| {
+            move |path: &str, headers: &HeaderMap, body: Value| {
+                let device = headers
+                    .get("x-arca-device")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let owner = headers
+                    .get("x-arca-expected-owner")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                calls
+                    .lock()
+                    .unwrap()
+                    .push((path.to_owned(), device, body, owner));
+            }
+        };
+        let (n1, n2, n3, n4) = (
+            note(calls.clone()),
+            note(calls.clone()),
+            note(calls.clone()),
+            note(calls),
+        );
+        let app = Router::new()
+            .route(
+                "/connected_accounts",
+                get(move |headers: HeaderMap| {
+                    n1("connected_accounts", &headers, json!(null));
+                    let on = active.load(Ordering::SeqCst);
+                    async move {
+                        Json(json!({"items":[
+                            {"id":"ca_g","status":if on {"ACTIVE"} else {"INITIATED"},"toolkit":{"slug":"gmail"}},
+                            {"id":"ca_s","status":"EXPIRED","toolkit":{"slug":"slack"}}]}))
+                    }
+                }),
+            )
+            .route(
+                "/auth_configs",
+                get(|| async { Json(json!({"items":[{"id":"ac_1"}]})) }),
+            )
+            .route(
+                "/connected_accounts/link",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                    n2("link", &headers, body);
+                    async { Json(json!({"redirect_url":"https://connect.example/gmail","connected_account_id":"ca_new"})) }
+                }),
+            )
+            .route(
+                "/tools/execute/{slug}",
+                post(move |Path(slug): Path<String>, headers: HeaderMap, Json(body): Json<Value>| {
+                    n3(&format!("tool:{slug}"), &headers, body);
+                    async { Json(json!({"successful":true,"data":{"id":"m1"}})) }
+                }),
+            )
+            .route(
+                "/files/upload/request",
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                    n4("upload", &headers, body);
+                    async { Json(json!({"key":"k","new_presigned_url":"http://127.0.0.1:9/never"})) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_account_sends_and_connects_through_the_server_with_its_device_sign_in() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let calls = Arc::new(std::sync::Mutex::new(vec![]));
+        let active = Arc::new(AtomicBool::new(true));
+        let base = cloud_server(calls.clone(), active.clone()).await;
+        let token = Arc::new(std::sync::Mutex::new(Some("d1.dev.sig".to_owned())));
+        let t = token.clone();
+        let cloud = Cloud::new(&base, "user-a", Box::new(move || t.lock().unwrap().clone()));
+        // Nothing is connected until the server has been asked; only ACTIVE accounts count.
+        assert!(!cloud.connected("GMAIL"));
+        cloud.refresh().await;
+        assert!(cloud.connected("GMAIL"));
+        assert!(!cloud.connected("SLACK"));
+        let sent = cloud
+            .tool(
+                "GMAIL",
+                "GMAIL_SEND_EMAIL",
+                json!({"recipient_email":"a@b.co"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent["id"], "m1");
+        assert!(
+            cloud
+                .tool("SLACK", "SLACK_SEND_MESSAGE", json!({}))
+                .await
+                .is_err()
+        );
+        {
+            let calls = calls.lock().unwrap();
+            let tool = calls
+                .iter()
+                .find(|c| c.0 == "tool:GMAIL_SEND_EMAIL")
+                .unwrap();
+            // The device sign-in and the account id only: no Composio user or key from this Mac.
+            assert_eq!(tool.1.as_deref(), Some("d1.dev.sig"));
+            assert_eq!(
+                tool.2,
+                json!({"connected_account_id":"ca_g","arguments":{"recipient_email":"a@b.co"}})
+            );
+        }
+        // Connecting: the server's auth config and link, the page to open, a fresh read after.
+        let url = cloud.connect("GMAIL").await.unwrap();
+        assert_eq!(url, "https://connect.example/gmail");
+        {
+            let calls = calls.lock().unwrap();
+            let link = calls.iter().find(|c| c.0 == "link").unwrap();
+            assert_eq!(link.1.as_deref(), Some("d1.dev.sig"));
+            assert_eq!(link.2, json!({"auth_config_id":"ac_1"}));
+        }
+        // Every call names the account the daemon belongs to, so a re-linked device is refused.
+        for call in calls.lock().unwrap().iter() {
+            assert_eq!(
+                call.3.as_deref(),
+                Some("user-a"),
+                "{} lacks the owner",
+                call.0
+            );
+        }
+        active.store(false, Ordering::SeqCst);
+        cloud.refresh().await;
+        assert!(!cloud.connected("GMAIL"), "a pending link is not connected");
+        // Signed out: nothing is connected and nothing is sent.
+        *token.lock().unwrap() = None;
+        cloud.refresh().await;
+        let before = calls.lock().unwrap().len();
+        assert!(cloud.connect("GMAIL").await.is_err());
+        assert!(
+            cloud
+                .tool("GMAIL", "GMAIL_SEND_EMAIL", json!({}))
+                .await
+                .is_err()
+        );
+        assert_eq!(calls.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
+    async fn connecting_without_the_server_fails_so_the_card_can_open_settings() {
+        let cloud = Cloud::new(
+            "http://127.0.0.1:9",
+            "user-a",
+            Box::new(|| Some("d1.dev.sig".into())),
+        );
+        assert!(cloud.connect("GMAIL").await.is_err());
+        cloud.refresh().await;
+        assert!(!cloud.connected("GMAIL"));
+        // The signed-out Mac user's file-based links cannot connect here at all.
+        assert!(
+            Composio {
+                path: Default::default(),
+                base: COMPOSIO.into(),
+                http: reqwest::Client::new(),
+            }
+            .connect("GMAIL")
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]

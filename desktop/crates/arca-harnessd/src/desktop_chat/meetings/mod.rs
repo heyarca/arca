@@ -16,6 +16,8 @@ mod capture;
 mod diagram;
 mod inference;
 mod notes;
+mod participants;
+use participants::Participant;
 mod recording_tools;
 mod share;
 mod snapshots;
@@ -111,6 +113,8 @@ struct Meeting {
     phase: Phase,
     choice: Choice,
     segments: Vec<Segment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    participants: Option<Vec<Participant>>,
     provider: Option<String>,
     model: Option<String>,
     thread: Option<String>,
@@ -182,6 +186,10 @@ impl IndexedMeeting {
                 text.push('\n');
             }
         }
+        for person in m.participants.iter().flatten() {
+            text.push_str(&person.name);
+            text.push('\n');
+        }
         for segment in &m.segments {
             text.push_str(&segment.text);
             text.push('\n');
@@ -194,12 +202,17 @@ impl IndexedMeeting {
     }
 }
 fn meeting_row(m: &Meeting) -> Value {
-    let mut people = std::collections::BTreeSet::new();
+    let mut people: std::collections::BTreeSet<_> = m
+        .participants
+        .iter()
+        .flatten()
+        .map(|p| p.name.as_str())
+        .collect();
     let mut projects = std::collections::BTreeSet::new();
     if let Some(notes) = &m.notes {
         for topic in &notes.topics {
             let names = match topic.title.trim() {
-                "참석자" | "Participants" => &mut people,
+                "참석자" | "Participants" if m.participants.is_none() => &mut people,
                 "프로젝트" | "Projects" => &mut projects,
                 _ => continue,
             };
@@ -274,6 +287,7 @@ impl Meetings {
     fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
         self.save(&Meeting {
             relay: None,
+            participants: None,
             id,
             created_at: now(),
             phase: Phase::Queued,
@@ -314,6 +328,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
+    let share = share::Share::for_owner(&chat.owner);
     let app = Arc::new(Meetings {
         chat,
         dir,
@@ -325,7 +340,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
-        share: share::Share::composio(),
+        share,
         drawing: Default::default(),
         model_call: Default::default(),
         #[cfg(test)]
@@ -419,7 +434,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/sharing",
             get(share::get_settings).post(share::set_settings),
         )
-        .route("/v3/meetings/sharing/adopt", post(share::adopt))
+        .route("/v3/meetings/sharing/connect", post(share::connect))
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route(
             "/v3/meetings/{id}/share",
@@ -731,7 +746,10 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
                     ..
                 }
             );
+        let context = participants::Context::load(s, m).await?;
+        context.collect(m, vec![]);
         if !manual_notes && s.prefs()?.disabled {
+            notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
             m.error = None;
             return s.save(m);
@@ -741,6 +759,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
             NotesRun::Retry { model, .. } => model,
         };
         if !manual_notes && model.as_ref().is_some_and(|m| m.allow_metered) {
+            notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
             m.error = Some(METERED_NOTES_MANUAL.into());
             return s.save(m);
@@ -748,7 +767,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
         m.phase = Phase::Writing;
         s.save(m)?;
         let started = std::time::Instant::now();
-        notes::generate(s, m, model.as_ref()).await?;
+        notes::generate(s, m, model.as_ref(), &context).await?;
         m.notes_ms = started.elapsed().as_millis() as u64;
         m.phase = Phase::Saving;
         s.save(m)?;
@@ -814,6 +833,7 @@ mod tests {
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
             relay: None,
+            participants: None,
             id,
             created_at: now(),
             phase: Phase::Saving,
@@ -1217,7 +1237,7 @@ mod tests {
         let _finished = s.worker.lock().await;
         let saved = s.get(m.id).unwrap();
         assert!(saved.phase == Phase::Complete);
-        assert_eq!(saved.notes.as_ref().unwrap().tldr, "Chunk 0. Chunk 1.");
+        assert_eq!(saved.notes.as_ref().unwrap().tldr, "Chunk 0.\nChunk 1.");
         assert_eq!(saved.transcription_ms, m.transcription_ms);
         assert_eq!(json!(saved.segments), json!(m.segments));
         assert_eq!(saved.provider.as_deref(), Some(paid.provider.as_str()));

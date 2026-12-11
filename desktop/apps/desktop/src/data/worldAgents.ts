@@ -38,6 +38,13 @@ export function modelShort(model: string | null | undefined): string {
   return out.join(" ").replace(/^GPT (\d)/, "GPT-$1");
 }
 
+/** "claude-opus-5-5" → "Claude Opus 5.5". Models Arca can't name (no known mark) come back as the raw id. */
+export function modelDisplay(provider: string | null | undefined, model: string | null | undefined): string {
+  const raw = model ?? "";
+  if (!agentMark({ provider: provider ?? null, model: raw })) return raw;
+  return /^claude-/i.test(raw.split("/").pop() ?? "") ? `Claude ${modelShort(raw)}` : modelShort(raw);
+}
+
 /** The word on an agent's pin: the model line without its version ("Opus", "Sol"), or the first word. */
 export function modelPin(model: string | null | undefined): string {
   const words = modelShort(model).split(" ").filter((w) => !/^(GPT-)?[\d.]+$/.test(w));

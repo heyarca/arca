@@ -8,6 +8,9 @@ import {
   type MeetingRow,
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
+import { MeetingSummary } from "../components/MeetingSummary";
+import { ProviderLogo } from "../components/ModelPicker";
+import { agentMark, modelDisplay } from "../data/worldAgents";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
@@ -27,6 +30,7 @@ import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import "../styles/local-meetings.css";
 import { MeetingShareCard, SharePreferences, type MeetingPdf } from "./MeetingShare";
+import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import { meetingActionFailureCopy, MeetingChatButton, useMeetingResummarize } from "../components/MeetingActions";
 import { RecordingDetailTools, useRecordingRowTools } from "./RecordingTools";
 
@@ -34,7 +38,7 @@ const diagramCopy = {
   en: { title: "At a glance", draw: "Draw diagram", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
   ko: { title: "한눈에 보기", draw: "그림 만들기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
-type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText">;
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText"> & Partial<Pick<DesktopData, "memoryIndex">>;
 
 /** Scrolls to the part of the note a diagram node points at and marks it briefly. */
 function showNoteRef(ref: string) {
@@ -232,17 +236,17 @@ export function LocalLibrary({
   api,
   chrome,
   query,
-  liveStage,
   data,
   initial = null,
+  onOpenPerson,
 }: {
   api: LocalMeetings;
   data: NoteData;
 
   chrome: ReactNode;
   query: string;
-  liveStage: ReactNode;
   initial?: string | null;
+  onOpenPerson?: (personId: string, meetingId: string) => void;
 }) {
   const { t, lang } = useLanguage();
   const readRows = useCallback(async () => api.library ? api.library() : (await api.list()).meetings, [api]);
@@ -321,10 +325,9 @@ export function LocalLibrary({
         </div>
       </aside>
       <section className="swiftLib-detail">
-        {!liveStage && history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
-        {liveStage ||
-          (id ? (
-            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} />
+        {history.length > 1 && <button className="button meeting-back" onClick={() => navigate((pages) => pages.slice(0, -1))}>{t("memoryBack")}</button>}
+        {id ? (
+            <MeetingPage data={data} key={id} id={id} api={api} row={rows.find((r) => r.id === id)} open={open} onOpenPerson={onOpenPerson} />
           ) : page && page.kind !== "recording" ? (
             <article className="meeting-document">
               <small>{t(page.kind === "people" ? "memoryPeople" : "memoryProjects")}</small>
@@ -337,12 +340,12 @@ export function LocalLibrary({
             </article>
           ) : value ? (
             <div className="meeting-empty">{t(rows.length ? "libraryUiNoMatch" : "meetingNoRecordings")}</div>
-          ) : null)}
+          ) : null}
       </section>
     </div>
   );
 }
-function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
+function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?: (personId: string, meetingId: string) => void; data: NoteData; api: LocalMeetings; id: string; row?: MeetingRow; open: (page: RecordingPage) => void }) {
 
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
@@ -358,6 +361,27 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const [redrawing, setRedrawing] = useState(false);
   const [cleared, setCleared] = useState(false);
   const words = diagramCopy[lang];
+  // The Brain only returns open and snoozed promises, so a receipt missing from it is done or dropped
+  // and no longer belongs at the top of the notes. Until the Brain answers (or when it can't), all show.
+  const [live, setLive] = useState<ReadonlySet<string> | null>(null);
+  const readIndex = data.memoryIndex;
+  // Read again on the detail's own 1.5 s beat, and at once when the note gains or loses a to-do, so a new
+  // to-do appears and a finished one leaves while the note is open.
+  const receipts = (value?.meeting.notes?.promises ?? []).map((p) => p.receipt ?? "").join("|");
+  useEffect(() => {
+    if (!readIndex) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const update = async () => {
+      try {
+        const index = await readIndex();
+        if (active) setLive(new Set(index.promises.filter((p) => p.status === "open" || p.status === "snoozed").map((p) => p.id)));
+      } catch { /* keep what was last known */ }
+      if (active) timer = setTimeout(() => void update(), 1500);
+    };
+    void update();
+    return () => { active = false; clearTimeout(timer); };
+  }, [readIndex, id, receipts]);
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? value.meeting : null;
   const pdfDiagram = value?.diagramStale ? null : value?.diagram;
@@ -373,6 +397,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
   const title = notes?.title || row?.title || t("meetingUntitled");
   const { actionRevision, noteModel } = value;
@@ -380,6 +405,7 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
   const retryAvailable = !!actionRevision && noteModel !== undefined;
   const metered = noteModel?.allowMetered === true && (value.canResummarize || (m.phase === "failed" && !notes && m.segments.length > 0));
   const processingError = m.error && meetingActionFailureCopy({ message: m.error }, "meetingFailedHelp");
+  const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
     <RecordingDetailTools api={api} data={data} meeting={m} title={title}
       ask={<MeetingChatButton api={api} data={data} meeting={m} />}
@@ -391,13 +417,21 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
-      <RecordingAudioBar playback={playback} />
-      {(["people", "projects"] as const).map((kind) => row?.[kind]?.length ? (
-        <section className="meeting-links" key={kind}>
-          <strong>{t(kind === "people" ? "memoryPeople" : "memoryProjects")}</strong>
-          {row[kind].map((name) => <button className="meeting-citation" key={name} onClick={() => open({ kind, name })}>{name}</button>)}
+      {people.length ? (
+        <section className="meeting-links">
+          <strong>{t("memoryPeople")}</strong>
+          {people.map(({ name, personId }) =>
+            <button type="button" className="meeting-citation" key={personId ?? name}
+              onClick={() => personId && onOpenPerson ? onOpenPerson(personId, id) : open({ kind: "people", name })}>{name}</button>)}
         </section>
-      ) : null)}
+      ) : null}
+      {row?.projects?.length ? (
+        <section className="meeting-links">
+          <strong>{t("memoryProjects")}</strong>
+          {row.projects.map(name => <button type="button" className="meeting-citation" key={name} onClick={() => open({ kind: "projects", name })}>{name}</button>)}
+        </section>
+      ) : null}
+      <RecordingAudioBar playback={playback} />
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">
           {(["notes", "transcript"] as const).map((item) => (
@@ -448,11 +482,11 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
           {retryError && <p role="alert">{t(retryError)}</p>}
         </section>
       )}
-      {m.provider && (
-        <small>
-          {m.provider}{t("actionsUi.separator")}{m.model}
-        </small>
-      )}
+      {m.provider && (() => {
+        const mark = agentMark({ provider: m.provider, model: m.model });
+        return mark ? <small className="meeting-model"><ProviderLogo mark={mark} size={14} />{modelDisplay(m.provider, m.model)}</small>
+          : <small className="meeting-model">{m.provider}{t("actionsUi.separator")}{m.model}</small>;
+      })()}
       {tab === "transcript" ? (
         <section className="swiftLib-card">
           {speakers.header}
@@ -479,11 +513,44 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
       ) : (
         notes && (
           <>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} />}
+            {todos.length > 0 && (
+              <section className="swiftLib-card meeting-todos" data-note-ref="todos">
+                <h3>{t("todosTitle")}</h3>
+                {todos.map(({ p, i }) => {
+                  const span = m.segments[p.segment];
+                  return (
+                    <p key={i} data-note-ref={"promise:" + i}>
+                      <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
+                      <br />
+                      <small>
+                        {p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
+                        {span && (
+                          <button
+                            className="meeting-citation"
+                            onClick={() => {
+                              setTab("transcript");
+                              requestAnimationFrame(() =>
+                                document
+                                  .getElementById("segment-" + p.segment)
+                                  ?.scrollIntoView({ block: "center" }),
+                              );
+                            }}
+                          >
+                            {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
+                          </button>
+                        )}
+                      </small>
+                      {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} />}
+                    </p>
+                  );
+                })}
+              </section>
+            )}
             <section className="swiftLib-card" data-note-ref="summary">
               <h3>{t("summary")}</h3>
-              <MarkdownContent data={data} variant="wiki" source={notes.tldr} />
+              <MeetingSummary data={data} text={notes.tldr} />
             </section>
+            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={m} pdf={pdf} openLink={data.openMarkdownLink} />}
             {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
@@ -514,38 +581,6 @@ function MeetingPage({ data, api, id, row, open }: { data: NoteData; api: LocalM
                     <strong>{d}</strong>
                   </p>
                 ))}
-              </section>
-            )}
-            {notes.promises.length > 0 && (
-              <section className="swiftLib-card">
-                <h3>{t("meetingPromises")}</h3>
-                {notes.promises.map((p, i) => {
-                  const span = m.segments[p.segment];
-                  return (
-                    <p key={i} data-note-ref={"promise:" + i}>
-                      <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
-                      <br />
-                      <small>
-                        {p.due ?? t("meetingNoDue")}{t("actionsUi.separator")}
-                        {span && (
-                          <button
-                            className="meeting-citation"
-                            onClick={() => {
-                              setTab("transcript");
-                              requestAnimationFrame(() =>
-                                document
-                                  .getElementById("segment-" + p.segment)
-                                  ?.scrollIntoView({ block: "center" }),
-                              );
-                            }}
-                          >
-                            {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
-                          </button>
-                        )}
-                      </small>
-                    </p>
-                  );
-                })}
               </section>
             )}
             {notes.topics.map((topic, i) => ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (

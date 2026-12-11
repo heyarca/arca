@@ -17,10 +17,12 @@ import type { MemoryViewData } from "./local/Memory";
 import "../styles/actions-place.css";
 
 /** Actions: what you owe on the left, what your week says on the right, and the recaps that tell it as a story. */
-export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromise, onOpenChat, onOpenRuns, openRecap, onOpenedRecap }: {
+export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromise, onOpenChat, onOpenRuns, onOpenMeeting, openRecap, onOpenedRecap }: {
   data: DesktopData; memory?: MemoryViewData | null; chat: ReturnType<typeof useChat>; harness?: Pick<HarnessData, "listRuns">;
   recaps: Recaps;
   onOpenPromise: (id: string) => void; onOpenChat: (id: string) => void; onOpenRuns: () => void;
+  /** Opens a meeting's notes page (a to-do's source chip). */
+  onOpenMeeting?: (meetingId: string) => void;
   /** A recap id the shell wants played right away (its notification was opened). */
   openRecap?: string | null; onOpenedRecap?: () => void;
 }) {
@@ -41,6 +43,7 @@ export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromis
     index: source.index ?? null, asks: source.asks ?? [], runs: source.runs ?? [], now, localSnooze: source.localSnooze,
     runTitle: ({ run, title }) => title?.trim() || t(runStateKey[run.state]), runNote: (state) => t(runStateKey[state]),
   }), [source.index, source.asks, source.runs, source.localSnooze, now.toDateString(), t]);
+  const meetingIds = useMemo(() => source.meetings ? new Set(source.meetings.map((m) => m.id)) : null, [source.meetings]);
   const loaded = source.index !== undefined && source.asks !== undefined && source.runs !== undefined;
   const unavailable = loaded && source.index === null && source.asks === null && source.runs === null;
 
@@ -55,7 +58,8 @@ export function ActionsPlace({ data, memory, chat, harness, recaps, onOpenPromis
     <div className="actions-place">
       <SplitPane
         first={<TodoList todos={todos} now={now} loaded={loaded} unavailable={unavailable} canAdd={source.canWrite}
-          onComplete={source.complete} onSnooze={source.snooze} onAdd={source.add} onOpen={open} />}
+          onComplete={source.complete} onSnooze={source.snooze} onAdd={source.add} onOpen={open}
+          onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} meetingIds={meetingIds} />}
         second={<InsightsPane data={data} sources={source} now={now} memory={memory} projects={projects}
           recaps={{ enabled: recaps.enabled, docs, seen: recaps.seen }} onPlay={play} />} />
       {playing && <RecapStory doc={playing} onClose={() => setPlaying(null)} />}

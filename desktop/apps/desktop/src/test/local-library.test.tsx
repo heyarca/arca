@@ -2,6 +2,7 @@ import { fixtureData } from "./fixtures";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalIndex, LocalMeetings } from "../data/localMeetings";
+import { Library } from "../screens/Library";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
 
@@ -22,7 +23,7 @@ function apiWith(list: LocalMeetings["list"]): LocalMeetings {
 it("does not claim the library is empty until the initial list completes", async () => {
   let complete!: (value: LocalIndex) => void;
   const api = apiWith(() => new Promise((resolve) => { complete = resolve; }));
-  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   expect(screen.getByRole("status").textContent).toBe(labels.loading);
   expect(screen.queryByText(labels.meetingNoRecordings)).toBeNull();
   await act(async () => { complete(empty); });
@@ -32,7 +33,7 @@ it("does not claim the library is empty until the initial list completes", async
 
 it("does not describe a failed initial read as an empty library", async () => {
   const api = apiWith(vi.fn().mockRejectedValue(new Error("synthetic unavailable daemon")));
-  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   expect((await screen.findByRole("alert")).textContent).toBe(labels.meetingLoadError);
   expect(screen.queryByText(labels.meetingNoRecordings)).toBeNull();
   expect(screen.queryByText(labels.loading)).toBeNull();
@@ -47,17 +48,17 @@ it("shows an unmatched-search message without re-reading recordings or hiding li
     }], promises: [] })
     .mockRejectedValue(new Error("synthetic unavailable daemon"));
   const api = apiWith(list);
-  const view = render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" liveStage={<p>Live stage</p>} />);
+  const view = render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   await act(async () => {});
   expect(screen.getByRole("button", { name: /Juniper planning/ })).toBeTruthy();
   await act(async () => { await vi.advanceTimersToNextTimerAsync(); });
   expect(screen.getByRole("alert").textContent).toBe(labels.meetingLoadError);
   const reads = list.mock.calls.length;
-  view.rerender(<LocalLibrary data={wikiData} api={api} chrome={null} query="unmatched" liveStage={<p>Live stage</p>} />);
-  expect(screen.getByText(labels.libraryUiNoMatch)).toBeTruthy();
+  view.rerender(<LocalLibrary data={wikiData} api={api} chrome={null} query="unmatched" />);
+  expect(screen.getByText(labels.libraryUiNoMatch, { selector: ".swiftLib-noMatch" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Juniper planning/ })).toBeNull();
   expect(screen.getByRole("alert").textContent).toBe(labels.meetingLoadError);
-  view.rerender(<LocalLibrary data={wikiData} api={api} chrome={null} query="" liveStage={<p>Live stage</p>} />);
+  view.rerender(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   expect(screen.getByRole("button", { name: /Juniper planning/ })).toBeTruthy();
   expect(screen.queryByText(labels.libraryUiNoMatch)).toBeNull();
   expect(list).toHaveBeenCalledTimes(reads);
@@ -78,7 +79,7 @@ it("opens a participant's recordings and returns to the original meeting", async
         notes: { title: row.title, tldr: "", topics: [{ title: "Team meeting log", body: "## Actions before Friday\n\n| Owner | Deliverable |\n|---|---|\n| Adam | Review |" }], decisions: [], promises: [] } },
     };
   };
-  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" liveStage={null} />);
+  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   fireEvent.click(await screen.findByRole("button", { name: "Synthetic Ada" }));
   const detail = within(screen.getByRole("article"));
   fireEvent.click(detail.getByRole("button", { name: /Cedar/ }));
@@ -89,4 +90,20 @@ it("opens a participant's recordings and returns to the original meeting", async
   expect(screen.getByRole("heading", { name: "Synthetic Ada" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: labels.memoryBack }));
   expect(await screen.findByRole("heading", { name: "Juniper" })).toBeTruthy();
+});
+
+it("opens the Brain dossier by participant ID even before the list refreshes", async () => {
+  const row = { id: "fixture-call", title: "Planning", people: [], tldr: "", phase: "complete" as const, createdAt: 0, model: null, provider: null };
+  const api = apiWith(async () => ({ meetings: [row], promises: [] }));
+  api.detail = async () => ({ downloaded: 0, total: 0, meeting: { ...row, durationMs: 1000, transcriptionMs: 0, notesMs: 0,
+    error: null, notes: null, segments: [], participants: [{ name: "Guest", email: null, source: "transcript", personId: "guest-id" }] } });
+  const memoryEntity = vi.fn(async (id: string) => ({ entity: { id, kind: "person" as const, name: "Guest dossier" },
+    facts: [], history: [], owedBy: [], owedTo: [], links: [],
+    events: [{ eventId: "event", channel: "recording" as const, occurredAt: 0, threadId: null, meetingId: row.id, title: row.title }] }));
+  const data = fixtureData({ localMeetings: api, memoryEntity, memoryIndex: async () => ({ ownerId: "recorder",
+    entries: [{ id: "guest-id", kind: "person", name: "Guest", lastAt: 0, role: null, org: null }], promises: [], decisions: [] }) });
+  render(<Library data={data} relay={null} openProfile={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Guest" }));
+  expect(await screen.findByText("Guest dossier")).toBeTruthy();
+  expect(memoryEntity).toHaveBeenCalledWith("guest-id");
 });

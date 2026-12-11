@@ -1,9 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { locale } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
 import { BRIEFING_THREAD_ID } from "../../data/briefings";
-import type { RecapDoc } from "../../data/actionsApi";
+import type { RecapDoc, RecapKind } from "../../data/actionsApi";
 import type { ActionsSources } from "../../data/useActionsData";
 import { fallbackKey, fillCount } from "../../data/recaps";
 import { samples } from "../../data/samples";
@@ -35,6 +35,9 @@ export function InsightsPane({ data, sources, now, memory, projects, recaps, onP
   onPlay: (doc: RecapDoc) => void;
 }) {
   const { lang, t } = useLanguage();
+  const [recapKind, setRecapKind] = useState<RecapKind>("day");
+  // Docs are newest first, so the first of a kind is its latest.
+  const latest = recaps.docs.find((d) => d.kind === recapKind);
   const example = samples(lang);
   const { index, meetings, threads, kept, activityDays } = sources;
   const today = localDay(now);
@@ -76,18 +79,22 @@ export function InsightsPane({ data, sources, now, memory, projects, recaps, onP
       <header className="actions-head"><h2>{t("actionsInsightsTitle")}</h2></header>
 
       {recaps.enabled && <Panel title={t("recapsTitle")} className="recap-panel">
-        {recaps.docs.length === 0 ? <p className="todo-note">{t("recapEmpty")}</p> : <ul className="recap-list">
-          {recaps.docs.slice(0, 8).map((doc) => {
-            const unseen = !recaps.seen.has(doc.id);
-            const title = t(doc.kind === "day" ? "recapTitleDay" : doc.kind === "week" ? "recapTitleWeek" : "recapTitleMonth").replace("{range}", rangeText(doc, lang));
-            return <li key={doc.id}><button type="button" className="recap-row" data-unseen={unseen || undefined} onClick={() => onPlay(doc)}>
-              <span className="recap-kind">{t(doc.kind === "day" ? "recapKindDay" : doc.kind === "week" ? "recapKindWeek" : "recapKindMonth")}</span>
-              <span className="recap-row-text"><span className="recap-row-title">{title}</span>
-                <span className="recap-row-line">{doc.line ?? fillCount(t(fallbackKey(doc)), doc)}</span></span>
-              {unseen ? <span className="recap-new">{t("recapNew")}</span> : <Icon name="chevron" />}
-            </button></li>;
-          })}
-        </ul>}
+        <div className="recap-toggle" role="tablist" aria-label={t("recapsTitle")}>
+          {RECAP_KINDS.map(({ kind, key }) => <button key={kind} type="button" role="tab" id={`recap-tab-${kind}`} aria-selected={recapKind === kind}
+            aria-controls="recap-card" tabIndex={recapKind === kind ? 0 : -1} onClick={() => setRecapKind(kind)}
+            onKeyDown={(event) => {
+              const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+              if (!step) return;
+              event.preventDefault();
+              const next = RECAP_KINDS[(RECAP_KINDS.findIndex((k) => k.kind === kind) + step + RECAP_KINDS.length) % RECAP_KINDS.length]!.kind;
+              setRecapKind(next);
+              document.getElementById(`recap-tab-${next}`)?.focus();
+            }}>{t(key)}</button>)}
+        </div>
+        <div id="recap-card" role="tabpanel" aria-labelledby={`recap-tab-${recapKind}`}>
+          {latest ? <RecapCard doc={latest} unseen={!recaps.seen.has(latest.id)} onPlay={onPlay} />
+            : <p className="todo-note">{t(recapKind === "day" ? "recapEmpty" : recapKind === "week" ? "recapEmptyWeek" : "recapEmptyMonth")}</p>}
+        </div>
       </Panel>}
 
       {hasWeek && <Panel title={t("weekChanges")}>
@@ -153,6 +160,21 @@ export function InsightsPane({ data, sources, now, memory, projects, recaps, onP
       </Panel>}
     </div>
   );
+}
+
+const RECAP_KINDS = [
+  { kind: "day", key: "recapKindDay" }, { kind: "week", key: "recapKindWeek" }, { kind: "month", key: "recapKindMonth" },
+] as const;
+
+/** One recap as a card: the period, the engine's one line, a way to watch it. */
+function RecapCard({ doc, unseen, onPlay }: { doc: RecapDoc; unseen: boolean; onPlay: (doc: RecapDoc) => void }) {
+  const { lang, t } = useLanguage();
+  const title = t(doc.kind === "day" ? "recapTitleDay" : doc.kind === "week" ? "recapTitleWeek" : "recapTitleMonth").replace("{range}", rangeText(doc, lang));
+  return <button type="button" className="recap-row recap-card" data-unseen={unseen || undefined} onClick={() => onPlay(doc)}>
+    <span className="recap-row-text"><span className="recap-row-title">{title}</span>
+      <span className="recap-row-line">{doc.line ?? fillCount(t(fallbackKey(doc)), doc)}</span></span>
+    {unseen ? <span className="recap-new">{t("recapNew")}</span> : <Icon name="chevron" />}
+  </button>;
 }
 
 /** A sample panel carries no region name of its own: the Sample inside it is the named region. */

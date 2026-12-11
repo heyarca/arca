@@ -72,20 +72,35 @@ public enum MeetingNoteExport {
                 return SharedMeetingNote.Action(text: item.text, assignee: item.assigneeName, due: due,
                     evidence: (item.evidence ?? []).map { .init(start: $0, speaker: item.assigneeName ?? "", text: nil) })
             },
-            transcript: turns.map { .init(start: $0.start, end: $0.end, speaker: $0.speakerKey ?? "참석자", text: $0.text) })
+            transcript: turns.map { .init(start: $0.start, end: $0.end, speaker: $0.speakerKey ?? "참석자", text: $0.text) },
+            durationSeconds: content.durationSeconds)
     }
 
     @MainActor
-    public static func pdf(for session: RecordingSession, calendar: Calendar = .current) -> Data? {
-        canonical(for: session, calendar: calendar).map { MeetingNotePDF.data($0) }
+    public static func pdf(for session: RecordingSession, calendar: Calendar = .current,
+                           approvedSummary: String? = nil) -> Data? {
+        guard var note = canonical(for: session, calendar: calendar) else { return nil }
+        if let approvedSummary { note.summary = approvedSummary.components(separatedBy: "\n") }
+        return MeetingNotePDF.data(note, includeTranscript: false)
     }
 
-    /// Writes the PDF to a temporary file named after the recording.
+    /// Writes a snapshot in its own directory so another export cannot overwrite it.
+    /// An approved summary edit can replace the stored summary for this delivery.
     @MainActor
-    public static func pdfFile(for session: RecordingSession, calendar: Calendar = .current) -> URL? {
-        guard let data = pdf(for: session, calendar: calendar) else { return nil }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(session.transcriptFileStem) \(L("회의록", "notes")).pdf")
-        return (try? data.write(to: url, options: .atomic)).map { url }
+    public static func pdfFile(for session: RecordingSession, calendar: Calendar = .current,
+                               approvedSummary: String? = nil) -> URL? {
+        guard let data = pdf(for: session, calendar: calendar, approvedSummary: approvedSummary),
+              !data.isEmpty else { return nil }
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = directory.appendingPathComponent("\(session.transcriptFileStem) \(L("회의록", "notes")).pdf")
+        do {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            try? manager.removeItem(at: directory)
+            return nil
+        }
     }
 }

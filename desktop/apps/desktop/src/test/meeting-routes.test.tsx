@@ -37,7 +37,7 @@ function setup(initial: MeetingModel | null = null, phase: LocalDetail["meeting"
   } satisfies LocalMeetings;
   const readProviders = vi.fn(async () => catalog);
   const view = render(<><MeetingPreferences api={api} providers={readProviders} />
-    <LocalLibrary api={api} data={fixtureData()} chrome={null} liveStage={null} query="" /></>);
+    <LocalLibrary api={api} data={fixtureData()} chrome={null} query="" /></>);
   return { api, readProviders, unmount: view.unmount, removeGateway: () => { catalog = [provider]; } };
 }
 

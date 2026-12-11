@@ -13,6 +13,8 @@ export type MemorySource = {
   channel: EventChannel;
   occurredAt: number;
   threadId: string | null;
+  /** The local meeting it was said in (its notes page), when it came from one. */
+  meetingId?: string | null;
   title: string | null;
   quote: string;
   before: string;

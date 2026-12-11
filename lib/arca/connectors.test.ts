@@ -14,10 +14,10 @@ const newReq = (path: string[], args?: Record<string, unknown>) => new Request(o
   body: args ? JSON.stringify(args) : undefined,
 });
 
-function harness({ invite, device, session }: { invite?: string; device?: string; session?: string } = {}) {
+function harness({ invite, device, session, owner = "user-b" }: { invite?: string; device?: string; session?: string; owner?: string } = {}) {
   const calls: { url: URL; init: RequestInit }[] = [];
   const handle = createConnectorHandler({
-    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null }),
+    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null, owner }),
     inviteEmail: () => invite ?? null,
     apiKey: () => "synthetic-provider-key",
     meter: async () => null,
@@ -82,4 +82,31 @@ test("the connector route does not forward arbitrary project operations or malfo
   assert.equal((await handle(newReq(["unsupported"]), ["unsupported"])).status, 404);
   assert.equal((await handle(new Request(origin + "connected_accounts/link", { method: "POST", body: "null" }), ["connected_accounts", "link"])).status, 400);
   assert.deepEqual(calls, []);
+});
+
+test("the Mac's meeting sharing can look up its own Slack DM and channels through the proxy", async () => {
+  for (const slug of ["SLACK_FIND_USER_BY_EMAIL_ADDRESS", "SLACK_LIST_CONVERSATIONS"]) {
+    const path = ["tools", "execute", slug];
+    const { handle } = harness({ device: linked });
+    // Allowed past the operation check; with no active Slack account for this caller it is the account lookup that refuses, not the route.
+    assert.equal((await handle(newReq(path, { arguments: {} }), path)).status, 404);
+    assert.deepEqual(await (await handle(newReq(path, { arguments: {} }), path)).json(), { error: "connector_account_not_found" });
+  }
+});
+
+test("a daemon started for one account is refused once its device belongs to another", async () => {
+  for (const path of [list, ["connected_accounts", "link"], execute]) {
+    const { handle, calls } = harness({ device: linked, owner: "user-b" });
+    const body = path.length === 2 ? { auth_config_id: "ac" } : path === execute ? { arguments: {} } : undefined;
+    const req = (owner?: string) => new Request(origin + path.join("/"), {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: owner ? { "x-arca-expected-owner": owner } : {},
+    });
+    const refused = await handle(req("user-a"), path);
+    assert.equal(refused.status, 403);
+    assert.deepEqual(await refused.json(), { error: "connector_owner_mismatch" });
+    assert.deepEqual(calls, []);
+    assert.equal((await handle(req("user-b"), path)).status, 200);
+    assert.equal((await handle(req(), path)).status, 200);
+  }
 });

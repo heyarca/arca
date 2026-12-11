@@ -270,47 +270,87 @@ final class ChatSession {
     }
 
     #if os(iOS)
-    func sendOnDevice(_ text: String, image: Data? = nil) {
+    func sendOnPhone(_ text: String, image: Data?, allowsCloud: Bool) -> Bool {
         guard canSend, isOnDeviceConversation, !isThinking,
-              let context = AppServices.shared.container?.mainContext else { return }
-        let korean = ArcaLanguageResolver.isKorean
-        let queued = OnDeviceChat.requiresMac(text)
+              let context = AppServices.shared.container?.mainContext else { return false }
         let history = messages.map { OnDeviceChat.Turn(isUser: $0.role == .user, text: $0.displayText) }
-        let memory = OnDeviceChat.memoryBlock(
-            facts: MemoryPrompt.knownFactsForDedup(memoryFacts()),
-            brain: BrainClient.cachedContext?.promptBlock(maxBuffer: 10, maxPages: 15) ?? "")
+        let accountID = AccountStore.currentAccountId()
+        let attemptedEnrollment = allowsCloud && !Self.modelKeys.hasKey
         var parts: [ChatMessage.Part] = image.map { [.image($0)] } ?? []
         if !text.isEmpty { parts.append(.text(text)) }
 
+        let entry = ChatLogEntry(role: "user", text: text, conversationId: conversationId, imageData: image)
+        context.insert(entry)
+        do { try context.save() }
+        catch {
+            context.delete(entry)
+            messages.append(ChatMessage(role: .assistant, parts: [.text(L("저장하지 못했어요. 다시 보내 주세요.",
+                                                                          "Couldn’t save this message. Send it again."))]))
+            return false
+        }
+
+        draftText = ""
+        messages.append(ChatMessage(role: .user, parts: parts))
+        inFlight += 1
+        Task { @MainActor in
+            defer { inFlight -= 1 }
+            let model = await PhoneChatRoute.model(allowsCloud: allowsCloud, hasModelKey: { Self.modelKeys.hasKey }) {
+                _ = await CloudModelSetup.authorize(refreshProviderGrant: false)
+            }
+            guard canSend, AccountStore.currentAccountId() == accountID else { return }
+            if model == .cloud {
+                runTurn(enrollAttempted: attemptedEnrollment) { liveID in
+                    guard self.canSend, AccountStore.currentAccountId() == accountID else { return }
+                    let networkNote = liveID.map { _ in
+                        L("인터넷 연결이 끊겨 이 iPhone에서 답해요.",
+                          "The network is unavailable, so this iPhone will answer.")
+                    }
+                    if let liveID { self.messages.removeAll { $0.id == liveID } }
+                    self.replyOnDevice(text, hasImage: image != nil, history: history, context: context,
+                                       note: networkNote ?? Self.cloudUnavailableNote)
+                }
+            } else {
+                if OnDeviceChat.requiresMac(text) {
+                    entry.roleRaw = PhoneChatStorage.queuedRole
+                    try? context.save()
+                }
+                replyOnDevice(text, hasImage: image != nil, history: history, context: context,
+                              note: allowsCloud ? Self.cloudUnavailableNote : nil)
+            }
+        }
+        return true
+    }
+
+    private static var cloudUnavailableNote: String {
+        L("Arca Cloud에 연결하지 못해 이 iPhone에서 답해요.",
+          "Arca Cloud is unavailable, so this iPhone will answer.")
+    }
+
+    private func replyOnDevice(_ text: String, hasImage: Bool, history: [OnDeviceChat.Turn],
+                               context: ModelContext, note: String?) {
+        let korean = ArcaLanguageResolver.isKorean
+        let memory = OnDeviceChat.memoryBlock(
+            facts: MemoryPrompt.knownFactsForDedup(memoryFacts()),
+            brain: BrainClient.cachedContext?.promptBlock(maxBuffer: 10, maxPages: 15) ?? "")
         let status: String?
-        if queued {
+        if OnDeviceChat.requiresMac(text) {
             status = L("이 iPhone에 작업을 저장했어요. Mac이 연결되면 Mac 대화에서 요청을 다시 보내 주세요.",
                        "I saved the task on this iPhone. Send it in a Mac chat once your Mac is connected.")
-        } else if image != nil {
-            status = L("이 iPhone에서는 사진을 읽을 수 없어요. 사진을 설명하거나 Mac에서 열어 주세요.",
+        } else if hasImage {
+            status = L("Apple Intelligence로는 사진을 볼 수 없어요. 사진을 설명하거나 Mac에서 열어 주세요.",
                        "On-device chat can’t read photos. Describe the photo or open it on your Mac.")
         } else {
             status = onDeviceChat.unavailableMessage(korean: korean)
         }
 
-        let entry = ChatLogEntry(role: queued ? PhoneChatStorage.queuedRole : "user", text: text,
-                                 conversationId: conversationId, imageData: image)
-        let receipt = status.map { ChatLogEntry(role: "assistant", text: $0, conversationId: conversationId) }
-        context.insert(entry)
-        if let receipt { context.insert(receipt) }
-        do { try context.save() }
-        catch {
-            context.delete(entry)
-            if let receipt { context.delete(receipt) }
-            messages.append(ChatMessage(role: .assistant, parts: [.text(L("저장하지 못했어요. 다시 보내 주세요.",
-                                                                              "Couldn’t save this message. Send it again."))]))
-            return
+        let withNote: (String) -> String = { reply in
+            note.map { $0 + "\n\n" + reply } ?? reply
         }
-
-        draftText = ""
-        messages.append(ChatMessage(role: .user, parts: parts))
         if let status {
-            messages.append(ChatMessage(role: .assistant, parts: [.text(status)]))
+            let reply = withNote(status)
+            context.insert(ChatLogEntry(role: "assistant", text: reply, conversationId: conversationId))
+            try? context.save()
+            messages.append(ChatMessage(role: .assistant, parts: [.text(reply)]))
             return
         }
         let id = UUID()
@@ -324,7 +364,7 @@ final class ChatSession {
                 try await onDeviceChat.stream(text, history: history, memory: memory) { snapshot in
                     reply = snapshot
                     if let index = messages.firstIndex(where: { $0.id == id }) {
-                        messages[index].parts = [.text(snapshot)]
+                        messages[index].parts = [.text(withNote(snapshot))]
                     }
                 }
             } catch LanguageModelSession.GenerationError.unsupportedLanguageOrLocale {
@@ -339,6 +379,7 @@ final class ChatSession {
             if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 reply = L("답을 받지 못했어요. 다시 보내 주세요.", "No reply came back. Send it again.")
             }
+            reply = withNote(reply)
             let entry = ChatLogEntry(role: "assistant", text: reply, conversationId: conversationId)
             context.insert(entry)
             do { try context.save() }
@@ -465,24 +506,31 @@ final class ChatSession {
         }
     }
 
-    private func runTurn(enrollAttempted: Bool = false) {
+    private static var modelKeys: (anthropic: String?, openAI: String?, hasKey: Bool) {
+        let expiredGrant = ArcaCloud.inviteToken.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantExpired($0) } ?? false
+        let anthropic = expiredGrant ? nil : ArcaCloud.anthropicKey
+        let openAI = KeychainStore.get(.openAI)
+        return (anthropic, openAI, anthropic?.isEmpty == false || openAI?.isEmpty == false)
+    }
+
+    private func runTurn(enrollAttempted: Bool = false, onPhoneFallback: ((UUID?) -> Void)? = nil) {
         guard canSend else { return }
-        let invite = ArcaCloud.inviteToken
-        let expiredGrant = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantExpired($0) } ?? false
-        let renewalDue = invite.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantNeedsRenewal($0) } ?? false
-        let anthropicKey = expiredGrant ? nil : ArcaCloud.anthropicKey
-        let openAIKey = KeychainStore.get(.openAI)
-        let hasModelKey = anthropicKey?.isEmpty == false || openAIKey?.isEmpty == false
+        let (anthropicKey, openAIKey, hasModelKey) = Self.modelKeys
+        let renewalDue = ArcaCloud.inviteToken.map { ArcaCloud.isFreeTier && ArcaCloud.freeGrantNeedsRenewal($0) } ?? false
         if !enrollAttempted, CloudModelSetup.isAuthorized, !hasModelKey || renewalDue {
             inFlight += 1
             Task { @MainActor in
                 _ = await ArcaCloud.enrollIfNeeded()
                 inFlight -= 1
-                runTurn(enrollAttempted: true)
+                runTurn(enrollAttempted: true, onPhoneFallback: onPhoneFallback)
             }
             return
         }
         guard hasModelKey else {
+            if let onPhoneFallback {
+                onPhoneFallback(nil)
+                return
+            }
             appendAssistant(L("대화하려면 설정의 AI 계정에서 Arca Cloud를 설정하거나 API 키를 추가해 주세요. 녹음과 기기 받아쓰기는 계속 쓸 수 있어요.",
                               "To chat, set up Arca Cloud or add an API key in Settings under AI account. Recording and on-device transcription still work."))
             return
@@ -531,6 +579,11 @@ final class ChatSession {
                             // The user asked Claude; when the fallback also dies,
                             // the Claude failure is the one worth reading.
                             DebugTrace.log("chat: openai fallback failed — \(fallbackError)")
+                            #if os(iOS)
+                            if onPhoneFallback != nil, PhoneChatRoute.canFallBack(after: fallbackError) {
+                                throw fallbackError
+                            }
+                            #endif
                             throw error
                         }
                     }
@@ -562,6 +615,13 @@ final class ChatSession {
                     await logMeal(meal)
                 }
             } catch {
+                #if os(iOS)
+                if let onPhoneFallback, PhoneChatRoute.canFallBack(after: error) {
+                    onPhoneFallback(liveID)
+                    inFlight -= 1
+                    return
+                }
+                #endif
                 finalizeLive(id: liveID, text: UserFacingError.message(for: error))
             }
             inFlight -= 1
@@ -765,11 +825,11 @@ enum CloudModelSetup {
 
     static var isAuthorized: Bool { AccountDefaults.bool(key) == true }
 
-    static func authorize() async -> Bool {
-        guard !SidebarFixtureMode.isActive,
-              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
-        guard await ArcaCloud.enrollIfNeeded(refreshProviderGrant: true),
-              AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { return false }
+    static func authorize(refreshProviderGrant: Bool = true) async -> Bool {
+        let accountID = AccountStore.currentAccountId()
+        guard !SidebarFixtureMode.isActive, accountID == ArcaVoiceApp.activeAccountId else { return false }
+        guard await ArcaCloud.enrollIfNeeded(refreshProviderGrant: refreshProviderGrant),
+              AccountStore.currentAccountId() == accountID, ArcaVoiceApp.activeAccountId == accountID else { return false }
         AccountDefaults.set(true, for: key)
         PassRetryScheduler.shared.keysChanged()
         return true

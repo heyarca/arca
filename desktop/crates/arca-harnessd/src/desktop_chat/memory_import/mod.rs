@@ -422,6 +422,7 @@ fn prompt(
             .entries
             .iter()
             .filter(|e| e.entity.kind == kind && e.entity.id != memory.owner)
+            .filter(|e| !brain::is_placeholder_person(&e.entity))
             .map(|e| e.entity.display_name.clone())
             .take(200)
             .collect::<Vec<_>>()
@@ -435,9 +436,10 @@ fn prompt(
         .collect();
     Ok(format!(
         r#"You keep Arca's memory for the user. Below is {what} from the user's own files, titled "{title}". Reply with one JSON object only, no prose and no code fence:
-{{"people":[{{"name":"","org":null,"role":null}}],"projects":[{{"name":"","people":[]}}],"promises":[{{"from":"me","to":"","action":"","due":null,"quote":""}}],"decisions":[{{"key":"","text":"","why":null,"decidedBy":null,"project":null,"quote":""}}]}}
+{schema}
 Rules:
 - "me" is the user. Never list the user or an AI assistant as a person.
+{people_rules}
 - Record only real, named people and projects the document is about, and only what it states as fact. Skip generic advice, tutorials, code, and rules written for an AI assistant ("always answer in Korean" is not a person or a decision).
 - promises: something one side said they will do for the other that is still open. "from" owes it, "to" is owed it; one of them is "me". "due" is YYYY-MM-DD or null.
 - decisions: something the user says was decided. "text" is one sentence in first person plural in the document's language: Korean "우리는 …하기로 했다.", English "We decided to …". "key" is a short kebab-case topic; reuse a known key when it changes an earlier decision. "project" names its project, or null.
@@ -450,6 +452,8 @@ Known decisions: {keys}
 {body}
 DOCUMENT>>>"#,
         what = source_label(source),
+        schema = brain::EXTRACTION_SCHEMA,
+        people_rules = brain::EXTRACTION_PEOPLE_RULES,
         people = json!(names(EntityKind::Person)),
         projects = json!(names(EntityKind::Project)),
         keys = Value::Array(keys),

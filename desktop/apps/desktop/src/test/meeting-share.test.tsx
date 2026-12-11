@@ -19,7 +19,6 @@ function api(state: ShareState, approve: MeetingSharing["approve"] = vi.fn()): M
     state: vi.fn().mockResolvedValue(state), approve,
     settings: vi.fn(), setSettings: vi.fn(),
     slack: vi.fn().mockResolvedValue({ connected: false, me: null, channels: [] }),
-    adopt: vi.fn(),
   };
 }
 const delivery = (to: string, fields: Partial<SharedNotes["emails"][number]> = {}) =>
@@ -171,4 +170,187 @@ it("shows a send claimed by another device and offers no second send", async () 
   render(<MeetingShareCard api={sharing} meeting={meeting} />);
   expect(await screen.findByText("Already sent from another device.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});
+
+it("connects Gmail from an unconnected card: the daemon starts it, the browser opens its page, and coming back reads the card again", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+  const connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+  sharing.connect = connect;
+  const openLink = vi.fn().mockResolvedValue(undefined);
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={openLink} />);
+  expect(await screen.findByText(labels.meetingShareConnect)).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" })); });
+  expect(connect).toHaveBeenCalledWith("GMAIL");
+  expect(openLink).toHaveBeenCalledWith("https://connect.example/gmail");
+  expect(screen.getByText("Finish connecting in your browser, then come back here.")).toBeTruthy();
+  expect(sharing.state).toHaveBeenCalledTimes(1);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+});
+
+it("shows an inline error with Retry when connecting could not start, and never opens Settings", async () => {
+  const opened = vi.fn();
+  window.addEventListener("arca:provider-settings", opened);
+  const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+  sharing.connect = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue({ url: "https://connect.example/slack" });
+  const openLink = vi.fn().mockResolvedValue(undefined);
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={openLink} />);
+  const slackButton = await screen.findByRole("button", { name: "Connect Slack" });
+  await act(async () => { fireEvent.click(slackButton); });
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't start connecting");
+  expect(screen.queryByText("Finish connecting in your browser, then come back here.")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
+  expect(sharing.connect).toHaveBeenCalledTimes(2);
+  expect(openLink).toHaveBeenCalledWith("https://connect.example/slack");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(opened).not.toHaveBeenCalled();
+  window.removeEventListener("arca:provider-settings", opened);
+});
+
+it("keeps waiting after connecting Gmail until Gmail itself is connected, even if Slack already is", async () => {
+  const sharing = api({ ...fresh, gmail: false, slack: true });
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const connectButton = await screen.findByRole("button", { name: "Connect" });
+  await act(async () => { fireEvent.click(connectButton); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  // Slack was already connected; the card still reads again on each focus until Gmail shows up.
+  expect(sharing.state).toHaveBeenCalledTimes(3);
+});
+
+it("keeps a recipient the person removed when the card is read again after connecting Slack, and adds only what is new", async () => {
+  const state = { ...fresh, gmail: true, slack: false };
+  const sharing = api(state);
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+  sharing.state = vi.fn<MeetingSharing["state"]>()
+    .mockResolvedValueOnce(state)
+    .mockResolvedValue({ ...state, slack: true, slackChannel: "U0SELF", recipients: [...state.recipients, "new@example.com"] });
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: "U0SELF", channels: [] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const remove = await screen.findByRole("button", { name: labels.meetingShareRemove.replace("{email}", "guest@example.com") });
+  fireEvent.click(remove);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect" })); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sharing.state).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("guest@example.com")).toBeNull();
+  expect(screen.getByText("owner@example.com")).toBeTruthy();
+  expect(screen.getByText("new@example.com")).toBeTruthy();
+});
+
+it("shows the inline error, not Settings, when the shell cannot start a connection itself", async () => {
+  const opened = vi.fn();
+  window.addEventListener("arca:provider-settings", opened);
+  render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [] })} meeting={meeting} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Couldn't start connecting");
+  expect(opened).not.toHaveBeenCalled();
+  window.removeEventListener("arca:provider-settings", opened);
+});
+
+it("reads the card again on its own while connecting, so a link that turns active a moment later shows up without refocusing", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const sharing = api({ ...fresh, gmail: false, slack: false, recipients: [] });
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>()
+      .mockResolvedValueOnce({ ...fresh, gmail: false, slack: false, recipients: [] })
+      .mockResolvedValueOnce({ ...fresh, gmail: false, slack: false, recipients: [] })
+      .mockResolvedValue({ ...fresh, gmail: true, slack: false });
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const connectGmail = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(connectGmail); });
+    expect(screen.getByRole("status").textContent).toContain("Finish connecting");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(sharing.state).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText("Finish connecting in your browser, then come back here.")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("asks a signed-out Mac user to sign in instead of offering Connect buttons that cannot work", async () => {
+  render(<MeetingShareCard api={api({ ...fresh, gmail: false, slack: false, recipients: [], canConnect: false } as never)} meeting={meeting} />);
+  expect(await screen.findByText("Sign in to Arca to connect Gmail or Slack here.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connect Slack" })).toBeNull();
+});
+
+it.each(["gmail", "slack"])("offers no Connect for the other app to a signed-out Mac user with only %s linked", async (active) => {
+  render(<MeetingShareCard api={api({ ...fresh, canConnect: false, gmail: active === "gmail", slack: active === "slack" } as never)} meeting={meeting} openLink={vi.fn()} />);
+  await screen.findByRole("heading", { name: labels.meetingShareTitle });
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+});
+
+it("drops an older read that lands after a newer one, so a finished connection is not undone", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    let old!: (s: ShareState) => void;
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockReturnValueOnce(new Promise((resolve) => { old = resolve; })).mockResolvedValue(fresh);
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const button = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(button); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByLabelText(labels.meetingShareSummary)).toBeTruthy();
+    await act(async () => { old(off); });
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+    expect(screen.getByLabelText(labels.meetingShareSummary)).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});
+
+it("shows the connection when each read takes longer than the 3-second poll", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/gmail" });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(fresh), 4000)));
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const button = await screen.findByRole("button", { name: "Connect Gmail" });
+    await act(async () => { fireEvent.click(button); });
+    for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the sent receipt when a read started before the approval lands after it", async () => {
+  const sharing = api(fresh, vi.fn<MeetingSharing["approve"]>().mockResolvedValue({
+    approvedAt: 1, subject: "Juniper", summary: "Sent", slack: null, emails: [delivery("owner@example.com", { sentAt: 2 })],
+  }));
+  sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+  let finish!: (s: ShareState) => void;
+  sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(fresh)
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+  const connect = await screen.findByRole("button", { name: "Connect" });
+  await act(async () => { fireEvent.click(connect); });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.meetingShareApprove })); });
+  expect(screen.getByText(/^Sent to 1/)).toBeTruthy();
+  await act(async () => { finish({ ...fresh, slack: true }); });
+  expect(screen.getByText(/^Sent to 1/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.meetingShareApprove })).toBeNull();
+});
+
+it("loads Slack channels once Slack shows up, even if the next read fails", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const off = { ...fresh, gmail: false, slack: false, recipients: [] };
+    const sharing = api(off);
+    sharing.connect = vi.fn().mockResolvedValue({ url: "https://connect.example/slack" });
+    sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: "SELF", channels: [] });
+    sharing.state = vi.fn<MeetingSharing["state"]>().mockResolvedValueOnce(off)
+      .mockResolvedValueOnce({ ...off, slack: true, slackChannel: "SELF" })
+      .mockRejectedValue(new Error("offline"));
+    render(<MeetingShareCard api={sharing} meeting={meeting} openLink={vi.fn().mockResolvedValue(undefined)} />);
+    const connect = await screen.findByRole("button", { name: "Connect Slack" });
+    await act(async () => { fireEvent.click(connect); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(sharing.slack).toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });

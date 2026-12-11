@@ -48,10 +48,11 @@ enum ArcaManual {
     watch. The watch also shows open to-dos and today's condition.
 
     Where things are (iPhone)
-    - Tabs: 홈, 채팅, 할 일, 메모리, 라이브러리.
-    - Settings: 라이브러리 tab › gear (top right). Settings has 이름, 언어, Google 계정, AI 계정, \
-    연결된 앱 (Gmail, Google Calendar, Google Drive, Slack, Notion, GitHub, Linear, Todoist), \
-    저장 공간, 고급 설정 (transcription language, autonomy, summary email, daily digest, vitals).
+    - Settings: open the chat drawer (≡), then tap your profile at the bottom.
+    - Google Calendar: open 연결 › 연결된 앱 › Google Calendar, or go to 설정 › 연결된 앱. \
+    In a meeting, 참가자 › 캘린더에서 참석자 불러오기 offers Google Calendar 연결하기 if needed.
+    - Original recording: open the meeting and tap 더 보기 (⋯) › 녹음 파일 공유. \
+    The option appears when the recording file is on this iPhone.
     - AI 계정 (Settings › AI 계정): connect ChatGPT, or tap "API 키로 연결할게요" to paste a Claude \
     API key (kept only in this device's Keychain). Transcription is ARCA's and free; no key needed.
     - Microphone and speech-recognition permission: iPhone Settings › ARCA.

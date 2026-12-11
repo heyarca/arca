@@ -14,6 +14,7 @@ import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
 import type { StringKey } from "../../strings/catalog";
 import { errorKey, runStateKey } from "../../components/runs/labels";
+import type { MeetingRunTarget } from "../../data/meetingHandoff";
 import { NewRunForm } from "./NewRunForm";
 import { deriveTaskTitle } from "../../data/taskTitle";
 import { RunDetail } from "./RunDetail";
@@ -65,7 +66,9 @@ const pillActionKey: Record<RunState, StringKey> = {
   stopped: "actionsUi.viewDetails",
 };
 
-export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }: {
+export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise, meetingTarget, onTargetTaken }: {
+  meetingTarget?: MeetingRunTarget | null;
+  onTargetTaken?: () => void;
   harness?: HarnessData;
   desktop: Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
   onOpenPromise?: (id: string) => void;
@@ -73,10 +76,13 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   const { lang, t } = useLanguage();
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
   const [error, setError] = useState<ErrorBody | null>(null);
-  const [segment, setSegment] = useState<SegmentId>("needsYou");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
-  const [handoff, setHandoff] = useState("");
+  const [chosenSegment, setSegment] = useState<SegmentId>("needsYou");
+  const [selectedId, setSelectedId] = useState<string | null>(meetingTarget?.kind === "run" ? meetingTarget.runId : null);
+  const [linkedRun, setLinkedRun] = useState(meetingTarget?.kind === "run" ? meetingTarget.runId : null);
+  const [formOpen, setFormOpen] = useState(meetingTarget?.kind === "draft");
+  const [handoff, setHandoff] = useState(meetingTarget?.kind === "draft" ? meetingTarget.text : "");
+  const [promiseKey, setPromiseKey] = useState(meetingTarget?.kind === "draft" ? meetingTarget.promiseKey : undefined);
+  useEffect(() => { onTargetTaken?.(); }, [onTargetTaken]);
   const [handoffNonce, setHandoffNonce] = useState(0);
   const [handoffDraft, setHandoffDraft] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -91,9 +97,18 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
     return () => { current = false; };
   }, [harness, attempt]);
 
-  // Choosing New run (or backing out of a run) pins the form open so the
-  // automatic first-card selection cannot pull the pane away from it.
+  function leaveMeeting() {
+    setLinkedRun(null);
+    setPromiseKey(undefined);
+    setHandoff("");
+  }
+
+  // Returning from a run starts a fresh form. Clicking New run again keeps an unsent ordinary draft.
   function openForm() {
+    if (promiseKey || !formOpen) {
+      leaveMeeting();
+      setHandoffNonce((value) => value + 1);
+    }
     setSelectedId(null);
     setFormOpen(true);
   }
@@ -103,6 +118,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   function handOff() {
     const text = handoffDraft.trim();
     if (!text) return;
+    leaveMeeting();
     setHandoff(text);
     setHandoffNonce((value) => value + 1);
     setSelectedId(null);
@@ -111,7 +127,9 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   }
 
   function createRun(run: RunSummary, text: string) {
-    setRuns((current) => [{ run, title: text }, ...(current ?? [])]);
+    if (promiseKey) localStorage.setItem(promiseKey, run.runId);
+    leaveMeeting();
+    setRuns((current) => [{ run, title: text }, ...(current ?? []).filter(row => row.run.runId !== run.runId)]);
     // A just-created run is in flight, so select the segment that shows it.
     setSegment("running");
     setSelectedId(run.runId);
@@ -141,6 +159,8 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
 
   const memory = onOpenPromise && hasMemory(desktop) ? desktop : null;
   const { index, failed: memoryFailed } = useMemoryIndex(memory);
+  const linkedState = linkedRun && runs?.find(row => row.run.runId === linkedRun)?.run.state;
+  const segment = (linkedState && segmentIds.find(id => segmentStates[id].includes(linkedState))) || chosenSegment;
   const now = new Date();
   const promises = index ? openOwnerPromises(index, now) : [];
   const showSample = onOpenPromise && (!memory || (index && !index.entries.length && !index.promises.length
@@ -169,7 +189,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
     <div className="swift-segments" role="group" aria-label={t("actionsUi.segmentGroup")}>
       {segmentIds.map((id) => (
         <button key={id} type="button" className="swift-segment"
-          aria-pressed={segment === id || undefined} onClick={() => { setSegment(id); setSelectedId(null); setFormOpen(false); }}>
+          aria-pressed={segment === id || undefined} onClick={() => { leaveMeeting(); setSegment(id); setSelectedId(null); setFormOpen(false); }}>
           {t(segmentLabelKey[id])}
         </button>
       ))}
@@ -191,7 +211,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   if (runs === null) {
     return (
       <div className="swift-actions">
-        <div className="actions-split" data-detail="false">
+        <div className="actions-split" data-detail={formOpen || !!linkedRun}>
           <section className="split-list">
             <div className="swift-heading"><h2>{heading}</h2></div>
             {pane}
@@ -221,13 +241,13 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
   // to the first visible card unless the New run form was chosen explicitly.
   const selectedSticky = selected !== undefined && segment !== "done"
     && watchedStates.includes(selected.run.state);
-  const activeRunId = selected !== undefined && (selectedVisible || selectedSticky)
+  const activeRunId = linkedRun ?? (selected !== undefined && (selectedVisible || selectedSticky)
     ? selected.run.runId
-    : formOpen ? null : visible[0]?.run.runId ?? null;
+    : formOpen ? null : visible[0]?.run.runId ?? null);
 
   return (
     <div className="swift-actions">
-      <div className="actions-split" data-detail={activeRunId !== null}>
+      <div className="actions-split" data-detail={activeRunId !== null || formOpen}>
         <section className="split-list">
           <div className="swift-heading">
             <h2>{heading}</h2>
@@ -248,7 +268,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
                 <li key={run.runId}>
                   <button type="button" className="swift-run-card"
                     aria-current={activeRunId === run.runId || undefined}
-                    onClick={() => { setSelectedId(run.runId); setFormOpen(false); }}>
+                    onClick={() => { leaveMeeting(); setSelectedId(run.runId); setFormOpen(false); }}>
                     <span className="swift-caption">
                       <SwiftGlyph name={cardGlyph[run.state]} />
                       <span className="swift-caption-label">{deriveTaskTitle(title) ?? t("untitledRun")}</span>
@@ -271,7 +291,7 @@ export function Actions({ harness = nativeHarnessData, desktop, onOpenPromise }:
             <RunDetail key={activeRunId} data={harness} desktop={desktop} runId={activeRunId}
               onBack={openForm} onRunChange={handleRunChange} />
           ) : formOpen || runs.length === 0 ? (
-            <NewRunForm key={handoffNonce} data={harness} initialDraft={handoff} onCreated={createRun} />
+            <NewRunForm key={handoffNonce} data={harness} promiseKey={promiseKey} initialDraft={handoff} onCreated={createRun} />
           ) : (
             <div className="swift-empty-detail">
               <header className="swift-detail-head">

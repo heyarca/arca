@@ -34,7 +34,7 @@ function mount(m: LocalMeeting = meeting, other: LocalMeeting = blank, actions =
   const conversation = { read: vi.fn<NonNullable<LocalMeetings["conversation"]>["read"]>().mockResolvedValue({ turns: [] }), ask: vi.fn() };
   const api = { library, detail, recordingText, saveTranscript: save, deleteRecording: remove, list: vi.fn(), import: vi.fn(), retry: vi.fn(),
     automatic: vi.fn(), setAutomatic: vi.fn(), ...(actions && { resummarize, conversation }) } satisfies LocalMeetings;
-  render(<LocalLibrary api={api} data={{ copyMarkdownCode: copy, openMarkdownLink: vi.fn(), shareText: actions ? shareText : undefined }} chrome={null} liveStage={null} query="" />);
+  render(<LocalLibrary api={api} data={{ copyMarkdownCode: copy, openMarkdownLink: vi.fn(), shareText: actions ? shareText : undefined }} chrome={null} query="" />);
   return { copy, save, remove, recordingText, shareText, resummarize, conversation };
 }
 

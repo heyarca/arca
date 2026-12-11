@@ -29,6 +29,9 @@ struct SessionDetailView: View {
     @State private var calendarEvent: CalendarEventInfo?
     @State private var calendarIsLoading = false
     @State private var calendarError: String?
+    @State private var calendarNeedsConnection = false
+    @State private var showingCalendarConnections = false
+    @State private var calendarHub = ConnectorHub()
     #endif
     @State private var showingEmailSheet = false
     @State private var showingMeetingChat = false
@@ -690,7 +693,8 @@ struct SessionDetailView: View {
                         isFetching: calendarIsLoading,
                         calendarError: calendarError,
                         suggestedEvent: calendarEvent,
-                        onFetchCalendar: { Task { await loadCalendarAttendees() } }
+                        onFetchCalendar: { Task { await loadCalendarAttendees() } },
+                        onConnectCalendar: calendarNeedsConnection ? { showingCalendarConnections = true } : nil
                     )
                     #if DEBUG && targetEnvironment(simulator)
                     .id("preview-participants")
@@ -742,6 +746,11 @@ struct SessionDetailView: View {
                         Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
                     .disabled(session.segments.isEmpty)
+                    if let audioURL = shareableAudioURL {
+                        ShareLink(item: audioURL) {
+                            Label(L("녹음 파일 공유", "Share recording file"), systemImage: "waveform")
+                        }
+                    }
                     if let files = exportCache.files(for: session), !session.segments.isEmpty {
                         ShareLink(item: files.markdown) {
                             Label(L("마크다운으로 내보내기 (.md)", "Export as Markdown (.md)"), systemImage: "doc.richtext")
@@ -768,6 +777,11 @@ struct SessionDetailView: View {
         .task(id: session.id) {
             guard !SidebarFixtureMode.isActive, ComposioCalendarReader.fromArcaConfig() != nil else { return }
             await loadCalendarAttendees()
+        }
+        .sheet(isPresented: $showingCalendarConnections, onDismiss: {
+            Task { await loadCalendarAttendees() }
+        }) {
+            ProfileConnectionsSheet()
         }
         .sheet(item: $draftToReview) { reference in
             SessionDraftReview(taskID: reference.id) { draftToReview = nil }
@@ -811,17 +825,47 @@ struct SessionDetailView: View {
         }
     }
 
+    private var shareableAudioURL: URL? {
+        let files = playback.files(for: audioSource) ?? []
+        for channel in [CaptureChannel.mixed, .microphone, .systemAudio] {
+            if let file = files.first(where: {
+                $0.asset.channel == channel && FileManager.default.fileExists(atPath: $0.url.path)
+            }) {
+                return file.url
+            }
+        }
+        return nil
+    }
+
     private func loadCalendarAttendees() async {
         guard !calendarIsLoading else { return }
         calendarEvent = nil
         calendarError = nil
-        guard let reader = ComposioCalendarReader.fromArcaConfig() else {
-            calendarError = L("커넥터에서 Google Calendar를 연결해 주세요.",
-                              "Connect Google Calendar in Connectors.")
-            return
-        }
+        calendarNeedsConnection = false
         calendarIsLoading = true
         defer { calendarIsLoading = false }
+
+        var reader = ComposioCalendarReader.fromArcaConfig()
+        if reader == nil, calendarHub.isConfigured {
+            let accountID = AccountStore.currentAccountId()
+            await calendarHub.refresh(includingIdentities: false)
+            guard !Task.isCancelled, AccountStore.currentAccountId() == accountID else { return }
+            if calendarHub.lastError != nil {
+                calendarError = L("캘린더 연결을 확인하지 못했어요. 다시 시도해 주세요.",
+                                  "Couldn’t check the calendar connection. Try again.")
+                return
+            }
+            if let account = calendarHub.accounts["GOOGLECALENDAR"], let key = ArcaCloud.composioKey {
+                reader = ComposioCalendarReader(apiKey: key,
+                    userId: ArcaCloud.composioUserId ?? ArcaConfig.composioUserId(), connectedAccountId: account)
+            }
+        }
+        guard let reader else {
+            calendarNeedsConnection = true
+            calendarError = L("설정의 연결된 앱에서 Google Calendar를 연결해 주세요.",
+                              "Connect Google Calendar under Connected apps in Settings.")
+            return
+        }
         let start = session.createdAt
         let end = start.addingTimeInterval(max(session.duration, 60))
         do {
@@ -837,7 +881,10 @@ struct SessionDetailView: View {
                                   "Couldn't identify attendees from a single overlapping event.")
             }
         } catch {
-            if !Task.isCancelled { calendarError = error.localizedDescription }
+            if !Task.isCancelled {
+                calendarError = L("캘린더 참석자를 불러오지 못했어요. 다시 시도해 주세요.",
+                                  "Couldn’t load calendar attendees. Try again.")
+            }
         }
     }
 
@@ -1682,6 +1729,8 @@ private struct EmailMinutesSheet: View {
     private let options: [EmailRecipientOption]
     #if os(iOS)
     @State private var showingContactPicker = false
+    @State private var showingGmailConnections = false
+    @State private var gmailNeedsConnection = false
     @State private var contactEmails: [String] = []
     @State private var contactPhones: [String] = []
     private let calendarIsLoading: Bool
@@ -1970,6 +2019,11 @@ private struct EmailMinutesSheet: View {
                         .foregroundStyle(.orange)
                 }
 
+                if gmailNeedsConnection {
+                    Button(L("Gmail 연결하기", "Connect Gmail")) { showingGmailConnections = true }
+                        .foregroundStyle(ArcaTheme.link)
+                }
+
                 HStack {
                     Spacer()
                     Button(L("취소", "Cancel")) { dismiss() }
@@ -1989,6 +2043,9 @@ private struct EmailMinutesSheet: View {
                 }
             }
             .padding()
+        }
+        .sheet(isPresented: $showingGmailConnections) {
+            ProfileConnectionsSheet()
         }
         .sheet(isPresented: $showingContactPicker) {
             MeetingContactPicker(onPick: { contact in
@@ -2016,21 +2073,41 @@ private struct EmailMinutesSheet: View {
     private func send() {
         errorMessage = nil
         results = []
+        #if os(iOS)
+        gmailNeedsConnection = false
+        #endif
         isSending = true
         let targetRecipients = recipients
         Task { @MainActor in
             let outcome = await MeetingShareSend.approve(
                 session: session, notes: notes, recipients: targetRecipients, slackChannel: nil, context: modelContext)
             isSending = false
-            errorMessage = outcome.alreadySent
-                ? L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once.")
-                : outcome.blocked ?? outcome.saveError
+            let gmailMissing = ComposioEmailSender.EmailError.gmailNotConnected.localizedDescription
+            let needsGmail = outcome.blocked == gmailMissing || outcome.failed.contains { $0.error == gmailMissing }
+            #if os(iOS)
+            gmailNeedsConnection = needsGmail
+            #endif
+            if outcome.alreadySent {
+                errorMessage = L("이미 보낸 회의록이에요. 한 회의는 한 번만 보내요.", "These notes were already sent. Each meeting goes out once.")
+            } else if needsGmail {
+                errorMessage = gmailMissing
+            } else if outcome.saveError != nil {
+                errorMessage = L("보낸 기록을 저장하지 못했어요. 다시 보내기 전에 받은편지함을 확인해 주세요.",
+                                 "Couldn’t save the send status. Check the inbox before sending again.")
+            } else if outcome.blocked != nil {
+                errorMessage = L("메일을 보내지 못했어요. 받는 사람과 연결 상태를 확인해 주세요.",
+                                 "Couldn’t send the email. Check the recipients and your connection.")
+            }
             results = outcome.receipts.map { receipt in
-                EmailSendResult(
-                    recipient: receipt.target, success: receipt.ok,
-                    errorDescription: receipt.state == .unknown
-                        ? L("갔는지 확인이 필요해요. 받은편지함을 먼저 확인해 주세요.", "Couldn't confirm it arrived. Check the inbox first.")
-                        : receipt.error)
+                let message: String?
+                if receipt.ok || receipt.error == gmailMissing {
+                    message = nil
+                } else if receipt.state == .unknown {
+                    message = L("받은편지함에서 메일이 갔는지 확인해 주세요.", "Check the inbox to see whether it arrived.")
+                } else {
+                    message = L("보내지 못했어요. 다시 시도해 주세요.", "Couldn’t send. Try again.")
+                }
+                return EmailSendResult(recipient: receipt.target, success: receipt.ok, errorDescription: message)
             }
         }
     }
