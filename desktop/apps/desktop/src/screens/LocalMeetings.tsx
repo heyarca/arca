@@ -112,7 +112,7 @@ function MeetingGatewaySetting({ read, save, onChange }: {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const address = origin ?? (current?.custom ? current.origin : "");
+  const address = origin ?? (current?.custom ? current.origin ?? "" : "");
 
   async function submit(update: MeetingGatewayUpdate) {
     setBusy(true); setFailed(false);
@@ -144,7 +144,9 @@ function MeetingGatewaySetting({ read, save, onChange }: {
       {current?.custom && <button className="button" type="button" disabled={busy}
         onClick={() => void submit({ origin: null })}>{t("meetingGatewayUseThisMac")}</button>}
     </div>
-    {current && <small role="status">{t("meetingGatewayCurrent").replace("{origin}", current.origin)}</small>}
+    {current && <small role={current.origin ? "status" : "alert"}>
+      {current.origin ? t("meetingGatewayCurrent").replace("{origin}", current.origin) : t("meetingGatewayUnreadable")}
+    </small>}
     {settings.error && <small role="alert">{t("meetingLoadError")}</small>}
     {failed && <small role="alert">{t("meetingGatewaySaveFailed")}</small>}
   </form>;

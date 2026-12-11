@@ -86,8 +86,9 @@ export type SpeakerSplit =
   | { status: "noVoices" | "namesConflict" };
 
 export type MeetingModel = { provider: string; model: string; allowMetered?: true };
-/** The AI Gateway that manual meeting notes use. Its access token is write-only. */
-export type MeetingGateway = { origin: string; custom: boolean; hasToken: boolean };
+/** The AI Gateway that manual meeting notes use. Its access token is write-only. `origin` is
+ *  null when the saved setting cannot be read; saving a new one replaces it. */
+export type MeetingGateway = { origin: string | null; custom: boolean; hasToken: boolean };
 /** `origin: null` returns to this Mac's gateway; `token: ""` removes the saved token. */
 export type MeetingGatewayUpdate = { origin: string | null; token?: string };
 export type MeetingNotesRequest = { expectedRevision: string; expectedNoteModel: MeetingModel | null };

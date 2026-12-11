@@ -8,7 +8,7 @@ Arca offers a gateway model only when the engine reports that exact available mo
 
 ## A gateway on another computer
 
-By default meeting notes use the gateway on this Mac, `http://127.0.0.1:8787`. To use a gateway that runs on another computer, enter its address in **Settings > Recording & notes > AI Gateway address**, for example `http://studio.local:8787` or a Tailscale address. Enter the gateway's access token as well. Arca keeps the token in the macOS Keychain and sends it only in the `x-ai-gateway-token` header to that address; Settings never shows it again.
+By default meeting notes use the gateway on this Mac, `http://127.0.0.1:8787`. To use a gateway that runs on another computer, enter its address in **Settings > Recording & notes > AI Gateway address**, for example `http://studio.local:8787` or a Tailscale address. Enter the gateway's access token as well. Arca keeps the token in the macOS Keychain under this profile and that address, and sends it only in the `x-ai-gateway-token` header to that address; Settings never shows it again.
 
 On the gateway computer, ai-gateway refuses a non-loopback bind unless `AI_GATEWAY_ALLOW_NON_LOCAL_BIND=true` and a non-empty `AI_GATEWAY_GATEWAY_TOKEN` are set. Bind it to the address the other Mac can reach, and prefer a private network such as Tailscale over an open LAN: the address field accepts `http://`, so the transcript and token are not encrypted unless the address uses `https://` or the network encrypts it.
 

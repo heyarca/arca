@@ -1059,9 +1059,16 @@ async fn providers(
     State(s): State<App>,
     axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
 ) -> Result<Json<Value>> {
-    let origin = meetings::gateway_origin(&s.state)?;
+    // Meeting notes exist on macOS only. A setting that cannot be read marks no meeting route
+    // and never blocks the chat catalog; the meeting settings report it.
+    #[cfg(target_os = "macos")]
+    let origin = meetings::gateway_origin(&s.state).ok();
+    #[cfg(not(target_os = "macos"))]
+    let origin: Option<String> = None;
     let marked = |mut value: Value| {
-        mark_meeting_gateway(&mut value, &origin);
+        if let Some(origin) = &origin {
+            mark_meeting_gateway(&mut value, origin);
+        }
         Json(value)
     };
     if query.background {

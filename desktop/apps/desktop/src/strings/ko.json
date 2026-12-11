@@ -24,6 +24,7 @@
   "meetingGatewayUseThisMac": "이 Mac의 게이트웨이 사용",
   "meetingGatewayTokenRemove": "토큰 삭제",
   "meetingGatewayCurrent": "회의록은 {origin} 게이트웨이를 사용해요.",
+  "meetingGatewayUnreadable": "저장된 게이트웨이 설정을 읽을 수 없어 회의록이 게이트웨이를 사용하지 않아요. 주소를 저장하거나 이 Mac의 게이트웨이를 사용해 주세요.",
   "meetingGatewaySaveFailed": "게이트웨이를 저장하지 못했어요. 주소를 확인하고 다시 시도해 주세요.",
   "questionOther": "직접 입력",
   "questionSend": "답변 보내기",

@@ -4,78 +4,81 @@
 use super::*;
 
 const FILE: &str = "gateway.json";
-#[cfg(target_os = "macos")]
 const TOKEN_SERVICE: &str = "com.thezone.arca.harnessd.meeting-gateway";
 
-/// The gateway access token, one per owner. A missing token is not an error.
+/// The gateway access token. One Keychain item per profile directory and gateway origin, so a
+/// token is only ever sent to the gateway it was entered for, from the profile that entered it.
 pub(super) trait TokenStore: Send + Sync {
-    fn get(&self, owner: &str) -> std::result::Result<Option<String>, ()>;
-    fn set(&self, owner: &str, token: &str) -> std::result::Result<(), ()>;
-    fn delete(&self, owner: &str) -> std::result::Result<(), ()>;
+    fn get(&self, account: &str) -> std::result::Result<Option<String>, ()>;
+    fn set(&self, account: &str, token: &str) -> std::result::Result<(), ()>;
+    fn delete(&self, account: &str) -> std::result::Result<(), ()>;
 }
 
-#[cfg(target_os = "macos")]
+/// The Keychain account for a token: this profile's meetings folder and the gateway origin.
+fn account(meetings_dir: &FsPath, origin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let scope = Sha256::digest(meetings_dir.as_os_str().as_encoded_bytes());
+    format!("{scope:x} {origin}")
+}
+
 struct Keychain;
 
-#[cfg(target_os = "macos")]
 impl TokenStore for Keychain {
-    fn get(&self, owner: &str) -> std::result::Result<Option<String>, ()> {
-        match keyring::Entry::new(TOKEN_SERVICE, owner).and_then(|e| e.get_password()) {
+    fn get(&self, account: &str) -> std::result::Result<Option<String>, ()> {
+        match keyring::Entry::new(TOKEN_SERVICE, account).and_then(|e| e.get_password()) {
             Ok(token) => Ok(Some(token)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(()),
         }
     }
-    fn set(&self, owner: &str, token: &str) -> std::result::Result<(), ()> {
-        keyring::Entry::new(TOKEN_SERVICE, owner)
+    fn set(&self, account: &str, token: &str) -> std::result::Result<(), ()> {
+        keyring::Entry::new(TOKEN_SERVICE, account)
             .and_then(|e| e.set_password(token))
             .map_err(|_| ())
     }
-    fn delete(&self, owner: &str) -> std::result::Result<(), ()> {
-        match keyring::Entry::new(TOKEN_SERVICE, owner).and_then(|e| e.delete_credential()) {
+    fn delete(&self, account: &str) -> std::result::Result<(), ()> {
+        match keyring::Entry::new(TOKEN_SERVICE, account).and_then(|e| e.delete_credential()) {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(()),
         }
     }
 }
 
-/// Tests and other platforms keep the token in memory only.
-#[cfg(any(test, not(target_os = "macos")))]
+/// Tests keep the token in memory only.
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct MemoryTokens(std::sync::Mutex<std::collections::HashMap<String, String>>);
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(test)]
 impl TokenStore for MemoryTokens {
-    fn get(&self, owner: &str) -> std::result::Result<Option<String>, ()> {
-        Ok(self.0.lock().map_err(|_| ())?.get(owner).cloned())
+    fn get(&self, account: &str) -> std::result::Result<Option<String>, ()> {
+        Ok(self.0.lock().map_err(|_| ())?.get(account).cloned())
     }
-    fn set(&self, owner: &str, token: &str) -> std::result::Result<(), ()> {
+    fn set(&self, account: &str, token: &str) -> std::result::Result<(), ()> {
         self.0
             .lock()
             .map_err(|_| ())?
-            .insert(owner.into(), token.into());
+            .insert(account.into(), token.into());
         Ok(())
     }
-    fn delete(&self, owner: &str) -> std::result::Result<(), ()> {
-        self.0.lock().map_err(|_| ())?.remove(owner);
+    fn delete(&self, account: &str) -> std::result::Result<(), ()> {
+        self.0.lock().map_err(|_| ())?.remove(account);
         Ok(())
     }
 }
 
 pub(super) fn token_store() -> Arc<dyn TokenStore> {
-    #[cfg(target_os = "macos")]
-    return Arc::new(Keychain);
-    #[cfg(not(target_os = "macos"))]
-    Arc::new(MemoryTokens::default())
+    Arc::new(Keychain)
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Saved {
     origin: String,
 }
 
-/// The configured gateway origin. A missing file means this Mac's gateway.
+/// The configured gateway origin. A missing file means this Mac's gateway; an unreadable one
+/// is an error, so no request goes to a gateway the person did not choose.
 pub(super) fn origin(meetings_dir: &FsPath) -> Result<String> {
     let path = meetings_dir.join(FILE);
     if !path.try_exists()? {
@@ -93,25 +96,36 @@ impl Meetings {
         let origin = origin(&self.dir)?;
         let token = self
             .gateway_tokens
-            .get(&self.chat.owner)
+            .get(&account(&self.dir, &origin))
             .map_err(|_| Failure("could not read the AI Gateway token"))?;
         Ok((origin, token))
     }
 }
 
+/// `origin` is nil when the saved setting cannot be read; Settings can still replace it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct View {
-    origin: String,
+    origin: Option<String>,
     custom: bool,
     has_token: bool,
 }
 
 fn view(s: &Meetings) -> Result<View> {
-    let (origin, token) = s.gateway()?;
+    let Ok(origin) = origin(&s.dir) else {
+        return Ok(View {
+            origin: None,
+            custom: true,
+            has_token: false,
+        });
+    };
+    let token = s
+        .gateway_tokens
+        .get(&account(&s.dir, &origin))
+        .map_err(|_| Failure("could not read the AI Gateway token"))?;
     Ok(View {
         custom: origin != super::super::turns::MEETING_GATEWAY_DEFAULT,
-        origin,
+        origin: Some(origin),
         has_token: token.is_some(),
     })
 }
@@ -156,28 +170,39 @@ pub(super) async fn set(
     if token.is_some_and(|token| !token.is_empty() && !valid_token(token)) {
         return Err(Failure("the gateway access token is not valid"));
     }
-    let owner = &s.chat.owner;
     let tokens = &s.gateway_tokens;
     let unavailable = |_| Failure("could not save the AI Gateway token");
-    if origin(&s.dir)? != next {
+    // An unreadable setting counts as a different gateway, so it can always be replaced.
+    let previous = origin(&s.dir).ok();
+    if previous.as_deref() != Some(next.as_str()) {
         // Billing permission and a token were granted for one gateway; never carry them to
         // another. A running manual job stops at its next chunk when the permission is gone.
         if s.note_model()?.is_some_and(|model| model.allow_metered) {
             fs::remove_file(s.dir.join("note-model.json"))?;
         }
-        tokens.delete(owner).map_err(unavailable)?;
+        if let Some(previous) = &previous {
+            tokens
+                .delete(&account(&s.dir, previous))
+                .map_err(unavailable)?;
+        }
         if next == super::super::turns::MEETING_GATEWAY_DEFAULT {
             match fs::remove_file(s.dir.join(FILE)) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
                 _ => {}
             }
         } else {
-            write(&s.dir.join(FILE), &Saved { origin: next })?;
+            write(
+                &s.dir.join(FILE),
+                &Saved {
+                    origin: next.clone(),
+                },
+            )?;
         }
     }
+    let here = account(&s.dir, &next);
     match token {
-        Some("") => tokens.delete(owner).map_err(unavailable)?,
-        Some(token) => tokens.set(owner, token).map_err(unavailable)?,
+        Some("") => tokens.delete(&here).map_err(unavailable)?,
+        Some(token) => tokens.set(&here, token).map_err(unavailable)?,
         None => {}
     }
     Ok(Json(view(&s)?))
@@ -231,7 +256,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(view.origin, "http://studio.local:8787");
+        assert_eq!(view.origin.as_deref(), Some("http://studio.local:8787"));
         assert!(view.custom && view.has_token);
         assert_eq!(
             s.gateway().unwrap(),
@@ -299,6 +324,11 @@ mod tests {
             .unwrap();
         assert!(!view.has_token);
         assert!(s.note_model().unwrap().is_none());
+        // Going back does not bring the old token back either.
+        let view = update(&s, json!({"origin":"http://studio.local:8787"}))
+            .await
+            .unwrap();
+        assert!(!view.has_token);
         // A subscription model choice is not billing permission and stays.
         let subscription = NoteModel {
             allow_metered: false,
@@ -309,5 +339,69 @@ mod tests {
         assert!(!view.custom);
         assert!(!s.dir.join(FILE).exists());
         assert!(s.note_model().unwrap() == Some(subscription));
+    }
+
+    #[tokio::test]
+    async fn a_token_belongs_to_one_profile_and_one_gateway() {
+        let dir = tempdir().unwrap();
+        let shared: Arc<dyn TokenStore> = Arc::new(MemoryTokens::default());
+        // Two org scopes of the same user: two profile folders, one Keychain.
+        let profile = |name: &str| {
+            let root = dir.path().join(name);
+            fs::create_dir_all(&root).unwrap();
+            let s = service(&root);
+            let mut s = Arc::try_unwrap(s).ok().unwrap();
+            s.gateway_tokens = shared.clone();
+            Arc::new(s)
+        };
+        let a = profile("org-a");
+        let b = profile("org-b");
+        update(
+            &a,
+            json!({"origin":"https://gw-a.example","token":"token-a"}),
+        )
+        .await
+        .unwrap();
+        // B still uses this Mac's gateway and never sees A's token.
+        assert_eq!(b.gateway().unwrap().1, None);
+        update(
+            &b,
+            json!({"origin":"http://gw-b.example:8787","token":"token-b"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            a.gateway().unwrap(),
+            ("https://gw-a.example".into(), Some("token-a".into()))
+        );
+        assert_eq!(
+            b.gateway().unwrap(),
+            ("http://gw-b.example:8787".into(), Some("token-b".into()))
+        );
+        // Switching B to A's address does not pick up A's token.
+        update(&b, json!({"origin":"https://gw-a.example"}))
+            .await
+            .unwrap();
+        assert_eq!(b.gateway().unwrap().1, None);
+        assert_eq!(a.gateway().unwrap().1.as_deref(), Some("token-a"));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_setting_sends_nothing_and_can_still_be_replaced() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        write(&s.dir.join("note-model.json"), &paid()).unwrap();
+        fs::write(s.dir.join(FILE), b"{not json").unwrap();
+        assert!(s.gateway().is_err());
+        let view = get(State(s.clone())).await.unwrap().0;
+        assert!(view.origin.is_none() && view.custom && !view.has_token);
+        assert!(gateway_origin(dir.path()).is_err());
+        let view = update(&s, json!({ "origin": null })).await.unwrap();
+        assert_eq!(
+            view.origin.as_deref(),
+            Some(super::super::super::turns::MEETING_GATEWAY_DEFAULT)
+        );
+        assert!(s.note_model().unwrap().is_none());
+        assert!(!s.dir.join(FILE).exists());
     }
 }

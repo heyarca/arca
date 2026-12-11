@@ -24,6 +24,7 @@
   "meetingGatewayUseThisMac": "Use this Mac's gateway",
   "meetingGatewayTokenRemove": "Remove token",
   "meetingGatewayCurrent": "Meeting notes use the gateway at {origin}.",
+  "meetingGatewayUnreadable": "The saved gateway setting cannot be read, so meeting notes will not use any gateway. Save an address or use this Mac's gateway.",
   "meetingGatewaySaveFailed": "Could not save the gateway. Check the address and try again.",
   "questionOther": "Other",
   "questionSend": "Send answer",

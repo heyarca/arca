@@ -233,3 +233,21 @@ it("keeps the typed address and reports a failed gateway save", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(en.meetingGatewaySaveFailed);
   expect(address.value).toBe("http://studio.local:8787");
 });
+
+it("lets a person replace a gateway setting the daemon cannot read", async () => {
+  let current: MeetingGateway = { origin: null, custom: true, hasToken: false };
+  const api = {
+    gateway: vi.fn(async () => current),
+    setGateway: vi.fn(async ({ origin }: MeetingGatewayUpdate) => (current = { origin: origin ?? "http://127.0.0.1:8787", custom: origin !== null, hasToken: false })),
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: vi.fn(), import: vi.fn(), retry: vi.fn(), resummarize: vi.fn(),
+    automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
+  } satisfies LocalMeetings;
+  render(<MeetingPreferences api={api} />);
+  expect((await screen.findByText(en.meetingGatewayUnreadable)).getAttribute("role")).toBe("alert");
+  const address = screen.getByRole<HTMLInputElement>("textbox", { name: en.meetingGateway });
+  expect(address.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: en.meetingGatewayUseThisMac }));
+  await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"));
+  expect(api.setGateway).toHaveBeenCalledExactlyOnceWith({ origin: null });
+});
