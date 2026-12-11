@@ -70,16 +70,21 @@ export function MeetingPeople({ api, detail, onSaved, settling, people, onOpenPe
   return <section className="meeting-links" data-testid="meeting-people">
     <strong>{t("memoryPeople")}</strong>
     <ul className="meeting-people">
-      {people.map((person) => {
+      {people.map((person, index) => {
         const label = sourceLabel(person, t);
-        return <li className="meeting-person" key={person.personId ?? person.name + (person.email ?? "")}>
+        // Two people with one name are told apart by their email, or else by where they came from.
+        const twin = people.some((other) => other !== person && other.name === person.name);
+        const detail = twin ? person.email || label : null;
+        const who = detail ? `${person.name} (${detail})` : person.name;
+        return <li className="meeting-person" key={person.personId ?? `${index}:${person.name}:${person.email ?? ""}`}>
           <button type="button" className="meeting-citation"
             onClick={() => person.personId && onOpenPerson ? onOpenPerson(person.personId, meeting.id) : open({ kind: "people", name: person.name })}>
             {person.name}
           </button>
+          {twin && person.email && <small className="meeting-person-email">{person.email}</small>}
           {editable && <button type="button" className="meeting-person-edit" aria-haspopup="dialog" disabled={settling}
-            aria-label={t("meetingPeopleEdit").replace("{name}", person.name)}
-            title={t("meetingPeopleEdit").replace("{name}", person.name)}
+            aria-label={t("meetingPeopleEdit").replace("{name}", who)}
+            title={t("meetingPeopleEdit").replace("{name}", who)}
             onClick={() => { setName(person.name); setEmail(person.email ?? ""); setNotice(null); setEditing(person); }}>
             <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />

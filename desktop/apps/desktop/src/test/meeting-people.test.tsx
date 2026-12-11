@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalDetail, LocalMeetings } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
@@ -39,6 +39,35 @@ it("shows imported evidence and user-confirmed corrections apart", async () => {
   expect(screen.getByText(en.meetingPeopleConfirmed)).toBeTruthy();
 });
 
+it("tells same-name participants apart by email, or by source when there is no email", async () => {
+  mount();
+  await screen.findByRole("button", { name: "Edit participant: Kim (kim@first.example)" });
+  const rows = [...document.querySelectorAll(".meeting-person")];
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Kim" + "kim@first.example" + en.meetingPeopleFromCalendar,
+    "Kim" + "kim@second.example" + en.meetingPeopleConfirmed,
+  ]);
+  expect(screen.getByRole("button", { name: "Edit participant: Kim (kim@first.example)" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit participant: Kim (kim@second.example)" })).toBeTruthy();
+  cleanup();
+  const api: LocalMeetings = {
+    list: vi.fn().mockResolvedValue({ meetings: [{ id: "m1", createdAt: detail.meeting.createdAt, phase: "complete", title: null, tldr: null, provider: null, model: null }], promises: [] }),
+    detail: vi.fn(async () => ({ ...detail, meeting: { ...detail.meeting, participants: [
+      { name: "Kim", email: null, source: "calendar" as const, personId: null, confirmed: false },
+      { name: "Kim", email: null, source: "transcript" as const, personId: null, confirmed: false },
+      { name: "Mina", email: "mina@example.com", source: "calendar" as const, personId: null, confirmed: false },
+    ] } })),
+    import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),
+    editParticipant: vi.fn(), removeParticipant: vi.fn(),
+  };
+  render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
+  expect(await screen.findByRole("button", { name: `Edit participant: Kim (${en.meetingPeopleFromCalendar})` })).toBeTruthy();
+  expect(screen.getByRole("button", { name: `Edit participant: Kim (${en.meetingPeopleFromTranscript})` })).toBeTruthy();
+  // A unique name stays as it was.
+  expect(screen.getByRole("button", { name: "Edit participant: Mina" })).toBeTruthy();
+  expect(screen.queryByText("mina@example.com")).toBeNull();
+});
+
 it("edits exactly one same-name participant by email and preserves the other", async () => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
@@ -46,9 +75,7 @@ it("edits exactly one same-name participant by email and preserves the other", a
     this.dispatchEvent(new Event("close"));
   };
   const api = mount();
-  const edits = await screen.findAllByRole("button", { name: "Edit participant: Kim" });
-  expect(edits.length).toBe(2);
-  fireEvent.click(edits[0]!);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit participant: Kim (kim@first.example)" }));
   const dialog = screen.getByRole("dialog", { name: en.meetingPeopleEditTitle });
   fireEvent.change(screen.getByLabelText(en.meetingPeopleName), { target: { value: "Kim Park" } });
   fireEvent.click(screen.getByRole("button", { name: en.meetingSpeakerSave }));
@@ -69,7 +96,7 @@ it("removes an incorrect calendar attribution through the same dialog", async ()
     this.dispatchEvent(new Event("close"));
   };
   const api = mount();
-  fireEvent.click((await screen.findAllByRole("button", { name: "Edit participant: Kim" }))[1]!);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit participant: Kim (kim@second.example)" }));
   fireEvent.click(screen.getByRole("button", { name: en.meetingPeopleRemove }));
   expect(api.removeParticipant).toHaveBeenCalledWith("m1", {
     revision: "rev1",
@@ -103,7 +130,7 @@ it("a second participant edit right after a save uses the revision that save pro
     fireEvent.change(screen.getByLabelText(en.meetingPeopleName), { target: { value: name } });
     fireEvent.click(screen.getByRole("button", { name: en.meetingSpeakerSave }));
   };
-  save((await screen.findAllByRole("button", { name: /^Edit participant: Kim/ }))[0]!, "Kim Park");
+  save(await screen.findByRole("button", { name: "Edit participant: Kim (kim@first.example)" }), "Kim Park");
   const next = await screen.findByRole("button", { name: "Edit participant: Kim" }, { timeout: 1000 });
   await vi.waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), { timeout: 1000 });
   save(next, "Kim Lee");
