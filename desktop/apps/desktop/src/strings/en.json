@@ -89,7 +89,7 @@
   "approvalKindPermission": "Permission request",
   "approvalKindRequest": "Request",
   "chatNotifications": "Notifications",
-  "chatNotificationToggle": "Notify me when a chat finishes or needs an answer",
+  "chatNotificationToggle": "Notify me when a chat or a background meeting finishes, or a chat needs an answer",
   "chatNotificationError": "Could not read or save this preference.",
   "talkStart": "Talk",
   "talkPreparing": "Preparing voice…",

@@ -89,7 +89,7 @@
   "approvalKindPermission": "권한 요청",
   "approvalKindRequest": "요청",
   "chatNotifications": "알림",
-  "chatNotificationToggle": "채팅이 끝나거나 답변이 필요할 때 알림 받기",
+  "chatNotificationToggle": "채팅이나 백그라운드 회의 처리가 끝나거나 채팅에 답변이 필요할 때 알림 받기",
   "chatNotificationError": "알림 설정을 읽거나 저장하지 못했습니다.",
   "talkStart": "음성 대화",
   "talkPreparing": "음성 준비 중…",
