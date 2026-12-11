@@ -108,6 +108,24 @@ it("leaves no live text behind once the recording stops", async () => {
   expect(screen.queryByText("Still hearing this")).toBeNull();
 });
 
+it("opens the stopped meeting where its live page was", async () => {
+  const row: MeetingRow = { id: "earlier-meeting", title: "Earlier meeting", tldr: "", phase: "complete", createdAt: 0, provider: null, model: null };
+  const stopped: MeetingRow = { ...row, id: "capture-1", title: null, phase: "transcribing" };
+  const api = apiWith([row]);
+  api.detail = vi.fn(async (id: string) => {
+    const meeting = id === stopped.id ? stopped : row;
+    return savedDetail(meeting, meeting.phase, null);
+  });
+  const { props, view } = library({ api, recording: liveStatus() });
+  expect(await screen.findByRole("heading", { name: "Earlier meeting" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+  expect(await screen.findByText("Synthetic spoken line")).toBeTruthy();
+  view.rerender(<LocalLibrary {...props} recording={liveStatus({ phase: "finished", sessionId: null, live: null })} />);
+  await vi.waitFor(() => expect(api.detail).toHaveBeenLastCalledWith("capture-1"));
+  expect(await screen.findByText(labels.meetingTranscribing)).toBeTruthy();
+  expect(screen.queryByText(labels.libraryUiNoMatch)).toBeNull();
+});
+
 it("saves the rough draft to this capture before the stop goes out", async () => {
   vi.useFakeTimers();
   try {

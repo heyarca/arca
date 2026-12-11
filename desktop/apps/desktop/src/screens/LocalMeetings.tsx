@@ -224,11 +224,18 @@ export function LocalLibrary({
     [r.title || t("meetingUntitled"), r.tldr, ...(r.people ?? []), ...(r.projects ?? [])]
       .some((text) => text?.toLocaleLowerCase().includes(needle)),
   );
+  const live = activeCapture(recording);
+  // Once the capture stops, its live page becomes the meeting it recorded.
+  const [liveSession, setLiveSession] = useState(live?.sessionId ?? null);
+  if ((live?.sessionId ?? null) !== liveSession) {
+    setLiveSession(live?.sessionId ?? null);
+    const stopped = liveSession;
+    if (!live && stopped) navigate(pages => pages.map(page => page.kind === "live" ? { kind: "recording", id: stopped } : page));
+  }
   const page = history.at(-1) ?? (filtered[0] && { kind: "recording", id: filtered[0].id } satisfies RecordingPage);
   const id = page?.kind === "recording" ? page.id : undefined;
   const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
   const select = (id: string) => navigate([{ kind: "recording", id }]);
-  const live = activeCapture(recording);
   return (
     <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
