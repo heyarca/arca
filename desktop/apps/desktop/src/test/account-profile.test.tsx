@@ -42,9 +42,11 @@ function Harness({ data }: { data: DesktopData }) {
 }
 
 /** A mutable fake profile service: the saved row, its reads, and the sign-in events. */
-function profileService({ row = saved, saveImpl }: {
+function profileService({ row = saved, saveImpl, otherRead }: {
   row?: CloudProfile | null;
   saveImpl?: (profile: CloudProfile) => Promise<CloudProfile>;
+  /** The second account's read; it answers an empty row at once by default. */
+  otherRead?: () => Promise<CloudProfile>;
 } = {}) {
   let current = row;
   let currentIdentity: AccountIdentity = identity;
@@ -53,6 +55,7 @@ function profileService({ row = saved, saveImpl }: {
   const cloudProfile = vi.fn(async (): Promise<CloudProfile> => {
     // Each owner reads its own row: the second account has not saved one yet.
     if (currentIdentity !== identity) {
+      if (otherRead) return otherRead();
       return { displayName: "", headline: "", company: "", avatarUrl: "", companyUrl: null, sources: [] };
     }
     if (current === null) throw { kind: "cloud", error: { kind: "server", endpoint: "profile", status: 503 } };
@@ -156,7 +159,6 @@ describe("Settings → Account profile editor", () => {
 
     service.switchAccount();
     // The old account's fields disappear; the other account renders instead.
-    // One frame keeps the previous owner's card until its row is dropped.
     await screen.findByText(otherIdentity.email);
     expect(editor()).toBeNull();
     await waitFor(() => expect(screen.queryByText("Jules Yeo")).toBeNull());
@@ -167,5 +169,20 @@ describe("Settings → Account profile editor", () => {
     await waitFor(() => expect(screen.queryByText("Jules Yeo")).toBeNull());
     expect(within(pane()).queryByRole("alert")).toBeNull();
     expect(editor()).toBeNull();
+  });
+
+  it("never shows or offers the previous account's row while the new account's read is pending", async () => {
+    localStorage.setItem("appLanguage", "en");
+    const service = profileService({ otherRead: () => new Promise<CloudProfile>(() => {}) });
+    renderProfile(service.data);
+    await screen.findByText("Founder");
+
+    service.switchAccount();
+    await screen.findByText(otherIdentity.email);
+    expect(screen.queryByText("Jules Yeo")).toBeNull();
+    expect(screen.queryByText("Founder")).toBeNull();
+    expect(screen.queryByText("Arca Labs")).toBeNull();
+    expect(within(pane()).queryByRole("button", { name: en["profileUi.editProfile"] })).toBeNull();
+    expect(service.save).not.toHaveBeenCalled();
   });
 });
