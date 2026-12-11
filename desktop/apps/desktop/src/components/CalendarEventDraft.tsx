@@ -77,9 +77,10 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
       if (!active) return;
       setAuthorization(list.authorization);
       setCalendars(list.calendars);
+      // One writable calendar is the only choice; with more, the person picks.
       setDraft((current) => current.calendarId && list.calendars.some((entry) => entry.id === current.calendarId)
         ? current
-        : { ...current, calendarId: list.calendars[0]?.id ?? null });
+        : { ...current, calendarId: list.calendars.length === 1 ? list.calendars[0]!.id : null });
     }, (cause) => {
       if (active) setLoadCode(asErrorBody(cause).code);
     });
@@ -230,6 +231,7 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
                 <div className="calendar-draft-fields">
                   <label>{t("calendarDraftCalendar")}
                     <select value={draft.calendarId ?? ""} disabled={locked} onChange={(event) => set({ calendarId: event.target.value || null })}>
+                      {!draft.calendarId && <option value="" disabled>{t("choose")}</option>}
                       {calendars.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
                     </select>
                   </label>

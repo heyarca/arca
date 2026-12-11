@@ -244,6 +244,22 @@ it("opens a new form for another promise's request, so its receipt is filed unde
   expect(readCalendarReceipt(promiseD)).toEqual({ eventId: "event-D", calendarId: "cal-home" });
 });
 
+it("requires a calendar choice when several are writable and picks the only one", async () => {
+  const { api } = calendarApi();
+  const { view } = promiseScreen(api);
+  const dialog = await openFirstPromise();
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "14:00" } });
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "15:00" } });
+  expect((dialog.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("");
+  expect((dialog.getByRole("button", { name: en.calendarDraftConfirm }) as HTMLButtonElement).disabled).toBe(true);
+  expect(dialog.getByText(en.calendarDraftIncomplete)).toBeTruthy();
+  view.unmount();
+  const single = calendarApi({ calendars: vi.fn<CalendarEventApi["calendars"]>(async () => ({ authorization: "fullAccess", calendars: [{ id: "cal-home", title: "Home" }] })) });
+  promiseScreen(single.api);
+  const only = await openFirstPromise();
+  expect((only.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("cal-home");
+});
+
 it("asks for calendar access explicitly when the Mac has not granted it", async () => {
   const { api } = calendarApi({
     grantAccess: vi.fn<CalendarEventApi["grantAccess"]>(async () => ({ authorization: "fullAccess" })),
@@ -288,6 +304,9 @@ it("opens from the /calendar chat command without sending a message", async () =
   expect((dialog.getByLabelText(en.calendarDraftEventTitle) as HTMLInputElement).value).toBe("");
   expect((dialog.getByLabelText(en.calendarDraftDate) as HTMLInputElement).value).toBe("");
   expect(send).not.toHaveBeenCalled();
+  // Two writable calendars: neither is picked for the person.
+  expect((dialog.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("");
+  fireEvent.change(dialog.getByLabelText(en.calendarDraftCalendar), { target: { value: "cal-home" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftEventTitle), { target: { value: "Design review" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftDate), { target: { value: "2026-12-15" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "10:00" } });
