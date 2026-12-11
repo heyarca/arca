@@ -798,6 +798,7 @@
   "meetingDraftInclude": "회의록을 작성할 때 이 메모도 함께 쓰기",
   "meetingDraftPrivacy": "기본적으로 메모는 이 Mac에만 남아요. 이 옵션을 켜면 회의록을 작성하는 AI 구독 서비스에 메모를 전사문과 함께 보내요. 원본 메모는 녹음에 그대로 남아요.",
   "meetingDraftError": "메모를 저장하지 못했어요. 다음에 수정하면 다시 시도해요.",
+  "meetingDraftLoadError": "이 녹음의 메모를 열지 못했어요. 메모는 그대로 남아 있어요. 다시 시도하면 수정할 수 있어요.",
   "meetingPrivacy": "녹음은 이 Mac에 보관합니다. 회의록을 작성할 때는 전사문을 내 AI 구독으로 보냅니다.",
   "meetingActionsAsk": "이 회의로 대화하기",
   "meetingActionsChatTitle": "이 회의에 대해 묻기",

@@ -798,6 +798,7 @@
   "meetingDraftInclude": "Use these notes when writing the meeting summary",
   "meetingDraftPrivacy": "Typed notes stay on this Mac by default. Turning this on sends them with the transcript to the AI subscription that writes meeting notes. The original stays with the recording.",
   "meetingDraftError": "Couldn't save the note. It tries again with your next edit.",
+  "meetingDraftLoadError": "Couldn't open your notes for this recording. They are still saved. Try again to edit them.",
   "meetingPrivacy": "Audio stays on this Mac. Your AI subscription receives the transcript for notes.",
   "meetingActionsAsk": "Ask Arca about this",
   "meetingActionsChatTitle": "Ask about this meeting",

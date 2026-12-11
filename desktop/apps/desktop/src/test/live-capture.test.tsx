@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalDetail, LocalIndex, LocalMeetings, MeetingRow } from "../data/localMeetings";
 import type { LiveRecordingStatus, RecordingController } from "../data/recording";
+import { MeetingDraftEditor } from "../components/MeetingDraft";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
 
@@ -190,4 +191,28 @@ it("shows the original saved draft on completed and failed recordings", async ()
   first.view.rerender(<LocalLibrary {...first.props} key="failed-again" />);
   await screen.findByDisplayValue("# Saved markdown");
   expect(await screen.findByText(labels.meetingFailed)).toBeTruthy();
+});
+
+it("keeps the saved draft read-only until a failed read succeeds on retry", async () => {
+  vi.useFakeTimers();
+  try {
+    const stored = { text: "# Original notes typed during the call", includeInNotes: true, updatedAt: 1 };
+    const draft = {
+      read: vi.fn<NonNullable<LocalMeetings["draft"]>["read"]>(async () => { throw new Error("daemon busy"); }),
+      save: vi.fn<NonNullable<LocalMeetings["draft"]>["save"]>(async () => stored),
+    };
+    render(<MeetingDraftEditor draft={draft} meetingId="m1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const box = screen.getByRole("textbox", { name: labels.meetingDraftTitle }) as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: labels.meetingDraftInclude }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain(labels.meetingDraftLoadError);
+    draft.read.mockImplementation(async () => stored);
+    fireEvent.click(screen.getByRole("button", { name: labels.meetingRetry }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(box.disabled).toBe(false);
+    expect(box.value).toBe("# Original notes typed during the call");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(draft.save).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });

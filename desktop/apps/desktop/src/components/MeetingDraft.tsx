@@ -17,6 +17,8 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
   const [include, setInclude] = useState(false);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const value = useRef({ text: "", include: false, dirty: false });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -47,6 +49,7 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
     let current = true;
     setReady(false);
     setFailed(false);
+    setLoadFailed(false);
     setText("");
     setInclude(false);
     value.current = { text: "", include: false, dirty: false };
@@ -57,12 +60,10 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
       value.current = { text: saved.text, include: saved.includeInNotes, dirty: false };
       setReady(true);
     }, () => {
-      // The typed text is still saveable; the read failure only means the
-      // seed may be empty.
-      if (current && mounted.current) { setReady(true); setFailed(true); }
+      if (current && mounted.current) setLoadFailed(true);
     });
     return () => { current = false; };
-  }, [draft, meetingId]);
+  }, [draft, meetingId, attempt]);
 
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
@@ -100,6 +101,12 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
     <div className="meeting-draft">
       <textarea className="meeting-draft-text" value={text} disabled={!ready} placeholder={t("meetingDraftPlaceholder")}
         aria-label={t("meetingDraftTitle")} onChange={(event) => edit(event.currentTarget.value)} />
+      {loadFailed && (
+        <small className="meeting-draft-issue" role="alert">
+          {t("meetingDraftLoadError")}{" "}
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>{t("meetingRetry")}</button>
+        </small>
+      )}
       {failed && <small className="meeting-draft-issue" role="alert">{t("meetingDraftError")}</small>}
       <label className="meeting-draft-optin">
         <input type="checkbox" checked={include} disabled={!ready} onChange={(event) => optIn(event.currentTarget.checked)} />
