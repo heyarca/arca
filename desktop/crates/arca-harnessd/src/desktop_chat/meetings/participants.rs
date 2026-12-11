@@ -376,27 +376,31 @@ pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
             row.confirmed = true;
         }
     }
-    // Regeneration merges a fresh extraction into the stored roster, so a
-    // corrected row and its re-suggested original can become identical once
-    // the correction reapplies. Fold those back into the one row that keeps
-    // the Brain identity. Rows that merely share a display name but differ in
-    // email stay apart, and with no stored edits nothing is folded.
+    // With no stored edits nothing is folded.
     if !overrides.edits.is_empty() {
-        let mut kept: Vec<Participant> = Vec::with_capacity(list.len());
-        for row in list.drain(..) {
-            match kept.iter_mut().find(|kept_row| {
-                normalized(&kept_row.name) == normalized(&row.name)
-                    && kept_row.email.as_deref().map(str::to_lowercase)
-                        == row.email.as_deref().map(str::to_lowercase)
-            }) {
-                Some(same) if same.person_id.is_none() => same.person_id = row.person_id,
-                Some(_) => {}
-                None => kept.push(row),
-            }
-        }
-        list = kept;
+        fold(&mut list);
     }
     m.participants = Some(list);
+}
+
+/// Regeneration merges a fresh extraction into the stored roster, so a
+/// corrected row and its re-suggested original can become identical once the
+/// correction reapplies. Fold those back into the one row that keeps the Brain
+/// identity. Rows that merely share a display name but differ in email stay apart.
+fn fold(list: &mut Vec<Participant>) {
+    let mut kept: Vec<Participant> = Vec::with_capacity(list.len());
+    for row in list.drain(..) {
+        match kept.iter_mut().find(|kept_row| {
+            normalized(&kept_row.name) == normalized(&row.name)
+                && kept_row.email.as_deref().map(str::to_lowercase)
+                    == row.email.as_deref().map(str::to_lowercase)
+        }) {
+            Some(same) if same.person_id.is_none() => same.person_id = row.person_id,
+            Some(_) => {}
+            None => kept.push(row),
+        }
+    }
+    *list = kept;
 }
 
 #[derive(Deserialize)]
@@ -475,18 +479,35 @@ async fn roster(
             .as_ref()
             .ok_or(Failure("a correction needs its new values"))?;
         let (name, email) = to.validated()?;
+        let to = Identity { name, email };
         overrides
             .removals
             .retain(|removal| !removal.same_person(&captured));
-        overrides
-            .edits
-            .retain(|edit| edit.from != captured && edit.from != request.from);
-        overrides.edits.push(RosterEdit {
-            from: captured.clone(),
-            to: Identity { name, email },
-        });
-        // Reapplying keeps the Brain person: the row's id is never repointed.
-        apply_user_overrides(&mut m, &overrides);
+        if overrides.edits.iter().any(|edit| edit.to == captured) {
+            // The row is already a correction: move its destination and keep the
+            // extraction identity it came from, so no intermediate name returns.
+            for edit in overrides
+                .edits
+                .iter_mut()
+                .filter(|edit| edit.to == captured)
+            {
+                edit.to = to.clone();
+            }
+        } else {
+            overrides
+                .edits
+                .retain(|edit| edit.from != captured && edit.from != request.from);
+            overrides.edits.push(RosterEdit {
+                from: captured.clone(),
+                to: to.clone(),
+            });
+        }
+        let row = &mut list[index];
+        row.name = to.name;
+        row.email = to.email;
+        row.confirmed = true;
+        // The row keeps its Brain person: its id is never repointed.
+        fold(list);
     }
     save_overrides(&s, id, &overrides)?;
     s.save(&m)?;
@@ -847,5 +868,122 @@ mod tests {
             s.get(replica.id).unwrap().participants.as_ref().unwrap()[0].name,
             "Kim"
         );
+    }
+
+    fn names(rows: &[Participant]) -> Vec<String> {
+        rows.iter()
+            .map(|r| format!("{}<{}>", r.name, r.email.as_deref().unwrap_or_default()))
+            .collect()
+    }
+
+    async fn rename(
+        s: &MeetingsApp,
+        id: Uuid,
+        from: (&str, Option<&str>),
+        to: (&str, Option<&str>),
+    ) -> Vec<Participant> {
+        edit(
+            State(s.clone()),
+            AxumPath(id),
+            request(&head(s, id), from, Some(to)),
+        )
+        .await
+        .unwrap()
+        .0
+    }
+
+    /// Regeneration as `Context::collect` does it: the fresh extraction merges
+    /// into the stored roster, then the stored corrections reapply.
+    fn regenerate(
+        s: &MeetingsApp,
+        id: Uuid,
+        name: &str,
+        email: Option<&str>,
+        source: Source,
+    ) -> Vec<Participant> {
+        let mut m = s.get(id).unwrap();
+        merge(m.participants.as_mut().unwrap(), name, email, source);
+        apply_user_overrides(&mut m, &load_overrides(s, id).unwrap());
+        m.participants.unwrap()
+    }
+
+    /// Summarize again on saved notes, with a fresh extraction naming `extracted`.
+    async fn summarize_again(s: &MeetingsApp, id: Uuid, extracted: &str) {
+        let reply =
+            json!({"participants":[{"name":extracted,"segment":0}],"summary":[],"decisions":[]})
+                .to_string();
+        s.set_model_call(move |_| Ok(reply.clone()));
+        let body: actions::Resummarize =
+            serde_json::from_value(json!({"expectedRevision": head(s, id)})).unwrap();
+        let _ = actions::resummarize(State(s.clone()), AxumPath(id), None, Json(body))
+            .await
+            .unwrap();
+    }
+
+    fn person_pages(s: &MeetingsApp) -> Vec<String> {
+        s.brain()
+            .memory_index()
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|e| e.entity.kind == arca_brain::EntityKind::Person)
+            .map(|e| e.entity.display_name)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_repeated_correction_moves_the_one_stored_edit() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![
+            calendar_row("Kim", Some("kim@a.example")),
+            calendar_row("Lee", Some("lee@a.example")),
+        ]);
+        s.save(&m).unwrap();
+        // Same email: the second rename lands instead of the first edit winning.
+        let kim = Some("kim@a.example");
+        rename(&s, m.id, ("Kim", kim), ("Kim Park", kim)).await;
+        let rows = rename(&s, m.id, ("Kim Park", kim), ("Kim Lee", kim)).await;
+        assert_eq!(
+            names(&rows),
+            ["Kim Lee<kim@a.example>", "Lee<lee@a.example>"]
+        );
+        // Changed emails: regeneration brings back no intermediate identity.
+        let (b, c) = (Some("lee@b.example"), Some("lee@c.example"));
+        rename(&s, m.id, ("Lee", Some("lee@a.example")), ("Lee Park", b)).await;
+        rename(&s, m.id, ("Lee Park", b), ("Lee Kim", c)).await;
+        let rows = regenerate(&s, m.id, "Lee", Some("lee@a.example"), Source::Calendar);
+        assert_eq!(
+            names(&rows),
+            ["Kim Lee<kim@a.example>", "Lee Kim<lee@c.example>"]
+        );
+        // One edit per person, still keyed by the extraction identity.
+        let overrides = load_overrides(&s, m.id).unwrap();
+        let from: Vec<_> = overrides
+            .edits
+            .iter()
+            .map(|e| e.from.name.as_str())
+            .collect();
+        assert_eq!(from, ["Kim", "Lee"]);
+    }
+
+    #[tokio::test]
+    async fn summarize_again_after_two_renames_keeps_only_the_latest_name() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.segments[0].text = "Thanks Kim, I will send the report.".into();
+        m.participants = Some(vec![transcript_row("Kim", None)]);
+        s.save(&m).unwrap();
+        rename(&s, m.id, ("Kim", None), ("Kim Park", None)).await;
+        rename(&s, m.id, ("Kim Park", None), ("Kim Lee", None)).await;
+        summarize_again(&s, m.id, "Kim").await;
+        let rows = s.get(m.id).unwrap().participants.unwrap();
+        assert_eq!(names(&rows), ["Kim Lee<>"]);
+        assert!(rows[0].confirmed);
+        assert!(!person_pages(&s).contains(&"Kim Park".to_owned()));
     }
 }
