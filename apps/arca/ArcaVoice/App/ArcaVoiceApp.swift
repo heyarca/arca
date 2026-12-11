@@ -128,25 +128,27 @@ struct ArcaVoiceApp: App {
     @ViewBuilder
     private var root: some View {
         #if os(iOS)
-        Group {
-            if let ringInvocation {
+        // A sheet, not a root swap: the user's screen (and anything running in
+        // it) stays mounted underneath while Min's card is shown.
+        RootView()
+            .sheet(item: $ringInvocation) { invocation in
                 NavigationStack {
-                    RingCardView(code: ringInvocation.code)
+                    RingCardView(code: invocation.code)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
-                                Button(L("닫기", "Close")) { self.ringInvocation = nil }
+                                Button(L("닫기", "Close")) { ringInvocation = nil }
                             }
                         }
                 }
-            } else {
-                RootView()
             }
-        }
-        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-            guard let url = activity.webpageURL else { return }
-            ringInvocation = RingProfile.min.invocation(url)
-            if ringInvocation == nil { _ = ItemLinkRouter.shared.open(url) }
-        }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                guard let url = activity.webpageURL else { return }
+                if let invocation = RingProfile.min.invocation(url) {
+                    ringInvocation = invocation
+                } else {
+                    _ = ItemLinkRouter.shared.open(url)
+                }
+            }
         #else
         RootView().onChange(of: appearance) { _, value in value.apply() }
         #endif

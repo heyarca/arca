@@ -13,7 +13,8 @@ struct RingProfile {
 
     var vcard: URL { site.appending(path: "cards/\(handle).vcf") }
 
-    struct Invocation: Equatable {
+    struct Invocation: Equatable, Identifiable {
+        let id = UUID()
         let code: String?
     }
 
