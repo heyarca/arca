@@ -22,7 +22,7 @@ import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
-import type { MeetingModel } from "../data/localMeetings";
+import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
 
@@ -90,10 +90,62 @@ function meetingModelId({ provider, model }: MeetingModel) {
   return JSON.stringify([provider, model]);
 }
 
-function MeetingModelSetting({ read, save, providers }: {
+function MeetingGatewaySetting({ read, save, onChange }: {
+  read: NonNullable<LocalMeetings["gateway"]>;
+  save: NonNullable<LocalMeetings["setGateway"]>;
+  onChange(): void;
+}) {
+  const { t } = useLanguage();
+  const originId = useId(), tokenId = useId(), helpId = useId();
+  const settings = useRead(read, false);
+  const [updated, setUpdated] = useState<MeetingGateway>();
+  const current = updated ?? settings.value;
+  const [origin, setOrigin] = useState<string>();
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const address = origin ?? (current?.custom ? current.origin : "");
+
+  async function submit(update: MeetingGatewayUpdate) {
+    setBusy(true); setFailed(false);
+    try {
+      setUpdated(await save(update));
+      setOrigin(undefined); setToken("");
+      onChange();
+    } catch { setFailed(true); } finally { setBusy(false); }
+  }
+
+  return <form className="meeting-gateway-setting" onSubmit={e => {
+    e.preventDefault();
+    const trimmed = address.trim();
+    void submit({ origin: trimmed || null, ...(token.trim() ? { token: token.trim() } : {}) });
+  }}>
+    <label htmlFor={originId}>{t("meetingGateway")}</label>
+    <input id={originId} type="url" inputMode="url" autoComplete="off" spellCheck={false} aria-describedby={helpId}
+      placeholder={t("meetingGatewayThisMac")} value={address} disabled={busy || !current}
+      onChange={e => setOrigin(e.currentTarget.value)} />
+    <label htmlFor={tokenId}>{t("meetingGatewayToken")}</label>
+    <input id={tokenId} type="password" autoComplete="off" value={token} disabled={busy || !current}
+      placeholder={current?.hasToken ? t("meetingGatewayTokenSaved") : t("meetingGatewayTokenNone")}
+      onChange={e => setToken(e.currentTarget.value)} />
+    <small id={helpId}>{t("meetingGatewayHelp")}</small>
+    <div className="meeting-gateway-actions">
+      <button className="button" type="submit" disabled={busy || !current}>{t("meetingGatewaySave")}</button>
+      {current?.hasToken && <button className="button" type="button" disabled={busy}
+        onClick={() => void submit({ origin: current.custom ? current.origin : null, token: "" })}>{t("meetingGatewayTokenRemove")}</button>}
+      {current?.custom && <button className="button" type="button" disabled={busy}
+        onClick={() => void submit({ origin: null })}>{t("meetingGatewayUseThisMac")}</button>}
+    </div>
+    {current && <small role="status">{t("meetingGatewayCurrent").replace("{origin}", current.origin)}</small>}
+    {settings.error && <small role="alert">{t("meetingLoadError")}</small>}
+    {failed && <small role="alert">{t("meetingGatewaySaveFailed")}</small>}
+  </form>;
+}
+function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   read: NonNullable<LocalMeetings["model"]>;
   save: NonNullable<LocalMeetings["setModel"]>;
   providers: NonNullable<DesktopData["listChatProviders"]>;
+  gatewayRevision: number;
 }) {
   const { t } = useLanguage();
   const selectId = useId(), confirmId = useId(), privacyId = useId();
@@ -102,8 +154,9 @@ function MeetingModelSetting({ read, save, providers }: {
   const restoreSelectFocus = useRef(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
-  const settings = useRead(read, false);
-  const catalog = useRead(providers, false, revision);
+  // A gateway change can revoke the saved billing permission, so read both again.
+  const settings = useRead(read, false, gatewayRevision);
+  const catalog = useRead(providers, false, revision + gatewayRevision);
   useEffect(() => {
     window.addEventListener("focus", refresh);
     window.addEventListener("arca:providers-changed", refresh);
@@ -118,6 +171,7 @@ function MeetingModelSetting({ read, save, providers }: {
     return () => clearTimeout(timer);
   }, [catalog.value, refresh]);
   const [updated, setUpdated] = useState<MeetingModel | null>();
+  useEffect(() => setUpdated(undefined), [gatewayRevision]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const options = (catalog.value ?? []).filter(p => p.available && p.authStatus !== "unauthenticated").flatMap(p =>
@@ -197,6 +251,7 @@ function MeetingModelSetting({ read, save, providers }: {
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
+  const [gatewayRevision, setGatewayRevision] = useState(0);
   const [updated, setUpdated] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -222,7 +277,8 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
         />{" "}
         {t("meetingAuto")}
       </label>
-      {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} />}
+      {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} gatewayRevision={gatewayRevision} />}
+      {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
       {api.share && <SharePreferences api={api.share} />}
 
       <small>{t("meetingPrivacy")}</small>

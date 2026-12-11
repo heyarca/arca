@@ -18,6 +18,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
   return {
     model: () => client.json("GET", base + "/model"),
     setModel: (choice) => client.json("POST", base + "/model", choice),
+    gateway: () => client.json("GET", base + "/gateway"),
+    setGateway: (update) => client.json("POST", base + "/gateway", update),
     list: () => client.json("GET", base),
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     recent: () => client.json("GET", base + "/recent"),

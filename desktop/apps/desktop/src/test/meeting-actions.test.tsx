@@ -78,7 +78,7 @@ function Summary({ api, value }: { api: LocalMeetings; value: LocalDetail }) {
 
 it("warns that an unsuccessful gateway re-summary may already have been billed", async () => {
   const resummarize = vi.fn<NonNullable<LocalMeetings["resummarize"]>>().mockRejectedValue({
-    message: "Could not generate notes through the selected local AI Gateway. Usage may have been billed.",
+    message: "Could not generate notes through the selected AI Gateway. Usage may have been billed.",
   });
   render(<Summary api={{ ...common, resummarize }} value={{ ...detail, noteModel: { provider: "gateway", model: "gpt", allowMetered: true } }} />);
   fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarize }));

@@ -128,3 +128,16 @@ it("sends speaker edits and reruns through the private meeting routes", async ()
     ["http://127.0.0.1:9/p/v3/meetings/m%2F1/speakers/resplit", JSON.stringify({ revision: "v2" })],
   ]);
 });
+
+it("reads and saves the meeting notes gateway through the daemon route", async () => {
+  const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+    async () => Response.json({ origin: "http://studio.local:8787", custom: true, hasToken: true }));
+  const meetings = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request }));
+  await meetings.gateway!();
+  await meetings.setGateway!({ origin: "http://studio.local:8787", token: "fixture-token" });
+  expect(String(request.mock.calls[0]![0])).toBe("http://127.0.0.1:9/p/v3/meetings/gateway");
+  expect(request.mock.calls[0]![1]!.method).toBe("GET");
+  expect(String(request.mock.calls[1]![0])).toBe("http://127.0.0.1:9/p/v3/meetings/gateway");
+  expect(request.mock.calls[1]![1]!.method).toBe("POST");
+  expect(JSON.parse(String(request.mock.calls[1]![1]!.body))).toEqual({ origin: "http://studio.local:8787", token: "fixture-token" });
+});

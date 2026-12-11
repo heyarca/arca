@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, vi } from "vitest";
 import { LocalLibrary, MeetingPreferences } from "../screens/LocalMeetings";
 import type { ChatProvider } from "../data/contract";
-import type { LocalDetail, LocalMeetings, MeetingModel } from "../data/localMeetings";
+import type { LocalDetail, LocalMeetings, MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -154,9 +154,9 @@ it("reports a stale manual Retry without fetching a new route and trying again a
 });
 
 it.each([
-  ["The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.", "meetingActionsGatewayRouteUnavailable"],
-  ["Could not generate notes through the selected local AI Gateway. Usage may have been billed.", "meetingActionsGatewayFailed"],
-  ["The local AI Gateway returned notes Arca could not use. Usage may have been billed.", "meetingActionsGatewayInvalidNotes"],
+  ["The selected meeting model is not ready on the AI Gateway. Check Settings and try again.", "meetingActionsGatewayRouteUnavailable"],
+  ["Could not generate notes through the selected AI Gateway. Usage may have been billed.", "meetingActionsGatewayFailed"],
+  ["The AI Gateway returned notes Arca could not use. Usage may have been billed.", "meetingActionsGatewayInvalidNotes"],
 ] as const)("localizes the gateway failure %s", async (message, copy) => {
   const { api } = setup(metered);
   api.retry.mockRejectedValueOnce({ message });
@@ -173,4 +173,63 @@ it("offers a manual Generate notes action on a ready transcript without requesti
   await act(async () => fireEvent.click(generate));
   expect(api.retry).toHaveBeenCalledExactlyOnceWith("m", { expectedRevision: "revision-a", expectedNoteModel: metered });
   expect(api.resummarize).not.toHaveBeenCalled();
+});
+
+it("saves another computer's gateway with a write-only token and reads the model routes again", async () => {
+  let saved: MeetingModel | null = metered;
+  let current: MeetingGateway = { origin: "http://127.0.0.1:8787", custom: false, hasToken: false };
+  const api = {
+    model: vi.fn(async () => saved),
+    setModel: vi.fn(async (choice: MeetingModel | null) => { saved = choice; return choice; }),
+    gateway: vi.fn(async () => current),
+    setGateway: vi.fn(async ({ origin, token }: MeetingGatewayUpdate) => {
+      // The daemon drops billing permission when the gateway changes.
+      if ((origin ?? "http://127.0.0.1:8787") !== current.origin) saved = null;
+      const next = origin ?? "http://127.0.0.1:8787";
+      current = { origin: next, custom: origin !== null, hasToken: token === undefined ? current.hasToken && next === current.origin : token !== "" };
+      return current;
+    }),
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: vi.fn(), import: vi.fn(), retry: vi.fn(), resummarize: vi.fn(),
+    automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
+  } satisfies LocalMeetings;
+  const readProviders = vi.fn(async () => [provider, gateway]);
+  render(<MeetingPreferences api={api} providers={readProviders} />);
+  const address = await screen.findByRole<HTMLInputElement>("textbox", { name: en.meetingGateway });
+  await waitFor(() => expect(address.disabled).toBe(false));
+  expect(address.value).toBe("");
+  expect(screen.getByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"))).toBeTruthy();
+  const reads = readProviders.mock.calls.length;
+  fireEvent.change(address, { target: { value: " http://studio.local:8787 " } });
+  fireEvent.change(screen.getByLabelText(en.meetingGatewayToken), { target: { value: "fixture-token" } });
+  fireEvent.click(screen.getByRole("button", { name: en.meetingGatewaySave }));
+  await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://studio.local:8787"));
+  expect(api.setGateway).toHaveBeenCalledExactlyOnceWith({ origin: "http://studio.local:8787", token: "fixture-token" });
+  expect(screen.queryByDisplayValue("fixture-token")).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>(en.meetingGatewayToken).placeholder).toBe(en.meetingGatewayTokenSaved);
+  await waitFor(() => expect(readProviders.mock.calls.length).toBeGreaterThan(reads));
+  await waitFor(() => expect(api.model).toHaveBeenCalledTimes(2));
+  expect(picker().value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: en.meetingGatewayUseThisMac }));
+  await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"));
+  expect(api.setGateway).toHaveBeenLastCalledWith({ origin: null });
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: en.meetingGateway }).value).toBe("");
+  expect(screen.queryByRole("button", { name: en.meetingGatewayTokenRemove })).toBeNull();
+});
+
+it("keeps the typed address and reports a failed gateway save", async () => {
+  const api = {
+    gateway: vi.fn(async (): Promise<MeetingGateway> => ({ origin: "http://127.0.0.1:8787", custom: false, hasToken: false })),
+    setGateway: vi.fn(async (): Promise<MeetingGateway> => { throw new Error("synthetic failure"); }),
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: vi.fn(), import: vi.fn(), retry: vi.fn(), resummarize: vi.fn(),
+    automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
+  } satisfies LocalMeetings;
+  render(<MeetingPreferences api={api} />);
+  const address = await screen.findByRole<HTMLInputElement>("textbox", { name: en.meetingGateway });
+  await waitFor(() => expect(address.disabled).toBe(false));
+  fireEvent.change(address, { target: { value: "http://studio.local:8787" } });
+  fireEvent.click(screen.getByRole("button", { name: en.meetingGatewaySave }));
+  expect((await screen.findByRole("alert")).textContent).toBe(en.meetingGatewaySaveFailed);
+  expect(address.value).toBe("http://studio.local:8787");
 });

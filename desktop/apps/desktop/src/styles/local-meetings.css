@@ -73,8 +73,16 @@
 .meeting-setting label {
   cursor: pointer;
 }
-.meeting-model-setting, .meeting-model-confirm {
+.meeting-model-setting, .meeting-model-confirm, .meeting-gateway-setting {
   display: grid;
+  gap: 8px;
+}
+.meeting-gateway-setting input {
+  max-width: 28rem;
+}
+.meeting-gateway-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .meeting-model-setting select {

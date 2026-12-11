@@ -76,6 +76,10 @@ export type SpeakerSplit =
   | { status: "noVoices" | "namesConflict" };
 
 export type MeetingModel = { provider: string; model: string; allowMetered?: true };
+/** The AI Gateway that manual meeting notes use. Its access token is write-only. */
+export type MeetingGateway = { origin: string; custom: boolean; hasToken: boolean };
+/** `origin: null` returns to this Mac's gateway; `token: ""` removes the saved token. */
+export type MeetingGatewayUpdate = { origin: string | null; token?: string };
 export type MeetingNotesRequest = { expectedRevision: string; expectedNoteModel: MeetingModel | null };
 export type LocalMeetingAudio = {
   /** Private Electron stream. This URL does not refer to a file path on the device. */
@@ -89,6 +93,8 @@ export type LocalMeetingAudio = {
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
   setModel?(choice: MeetingModel | null): Promise<MeetingModel | null>;
+  gateway?(): Promise<MeetingGateway>;
+  setGateway?(update: MeetingGatewayUpdate): Promise<MeetingGateway>;
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
   recent?(): Promise<MeetingRow[]>;
