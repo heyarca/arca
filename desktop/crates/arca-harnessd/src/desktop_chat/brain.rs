@@ -641,6 +641,11 @@ TURN>>>"#,
             Some("execute") => return Ok(GestureOutcome::NeedsRun),
             _ => return Ok(GestureOutcome::Invalid("unknown highlight action")),
         };
+        let family = if predicate == ClaimPredicate::Note {
+            "remember"
+        } else {
+            "taste"
+        };
         let key = json!([
             self.owner,
             g.collection_id,
@@ -652,6 +657,8 @@ TURN>>>"#,
             g.action
         ])
         .to_string();
+        // Each gesture family owns its evidence event, so forgetting a Remember
+        // never revokes a Taste on the same words.
         let event = self.store.record_event(
             &commit("event", &key),
             NewEvent {
@@ -659,7 +666,7 @@ TURN>>>"#,
                 source_account: "desktop-chat".into(),
                 source_object: g.target.thread_id.clone(),
                 source_revision: g.target.source_revision.clone(),
-                segment_key: format!("highlight:{}:{}-{}", g.target.message_id, g.target.start_byte, g.target.end_byte),
+                segment_key: format!("highlight:{family}:{}:{}-{}", g.target.message_id, g.target.start_byte, g.target.end_byte),
                 thread_key: Some(g.target.thread_id.clone()),
                 occurred_at: now_ms(),
                 trust: EventTrust::Direct,
@@ -725,11 +732,6 @@ TURN>>>"#,
         )?;
         let Some(receipt) = self.receipt(g, &hash, Some(claim.value.id), None)? else {
             return Ok(GestureOutcome::Conflict);
-        };
-        let family = if predicate == ClaimPredicate::Note {
-            "remember"
-        } else {
-            "taste"
         };
         self.store.record_gesture_mark(
             &commit("mark", &key),
@@ -1097,6 +1099,17 @@ TURN>>>"#,
         // caller's outstanding follow-up instead of failing it.
         if self.store.event_is_revoked(&event.id)? {
             return Ok(json!({"forgotten": true, "revision": self.store.current_seq()?}));
+        }
+        // Saves made before each gesture family had its own event may share one
+        // with a Taste on the same words; revoking it would take that claim too.
+        let seq = self.store.current_seq()?;
+        let citing = self.store.activity_links(&[event.id.as_str()])?.claims;
+        for other in citing.get(&event.id).into_iter().flatten() {
+            if other != claim_id && self.store.claim_is_visible(other, seq)? {
+                return Err(BrainError::Invalid(
+                    "another saved claim shares this quote's evidence".into(),
+                ));
+            }
         }
         self.store
             .revoke_event(&commit("forget", claim_id), &event.id)?;
@@ -2387,6 +2400,80 @@ mod tests {
             m.forget_writing(&preference, revision).unwrap_err(),
             BrainError::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn forgetting_a_remember_keeps_a_taste_on_the_same_words() {
+        let m = memory();
+        let mut keep = highlight("remember", "cmd-r", "short answers please");
+        keep.target.author = Some("user".into());
+        let note = done(m.gesture(&keep).unwrap())["memoryRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut taste = highlight("taste", "cmd-t", "short answers please");
+        taste.target.author = Some("user".into());
+        let pref = done(m.gesture(&taste).unwrap())["memoryRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let visible = |id: &str| {
+            m.entity_json(&m.owner).unwrap()["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["id"] == id)
+        };
+        let revision = m.store.get_claim(&note).unwrap().recorded_from;
+        m.forget_writing(&note, revision).unwrap();
+        assert!(!visible(&note));
+        assert!(visible(&pref));
+    }
+
+    #[test]
+    fn forget_refuses_an_evidence_event_another_claim_still_cites() {
+        let m = memory();
+        let mut keep = highlight("remember", "cmd-r", "short answers please");
+        keep.target.author = Some("user".into());
+        let note = done(m.gesture(&keep).unwrap())["memoryRef"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let event = m.store.get_claim(&note).unwrap().source_event_id;
+        // An older save wrote a Taste preference on the same evidence event.
+        let pref = m
+            .store
+            .add_claim(
+                &commit("claim", "legacy-taste"),
+                &m.owner,
+                NewClaim {
+                    slot_key: "legacy-taste".into(),
+                    predicate: ClaimPredicate::Preference,
+                    object_entity_id: None,
+                    value: Some(text_value("short answers please")),
+                    valid_from: None,
+                    confidence: 1.0,
+                    provenance: Provenance::User,
+                    source_event_id: event.clone(),
+                    evidence: vec![ClaimEvidenceInput {
+                        event_id: event.clone(),
+                        span: SourceSpan::Record,
+                        polarity: EvidencePolarity::Supports,
+                        extractor_version: "highlight".into(),
+                    }],
+                },
+            )
+            .unwrap()
+            .value
+            .id;
+        let revision = m.store.get_claim(&note).unwrap().recorded_from;
+        assert!(matches!(
+            m.forget_writing(&note, revision).unwrap_err(),
+            BrainError::Invalid(_)
+        ));
+        assert!(!m.store.event_is_revoked(&event).unwrap());
+        let seq = m.store.current_seq().unwrap();
+        assert!(m.store.claim_is_visible(&pref, seq).unwrap());
     }
 
     #[test]
