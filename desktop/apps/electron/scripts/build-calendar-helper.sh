@@ -7,6 +7,7 @@ set -eu
 desktop="$(cd "$(dirname "$0")/../../.." && pwd)"
 out="${1:-$desktop/target/debug}"
 mkdir -p "$out"
-exec /usr/bin/xcrun swiftc -O -target arm64-apple-macos15.0 \
+exec /usr/bin/xcrun swiftc -O -parse-as-library -target arm64-apple-macos15.0 \
   "$desktop/apps/electron/scripts/calendar-helper.swift" \
+  "$desktop/apps/electron/scripts/calendar-event.swift" \
   -o "$out/arca-calendar-helper"

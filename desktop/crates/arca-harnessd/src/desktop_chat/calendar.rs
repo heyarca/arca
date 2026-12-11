@@ -114,6 +114,9 @@ pub(crate) struct WriteDraft {
     pub key: String,
     pub calendar_id: String,
     pub title: String,
+    /// The civil `YYYY-MM-DD`: an all-day event floats on this day in the
+    /// Mac's own calendar, without a time zone.
+    pub date: String,
     pub start_ms: i64,
     pub end_ms: i64,
     pub all_day: bool,
@@ -267,6 +270,7 @@ fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
         key: key.to_owned(),
         calendar_id: calendar_id.to_owned(),
         title: title.to_owned(),
+        date: date.to_string(),
         start_ms,
         end_ms,
         all_day: request.all_day,
@@ -715,6 +719,7 @@ impl CalendarProvider for EventKit {
         let body = json!({
             "calendarId": draft.calendar_id,
             "title": draft.title,
+            "date": draft.date,
             "startMs": draft.start_ms,
             "endMs": draft.end_ms,
             "allDay": draft.all_day,
@@ -1139,6 +1144,8 @@ mod tests {
             .to_zoned(zone());
         assert_eq!((start.hour(), start.minute()), (0, 0));
         assert_eq!((end.hour(), end.minute(), end.day()), (0, 0, 12));
+        // The helper saves an all-day event on the civil date, not the instants.
+        assert_eq!(draft.date, "2026-12-11");
     }
 
     #[test]
