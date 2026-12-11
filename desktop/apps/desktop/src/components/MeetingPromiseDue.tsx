@@ -37,8 +37,10 @@ export function withEffectiveDues(meeting: LocalMeeting, promiseStates: LocalDet
   }) } };
 }
 
-export function MeetingPromiseDue({ api, detail, receipt }: {
+export function MeetingPromiseDue({ api, detail, receipt, onSaved, settling }: {
   api: LocalMeetings; detail: LocalDetail; receipt: string | null | undefined;
+  /** Re-reads the detail after a saved edit; `settling` stays true until that read lands. */
+  onSaved: () => void; settling: boolean;
 }) {
   const { t } = useLanguage();
   const modal = useRef<HTMLDialogElement>(null);
@@ -58,6 +60,7 @@ export function MeetingPromiseDue({ api, detail, receipt }: {
       await api.editPromiseDue!(detail.meeting.id, {
         receipt, due, expectedSeq: head.seq, editId: globalThis.crypto.randomUUID(),
       });
+      onSaved();
       close();
     } catch (error) {
       setNotice({ key: failureCopy(error), error: true });
@@ -66,7 +69,7 @@ export function MeetingPromiseDue({ api, detail, receipt }: {
     }
   }
   return <>
-    <button type="button" className="meeting-promise-due-edit"
+    <button type="button" className="meeting-promise-due-edit" disabled={settling}
       onClick={() => { setDate(head.dueLocalDate ?? ""); setNotice(null); setOpen(true); }}>
       {t("meetingDueEdit")}
     </button>

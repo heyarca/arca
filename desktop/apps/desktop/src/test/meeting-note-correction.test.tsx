@@ -104,3 +104,29 @@ it("maps a stale view to the refresh hint instead of a generic failure", async (
   fireEvent.click(screen.getByRole("button", { name: en.meetingCorrectNotePropose }));
   expect(await screen.findByText(en.meetingActionsChanged)).toBeTruthy();
 });
+
+it("a second correction right after an apply is proposed against the applied revision", async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+  const { api, setCurrent } = mount();
+  vi.mocked(api.applyNoteCorrection!).mockImplementation(async () => {
+    setCurrent({ ...detail, actionRevision: "rev2", meeting: { ...meeting, notes: { ...meeting.notes!, tldr: "Release this month." } } });
+    return { changed: true, revision: "rev2" };
+  });
+  const request = async (text: string) => {
+    await vi.waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: en.meetingCorrectNote }).disabled).toBe(false), { timeout: 1000 });
+    fireEvent.click(screen.getByRole("button", { name: en.meetingCorrectNote }));
+    fireEvent.change(screen.getByLabelText(en.meetingCorrectNoteRequest), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: en.meetingCorrectNotePropose }));
+  };
+  await screen.findByRole("button", { name: en.meetingCorrectNote });
+  await request("say this month");
+  fireEvent.click(await screen.findByRole("button", { name: en.meetingCorrectNoteApply }));
+  expect(await screen.findByText(en.meetingCorrectNoteApplied)).toBeTruthy();
+  await request("name the owner");
+  await vi.waitFor(() => expect(api.correctNote).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.correctNote!).mock.calls.map(([, input]) => input.expectedRevision)).toEqual(["rev1", "rev2"]);
+});

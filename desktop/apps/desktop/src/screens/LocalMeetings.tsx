@@ -69,14 +69,15 @@ const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
 function useRead<T>(read: () => Promise<T>, repeat: boolean, revision = 0, preserve = false) {
-  const [state, set] = useState<{ value?: T; error?: boolean }>({});
+  // `revision` on the state is the one the shown value was read under.
+  const [state, set] = useState<{ value?: T; error?: boolean; revision?: number }>({});
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function update() {
       try {
         const value = await read();
-        if (active) set({ value });
+        if (active) set({ value, revision });
       } catch {
         if (active) set((previous) => ({ ...previous, error: true }));
       }
@@ -308,10 +309,12 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const { t, lang } = useLanguage();
   const playback = useRecordingPlayback(id, api.getAudio);
   const read = useCallback(() => api.detail(id), [api, id]);
-  const [speakerRevision, refreshSpeakers] = useState(0);
-  const refreshSpeakerDetail = useCallback(() => refreshSpeakers((previous) => previous + 1), []);
-  const { value, error } = useRead<LocalDetail>(read, true, speakerRevision, true);
-  const speakers = useSpeakerControls(api, id, value?.speakers, refreshSpeakerDetail);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const refreshDetail = useCallback(() => setDetailRevision((previous) => previous + 1), []);
+  const { value, error, revision: readRevision } = useRead<LocalDetail>(read, true, detailRevision, true);
+  // After a saved edit, the next edit waits for a detail read made after it, so it never sends a stale revision.
+  const edits = { onSaved: refreshDetail, settling: readRevision !== detailRevision };
+  const speakers = useSpeakerControls(api, id, value?.speakers, refreshDetail);
   const action = useMeetingResummarize({ api, detail: value });
   const [tab, setTab] = useState<"notes" | "transcript">("notes");
   const [retryError, setRetryError] = useState(false);
@@ -370,7 +373,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {new Date(m.createdAt).toLocaleString(lang)}{t("actionsUi.separator")}{stamp(m.durationMs)}
         </p>
       </header>
-      <MeetingPeople api={api} detail={value} people={people} onOpenPerson={onOpenPerson} open={open} />
+      <MeetingPeople api={api} detail={value} {...edits} people={people} onOpenPerson={onOpenPerson} open={open} />
       {row?.projects?.length ? (
         <section className="meeting-links">
           <strong>{t("memoryProjects")}</strong>
@@ -458,7 +461,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {notes && (
           <>
             <div className="meeting-correction-row">
-              <MeetingNoteCorrection api={api} detail={value} />
+              <MeetingNoteCorrection api={api} detail={value} {...edits} />
             </div>
             {todos.length > 0 && (
               <section className="swiftLib-card meeting-todos" data-note-ref="todos">
@@ -495,7 +498,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                         )}
                       </small>
                       {done && p.receipt && dueEditable(head) && (
-                        <MeetingPromiseDue api={api} detail={value} receipt={p.receipt} />
+                        <MeetingPromiseDue api={api} detail={value} {...edits} receipt={p.receipt} />
                       )}
                       {done && <MeetingPromiseAction promise={p} meetingId={m.id} index={i} title={title} summary={notes.tldr} effectiveDue={effective} />}
                     </div>

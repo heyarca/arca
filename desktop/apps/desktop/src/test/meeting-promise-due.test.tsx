@@ -50,29 +50,43 @@ it("tracks the corrected ledger date and marks it apart from the note's extracti
   expect(marker.getAttribute("title")).toBe(en.meetingDueOriginal.replace("{date}", "2026-12-04"));
 });
 
-it("saves a corrected date against the seen ledger head and clears it explicitly", async () => {
+it("saves a corrected date against the seen ledger head and clears it against the head that save returned", async () => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
     this.open = false;
     this.dispatchEvent(new Event("close"));
   };
-  const api = mount();
+  let head = detail.promiseStates!["p-1"]!;
+  // The ledger's semantics: a stale expectedSeq is a version conflict.
+  const editPromiseDue = vi.fn(async (_id: string, input: { due: string | null; expectedSeq: number }) => {
+    if (input.expectedSeq !== head.seq) throw { message: "the promise changed; reopen the meeting and try again" };
+    head = { ...head, seq: head.seq + 1, dueLocalDate: input.due };
+    return head;
+  });
+  const api: LocalMeetings = {
+    list: vi.fn().mockResolvedValue({ meetings: [{ id: "m1", createdAt: detail.meeting.createdAt, phase: "complete", title: "Planning", tldr: null, provider: null, model: null }], promises: [] }),
+    detail: vi.fn(async () => ({ ...detail, promiseStates: { "p-1": head } })),
+    import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(), editPromiseDue,
+  };
+  render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
   await screen.findByText(en.meetingDueEdit);
-  const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
-  fireEvent.click(within(row).getByRole("button", { name: en.meetingDueEdit }));
+  const row = () => document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
+  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
   const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
   const date = within(dialog).getByLabelText(en.todoDueLabel) as HTMLInputElement;
   expect(date.value).toBe("2026-12-18");
   fireEvent.change(date, { target: { value: "2026-12-22" } });
   fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
-  expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({
-    receipt: "p-1", due: "2026-12-22", expectedSeq: 7,
-  }));
-  // The sheet closes once the ledger accepted the edit; wait for it before clearing.
+  // The sheet closes once the ledger accepted the edit; the next one opens on the saved head, well before the 1.5 s poll.
   await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: en.meetingDueEditTitle })).toBeNull());
-  fireEvent.click(within(row).getByRole("button", { name: en.meetingDueEdit }));
-  fireEvent.click(within(screen.getByRole("dialog", { name: en.meetingDueEditTitle })).getByRole("button", { name: en.meetingDueRemove }));
-  expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: null, expectedSeq: 7 }));
+  await vi.waitFor(() => expect(within(row()).getByRole<HTMLButtonElement>("button", { name: en.meetingDueEdit }).disabled).toBe(false), { timeout: 1000 });
+  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
+  const second = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
+  expect((within(second).getByLabelText(en.todoDueLabel) as HTMLInputElement).value).toBe("2026-12-22");
+  fireEvent.click(within(second).getByRole("button", { name: en.meetingDueRemove }));
+  await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: en.meetingDueEditTitle })).toBeNull());
+  expect(editPromiseDue.mock.calls.map(([, input]) => [input.due, input.expectedSeq])).toEqual([["2026-12-22", 7], [null, 8]]);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("shares, prints and copies the corrected due date, not the note's extraction", async () => {

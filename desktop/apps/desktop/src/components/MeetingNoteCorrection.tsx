@@ -17,7 +17,11 @@ function failureCopy(error: unknown): StringKey {
   }
 }
 
-export function MeetingNoteCorrection({ api, detail }: { api: LocalMeetings; detail: LocalDetail }) {
+export function MeetingNoteCorrection({ api, detail, onSaved, settling }: {
+  api: LocalMeetings; detail: LocalDetail;
+  /** Re-reads the detail after a saved edit; `settling` stays true until that read lands. */
+  onSaved: () => void; settling: boolean;
+}) {
   const { t } = useLanguage();
   const meeting = detail.meeting;
   const revision = detail.actionRevision;
@@ -59,6 +63,7 @@ export function MeetingNoteCorrection({ api, detail }: { api: LocalMeetings; det
     try {
       const result = await api.applyNoteCorrection!(meeting.id, { revision: proposal.revision, edits: proposal.edits });
       setApplied(result.changed ? result.revision : revision);
+      onSaved();
       setProposal(null);
       setDraft("");
       close();
@@ -77,6 +82,7 @@ export function MeetingNoteCorrection({ api, detail }: { api: LocalMeetings; det
     try {
       await api.undoNoteCorrection!(meeting.id, { expectedRevision: expected });
       setApplied(null);
+      onSaved();
       setNotice({ key: "meetingCorrectNoteUndone" });
     } catch (error) {
       setNotice({ key: failureCopy(error), error: true });
@@ -89,11 +95,11 @@ export function MeetingNoteCorrection({ api, detail }: { api: LocalMeetings; det
     section === "summary" ? t("summary") : section === "decision" ? t("decisions")
       : meeting.notes?.topics[index]?.title || t("summary");
   return <>
-    <button type="button" className="meeting-correction-open" onClick={() => { setOpen(true); setNotice(null); }}>
+    <button type="button" className="meeting-correction-open" disabled={settling} onClick={() => { setOpen(true); setNotice(null); }}>
       {t("meetingCorrectNote")}
     </button>
     {notice && !open && <p className="meeting-actions-status" role={notice.error ? "alert" : "status"}>{t(notice.key)}</p>}
-    {undoReady && <button type="button" className="meeting-correction-open" onClick={() => void undo()}>
+    {undoReady && <button type="button" className="meeting-correction-open" disabled={settling} onClick={() => void undo()}>
       {t("meetingCorrectNoteUndo")}
     </button>}
     {open && <dialog ref={modal} className="meeting-speaker-dialog meeting-correction-dialog"

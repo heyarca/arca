@@ -25,9 +25,12 @@ function sourceLabel(person: Person, t: (key: StringKey) => string) {
 }
 
 /** The People section with per-person corrections, kept local to this meeting. */
-export function MeetingPeople({ api, detail, people, onOpenPerson, open }: {
+export function MeetingPeople({ api, detail, onSaved, settling, people, onOpenPerson, open }: {
   api: LocalMeetings;
   detail: LocalDetail;
+  /** Re-reads the detail after a saved edit; `settling` stays true until that read lands. */
+  onSaved: () => void;
+  settling: boolean;
   people: Person[];
   onOpenPerson?: (personId: string, meetingId: string) => void;
   open: (page: { kind: "people"; name: string }) => void;
@@ -56,6 +59,7 @@ export function MeetingPeople({ api, detail, people, onOpenPerson, open }: {
       } else {
         await api.editParticipant!(meeting.id, { revision, from, to: { name: name.trim(), email: email.trim() } });
       }
+      onSaved();
       close();
     } catch (error) {
       setNotice({ key: failureCopy(error), error: true });
@@ -73,7 +77,7 @@ export function MeetingPeople({ api, detail, people, onOpenPerson, open }: {
             onClick={() => person.personId && onOpenPerson ? onOpenPerson(person.personId, meeting.id) : open({ kind: "people", name: person.name })}>
             {person.name}
           </button>
-          {editable && <button type="button" className="meeting-person-edit" aria-haspopup="dialog"
+          {editable && <button type="button" className="meeting-person-edit" aria-haspopup="dialog" disabled={settling}
             aria-label={t("meetingPeopleEdit").replace("{name}", person.name)}
             title={t("meetingPeopleEdit").replace("{name}", person.name)}
             onClick={() => { setName(person.name); setEmail(person.email ?? ""); setNotice(null); setEditing(person); }}>
