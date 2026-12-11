@@ -6,7 +6,13 @@
 //! request carries an idempotency key. The claim is recorded before the write:
 //! a replayed key answers with the recorded event, a replayed key with an edited
 //! draft fails closed, and a key whose reply was lost is rechecked read-only for
-//! the marker - never written a second time on its own. The provider is the
+//! the marker - never written a second time on its own. A claim also carries
+//! the promise it came from: while it is unconfirmed, or once it saved this
+//! same draft, a new key for that promise replays it instead of writing, and
+//! the form reads it back (`GET /v3/chat/calendar-events/claim`). A chat draft
+//! without a promise replays an unconfirmed claim for the identical draft.
+//! Only the person releases an unconfirmed claim (`POST .../release`), after
+//! one more read-only recheck finds nothing. The provider is the
 //! precompiled `arca-calendar-helper` beside this daemon; writes refuse without
 //! Full Calendar Access, when the chosen calendar is gone, or outside macOS.
 //! The event is the title plus its times; no attendees, no notes.
@@ -60,11 +66,14 @@ impl Authorization {
 
 /// A confirmed draft from the shell. `date` is `YYYY-MM-DD` and `start_time`/
 /// `end_time` are wall-clock `HH:MM` in `time_zone`; both times are absent
-/// when `all_day` is set.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+/// when `all_day` is set. `subject` names what the event is for (a promise),
+/// so a reopened form cannot write the same item under a fresh key.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CreateRequest {
     pub idempotency_key: String,
+    #[serde(default)]
+    pub subject: Option<String>,
     pub calendar_id: String,
     pub title: String,
     pub date: String,
@@ -132,12 +141,14 @@ fn marker(key: &str) -> String {
 const MAX_TITLE: usize = 200;
 const MAX_ZONE: usize = 64;
 const MAX_CALENDAR_ID: usize = 256;
+const MAX_SUBJECT: usize = 512;
 
 /// Why a request never reached the provider. The route turns every case into
 /// a 400 so the shell can ask for the missing choice again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrepareError {
     Key,
+    Subject,
     Calendar,
     Title,
     Date,
@@ -180,6 +191,11 @@ fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if !key_ok {
         return Err(PrepareError::Key);
+    }
+    if let Some(subject) = &request.subject
+        && (subject.trim().is_empty() || subject.chars().count() > MAX_SUBJECT)
+    {
+        return Err(PrepareError::Subject);
     }
     let calendar_id = request.calendar_id.trim();
     if calendar_id.is_empty() || calendar_id.chars().count() > MAX_CALENDAR_ID {
@@ -262,7 +278,6 @@ fn prepare(request: &CreateRequest) -> Prepared<WriteDraft> {
 /// else fails closed instead of writing a different event.
 fn fingerprint(draft: &WriteDraft) -> String {
     let canonical = json!({
-        "key": draft.key,
         "calendarId": draft.calendar_id,
         "title": draft.title,
         "startMs": draft.start_ms,
@@ -277,8 +292,10 @@ fn fingerprint(draft: &WriteDraft) -> String {
 }
 
 /// The confirmed writes this profile has made, kept whole in one small file so
-/// a replayed key answers even after a restart. Claims carry no user text:
-/// only the state, the fingerprint and where the event went.
+/// a replayed key answers even after a restart. A confirmed claim keeps only
+/// the state, the fingerprint, its subject and where the event went; the
+/// draft itself stays only while the outcome is unknown, so a reopened form
+/// can show it again.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct LedgerEntry {
@@ -288,6 +305,8 @@ struct LedgerEntry {
     event_id: Option<String>,
     calendar_id: String,
     written_at: i64,
+    subject: Option<String>,
+    request: Option<CreateRequest>,
 }
 
 fn ledger_load(path: &Path) -> ProviderResult<HashMap<String, LedgerEntry>> {
@@ -296,10 +315,6 @@ fn ledger_load(path: &Path) -> ProviderResult<HashMap<String, LedgerEntry>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
         Err(_) => Err(ProviderError::Unavailable),
     }
-}
-
-fn ledger_read(path: &Path, key: &str) -> ProviderResult<Option<LedgerEntry>> {
-    Ok(ledger_load(path)?.remove(key))
 }
 
 fn ledger_edit(path: &Path, key: &str, entry: Option<LedgerEntry>) -> ProviderResult<()> {
@@ -382,57 +397,25 @@ impl Calendar {
     /// Writes one confirmed draft, once per key. The claim goes down before the
     /// provider runs: a replayed key answers from the ledger, an edited draft on
     /// the same key fails closed, and an uncertain outcome is rechecked
-    /// read-only instead of saved a second time.
+    /// read-only instead of saved a second time. A new key for a subject that
+    /// still holds an unconfirmed claim is a replay of that claim.
     pub(crate) async fn create(&self, request: CreateRequest) -> CreateResult<WriteReply> {
-        let draft = prepare(&request).map_err(CalendarCreateError::Prepare)?;
-        let fingerprint = fingerprint(&draft);
+        let (mut draft, fingerprint, subject) = resolve(&request)?;
         let _one = self.writes.lock().await;
-        match ledger_read(&self.ledger_path, &draft.key).map_err(CalendarCreateError::Provider)? {
+        match self.claim(&mut draft, &fingerprint, subject.as_deref())? {
+            Some(entry) if entry.status == "created" => Ok(WriteReply {
+                status: "duplicate",
+                event_id: entry.event_id,
+                calendar_id: entry.calendar_id,
+            }),
             Some(entry) => {
-                if entry.fingerprint != fingerprint {
-                    return Err(CalendarCreateError::Conflict);
-                }
-                if entry.status == "created" {
-                    return Ok(WriteReply {
-                        status: "duplicate",
-                        event_id: entry.event_id,
-                        calendar_id: entry.calendar_id,
-                    });
-                }
                 // Uncertain claim: one read-only recheck, never a second save.
-                let key = draft.key.clone();
-                let calendar_id = draft.calendar_id.clone();
-                let provider = Arc::clone(&self.provider);
-                let found = tokio::task::spawn_blocking(move || provider.find(&draft))
-                    .await
-                    .map_err(|_| CalendarCreateError::Provider(ProviderError::Unavailable))?
-                    .map_err(CalendarCreateError::Provider)?;
-                Ok(match found {
-                    Some(event_id) => {
-                        ledger_edit(
-                            &self.ledger_path,
-                            &key,
-                            Some(LedgerEntry {
-                                status: "created".into(),
-                                fingerprint,
-                                event_id: Some(event_id.clone()),
-                                calendar_id: calendar_id.clone(),
-                                written_at: now_ms(),
-                            }),
-                        )
-                        .map_err(CalendarCreateError::Provider)?;
-                        WriteReply {
-                            status: "adopted",
-                            event_id: Some(event_id),
-                            calendar_id,
-                        }
-                    }
-                    None => WriteReply {
-                        status: "unconfirmed",
-                        event_id: None,
-                        calendar_id,
-                    },
-                })
+                let calendar_id = entry.calendar_id.clone();
+                Ok(self.recheck(draft, entry).await?.unwrap_or(WriteReply {
+                    status: "unconfirmed",
+                    event_id: None,
+                    calendar_id,
+                }))
             }
             None => {
                 let key = draft.key.clone();
@@ -446,6 +429,8 @@ impl Calendar {
                         event_id: None,
                         calendar_id: calendar_id.clone(),
                         written_at: now_ms(),
+                        subject: subject.clone(),
+                        request: Some(request),
                     }),
                 )
                 .map_err(CalendarCreateError::Provider)?;
@@ -453,18 +438,13 @@ impl Calendar {
                 let outcome = tokio::task::spawn_blocking(move || provider.write(&draft)).await;
                 match outcome {
                     Ok(Ok(written)) => {
-                        ledger_edit(
-                            &self.ledger_path,
+                        self.record_created(
                             &key,
-                            Some(LedgerEntry {
-                                status: "created".into(),
-                                fingerprint,
-                                event_id: Some(written.event_id.clone()),
-                                calendar_id: calendar_id.clone(),
-                                written_at: now_ms(),
-                            }),
-                        )
-                        .map_err(CalendarCreateError::Provider)?;
+                            fingerprint,
+                            subject,
+                            &written.event_id,
+                            &calendar_id,
+                        )?;
                         Ok(WriteReply {
                             status: written.outcome,
                             event_id: Some(written.event_id),
@@ -486,10 +466,179 @@ impl Calendar {
             }
         }
     }
+
+    /// The claim this draft replays: its own key, else its promise's
+    /// unconfirmed claim or the same draft already saved for that promise, else
+    /// an unconfirmed claim for the same draft. The draft then takes that
+    /// claim's key. A claim holding a different draft fails closed.
+    fn claim(
+        &self,
+        draft: &mut WriteDraft,
+        fingerprint: &str,
+        subject: Option<&str>,
+    ) -> CreateResult<Option<LedgerEntry>> {
+        let mut book = ledger_load(&self.ledger_path).map_err(CalendarCreateError::Provider)?;
+        let entry = match book.remove(&draft.key) {
+            Some(entry) => Some(entry),
+            None => book
+                .into_iter()
+                .filter(|(_, entry)| match subject {
+                    Some(subject) => {
+                        entry.subject.as_deref() == Some(subject)
+                            && (entry.status == "pending" || entry.fingerprint == fingerprint)
+                    }
+                    None => entry.status == "pending" && entry.fingerprint == fingerprint,
+                })
+                .min_by_key(|(_, entry)| entry.status != "pending")
+                .map(|(key, entry)| {
+                    draft.key = key;
+                    entry
+                }),
+        };
+        if entry
+            .as_ref()
+            .is_some_and(|entry| entry.fingerprint != fingerprint)
+        {
+            return Err(CalendarCreateError::Conflict);
+        }
+        Ok(entry)
+    }
+
+    /// What this promise already holds: the confirmed draft still waiting on
+    /// an unknown outcome (with its key, so a reopened form shows it again), or
+    /// the event a reply the form never received already saved.
+    pub(crate) async fn claimed(&self, subject: &str) -> ProviderResult<Option<Claimed>> {
+        let _one = self.writes.lock().await;
+        let mut entries: Vec<_> = ledger_load(&self.ledger_path)?
+            .into_values()
+            .filter(|entry| entry.subject.as_deref() == Some(subject))
+            .collect();
+        entries.sort_by_key(|entry| entry.status != "pending");
+        Ok(entries.into_iter().next().map(|entry| match entry.request {
+            Some(request) if entry.status == "pending" => Claimed::Pending { request },
+            _ => Claimed::Created {
+                event_id: entry.event_id,
+                calendar_id: entry.calendar_id,
+            },
+        }))
+    }
+
+    /// The person checked their calendar and did not find the event: one more
+    /// read-only recheck, then the unconfirmed claim is released so the draft
+    /// can be confirmed again. A found event is adopted instead.
+    pub(crate) async fn release(&self, request: CreateRequest) -> CreateResult<WriteReply> {
+        let (mut draft, fingerprint, subject) = resolve(&request)?;
+        let calendar_id = draft.calendar_id.clone();
+        let _one = self.writes.lock().await;
+        let released = WriteReply {
+            status: "released",
+            event_id: None,
+            calendar_id,
+        };
+        match self.claim(&mut draft, &fingerprint, subject.as_deref())? {
+            None => Ok(released),
+            Some(entry) if entry.status == "created" => Ok(WriteReply {
+                status: "duplicate",
+                event_id: entry.event_id,
+                calendar_id: entry.calendar_id,
+            }),
+            Some(entry) => {
+                let key = draft.key.clone();
+                if let Some(adopted) = self.recheck(draft, entry).await? {
+                    return Ok(adopted);
+                }
+                ledger_edit(&self.ledger_path, &key, None)
+                    .map_err(CalendarCreateError::Provider)?;
+                Ok(released)
+            }
+        }
+    }
+
+    /// The read-only marker search for a pending claim; a found event is
+    /// recorded and answered as adopted.
+    async fn recheck(
+        &self,
+        draft: WriteDraft,
+        entry: LedgerEntry,
+    ) -> CreateResult<Option<WriteReply>> {
+        let key = draft.key.clone();
+        let provider = Arc::clone(&self.provider);
+        let found = tokio::task::spawn_blocking(move || provider.find(&draft))
+            .await
+            .map_err(|_| CalendarCreateError::Provider(ProviderError::Unavailable))?
+            .map_err(CalendarCreateError::Provider)?;
+        let Some(event_id) = found else {
+            return Ok(None);
+        };
+        self.record_created(
+            &key,
+            entry.fingerprint,
+            entry.subject,
+            &event_id,
+            &entry.calendar_id,
+        )?;
+        Ok(Some(WriteReply {
+            status: "adopted",
+            event_id: Some(event_id),
+            calendar_id: entry.calendar_id,
+        }))
+    }
+
+    fn record_created(
+        &self,
+        key: &str,
+        fingerprint: String,
+        subject: Option<String>,
+        event_id: &str,
+        calendar_id: &str,
+    ) -> CreateResult<()> {
+        ledger_edit(
+            &self.ledger_path,
+            key,
+            Some(LedgerEntry {
+                status: "created".into(),
+                fingerprint,
+                event_id: Some(event_id.to_owned()),
+                calendar_id: calendar_id.to_owned(),
+                written_at: now_ms(),
+                subject,
+                request: None,
+            }),
+        )
+        .map_err(CalendarCreateError::Provider)
+    }
+}
+
+/// The checked draft, its fingerprint and the promise it came from.
+fn resolve(request: &CreateRequest) -> CreateResult<(WriteDraft, String, Option<String>)> {
+    let draft = prepare(request).map_err(CalendarCreateError::Prepare)?;
+    let fingerprint = fingerprint(&draft);
+    let subject = request
+        .subject
+        .as_deref()
+        .map(|subject| subject.trim().to_owned());
+    Ok((draft, fingerprint, subject))
 }
 
 fn now_ms() -> i64 {
     jiff::Zoned::now().timestamp().as_millisecond()
+}
+
+/// A promise's standing claim, read back by a reopened form.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum Claimed {
+    Pending {
+        request: CreateRequest,
+    },
+    Created {
+        event_id: Option<String>,
+        calendar_id: String,
+    },
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -497,7 +646,8 @@ fn now_ms() -> i64 {
 pub(crate) struct WriteReply {
     /// "created" after a fresh save, "adopted" when the marker matched an
     /// earlier write, "duplicate" for a replayed key, "unconfirmed" when the
-    /// outcome is still unknown after a read-only recheck.
+    /// outcome is still unknown after a read-only recheck, "released" when the
+    /// person found no event and the claim was dropped.
     pub status: &'static str,
     pub event_id: Option<String>,
     pub calendar_id: String,
@@ -717,7 +867,11 @@ pub(super) async fn grant_access(State(s): State<App>) -> Response {
 
 /// `POST /v3/chat/calendar-events`: write one confirmed draft, once per key.
 pub(super) async fn create(State(s): State<App>, Json(request): Json<CreateRequest>) -> Response {
-    match s.calendar.create(request).await {
+    create_response(s.calendar.create(request).await)
+}
+
+fn create_response(result: CreateResult<WriteReply>) -> Response {
+    match result {
         Ok(reply) => Json(reply).into_response(),
         Err(CalendarCreateError::Prepare(PrepareError::AmbiguousTime)) => (
             StatusCode::BAD_REQUEST,
@@ -737,6 +891,32 @@ pub(super) async fn create(State(s): State<App>, Json(request): Json<CreateReque
     }
 }
 
+/// `GET /v3/chat/calendar-events/claim?subject=`: what this promise already
+/// holds, so a reopened form shows the waiting draft or the saved event
+/// instead of starting a second write. `{"status": "none"}` when nothing.
+pub(super) async fn claimed(
+    State(s): State<App>,
+    axum::extract::Query(q): axum::extract::Query<ClaimQuery>,
+) -> Response {
+    match s.calendar.claimed(q.subject.trim()).await {
+        Ok(Some(claimed)) => Json(claimed).into_response(),
+        Ok(None) => Json(json!({ "status": "none" })).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ClaimQuery {
+    subject: String,
+}
+
+/// `POST /v3/chat/calendar-events/release`: the person found no event for an
+/// unconfirmed draft. One more read-only recheck adopts it if it is there;
+/// otherwise the claim is dropped and the draft can be confirmed again.
+pub(super) async fn release(State(s): State<App>, Json(request): Json<CreateRequest>) -> Response {
+    create_response(s.calendar.release(request).await)
+}
+
 /// The calendar routes live on their own router, merged after the phone
 /// relay's copy of the chat routes: a phone session never reaches calendar
 /// writes.
@@ -744,6 +924,8 @@ pub(crate) fn router(app: App) -> Router {
     Router::new()
         .route("/v3/chat/calendars", get(calendars))
         .route("/v3/chat/calendar-events", post(create))
+        .route("/v3/chat/calendar-events/claim", get(claimed))
+        .route("/v3/chat/calendar-events/release", post(release))
         .route("/v3/chat/calendar-access", post(grant_access))
         .with_state(app)
 }
@@ -881,6 +1063,7 @@ mod tests {
     fn a_request(key: &str) -> CreateRequest {
         CreateRequest {
             idempotency_key: key.into(),
+            subject: None,
             calendar_id: "cal-1".into(),
             title: "Compare the two quotes".into(),
             date: "2026-12-11".into(),
@@ -889,6 +1072,10 @@ mod tests {
             all_day: false,
             time_zone: "Asia/Seoul".into(),
         }
+    }
+
+    fn ledger_read(path: &Path, key: &str) -> ProviderResult<Option<LedgerEntry>> {
+        Ok(ledger_load(path)?.remove(key))
     }
 
     /// A ledger path in a leaked tempdir, so the file outlives the call.
@@ -1106,6 +1293,8 @@ mod tests {
                 event_id: None,
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
+                subject: None,
+                request: None,
             }),
         )
         .unwrap();
@@ -1135,6 +1324,8 @@ mod tests {
                 event_id: None,
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
+                subject: None,
+                request: None,
             }),
         )
         .unwrap();
@@ -1167,6 +1358,8 @@ mod tests {
                 event_id: None,
                 calendar_id: draft.calendar_id.clone(),
                 written_at: now_ms(),
+                subject: None,
+                request: None,
             }),
         )
         .unwrap();
@@ -1207,6 +1400,137 @@ mod tests {
             "unconfirmed"
         );
         assert_eq!(*provider.finds.lock().unwrap(), 1);
+    }
+
+    fn a_promise_request(key: &str) -> CreateRequest {
+        CreateRequest {
+            subject: Some("arca:meeting-calendar:[\"me\",\"m-1\",\"receipt-1\"]".into()),
+            ..a_request(key)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reopened_form_with_a_new_key_never_writes_the_promise_twice() {
+        let stub = Shared(Arc::new(Stub::ok()));
+        let path = ledger_path();
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), path.clone());
+        let first = "11111111-2222-4333-8444-555555555555";
+        let reopened = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let subject = a_promise_request(first).subject.unwrap();
+        // EventKit saved the event, but the reply was lost: only the claim stays.
+        let lost = Calendar::with_provider(
+            Arc::new(Stub {
+                write_error: Some(ProviderError::Unconfirmed),
+                ..Stub::ok()
+            }),
+            path.clone(),
+        );
+        assert_eq!(
+            lost.create(a_promise_request(first)).await.unwrap().status,
+            "unconfirmed"
+        );
+        stub.0.write(&prepare(&a_request(first)).unwrap()).unwrap();
+        // The reopened form reads the waiting draft back under its first key.
+        let Some(Claimed::Pending { request }) = calendar.claimed(&subject).await.unwrap() else {
+            panic!("the unconfirmed claim must be readable for the promise");
+        };
+        assert_eq!(request, a_promise_request(first));
+        // Even a fresh key for the same promise only rechecks, then adopts.
+        let reply = calendar.create(a_promise_request(reopened)).await.unwrap();
+        assert_eq!(reply.status, "adopted");
+        assert_eq!(reply.event_id.as_deref(), Some("event-1"));
+        assert_eq!(stub.0.events.lock().unwrap().len(), 1);
+        assert_eq!(stub.0.writes.lock().unwrap().get(reopened), None);
+        // Once saved, the same draft under yet another key is a duplicate; a
+        // different draft for the promise is a different event.
+        let again = calendar
+            .create(a_promise_request("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
+            .await
+            .unwrap();
+        assert_eq!(again.status, "duplicate");
+        assert_eq!(
+            calendar.claimed(&subject).await.unwrap(),
+            Some(Claimed::Created {
+                event_id: Some("event-1".into()),
+                calendar_id: "cal-1".into()
+            })
+        );
+        let mut edited = a_promise_request("cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        edited.title = "Something else".into();
+        let edited = calendar.create(edited).await;
+        assert_eq!(edited.unwrap().status, "created");
+        assert_eq!(stub.0.events.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_chat_draft_is_replayed_under_a_new_key() {
+        let stub = Shared(Arc::new(Stub {
+            write_error: Some(ProviderError::Unconfirmed),
+            ..Stub::ok()
+        }));
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), ledger_path());
+        let first = "11111111-2222-4333-8444-555555555555";
+        assert_eq!(
+            calendar.create(a_request(first)).await.unwrap().status,
+            "unconfirmed"
+        );
+        let reply = calendar
+            .create(a_request("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
+            .await
+            .unwrap();
+        assert_eq!(reply.status, "unconfirmed");
+        assert_eq!(*stub.0.finds.lock().unwrap(), 1);
+        assert!(stub.0.writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn releasing_an_unconfirmed_claim_rechecks_first_and_then_allows_one_write() {
+        let stub = Shared(Arc::new(Stub::ok()));
+        let path = ledger_path();
+        let calendar = Calendar::with_provider(Arc::new(stub.clone()), path.clone());
+        let key = "11111111-2222-4333-8444-555555555555";
+        let lost = Calendar::with_provider(
+            Arc::new(Stub {
+                write_error: Some(ProviderError::Unconfirmed),
+                ..Stub::ok()
+            }),
+            path.clone(),
+        );
+        assert_eq!(
+            lost.create(a_promise_request(key)).await.unwrap().status,
+            "unconfirmed"
+        );
+        // Nothing was saved: the release drops the claim after one recheck.
+        let released = calendar.release(a_promise_request(key)).await.unwrap();
+        assert_eq!(released.status, "released");
+        assert_eq!(*stub.0.finds.lock().unwrap(), 1);
+        assert!(ledger_read(&path, key).unwrap().is_none());
+        let subject = a_promise_request(key).subject.unwrap();
+        assert_eq!(calendar.claimed(&subject).await.unwrap(), None);
+        let fresh = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        assert_eq!(
+            calendar
+                .create(a_promise_request(fresh))
+                .await
+                .unwrap()
+                .status,
+            "created"
+        );
+        // A release whose recheck finds the event adopts it instead.
+        let other = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let mut request = a_request(other);
+        request.date = "2026-12-12".into();
+        assert_eq!(
+            lost.create(request.clone()).await.unwrap().status,
+            "unconfirmed"
+        );
+        stub.0.write(&prepare(&request).unwrap()).unwrap();
+        let adopted = calendar.release(request).await.unwrap();
+        assert_eq!(adopted.status, "adopted");
+        assert_eq!(
+            ledger_read(&path, other).unwrap().unwrap().status,
+            "created"
+        );
     }
 
     #[tokio::test]
