@@ -215,9 +215,6 @@ struct RootView: View {
             if ItemLinkRouter.shared.open(url) { return }
             services.pendingRoute = url.host ?? url.lastPathComponent
         }
-        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-            if let url = activity.webpageURL { _ = ItemLinkRouter.shared.open(url) }
-        }
         .itemLinkHost()
         .syncSetupPresenter()
         .onChange(of: services.pendingRoute, initial: true) { _, route in

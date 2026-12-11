@@ -14,6 +14,9 @@ struct ArcaVoiceApp: App {
     // different account is selected in Settings.
     nonisolated static let activeAccountId = AccountStore.currentAccountId()
     let container: ModelContainer
+    #if os(iOS)
+    @State private var ringInvocation: RingProfile.Invocation?
+    #endif
     @State private var language = ArcaLanguage.shared
     #if os(macOS)
     @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
@@ -122,12 +125,36 @@ struct ArcaVoiceApp: App {
         AppServices.shared.configure(container: container)
     }
 
+    @ViewBuilder
+    private var root: some View {
+        #if os(iOS)
+        Group {
+            if let ringInvocation {
+                NavigationStack {
+                    RingCardView(code: ringInvocation.code)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L("닫기", "Close")) { self.ringInvocation = nil }
+                            }
+                        }
+                }
+            } else {
+                RootView()
+            }
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            ringInvocation = RingProfile.min.invocation(url)
+            if ringInvocation == nil { _ = ItemLinkRouter.shared.open(url) }
+        }
+        #else
+        RootView().onChange(of: appearance) { _, value in value.apply() }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
-                #if os(macOS)
-                .onChange(of: appearance) { _, value in value.apply() }
-                #endif
+            root
                 // Copy is resolved at render time, so switching language has to
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
