@@ -252,6 +252,9 @@ pub(super) async fn apply(
         .recording_action
         .try_lock()
         .map_err(|_| Failure("a recording action is already running"))?;
+    // Read, check and save under the worker, so a save queued ahead of this
+    // one is seen as a change instead of being overwritten.
+    let _save = s.worker.lock().await;
     let mut current = meeting(&s, id)?;
     if !correctable(&current) {
         return Err(Failure("these notes cannot be corrected on this Mac"));
@@ -295,7 +298,6 @@ pub(super) async fn apply(
             ..record
         },
     )?;
-    let _save = s.worker.lock().await;
     s.save(&current)?;
     Ok(Json(Outcome {
         changed: true,
@@ -310,6 +312,7 @@ pub(super) async fn undo(
     Json(input): Json<UndoRequest>,
 ) -> Result<Json<Outcome>> {
     local_only(phone)?;
+    let _save = s.worker.lock().await;
     let mut current = meeting(&s, id)?;
     if !correctable(&current) {
         return Err(Failure("these notes cannot be corrected on this Mac"));
@@ -333,7 +336,6 @@ pub(super) async fn undo(
     notes.tldr = record.summary;
     notes.decisions = record.decisions;
     let outcome_revision = revision(&current)?;
-    let _save = s.worker.lock().await;
     s.save(&current)?;
     let _ = std::fs::remove_file(undo_path(&s, id));
     Ok(Json(Outcome {
@@ -543,6 +545,119 @@ mod tests {
         assert_eq!(
             s.get(m.id).unwrap().notes.as_ref().unwrap().tldr,
             "Human rewrite."
+        );
+    }
+
+    /// A save that queued on the worker first, as a roster edit, a speaker
+    /// rename or a phone sync does while another meeting is transcribing.
+    fn queued_save(
+        s: &MeetingsApp,
+        id: Uuid,
+        change: fn(&mut Meeting),
+    ) -> tokio::task::JoinHandle<()> {
+        let s = s.clone();
+        tokio::spawn(async move {
+            let _worker = s.worker.lock().await;
+            let mut m = s.get(id).unwrap();
+            change(&mut m);
+            s.save(&m).unwrap();
+        })
+    }
+
+    #[tokio::test]
+    async fn apply_refuses_when_a_save_queued_ahead_of_it_changed_the_meeting() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        complete(&mut m);
+        s.save(&m).unwrap();
+        let before = revision(&m).unwrap();
+        let transcription = s.worker.lock().await;
+        let roster = queued_save(&s, m.id, |m| m.choice.date = "2026-12-01".into());
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let applying = tokio::spawn({
+            let s = s.clone();
+            let edits = parse(&summary_edit_reply(
+                1,
+                "Release this week.",
+                "Release this month.",
+            ))
+            .unwrap();
+            async move {
+                apply(
+                    State(s),
+                    AxumPath(m.id),
+                    None,
+                    Json(ApplyRequest {
+                        revision: before,
+                        edits,
+                    }),
+                )
+                .await
+                .map(|_| ())
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        drop(transcription);
+        roster.await.unwrap();
+        assert!(applying.await.unwrap().is_err());
+        let saved = s.get(m.id).unwrap();
+        assert_eq!(saved.choice.date, "2026-12-01", "the newer save stays");
+        assert_eq!(saved.notes.unwrap().tldr, "Release this week.");
+        assert!(!undoable(&s, &s.get(m.id).unwrap()).unwrap());
+    }
+
+    #[tokio::test]
+    async fn undo_refuses_when_a_save_queued_ahead_of_it_changed_the_notes() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        complete(&mut m);
+        s.save(&m).unwrap();
+        let edits = parse(&summary_edit_reply(
+            1,
+            "Release this week.",
+            "Release this month.",
+        ))
+        .unwrap();
+        let Json(applied) = apply(
+            State(s.clone()),
+            AxumPath(m.id),
+            None,
+            Json(ApplyRequest {
+                revision: revision(&m).unwrap(),
+                edits,
+            }),
+        )
+        .await
+        .unwrap();
+        let transcription = s.worker.lock().await;
+        let resummary = queued_save(&s, m.id, |m| {
+            m.notes.as_mut().unwrap().tldr = "Release next quarter.".into()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let undoing = tokio::spawn({
+            let s = s.clone();
+            async move {
+                undo(
+                    State(s),
+                    AxumPath(m.id),
+                    None,
+                    Json(UndoRequest {
+                        expected_revision: applied.revision,
+                    }),
+                )
+                .await
+                .map(|_| ())
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        drop(transcription);
+        resummary.await.unwrap();
+        assert!(undoing.await.unwrap().is_err());
+        assert_eq!(
+            s.get(m.id).unwrap().notes.unwrap().tldr,
+            "Release next quarter."
         );
     }
 
