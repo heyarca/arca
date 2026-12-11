@@ -1771,7 +1771,6 @@
   "saRecEmpty": "지금 정리할 수 있는 녹음 오디오가 없어요.",
   "saRecCleanupRun": "오디오 정리…",
   "saRecCleanupConfirm": "지금 정리",
-  "saRecCleanedItem": "정리됨",
   "saRecResult": "{time}: {removed}개 정리, {failed}개 실패.",
   "saRecUntitled": "제목 없는 녹음",
   "saShortcutsNote": "단축키를 누른 다음, 쓰고 싶은 키를 눌러 주세요. Esc로 취소해요.",

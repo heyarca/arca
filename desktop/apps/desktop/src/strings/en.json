@@ -1771,7 +1771,6 @@
   "saRecEmpty": "No recording audio is ready to clean.",
   "saRecCleanupRun": "Clean audio…",
   "saRecCleanupConfirm": "Clean now",
-  "saRecCleanedItem": "cleaned",
   "saRecResult": "{time}: {removed} cleaned, {failed} failed.",
   "saRecUntitled": "Untitled recording",
   "saShortcutsNote": "Click a shortcut, then press the keys you want. Esc cancels.",
