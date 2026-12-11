@@ -1008,15 +1008,24 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
     }
     let mut providers = picker::mark_subscriptions(&cfg["providers"]);
     for provider in providers.as_array_mut().into_iter().flatten() {
-        let meeting_gateway = turns::meeting_gateway_provider(provider);
         let meeting_subscription = picker::meeting_subscription(provider);
+        if let Some(fields) = provider.as_object_mut() {
+            fields.insert("meetingSubscription".into(), json!(meeting_subscription));
+        }
+    }
+    Ok(json!({"providers":providers,"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}))
+}
+/// Marks the providers and models that meeting notes can reach through the configured gateway.
+fn mark_meeting_gateway(catalog: &mut Value, origin: &str) {
+    for provider in catalog["providers"].as_array_mut().into_iter().flatten() {
+        let meeting_gateway = turns::meeting_gateway_provider(provider, origin);
         let models = provider["models"].as_array().map(|rows| {
             rows.iter()
                 .cloned()
                 .map(|mut row| {
                     let supported = row["slug"]
                         .as_str()
-                        .is_some_and(|slug| turns::meeting_gateway_model(provider, slug));
+                        .is_some_and(|slug| turns::meeting_gateway_model(provider, slug, origin));
                     if let Some(fields) = row.as_object_mut() {
                         fields.insert("meetingGateway".into(), json!(supported));
                     }
@@ -1026,13 +1035,11 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
         });
         if let Some(fields) = provider.as_object_mut() {
             fields.insert("meetingGateway".into(), json!(meeting_gateway));
-            fields.insert("meetingSubscription".into(), json!(meeting_subscription));
             if let Some(models) = models {
                 fields.insert("models".into(), json!(models));
             }
         }
     }
-    Ok(json!({"providers":providers,"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}))
 }
 #[derive(Deserialize)]
 struct CatalogQuery {
@@ -1044,6 +1051,11 @@ async fn providers(
     State(s): State<App>,
     axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
 ) -> Result<Json<Value>> {
+    let origin = meetings::gateway_origin(&s.state)?;
+    let marked = |mut value: Value| {
+        mark_meeting_gateway(&mut value, &origin);
+        Json(value)
+    };
     if query.background {
         let guard = s.engine.lock().await;
         if let Some(engine) = guard.as_ref()
@@ -1051,17 +1063,17 @@ async fn providers(
         {
             let value = catalog(&engine.rpc).await?;
             s.idle.save_catalog(&value);
-            return Ok(Json(value));
+            return Ok(marked(value));
         }
         if guard.is_none()
             && let Some(catalog) = s.idle.catalog()
         {
-            return Ok(Json(catalog));
+            return Ok(marked(catalog));
         }
     }
     let value = catalog(&s.rpc().await?).await?;
     s.idle.save_catalog(&value);
-    Ok(Json(value))
+    Ok(marked(value))
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {

@@ -14,7 +14,7 @@ const CHAT_HISTORY_BYTES: usize = 12_000;
 const STORED_TURNS: usize = 100;
 const MAX_EDITS: usize = 64;
 const INVALID_GATEWAY_NOTES: &str =
-    "The local AI Gateway returned notes Arca could not use. Usage may have been billed.";
+    "The AI Gateway returned notes Arca could not use. Usage may have been billed.";
 
 fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
     if phone.is_some() {
@@ -106,7 +106,7 @@ async fn run_model(s: &Meetings, prompt: &str, action: ModelAction<'_>) -> Resul
     let reply = match action {
         ModelAction::Ask => s.call(prompt).await.map_err(native_failure)?,
         ModelAction::Summary(Some(model)) if model.allow_metered => {
-            run_summary_gateway(s, prompt, model).await?
+            notes::call_metered(s, model, prompt).await?
         }
         ModelAction::Summary(selection) => {
             if let Some(call) = s.model_call.get() {
@@ -131,15 +131,6 @@ async fn run_model(s: &Meetings, prompt: &str, action: ModelAction<'_>) -> Resul
         }));
     }
     Ok(reply.to_owned())
-}
-
-async fn run_summary_gateway(s: &Meetings, text: &str, model: &NoteModel) -> Result<String> {
-    #[cfg(test)]
-    if let Some(call) = s.gateway_call.get() {
-        return call(model, text);
-    }
-    super::super::turns::toolless_meeting_gateway(&s.chat, text, &model.provider, &model.model)
-        .await
 }
 
 #[derive(Serialize, Deserialize)]

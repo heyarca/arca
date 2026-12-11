@@ -14,6 +14,7 @@ use uuid::Uuid;
 mod actions;
 mod capture;
 mod diagram;
+mod gateway;
 mod inference;
 mod notes;
 mod participants;
@@ -141,6 +142,8 @@ struct Meetings {
     drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     /// Tests replace the subscription call with a fixture reply.
     model_call: std::sync::OnceLock<ModelCall>,
+    /// The optional access token of the configured AI Gateway, keyed by owner.
+    gateway_tokens: Arc<dyn gateway::TokenStore>,
     #[cfg(test)]
     gateway_call: std::sync::OnceLock<GatewayCall>,
 }
@@ -320,6 +323,10 @@ impl Meetings {
         let _ = self.model_call.set(Arc::new(call));
     }
 }
+/// The AI Gateway origin meeting notes use for this profile.
+pub(super) fn gateway_origin(state: &FsPath) -> Result<String> {
+    gateway::origin(&state.join("meetings"))
+}
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     let dir = chat.state.join("meetings");
     fs::create_dir_all(&dir)?;
@@ -343,6 +350,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         share,
         drawing: Default::default(),
         model_call: Default::default(),
+        gateway_tokens: gateway::token_store(),
         #[cfg(test)]
         gateway_call: Default::default(),
     });
@@ -403,6 +411,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
+        .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/{id}", get(detail))
         .route(
@@ -488,7 +497,7 @@ async fn set_note_model(
             let catalog = super::catalog(&rpc)
                 .await
                 .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
-            if !gateway_model_ready(&catalog, model) {
+            if !gateway_model_ready(&catalog, model, &gateway::origin(&s.dir)?) {
                 return Err(Failure(NOTE_MODEL_NOT_READY));
             }
         } else {
@@ -504,14 +513,14 @@ async fn set_note_model(
     }
     Ok(Json(model))
 }
-fn gateway_model_ready(catalog: &Value, model: &NoteModel) -> bool {
+fn gateway_model_ready(catalog: &Value, model: &NoteModel, origin: &str) -> bool {
     catalog["providers"]
         .as_array()
         .into_iter()
         .flatten()
         .any(|provider| {
             provider["instanceId"] == model.provider
-                && super::turns::meeting_gateway_model(provider, &model.model)
+                && super::turns::meeting_gateway_model(provider, &model.model, origin)
         })
 }
 fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()> {
@@ -825,6 +834,7 @@ mod tests {
             share,
             drawing: Default::default(),
             model_call: Default::default(),
+            gateway_tokens: Arc::new(gateway::MemoryTokens::default()),
             gateway_call: Default::default(),
         })
     }
@@ -1164,6 +1174,8 @@ mod tests {
         assert!(s.chat.engine.lock().await.is_none());
     }
 
+    const GATEWAY: &str = super::super::turns::MEETING_GATEWAY_DEFAULT;
+
     #[test]
     fn gateway_preference_validation_rejects_missing_wrong_unready_or_unverified_pairs() {
         let model = gateway_preference();
@@ -1171,8 +1183,16 @@ mod tests {
             "installed":true,"status":"ready","auth":{"status":"authenticated","endpoint":"http://127.0.0.1:8787/v1"},
             "models":[{"slug":model.model}],"meetingGateway":true});
         let catalog = |p| json!({"providers":[p]});
-        assert!(gateway_model_ready(&catalog(provider.clone()), &model));
-        assert!(!gateway_model_ready(&json!({"providers":[]}), &model));
+        assert!(gateway_model_ready(
+            &catalog(provider.clone()),
+            &model,
+            GATEWAY
+        ));
+        assert!(!gateway_model_ready(
+            &json!({"providers":[]}),
+            &model,
+            GATEWAY
+        ));
         for (key, value) in [
             ("instanceId", json!("wrong-owner-route")),
             ("status", json!("checking")),
@@ -1184,7 +1204,10 @@ mod tests {
         ] {
             let mut changed = provider.clone();
             changed[key] = value;
-            assert!(!gateway_model_ready(&catalog(changed), &model), "{key}");
+            assert!(
+                !gateway_model_ready(&catalog(changed), &model, GATEWAY),
+                "{key}"
+            );
         }
         assert!(!super::super::picker::meeting_subscription(&provider));
     }
@@ -1292,7 +1315,7 @@ mod tests {
             ),
             (
                 Ok("not a meeting note".to_owned()),
-                "The local AI Gateway returned notes Arca could not use. Usage may have been billed.",
+                "The AI Gateway returned notes Arca could not use. Usage may have been billed.",
             ),
         ] {
             let dir = tempdir().unwrap();

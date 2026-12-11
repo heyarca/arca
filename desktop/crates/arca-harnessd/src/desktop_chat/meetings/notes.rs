@@ -129,9 +129,9 @@ async fn generate_metered(
             return Err(Failure(NOTE_MODEL_CHANGED));
         }
         let reply = call_metered(s, model, &text).await?;
-        parse_note_text(&reply, indices).map_err(|_| Failure(
-            "The local AI Gateway returned notes Arca could not use. Usage may have been billed.",
-        ))
+        parse_note_text(&reply, indices).map_err(|_| {
+            Failure("The AI Gateway returned notes Arca could not use. Usage may have been billed.")
+        })
     })
     .await?;
     // A later detail poll must not automatically send the newly generated notes to a model.
@@ -144,14 +144,22 @@ async fn generate_metered(
     Ok(())
 }
 
-async fn call_metered(s: &Meetings, model: &NoteModel, text: &str) -> Result<String> {
+pub(super) async fn call_metered(s: &Meetings, model: &NoteModel, text: &str) -> Result<String> {
     #[cfg(test)]
     if let Some(call) = s.gateway_call.get() {
         return call(model, text);
     }
+    let (origin, token) = s.gateway()?;
     // The shared transport returns only static, sanitized errors.
-    super::super::turns::toolless_meeting_gateway(&s.chat, text, &model.provider, &model.model)
-        .await
+    super::super::turns::toolless_meeting_gateway(
+        &s.chat,
+        text,
+        &model.provider,
+        &model.model,
+        &origin,
+        token.as_deref(),
+    )
+    .await
 }
 
 async fn collect<Fut: Future<Output = Result<Draft>> + Send>(

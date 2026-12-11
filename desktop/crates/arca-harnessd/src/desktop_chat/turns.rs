@@ -535,11 +535,24 @@ async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<S
         .ok_or(Failure("empty subscription reply"))
 }
 
-// The provider catalog proves the owner's selected instance uses this origin. The request
-// itself goes to the gateway's credential pool, not the chat runner's CLI or credentials.
-const MEETING_GATEWAY_ORIGIN: &str = "http://127.0.0.1:8787";
-#[cfg(target_os = "macos")]
-const MEETING_GATEWAY_COMPLETIONS: &str = "http://127.0.0.1:8787/v1/chat/completions";
+// The provider catalog proves the owner's selected instance uses the configured gateway
+// origin. The request itself goes to the gateway's credential pool, not the chat runner's
+// CLI or credentials.
+pub(super) const MEETING_GATEWAY_DEFAULT: &str = "http://127.0.0.1:8787";
+
+/// The gateway origin (`scheme://host[:port]`) of an address, or nil when it carries
+/// credentials, a query, a fragment or a path other than the OpenAI-style `/v1`.
+pub(super) fn meeting_gateway_origin(address: &str) -> Option<String> {
+    let url = url::Url::parse(address.trim()).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && matches!(url.path(), "" | "/" | "/v1" | "/v1/"))
+    .then(|| url.origin().ascii_serialization())
+}
 
 fn meeting_gateway_openai_model(model: &str) -> bool {
     model.starts_with("gpt-")
@@ -547,7 +560,7 @@ fn meeting_gateway_openai_model(model: &str) -> bool {
         || model.starts_with('o') && model.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
 }
 
-pub(super) fn meeting_gateway_model(provider: &Value, model: &str) -> bool {
+pub(super) fn meeting_gateway_model(provider: &Value, model: &str, origin: &str) -> bool {
     let named = !model.is_empty()
         && model.len() <= 256
         && model
@@ -574,32 +587,30 @@ pub(super) fn meeting_gateway_model(provider: &Value, model: &str) -> bool {
             .is_some_and(|s| !s.is_empty())
         && provider["auth"]["endpoint"]
             .as_str()
-            .is_some_and(|endpoint| {
-                endpoint == MEETING_GATEWAY_ORIGIN
-                    || endpoint.strip_suffix("/v1") == Some(MEETING_GATEWAY_ORIGIN)
-            })
+            .and_then(meeting_gateway_origin)
+            .is_some_and(|endpoint| endpoint == origin)
         && provider["models"]
             .as_array()
             .is_some_and(|models| models.iter().any(|entry| entry["slug"] == model))
 }
 
-pub(super) fn meeting_gateway_provider(provider: &Value) -> bool {
+pub(super) fn meeting_gateway_provider(provider: &Value, origin: &str) -> bool {
     provider["models"].as_array().is_some_and(|models| {
         models.iter().any(|entry| {
             entry["slug"]
                 .as_str()
-                .is_some_and(|model| meeting_gateway_model(provider, model))
+                .is_some_and(|model| meeting_gateway_model(provider, model, origin))
         })
     })
 }
 
 #[cfg(target_os = "macos")]
 const MEETING_GATEWAY_NOT_READY: Failure = Failure(
-    "The selected meeting model is not ready on the local AI Gateway. Check Settings and try again.",
+    "The selected meeting model is not ready on the AI Gateway. Check Settings and try again.",
 );
 #[cfg(target_os = "macos")]
 const MEETING_GATEWAY_FAILED: Failure = Failure(
-    "Could not generate notes through the selected local AI Gateway. Usage may have been billed.",
+    "Could not generate notes through the selected AI Gateway. Usage may have been billed.",
 );
 
 /// Call only after checking the owner's per-action confirmation and exact meeting selection.
@@ -609,11 +620,11 @@ pub(super) async fn toolless_meeting_gateway(
     text: &str,
     provider: &str,
     model: &str,
+    origin: &str,
+    token: Option<&str>,
 ) -> Result<String> {
     if text.is_empty() || text.len() > 128 * 1024 {
-        return Err(Failure(
-            "Meeting text exceeds the local AI Gateway input limit.",
-        ));
+        return Err(Failure("Meeting text exceeds the AI Gateway input limit."));
     }
     let _turn = s.admit_turn()?;
     let rpc = s.rpc().await.map_err(|_| MEETING_GATEWAY_NOT_READY)?;
@@ -622,14 +633,15 @@ pub(super) async fn toolless_meeting_gateway(
         .is_some_and(|providers| {
             providers
                 .iter()
-                .any(|p| p["instanceId"] == provider && meeting_gateway_model(p, model))
+                .any(|p| p["instanceId"] == provider && meeting_gateway_model(p, model, origin))
         });
     if !ready {
         return Err(MEETING_GATEWAY_NOT_READY);
     }
     let client = meeting_gateway_client()?;
+    let endpoint = format!("{origin}/v1/chat/completions");
     gateway_completion(
-        gateway_request(&client, MEETING_GATEWAY_COMPLETIONS, model, text),
+        gateway_request(&client, &endpoint, model, text, token),
         model,
     )
     .await
@@ -652,12 +664,18 @@ fn gateway_request(
     endpoint: &str,
     model: &str,
     text: &str,
+    token: Option<&str>,
 ) -> reqwest::RequestBuilder {
-    client
+    let request = client
         .post(endpoint)
         // This is ai-gateway's documented opt-out of cross-provider and model fallback.
-        .header("x-ai-gateway-no-fallback", "1")
-        .json(&json!({
+        .header("x-ai-gateway-no-fallback", "1");
+    // A gateway outside this Mac requires its access token; never any provider credential.
+    match token {
+        Some(token) => request.header("x-ai-gateway-token", token),
+        None => request,
+    }
+    .json(&json!({
             "model": model,
             "messages": [{"role": "system", "content": "Return only the requested meeting text. You have no tools or access to external resources."},
                          {"role": "user", "content": text}],
@@ -827,11 +845,12 @@ mod toolless_tests {
 
     #[test]
     fn meeting_gateway_requires_an_exact_ready_route_and_supported_exact_catalog_id() {
-        for endpoint in [MEETING_GATEWAY_ORIGIN, "http://127.0.0.1:8787/v1"] {
+        const LOCAL: &str = MEETING_GATEWAY_DEFAULT;
+        for endpoint in [LOCAL, "http://127.0.0.1:8787/v1"] {
             let codex = gateway_row("codex", json!(endpoint));
-            assert!(meeting_gateway_provider(&codex));
-            assert!(meeting_gateway_model(&codex, "gpt-6-astra"));
-            assert!(meeting_gateway_model(&codex, "claude-opus-5-5"));
+            assert!(meeting_gateway_provider(&codex, LOCAL));
+            assert!(meeting_gateway_model(&codex, "gpt-6-astra", LOCAL));
+            assert!(meeting_gateway_model(&codex, "claude-opus-5-5", LOCAL));
             for slug in [
                 "default",
                 "tokscale/free",
@@ -839,11 +858,11 @@ mod toolless_tests {
                 "gpt-6.2-sol",
                 "gpt-5.6-luna",
             ] {
-                assert!(!meeting_gateway_model(&codex, slug), "{slug}");
+                assert!(!meeting_gateway_model(&codex, slug, LOCAL), "{slug}");
             }
             let claude = gateway_row("claudeAgent", json!(endpoint));
-            assert!(meeting_gateway_model(&claude, "claude-opus-5-5"));
-            assert!(!meeting_gateway_model(&claude, "gpt-6-astra"));
+            assert!(meeting_gateway_model(&claude, "claude-opus-5-5", LOCAL));
+            assert!(!meeting_gateway_model(&claude, "gpt-6-astra", LOCAL));
         }
         for endpoint in [
             Value::Null,
@@ -854,21 +873,73 @@ mod toolless_tests {
             json!("http://localhost:8787"),
             json!("https://gateway.invalid"),
         ] {
-            assert!(!meeting_gateway_provider(&gateway_row("codex", endpoint)));
+            assert!(!meeting_gateway_provider(
+                &gateway_row("codex", endpoint),
+                LOCAL
+            ));
         }
-        let mut disabled = gateway_row("codex", json!(MEETING_GATEWAY_ORIGIN));
+        let mut disabled = gateway_row("codex", json!(LOCAL));
         disabled["enabled"] = json!(false);
-        assert!(!meeting_gateway_provider(&disabled));
-        let mut unready = gateway_row("codex", json!(MEETING_GATEWAY_ORIGIN));
+        assert!(!meeting_gateway_provider(&disabled, LOCAL));
+        let mut unready = gateway_row("codex", json!(LOCAL));
         unready["status"] = json!("warning");
-        assert!(!meeting_gateway_provider(&unready));
-        let mut custom = gateway_row("claudeAgent", json!(MEETING_GATEWAY_ORIGIN));
+        assert!(!meeting_gateway_provider(&unready, LOCAL));
+        let mut custom = gateway_row("claudeAgent", json!(LOCAL));
         custom["auth"]["claudeSubscriptionRoute"] = json!("subscription");
-        assert!(!meeting_gateway_provider(&custom));
-        assert!(!meeting_gateway_provider(&gateway_row(
-            "unknown",
-            json!(MEETING_GATEWAY_ORIGIN)
-        )));
+        assert!(!meeting_gateway_provider(&custom, LOCAL));
+        assert!(!meeting_gateway_provider(
+            &gateway_row("unknown", json!(LOCAL)),
+            LOCAL
+        ));
+    }
+
+    #[test]
+    fn a_configured_gateway_on_another_computer_replaces_this_macs() {
+        let remote = "http://studio.tailnet.example:8787";
+        let row = gateway_row("codex", json!("http://studio.tailnet.example:8787/v1"));
+        assert!(meeting_gateway_provider(&row, remote));
+        assert!(meeting_gateway_model(&row, "gpt-6-astra", remote));
+        // The chat connection must use the same gateway the meeting setting names.
+        assert!(!meeting_gateway_provider(&row, MEETING_GATEWAY_DEFAULT));
+        assert!(!meeting_gateway_provider(
+            &gateway_row("codex", json!(MEETING_GATEWAY_DEFAULT)),
+            remote
+        ));
+        assert!(!meeting_gateway_provider(
+            &gateway_row("codex", json!("https://studio.tailnet.example:8787")),
+            remote
+        ));
+    }
+
+    #[test]
+    fn a_gateway_address_is_an_origin_without_credentials_or_extra_path() {
+        for (address, origin) in [
+            ("http://127.0.0.1:8787", "http://127.0.0.1:8787"),
+            ("http://127.0.0.1:8787/", "http://127.0.0.1:8787"),
+            ("http://127.0.0.1:8787/v1", "http://127.0.0.1:8787"),
+            (" https://Gateway.Example/v1/ ", "https://gateway.example"),
+            ("http://100.64.0.7:9000", "http://100.64.0.7:9000"),
+            ("http://[fd7a:115c::5]:8787", "http://[fd7a:115c::5]:8787"),
+        ] {
+            assert_eq!(
+                meeting_gateway_origin(address).as_deref(),
+                Some(origin),
+                "{address}"
+            );
+        }
+        for address in [
+            "",
+            "gateway.example:8787",
+            "ftp://gateway.example",
+            "http://user:pass@gateway.example",
+            "http://gateway.example/other",
+            "http://gateway.example/v1/chat/completions",
+            "http://gateway.example?token=fixture",
+            "http://gateway.example#v1",
+            "file:///tmp/gateway",
+        ] {
+            assert!(meeting_gateway_origin(address).is_none(), "{address}");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -919,9 +990,15 @@ mod toolless_tests {
         let client = meeting_gateway_client().unwrap();
         let model = "gpt-6.2-astra";
         let text = "synthetic meeting text";
-        let production = gateway_request(&client, MEETING_GATEWAY_COMPLETIONS, model, text)
-            .build()
-            .unwrap();
+        let production = gateway_request(
+            &client,
+            &format!("{MEETING_GATEWAY_DEFAULT}/v1/chat/completions"),
+            model,
+            text,
+            None,
+        )
+        .build()
+        .unwrap();
         assert_eq!(
             production.url().as_str(),
             "http://127.0.0.1:8787/v1/chat/completions"
@@ -989,7 +1066,8 @@ mod toolless_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
-        let complete = |path| gateway_request(&client, &format!("{origin}{path}"), model, text);
+        let complete =
+            |path| gateway_request(&client, &format!("{origin}{path}"), model, text, None);
         assert_eq!(
             gateway_completion(complete("/v1/chat/completions"), model)
                 .await
@@ -1008,6 +1086,30 @@ mod toolless_tests {
                 .is_err()
         );
         server.abort();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_gateway_access_token_goes_only_in_its_own_header() {
+        let client = meeting_gateway_client().unwrap();
+        let request = gateway_request(
+            &client,
+            "http://studio.tailnet.example:8787/v1/chat/completions",
+            "gpt-6.2-astra",
+            "synthetic meeting text",
+            Some("fixture-gateway-token"),
+        )
+        .build()
+        .unwrap();
+        assert_eq!(
+            request.headers()["x-ai-gateway-token"],
+            "fixture-gateway-token"
+        );
+        for forbidden in ["authorization", "cookie", "x-api-key"] {
+            assert!(!request.headers().contains_key(forbidden));
+        }
+        let body = std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(!body.contains("fixture-gateway-token"));
     }
 
     #[test]
