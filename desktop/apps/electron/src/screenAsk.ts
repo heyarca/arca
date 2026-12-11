@@ -6,7 +6,9 @@
 // send it. The capture always completes before Arca comes forward, so the
 // answer is about the app the user was actually looking at.
 
-export const SCREEN_ASK_ACCELERATOR = "CommandOrControl+Shift+A";
+// ⌃⌥⌘A: no stock macOS or common app shortcut uses it, so the global key
+// does not take over ⇧⌘A in Finder, Chrome, or Slack.
+export const SCREEN_ASK_ACCELERATOR = "Control+Option+Command+A";
 export const SCREEN_ASK_CAPTURED = "arca:screen-ask:captured";
 export const SCREEN_ASK_UNAVAILABLE = "arca:screen-ask:unavailable";
 const CAPTURE_NAME = "Screen capture.png";

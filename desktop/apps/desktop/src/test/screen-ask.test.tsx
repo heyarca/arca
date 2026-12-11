@@ -10,7 +10,7 @@ import { fixtureData } from "./fixtures";
 // that can fix it.
 const en = catalogs.en;
 const status = (overrides: Partial<ScreenAskStatus> = {}): ScreenAskStatus => ({
-  enabled: false, registered: false, permission: "granted", accelerator: "CommandOrControl+Shift+A", ...overrides,
+  enabled: false, registered: false, permission: "granted", accelerator: "Control+Option+Command+A", ...overrides,
 });
 
 function screenAskBridge(initial: ScreenAskStatus = status()) {
@@ -45,7 +45,7 @@ describe("Ask about a screen", () => {
     const pane = await openScreenAskSection(api);
     const loaded = async () => within(pane).findByText(en["screenAsk.off"]);
     expect(await loaded()).toBeTruthy();
-    expect(pane.textContent).toContain(en["screenAsk.explain"].replace("{shortcut}", "⌘⇧A"));
+    expect(pane.textContent).toContain(en["screenAsk.explain"].replace("{shortcut}", "⌃⌥⌘A"));
     fireEvent.click(within(pane).getByRole("button", { name: en["screenAsk.enable"] }));
     await waitFor(() => expect(pane.textContent).toContain(en["screenAsk.on"]));
     expect(api.enable).toHaveBeenCalledOnce();
@@ -57,7 +57,7 @@ describe("Ask about a screen", () => {
     const { api } = screenAskBridge(status({ enabled: true, registered: false }));
     const pane = await openScreenAskSection(api);
     expect((await within(pane).findByRole("alert")).textContent)
-      .toBe(en["screenAsk.conflict"].replace("{shortcut}", "⌘⇧A"));
+      .toBe(en["screenAsk.conflict"].replace("{shortcut}", "⌃⌥⌘A"));
     fireEvent.click(within(pane).getByRole("button", { name: en["screenAsk.tryAgain"] }));
     await waitFor(() => expect(api.enable).toHaveBeenCalledOnce());
   });

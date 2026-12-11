@@ -2,10 +2,18 @@ import { useEffect, useState } from "react";
 import type { ScreenAskData, ScreenAskStatus } from "../data/screenAsk";
 import { useLanguage } from "../strings/language";
 
-/// ⌘⇧A, the way the menu bar spells an accelerator.
-function prettyAccelerator(value: string): string {
-  return value.replace("CommandOrControl", "⌘").replace("Command", "⌘").replace("Control", "⎇")
-    .replace("Shift", "⇧").replace(/\+/g, "");
+const modifierSymbols: Record<string, string> = {
+  Control: "⌃", Ctrl: "⌃", Option: "⌥", Alt: "⌥", Shift: "⇧", Command: "⌘", Cmd: "⌘", CommandOrControl: "⌘",
+};
+const modifierOrder = ["⌃", "⌥", "⇧", "⌘"];
+
+/// ⌃⌥⌘A, the way the menu bar spells an accelerator.
+export function prettyAccelerator(value: string): string {
+  const parts = value.split("+");
+  const key = parts.pop() ?? "";
+  const modifiers = parts.map(part => modifierSymbols[part] ?? part)
+    .sort((a, b) => modifierOrder.indexOf(a) - modifierOrder.indexOf(b));
+  return modifiers.join("") + key;
 }
 
 /** Settings → Ask about a screen: the explicit opt-in for the capture shortcut. */

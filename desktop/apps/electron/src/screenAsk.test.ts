@@ -59,6 +59,10 @@ describe("screen ask", () => {
     expect(env.events).toEqual([]);
   });
 
+  it("uses ⌃⌥⌘A, which does not take over ⇧⌘A in Finder, Chrome, or Slack", () => {
+    expect(SCREEN_ASK_ACCELERATOR.split("+").sort()).toEqual(["A", "Command", "Control", "Option"]);
+  });
+
   it("registers at startup when the setting is on and reports permission", () => {
     const env = fixture({ pref: true, permission: false });
     expect(createScreenAsk(env.deps).start()).toEqual({

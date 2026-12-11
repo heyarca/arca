@@ -1523,7 +1523,7 @@
   "snapshots.noProjects": "No matching project titles.",
   "snapshots.noActivity": "Screen activity will appear here after Arca checks an eligible window.",
   "screenAsk.title": "Ask about a screen",
-  "screenAsk.explain": "Press {shortcut} while you work in another app and Arca opens a chat draft with a picture of the screen in front of you. Nothing leaves this Mac until you press Send.",
+  "screenAsk.explain": "While the shortcut is on, press {shortcut} in any app and Arca opens a chat draft with a picture of the screen in front of you. Nothing leaves this Mac until you press Send.",
   "screenAsk.private": "The picture is held in memory only. It is not saved, logged, or uploaded, and it does not turn on screen snapshots.",
   "screenAsk.on": "The shortcut is on",
   "screenAsk.off": "The shortcut is off",

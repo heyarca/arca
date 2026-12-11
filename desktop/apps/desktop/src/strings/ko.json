@@ -1523,7 +1523,7 @@
   "snapshots.noProjects": "창 제목에서 프로젝트를 찾지 못했습니다.",
   "snapshots.noActivity": "Arca가 수집 대상 창을 확인하면 여기에 활동이 표시됩니다.",
   "screenAsk.title": "화면 물어보기",
-  "screenAsk.explain": "다른 앱에서 작업하다가 {shortcut}을 누르면 지금 보고 있는 화면의 사진이 대화 초안으로 열려요. 보내기를 누르기 전에는 어디로도 전송되지 않아요.",
+  "screenAsk.explain": "단축키를 켜 두면 어느 앱에서든 {shortcut} 키를 눌러 지금 보고 있는 화면의 사진을 대화 초안으로 열 수 있어요. 보내기를 누르기 전에는 어디로도 전송되지 않아요.",
   "screenAsk.private": "사진은 메모리에만 잠깐 담겨요. 저장되거나 기록되거나 업로드되지 않고, 화면 스냅샷도 켜지 않아요.",
   "screenAsk.on": "단축키 켜짐",
   "screenAsk.off": "단축키 꺼짐",
