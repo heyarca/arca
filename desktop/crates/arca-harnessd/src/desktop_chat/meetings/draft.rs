@@ -47,21 +47,21 @@ fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
     Ok(())
 }
 
-/// A draft belongs to a capture this owner made: the active recording, a
-/// saved local meeting, or a recoverable interrupted recording.
+/// A draft belongs to a capture this owner made: a saved local meeting, or
+/// one of this owner's capture sessions (the active recording or an
+/// interrupted one) that was not deleted. The check only reads: the active
+/// session may still be empty, and nothing here may remove it.
 fn owned(s: &Meetings, id: Uuid) -> Result<bool> {
-    if let Ok(guard) = s.capture.try_lock()
-        && guard.as_ref().is_some_and(|active| active.id() == id)
-    {
-        return Ok(true);
-    }
     if s.folder(id).join("meeting.json").is_file() {
         return Ok(true);
     }
     let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
-    Ok(capture::recoverable_sessions(s, &sessions)?
+    let session = id.to_string();
+    Ok(sessions
+        .candidates()?
         .iter()
-        .any(|candidate| candidate.session_id == id.to_string()))
+        .any(|candidate| candidate.session_id == session)
+        && !recording_tools::is_deleted(s, id)?)
 }
 
 fn state(s: &Meetings, id: Uuid) -> Result<Json<Value>> {
@@ -277,6 +277,45 @@ mod tests {
             .is_err()
         );
         assert_eq!(load(&s, m.id), NoteDraft::default());
+    }
+
+    #[tokio::test]
+    async fn saving_a_draft_never_removes_the_active_recordings_empty_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path());
+        let sessions = OwnerSessions::open(&s.chat.state, "desktop").unwrap();
+        let id = Uuid::new_v4();
+        let dir = sessions.create(&id.to_string()).unwrap();
+        // The first moments of a recording: a header-only track, no PCM yet.
+        let mut header = Vec::new();
+        header.extend_from_slice(b"caff\x00\x01\x00\x00");
+        header.extend_from_slice(b"desc");
+        header.extend_from_slice(&32u64.to_be_bytes());
+        header.extend_from_slice(&16000f64.to_be_bytes());
+        header.extend_from_slice(b"lpcm");
+        for field in [2u32, 2, 1, 1, 16] {
+            header.extend_from_slice(&field.to_be_bytes());
+        }
+        header.extend_from_slice(b"data");
+        header.extend_from_slice(&u64::MAX.to_be_bytes());
+        header.extend_from_slice(&0u32.to_be_bytes());
+        fs::write(dir.path().join("microphone.caf"), &header).unwrap();
+        // The frame loop holds the capture slot while the note is saved.
+        let slot = s.capture.lock().await;
+        let saved = save(
+            State(s.clone()),
+            None,
+            Path(id),
+            Json(SaveDraft {
+                text: "typed at the start".into(),
+                include_in_notes: false,
+            }),
+        )
+        .await;
+        drop(slot);
+        assert!(dir.path().join("microphone.caf").exists());
+        assert!(saved.is_ok());
+        assert_eq!(load(&s, id).text, "typed at the start");
     }
 
     #[tokio::test]
