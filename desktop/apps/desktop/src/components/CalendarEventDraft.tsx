@@ -3,6 +3,7 @@ import { draftProblem, draftReview, writeCalendarReceipt, type CalendarAuthoriza
 import { asErrorBody } from "../data/harness";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
+import { Select, SelectItem } from "./Select";
 import "../styles/calendar-draft.css";
 
 // The one reviewed write: the destination calendar, title, date, time or
@@ -15,7 +16,7 @@ import "../styles/calendar-draft.css";
 // ask (or the way to System Settings); read access is never treated as
 // consent to write.
 
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+const FOCUSABLE = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
 type DraftProps = {
   api: CalendarEventApi;
@@ -229,12 +230,10 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
               )
               : calendars && claimRead ? (
                 <div className="calendar-draft-fields">
-                  <label>{t("calendarDraftCalendar")}
-                    <select value={draft.calendarId ?? ""} disabled={locked} onChange={(event) => set({ calendarId: event.target.value || null })}>
-                      {!draft.calendarId && <option value="" disabled>{t("choose")}</option>}
-                      {calendars.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-                    </select>
-                  </label>
+                  <Select label={t("calendarDraftCalendar")} placeholder={t("choose")} selectedKey={draft.calendarId} isDisabled={locked}
+                    onSelectionChange={(key) => set({ calendarId: key === null ? null : String(key) })}>
+                    {calendars.map((entry) => <SelectItem key={entry.id} id={entry.id} textValue={entry.title}>{entry.title}</SelectItem>)}
+                  </Select>
                   <label>{t("calendarDraftEventTitle")}
                     <input type="text" value={draft.title} maxLength={200} disabled={locked} onChange={(event) => set({ title: event.target.value })} />
                   </label>
@@ -257,11 +256,10 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
                       </label>
                     </div>
                   )}
-                  <label>{t("calendarDraftTimeZone")}
-                    <select value={draft.timeZone} disabled={locked} onChange={(event) => set({ timeZone: event.target.value })}>
-                      {timeZones(draft.timeZone).map((zone) => <option key={zone} value={zone}>{zone}</option>)}
-                    </select>
-                  </label>
+                  <Select label={t("calendarDraftTimeZone")} selectedKey={draft.timeZone} isDisabled={locked}
+                    onSelectionChange={(key) => set({ timeZone: String(key) })}>
+                    {timeZones(draft.timeZone).map((zone) => <SelectItem key={zone} id={zone}>{zone}</SelectItem>)}
+                  </Select>
                 </div>
               ) : <p role="status">{t("calendarDraftUnavailable")}</p>}
             {ready && (

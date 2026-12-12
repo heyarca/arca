@@ -21,11 +21,12 @@ export function querySelectTrigger(label: string, scope: Scope = screen): HTMLBu
 }
 
 /**
- * The selected key. React Aria keeps a hidden native select in sync with the selection for forms
- * and autofill; its value is the key, "" when nothing is selected.
+ * The selected key. React Aria keeps a hidden form control in sync with the selection: a native
+ * select, or above 300 options a hidden input. Its value is the key, "" when nothing is selected.
  */
 export function selectValue(trigger: HTMLElement): string {
-  return hiddenSelect(trigger).value;
+  const root = trigger.closest(".select")!;
+  return (root.querySelector<HTMLSelectElement>("[data-testid='hidden-select-container'] select") ?? root.querySelector<HTMLInputElement>(":scope > input")!).value;
 }
 
 // Its first option is React Aria's blank one for "nothing selected".

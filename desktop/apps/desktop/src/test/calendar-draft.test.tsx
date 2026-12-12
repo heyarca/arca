@@ -6,6 +6,7 @@ import type { CalendarClaim, CalendarEventApi, CalendarWriteOutcome, CalendarWri
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 import { meetingHandoffFixture } from "./meeting-handoff-fixture";
+import { openSelect, pickOption, selectTrigger, selectValue } from "./select";
 
 const en = catalogs.en;
 
@@ -50,7 +51,7 @@ async function openFirstPromise() {
 }
 
 function fillTimes(dialog: ReturnType<typeof within>, start = "14:00", end = "15:30") {
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftCalendar), { target: { value: "cal-home" } });
+  pickOption(en.calendarDraftCalendar, "Home", dialog);
   fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: start } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: end } });
 }
@@ -85,7 +86,8 @@ it("shows the exact review and writes once through the confirmed form", async ()
   const { view } = promiseScreen(api);
   fireEvent.click((await screen.findAllByRole("button", { name: en.meetingAddCalendar }))[0]!);
   const dialog = within(await screen.findByRole("dialog", { name: en.calendarDraftTitle }));
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftCalendar), { target: { value: "cal-work" } });
+  await dialog.findByLabelText(en.calendarDraftStart);
+  pickOption(en.calendarDraftCalendar, "Work", dialog);
   fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "14:00" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "15:30" } });
   const review = dialog.getByTestId("calendar-review");
@@ -225,6 +227,27 @@ it("takes focus, keeps Tab inside, closes on Escape and returns focus to the ope
   expect(document.activeElement).toBe(opener);
 });
 
+it("keeps the form open on a select's first Escape and picks a zone from the long list", async () => {
+  const { api } = calendarApi();
+  promiseScreen(api);
+  const dialog = await openFirstPromise();
+  fillTimes(dialog);
+  openSelect(en.calendarDraftCalendar, dialog);
+  const list = screen.getByRole("listbox");
+  // The list renders outside the form, so its Escape must not reach the form's window listener.
+  expect(screen.getByRole("dialog", { name: en.calendarDraftTitle }).contains(list)).toBe(false);
+  fireEvent.keyDown(list, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  expect(screen.getByRole("dialog", { name: en.calendarDraftTitle })).toBeTruthy();
+  // The IANA list has more than 300 zones, so React Aria keeps the value in a hidden input.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone === "Pacific/Chatham" ? "America/Lima" : "Pacific/Chatham";
+  pickOption(en.calendarDraftTimeZone, zone, dialog);
+  expect(selectValue(selectTrigger(en.calendarDraftTimeZone, dialog))).toBe(zone);
+  expect(dialog.getByTestId("calendar-review").textContent).toContain(zone);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: en.calendarDraftTitle })).toBeNull());
+});
+
 it("opens a new form for another promise's request, so its receipt is filed under the event it wrote", async () => {
   const { api, created } = calendarApi({}, [{ status: "created", eventId: "event-D", calendarId: "cal-home" }]);
   promiseScreen(api);
@@ -250,14 +273,15 @@ it("requires a calendar choice when several are writable and picks the only one"
   const dialog = await openFirstPromise();
   fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "14:00" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftEnd), { target: { value: "15:00" } });
-  expect((dialog.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("");
+  expect(selectValue(selectTrigger(en.calendarDraftCalendar, dialog))).toBe("");
+  expect(selectTrigger(en.calendarDraftCalendar, dialog).textContent).toBe(en.choose);
   expect((dialog.getByRole("button", { name: en.calendarDraftConfirm }) as HTMLButtonElement).disabled).toBe(true);
   expect(dialog.getByText(en.calendarDraftIncomplete)).toBeTruthy();
   view.unmount();
   const single = calendarApi({ calendars: vi.fn<CalendarEventApi["calendars"]>(async () => ({ authorization: "fullAccess", calendars: [{ id: "cal-home", title: "Home" }] })) });
   promiseScreen(single.api);
   const only = await openFirstPromise();
-  expect((only.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("cal-home");
+  expect(selectValue(selectTrigger(en.calendarDraftCalendar, only))).toBe("cal-home");
 });
 
 it("asks for calendar access explicitly when the Mac has not granted it", async () => {
@@ -277,7 +301,7 @@ it("asks for calendar access explicitly when the Mac has not granted it", async 
   expect(await dialog.findByText(en.calendarDraftAskAccess)).toBeTruthy();
   expect(dialog.queryByTestId("calendar-review")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: en.calendarDraftGrant }));
-  await waitFor(() => expect(dialog.getByLabelText(en.calendarDraftCalendar)).toBeTruthy());
+  await waitFor(() => expect(selectTrigger(en.calendarDraftCalendar, dialog)).toBeTruthy());
   expect(api.grantAccess).toHaveBeenCalledTimes(1);
 });
 
@@ -305,8 +329,8 @@ it("opens from the /calendar chat command without sending a message", async () =
   expect((dialog.getByLabelText(en.calendarDraftDate) as HTMLInputElement).value).toBe("");
   expect(send).not.toHaveBeenCalled();
   // Two writable calendars: neither is picked for the person.
-  expect((dialog.getByLabelText(en.calendarDraftCalendar) as HTMLSelectElement).value).toBe("");
-  fireEvent.change(dialog.getByLabelText(en.calendarDraftCalendar), { target: { value: "cal-home" } });
+  expect(selectValue(selectTrigger(en.calendarDraftCalendar, dialog))).toBe("");
+  pickOption(en.calendarDraftCalendar, "Home", dialog);
   fireEvent.change(dialog.getByLabelText(en.calendarDraftEventTitle), { target: { value: "Design review" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftDate), { target: { value: "2026-12-15" } });
   fireEvent.change(dialog.getByLabelText(en.calendarDraftStart), { target: { value: "10:00" } });
