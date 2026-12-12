@@ -15,6 +15,7 @@ import { DEFAULT_TYPOGRAPHY, readTypography, terminalFont, TYPOGRAPHY_KEY } from
 import { catalogs } from "../strings/catalog";
 import { dateAndTime } from "../strings/format";
 import { fixtureData } from "./fixtures";
+import { findSelectTrigger, pickOption, selectTrigger, selectValue } from "./select";
 
 const en = catalogs.en;
 const rules = { worktreeKeepWhen: "uncommitted-changes" as const, worktreeAfterDays: null, worktreeSettledAfterDays: null, worktreeOnMerge: false, worktreeOnDelete: false, worktreeUnchanged: false, browserArtifactsAfterDays: null, logsAfterDays: null };
@@ -131,11 +132,11 @@ describe("the Settings pages the engine backs", () => {
     } as unknown as LocalMeetings;
     render(<LanguageProvider><StoragePage admin={admin()} meetings={meetings} /></LanguageProvider>);
     expect(await screen.findByText(formatBytes(3 * 1024 ** 2))).toBeTruthy();
-    const age = screen.getByRole("combobox", { name: en.saRecAge }) as HTMLSelectElement;
-    expect(age.value).toBe("0");
+    const age = selectTrigger(en.saRecAge);
+    expect(selectValue(age)).toBe("0");
     const startClean = screen.getByRole("button", { name: en.saRecCleanupRun }) as HTMLButtonElement;
     expect(startClean.disabled).toBe(true);
-    fireEvent.change(age, { target: { value: "30" } });
+    pickOption(en.saRecAge, en.saAfterDays.replace("{days}", "30"));
     await waitFor(() => expect(startClean.disabled).toBe(false));
     expect(setRetention).toHaveBeenCalledWith(30);
     expect(audioStorage).toHaveBeenCalledTimes(2);
@@ -191,11 +192,11 @@ describe("the Settings pages the engine backs", () => {
     const updateSettings = vi.fn(async (patch: Parameters<AdminData["updateSettings"]>[0]) => engine({ storageCleanup: { ...rules, ...patch.storageCleanup } }));
     const runCleanup = vi.fn(async () => null);
     render(<LanguageProvider><StoragePage admin={admin({ updateSettings, runCleanup })} /></LanguageProvider>);
-    const logs = (await screen.findByRole("combobox", { name: en.saLogsAge })) as HTMLSelectElement;
+    const logs = await findSelectTrigger(en.saLogsAge);
     await waitFor(() => expect(logs.disabled).toBe(false));
-    fireEvent.change(logs, { target: { value: "30" } });
+    pickOption(en.saLogsAge, en.saAfterDays.replace("{days}", "30"));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ storageCleanup: { logsAfterDays: 30 } }));
-    await waitFor(() => expect(logs.value).toBe("30"));
+    await waitFor(() => expect(selectValue(logs)).toBe("30"));
     fireEvent.click(screen.getByRole("button", { name: en.saCleanupRun }));
     expect(runCleanup).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.saCleanupConfirm }));
@@ -340,6 +341,37 @@ describe("providers and projects", () => {
     expect(await screen.findByText(en.saSaved)).toBeTruthy();
   });
 
+  it("maps a project's model, folder mode, icon and cleanup picks onto the saved settings", async () => {
+    const project: ProjectSettings = { id: "p1", title: "Orchard", workspaceRoot: "/x", defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" }, defaultThreadEnvMode: "worktree", autoPull: false, projectIcon: null, scripts: [], worktreeCleanup: { mode: "inherit", rules: null } };
+    const update = vi.fn(async () => project);
+    const data = fixtureData({ admin: admin({ projectSettings: async () => project, updateProjectSettings: update }), listProjects: async () => [{ id: "p1", title: "Orchard", workspaceRoot: "/x", canWorktree: true }], listChatProviders: async () => [claude] });
+    render(<App data={data} />);
+    await openSettings(en.saProjects);
+    expect((await findSelectTrigger(en.saDefaultModel)).textContent).toBe("Claude · Opus");
+    expect(selectTrigger(en.saProject).textContent).toBe("Orchard");
+    pickOption(en.saDefaultModel, en.saAppDefault);
+    pickOption(en.saStartIn, en.saAppDefault);
+    pickOption(en.saIcon, en.saIconLetters);
+    pickOption(en.saIconColor, "teal");
+    pickOption(en.saCleanupMode, en.saCleanupCustom);
+    pickOption(en.saWorktreeAge, en.saAfterDays.replace("{days}", "14"));
+    fireEvent.click(screen.getByRole("button", { name: en.saSave }));
+    await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith("p1", {
+      defaultModelSelection: null, defaultThreadEnvMode: null, projectIcon: { kind: "monogram", text: "OR", color: "teal" },
+      worktreeCleanup: { mode: "custom", rules: { worktreeKeepWhen: "uncommitted-changes", worktreeAfterDays: 14, worktreeSettledAfterDays: null, worktreeOnMerge: false, worktreeOnDelete: false, worktreeUnchanged: false } },
+    }));
+    // The saved project still reads as before, so the form is back to it; pick the model and an age again.
+    await waitFor(() => expect(selectTrigger(en.saDefaultModel).textContent).toBe("Claude · Opus"));
+    pickOption(en.saStartIn, en.saStartFolder);
+    pickOption(en.saCleanupMode, en.saCleanupCustom);
+    pickOption(en.saWorktreeAge, en.saNever);
+    fireEvent.click(screen.getByRole("button", { name: en.saSave }));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith("p1", {
+      defaultThreadEnvMode: "local",
+      worktreeCleanup: { mode: "custom", rules: { worktreeKeepWhen: "uncommitted-changes", worktreeAfterDays: null, worktreeSettledAfterDays: null, worktreeOnMerge: false, worktreeOnDelete: false, worktreeUnchanged: false } },
+    }));
+  });
+
   it("every new string has a Korean line", () => {
     const keys = Object.keys(en).filter(key => /^(sa|sc)[A-Z]/.test(key)) as (keyof typeof en)[];
     expect(keys.length).toBeGreaterThan(150);
@@ -371,20 +403,21 @@ describe("text size, fonts and motion", () => {
     fireEvent.click(await screen.findByRole("button", { name: en.account }));
     fireEvent.click(await screen.findByRole("tab", { name: en["settingsUi.appearance"] }));
     const root = document.documentElement;
-    fireEvent.change(await screen.findByRole("combobox", { name: en.saInterfaceSize }), { target: { value: "110" } });
+    await findSelectTrigger(en.saInterfaceSize);
+    pickOption(en.saInterfaceSize, "110%");
     expect(root.style.zoom).toBe("1.1");
-    fireEvent.change(screen.getByRole("combobox", { name: en.saCodeSize }), { target: { value: "14" } });
+    pickOption(en.saCodeSize, "14px");
     expect(root.style.getPropertyValue("--code-size")).toBe("14px");
-    fireEvent.change(screen.getByRole("combobox", { name: en.saCodeFont }), { target: { value: "menlo" } });
+    pickOption(en.saCodeFont, en.saFontMenlo);
     expect(root.style.getPropertyValue("--mono")).toContain("Menlo");
-    fireEvent.change(screen.getByRole("combobox", { name: en.saInterfaceFont }), { target: { value: "system" } });
+    pickOption(en.saInterfaceFont, en.saFontSystem);
     expect(root.style.getPropertyValue("--font")).toContain("-apple-system");
     fireEvent.click(screen.getByRole("switch", { name: en.saReduceMotion }));
     expect(root.dataset.motion).toBe("reduced");
     const saved = readTypography(localStorage.getItem(TYPOGRAPHY_KEY));
     expect(saved).toMatchObject({ zoom: 110, codeSize: 14, codeFamily: "menlo", family: "system", motion: "reduced" });
     expect(terminalFont(saved)).toEqual({ fontFamily: "Menlo, ui-monospace, monospace", fontSize: 12.5 });
-    fireEvent.change(screen.getByRole("combobox", { name: en.saTerminalSize }), { target: { value: "16" } });
+    pickOption(en.saTerminalSize, "16px");
     expect(terminalFont().fontSize).toBe(16);
     fireEvent.click(screen.getByRole("button", { name: en.saResetText }));
     expect(root.style.zoom).toBe("");

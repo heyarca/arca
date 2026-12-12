@@ -16,6 +16,7 @@ import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
+import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
 import { Account } from "./Account";
@@ -219,20 +220,13 @@ function LanguageSection() {
   const { t, choice, setChoice } = useLanguage();
   return (
     <section className="swift-profile-section">
-      <label className="swift-profile-picker">
-        <span>{t("language")}</span>
-        <span className="swift-profile-picker-control">
-          <select value={choice} onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (value === "system" || value === "ko" || value === "en") setChoice(value);
-          }}>
-            <option value="system">{t("languageSystem")}</option>
-            <option value="ko" lang="ko">{t("languageKorean")}</option>
-            <option value="en" lang="en">{t("languageEnglish")}</option>
-          </select>
-          <span className="swift-profile-picker-arrow" aria-hidden="true"><Icon name="chevron" /></span>
-        </span>
-      </label>
+      <Select className="swift-profile-picker" label={t("language")} selectedKey={choice} onSelectionChange={(key) => {
+        if (key === "system" || key === "ko" || key === "en") setChoice(key);
+      }}>
+        <SelectItem id="system">{t("languageSystem")}</SelectItem>
+        <SelectItem id="ko" lang="ko">{t("languageKorean")}</SelectItem>
+        <SelectItem id="en" lang="en">{t("languageEnglish")}</SelectItem>
+      </Select>
     </section>
   );
 }
@@ -248,18 +242,11 @@ function AppearanceSection() {
   const { choice, setChoice } = useAppearance();
   return (
     <section className="swift-profile-section">
-      <label className="swift-profile-picker">
-        <span>{t("profileUi.appearance")}</span>
-        <span className="swift-profile-picker-control">
-          <select value={choice} onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (value === "system" || value === "light" || value === "dark") setChoice(value);
-          }}>
-            {(Object.keys(appearanceLabels) as Appearance[]).map((id) => <option key={id} value={id}>{t(appearanceLabels[id])}</option>)}
-          </select>
-          <span className="swift-profile-picker-arrow" aria-hidden="true"><Icon name="chevron" /></span>
-        </span>
-      </label>
+      <Select className="swift-profile-picker" label={t("profileUi.appearance")} selectedKey={choice} onSelectionChange={(key) => {
+        if (key === "system" || key === "light" || key === "dark") setChoice(key);
+      }}>
+        {(Object.keys(appearanceLabels) as Appearance[]).map((id) => <SelectItem key={id} id={id}>{t(appearanceLabels[id])}</SelectItem>)}
+      </Select>
     </section>
   );
 }

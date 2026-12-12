@@ -4,6 +4,7 @@ import { Composer } from "../components/Composer";
 import { SeasonalSection } from "../components/settings/SeasonalSection";
 import { hemisphereOf, MAX_PARTICLES, particlesFor, readSeasonal, resolveSeason, SEASONAL_KEY, SEASONS, seasonFor } from "../data/season";
 import { LanguageProvider } from "../strings/language";
+import { pickOption, selectOptions, selectTrigger, selectValue } from "./select";
 
 const on = { on: true, choice: "auto" } as const;
 
@@ -106,13 +107,13 @@ describe("Settings: seasonal effects", () => {
     const { container } = render(<LanguageProvider><SeasonalSection /><Composer onSend={() => {}} /></LanguageProvider>);
     const toggle = screen.getByRole("switch", { name: "Seasonal effects" });
     expect((toggle as HTMLInputElement).checked).toBe(true);
-    fireEvent.change(screen.getByRole("combobox", { name: "Season" }), { target: { value: "spring" } });
+    pickOption("Season", "Spring");
     expect(edge(container)!.getAttribute("data-season")).toBe("spring");
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!)).toEqual({ on: true, choice: "spring" });
     fireEvent.click(toggle);
     expect(edge(container)).toBeNull();
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!)).toEqual({ on: false, choice: "spring" });
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Season" }).disabled).toBe(true);
+    expect(selectTrigger("Season").disabled).toBe(true);
   });
 
   it("is still off after a reload, and speaks Korean 해요체", () => {
@@ -121,7 +122,8 @@ describe("Settings: seasonal effects", () => {
     render(<LanguageProvider><SeasonalSection /></LanguageProvider>);
     expect((screen.getByRole("switch", { name: "계절 효과" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.getByText(/나타나요/)).toBeTruthy();
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "계절" }).value).toBe("winter");
-    expect([...screen.getByRole("combobox", { name: "계절" }).querySelectorAll("option")].map(o => o.textContent)).toEqual(["자동", "봄", "여름", "가을", "겨울"]);
+    expect(selectValue(selectTrigger("계절"))).toBe("winter");
+    expect(selectTrigger("계절").textContent).toBe("겨울");
+    expect(selectOptions("계절")).toEqual(["자동", "봄", "여름", "가을", "겨울"]);
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import type { AgentSkillLinks, ChatProject, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
+import { Select, SelectItem } from "./Select";
 import "../styles/settings-admin.css";
 import "../styles/agent-skills.css";
 
@@ -91,20 +92,19 @@ export function AgentSkills({ api, projects, initialProjectId }: Props) {
       </div>
       {api && <p className="sa-note">{t("agentSkillsDetail")}</p>}
       {api && projects.length > 0 && <>
-        <div className="sa-field">
-          <label htmlFor={pickerId}>{t("agentSkillsProject")}</label>
-          <select id={pickerId} value={projectId} disabled={linking !== null} aria-describedby={project ? `${pickerId}-path` : undefined} onChange={(event) => {
-            setSelected(event.currentTarget.value);
+        <Select className="sa-field" label={t("agentSkillsProject")} selectedKey={projectId} isDisabled={linking !== null}
+          aria-describedby={project ? `${pickerId}-path` : undefined} onSelectionChange={(key) => {
+            setSelected(String(key));
             setPreview(null);
             setLinkError(null);
             setLinkedName(null);
           }}>
-            <option value="">{t("agentSkillsChooseProject")}</option>
-            {projects.map(({ id, title, workspaceRoot }) => <option key={id} value={id}>
-              {(titleCounts.get(title) ?? 0) > 1 ? `${title} (${workspaceRoot})` : title}
-            </option>)}
-          </select>
-        </div>
+          <SelectItem id="">{t("agentSkillsChooseProject")}</SelectItem>
+          {projects.map(({ id, title, workspaceRoot }) => {
+            const name = (titleCounts.get(title) ?? 0) > 1 ? `${title} (${workspaceRoot})` : title;
+            return <SelectItem key={id} id={id} textValue={name}>{name}</SelectItem>;
+          })}
+        </Select>
         {project && <code className="agent-skills-root" id={`${pickerId}-path`}><bdi>{project.workspaceRoot}</bdi></code>}
       </>}
       {!api ? <p className="sa-note">{t("agentSkillsUnavailable")}</p>

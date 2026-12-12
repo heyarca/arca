@@ -82,43 +82,12 @@
   letter-spacing: -.16px;
 }
 
-/* macSettingsPicker: label above a capsule menu button. */
+/* macSettingsPicker: label above a menu button (the shared Select). */
 .swift-profile-picker {
   display: grid;
   gap: 8px;
   font: 400 15px/20px var(--font);
   letter-spacing: -.15px;
-}
-.swift-profile-picker-control {
-  position: relative;
-  display: grid;
-}
-.swift-profile-picker-control select {
-  appearance: none;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 36px 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--surface2);
-  color: var(--ink);
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-.swift-profile-picker-arrow {
-  position: absolute;
-  inset-block: 0;
-  right: 14px;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  color: var(--dim);
-}
-.swift-profile-picker-arrow .icon {
-  width: 12px;
-  height: 12px;
-  transform: rotate(90deg);
-  stroke-width: 2.4;
 }
 
 /* RelayAttach keeps its shared .card markup; shape it like a section. */

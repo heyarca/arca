@@ -4,6 +4,7 @@ import { App } from "../App";
 import { catalogs, resolveLanguage } from "../strings/catalog";
 import { dateAndTime, duration, relativeDay, transcriptTime } from "../strings/format";
 import { fixtureData } from "./fixtures";
+import { pickOption } from "./select";
 
 describe("language catalog and preference", () => {
   it("covers every label in both languages with nonempty strings", () => {
@@ -20,7 +21,7 @@ describe("language catalog and preference", () => {
     expect(document.documentElement.lang).toBe("ko");
     fireEvent.click(screen.getByRole("button", { name: catalogs.ko.account }));
     fireEvent.click(screen.getByRole("tab", { name: catalogs.ko["settingsUi.appearance"] }));
-    fireEvent.change(screen.getByRole("combobox", { name: catalogs.ko.language }), { target: { value: "en" } });
+    pickOption(catalogs.ko.language, catalogs.ko.languageEnglish);
     expect(document.documentElement.lang).toBe("en");
     first.unmount();
     render(<App data={data} />);

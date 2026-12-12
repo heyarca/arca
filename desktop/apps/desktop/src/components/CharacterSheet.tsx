@@ -7,6 +7,7 @@ import { useLanguage } from "../strings/language";
 import { useSeasonalCopy } from "../strings/seasonalCopy";
 import { ChatColorSection } from "./ChatColorSection";
 import { Icon } from "./Icon";
+import { Select, SelectItem } from "./Select";
 import "../styles/settings-admin.css";
 
 /** The name field: saved when you leave it or press Enter, so typing never repaints the header. */
@@ -31,10 +32,10 @@ function SeasonRows() {
   return <>
     <label className="sa-row"><span>{copy("effects")}</span>
       <input type="checkbox" role="switch" aria-label={copy("effects")} checked={prefs.on} onChange={event => setPrefs({ on: event.currentTarget.checked })} /></label>
-    <label className="sa-row"><span>{copy("season")}</span>
-      <select aria-label={copy("season")} value={prefs.choice} disabled={!prefs.on} onChange={event => setPrefs({ choice: event.currentTarget.value as SeasonChoice })}>
-        {(["auto", ...SEASONS] as const).map(id => <option key={id} value={id}>{copy(id)}</option>)}
-      </select></label>
+    <div className="sa-row"><span>{copy("season")}</span>
+      <Select aria-label={copy("season")} selectedKey={prefs.choice} isDisabled={!prefs.on} onSelectionChange={key => setPrefs({ choice: key as SeasonChoice })}>
+        {(["auto", ...SEASONS] as const).map(id => <SelectItem key={id} id={id}>{copy(id)}</SelectItem>)}
+      </Select></div>
   </>;
 }
 

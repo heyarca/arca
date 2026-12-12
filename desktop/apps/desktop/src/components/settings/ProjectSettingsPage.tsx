@@ -3,6 +3,7 @@ import type { ChatProject, ChatProvider, DesktopData } from "../../data/contract
 import type { ProjectIcon, ProjectScript, ProjectSettings, ProjectSettingsPatch } from "../../data/admin";
 import { reasonOf } from "../../data/useLoad";
 import { useLanguage } from "../../strings/language";
+import { Select, SelectItem } from "../Select";
 import "../../styles/settings-admin.css";
 
 const PREVIEW_HINT = "http://localhost:3000";
@@ -28,8 +29,8 @@ export function ProjectSettingsPage({ data }: { data: DesktopData }) {
   if (!projects.length) return <section className="sa-section"><p className="sa-note">{t("saNoProjects")}</p></section>;
   return <>
     <section className="sa-section">
-      <label className="sa-field">{t("saProject")}
-        <select value={id} onChange={event => setId(event.currentTarget.value)}>{projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
+      <Select className="sa-field" label={t("saProject")} selectedKey={id} onSelectionChange={key => setId(String(key))}>
+        {projects.map(p => <SelectItem key={p.id} id={p.id} textValue={p.title}>{p.title}</SelectItem>)}</Select>
     </section>
     {id && <ProjectForm key={id} data={data} id={id} canWorktree={projects.find(p => p.id === id)?.canWorktree === true} />}
   </>;
@@ -77,29 +78,28 @@ function ProjectForm({ data, id, canWorktree }: { data: DesktopData; id: string;
   return <>
     <section className="sa-section" aria-label={t("saProjectDefaults")}>
       <h3>{t("saProjectDefaults")}</h3>
-      <label className="sa-field">{t("saDefaultModel")}
-        <select value={model} onChange={event => {
-          const [instanceId, name] = event.currentTarget.value.split("\n");
-          set({ defaultModelSelection: instanceId && name ? { instanceId, model: name } : null });
-        }}>
-          <option value="">{t("saAppDefault")}</option>
-          {providers.filter(p => p.available).flatMap(p => p.models.map(m => <option key={`${p.id}\n${m.id}`} value={`${p.id}\n${m.id}`}>{`${p.name} · ${m.name}`}</option>))}
-        </select></label>
-      {canWorktree && <label className="sa-field">{t("saStartIn")}
-        <select value={draft.defaultThreadEnvMode ?? ""} onChange={event => set({ defaultThreadEnvMode: (event.currentTarget.value || null) as ProjectSettings["defaultThreadEnvMode"] })}>
-          <option value="">{t("saAppDefault")}</option><option value="local">{t("saStartFolder")}</option><option value="worktree">{t("saStartWorktree")}</option></select></label>}
+      <Select className="sa-field" label={t("saDefaultModel")} selectedKey={model} onSelectionChange={key => {
+        const [instanceId, name] = String(key).split("\n");
+        set({ defaultModelSelection: instanceId && name ? { instanceId, model: name } : null });
+      }}>
+        <SelectItem id="">{t("saAppDefault")}</SelectItem>
+        {providers.filter(p => p.available).flatMap(p => p.models.map(m => <SelectItem key={`${p.id}\n${m.id}`} id={`${p.id}\n${m.id}`} textValue={`${p.name} · ${m.name}`}>{`${p.name} · ${m.name}`}</SelectItem>))}
+      </Select>
+      {canWorktree && <Select className="sa-field" label={t("saStartIn")} selectedKey={draft.defaultThreadEnvMode ?? ""}
+        onSelectionChange={key => set({ defaultThreadEnvMode: (String(key) || null) as ProjectSettings["defaultThreadEnvMode"] })}>
+        <SelectItem id="">{t("saAppDefault")}</SelectItem><SelectItem id="local">{t("saStartFolder")}</SelectItem><SelectItem id="worktree">{t("saStartWorktree")}</SelectItem></Select>}
       {canWorktree && <label className="sa-row"><span>{t("saAutoPull")}<small>{t("saAutoPullNote")}</small></span>
         <input type="checkbox" role="switch" aria-label={t("saAutoPull")} checked={draft.autoPull} onChange={event => set({ autoPull: event.currentTarget.checked })} /></label>}
       <div className="sa-field">{t("saIcon")}
         <div className="sa-actions">
-          <select aria-label={t("saIcon")} value={iconKind(draft.projectIcon)} onChange={event => {
-            const next = event.currentTarget.value as IconKind;
+          <Select aria-label={t("saIcon")} selectedKey={iconKind(draft.projectIcon)} onSelectionChange={key => {
+            const next = key as IconKind;
             set({ projectIcon: next === "emoji" ? { kind: "emoji", emoji: "📁" } : next === "monogram" ? { kind: "monogram", text: draft.title.slice(0, 2).toUpperCase() || "A", color: "orange" } : null });
-          }}><option value="none">{t("saIconNone")}</option><option value="emoji">{t("saIconEmoji")}</option><option value="monogram">{t("saIconLetters")}</option></select>
+          }}><SelectItem id="none">{t("saIconNone")}</SelectItem><SelectItem id="emoji">{t("saIconEmoji")}</SelectItem><SelectItem id="monogram">{t("saIconLetters")}</SelectItem></Select>
           {draft.projectIcon?.kind === "emoji" && <input className="sa-input" aria-label={t("saIconEmoji")} value={draft.projectIcon.emoji} maxLength={8} onChange={event => set({ projectIcon: { kind: "emoji", emoji: event.currentTarget.value.trim() } })} />}
           {mono && <>
             <input className="sa-input" aria-label={t("saIconLetters")} value={mono.text} maxLength={4} onChange={event => set({ projectIcon: { ...mono, text: event.currentTarget.value.trim() } })} />
-            <select aria-label={t("saIconColor")} value={mono.color} onChange={event => set({ projectIcon: { ...mono, color: event.currentTarget.value } })}>{COLORS.map(c => <option key={c} value={c}>{c}</option>)}</select></>}
+            <Select aria-label={t("saIconColor")} selectedKey={mono.color} onSelectionChange={key => set({ projectIcon: { ...mono, color: String(key) } })}>{COLORS.map(c => <SelectItem key={c} id={c}>{c}</SelectItem>)}</Select></>}
         </div></div>
     </section>
     <section className="sa-section" aria-label={t("saActions")}>
@@ -124,13 +124,13 @@ function ProjectForm({ data, id, canWorktree }: { data: DesktopData; id: string;
     </section>
     {canWorktree && <section className="sa-section" aria-label={t("saProjectCleanup")}>
       <h3>{t("saProjectCleanup")}</h3>
-      <label className="sa-field">{t("saCleanupMode")}
-        <select value={cleanup.mode} onChange={event => { const mode = event.currentTarget.value as typeof cleanup.mode; set({ worktreeCleanup: { mode, rules: mode === "custom" ? { ...rules } : null } }); }}>
-          <option value="inherit">{t("saCleanupInherit")}</option><option value="off">{t("saCleanupOff")}</option><option value="custom">{t("saCleanupCustom")}</option></select></label>
+      <Select className="sa-field" label={t("saCleanupMode")} selectedKey={cleanup.mode}
+        onSelectionChange={key => { const mode = key as typeof cleanup.mode; set({ worktreeCleanup: { mode, rules: mode === "custom" ? { ...rules } : null } }); }}>
+        <SelectItem id="inherit">{t("saCleanupInherit")}</SelectItem><SelectItem id="off">{t("saCleanupOff")}</SelectItem><SelectItem id="custom">{t("saCleanupCustom")}</SelectItem></Select>
       {cleanup.mode === "custom" && <>
-        <label className="sa-field">{t("saWorktreeAge")}
-          <select value={String(rules.worktreeAfterDays ?? "")} onChange={event => set({ worktreeCleanup: { mode: "custom", rules: { ...rules, worktreeAfterDays: event.currentTarget.value ? Number(event.currentTarget.value) : null } } })}>
-            {AGES.map(days => <option key={String(days)} value={days ?? ""}>{days === null ? t("saNever") : t("saAfterDays").replace("{days}", String(days))}</option>)}</select></label>
+        <Select className="sa-field" label={t("saWorktreeAge")} selectedKey={String(rules.worktreeAfterDays ?? "")}
+          onSelectionChange={key => set({ worktreeCleanup: { mode: "custom", rules: { ...rules, worktreeAfterDays: key ? Number(key) : null } } })}>
+          {AGES.map(days => <SelectItem key={String(days)} id={String(days ?? "")}>{days === null ? t("saNever") : t("saAfterDays").replace("{days}", String(days))}</SelectItem>)}</Select>
         <label className="sa-row"><span>{t("saOnDelete")}</span><input type="checkbox" role="switch" aria-label={t("saOnDelete")} checked={rules.worktreeOnDelete} onChange={event => set({ worktreeCleanup: { mode: "custom", rules: { ...rules, worktreeOnDelete: event.currentTarget.checked } } })} /></label>
         <label className="sa-row"><span>{t("saOnMerge")}</span><input type="checkbox" role="switch" aria-label={t("saOnMerge")} checked={rules.worktreeOnMerge} onChange={event => set({ worktreeCleanup: { mode: "custom", rules: { ...rules, worktreeOnMerge: event.currentTarget.checked } } })} /></label></>}
     </section>}

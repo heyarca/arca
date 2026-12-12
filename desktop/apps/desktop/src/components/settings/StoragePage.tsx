@@ -4,6 +4,7 @@ import type { LocalMeetings, RecordingAudioCleanup, RecordingAudioStorage } from
 import { useLoad } from "../../data/useLoad";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
+import { Select, SelectItem } from "../Select";
 import "../../styles/settings-admin.css";
 
 const DOT = " · ";
@@ -55,11 +56,12 @@ function Recordings({ meetings }: { meetings: LocalMeetings }) {
       <div className="sa-stat"><b>{audio.value ? formatBytes(audio.value.audioBytes) : "—"}</b><span>{t("saRecAudio")}</span></div>
       <div className="sa-stat"><b>{audio.value ? formatBytes(audio.value.eligibleBytes) : "—"}</b><span>{t("saRecEligible")}</span></div>
     </div>
-    <label className="sa-row"><span>{t("saRecAge")}</span>
-      <select aria-label={t("saRecAge")} value={String(days ?? "")} disabled={running || !meetings.setAudioRetention || days === undefined || !audio.value}
-        onChange={event => void changeAge(Number(event.currentTarget.value))}>
-        {AUDIO_AGES.map(age => <option key={age} value={age}>{age === 0 ? t("saRecKeepForever") : t("saAfterDays").replace("{days}", String(age))}</option>)}
-      </select></label>
+    <div className="sa-row"><span>{t("saRecAge")}</span>
+      <Select aria-label={t("saRecAge")} selectedKey={days === undefined ? null : String(days)} placeholder={t("loading")}
+        isDisabled={running || !meetings.setAudioRetention || days === undefined || !audio.value}
+        onSelectionChange={key => void changeAge(Number(key))}>
+        {AUDIO_AGES.map(age => <SelectItem key={age} id={String(age)}>{age === 0 ? t("saRecKeepForever") : t("saAfterDays").replace("{days}", String(age))}</SelectItem>)}
+      </Select></div>
     <details>
       <summary>{t("saRecPreview")}</summary>
       {audio.value && eligible.length === 0 ? <p className="sa-note">{t("saRecEmpty")}</p> : <ul className="sa-list">
@@ -89,10 +91,10 @@ export function StoragePage({ admin, meetings }: { admin: AdminData; meetings?: 
     try { settings.setValue(await admin.updateSettings({ storageCleanup: patch })); } catch { setFailed(true); }
   };
   const age = (label: string, key: "worktreeAfterDays" | "browserArtifactsAfterDays" | "logsAfterDays") =>
-    <label className="sa-row"><span>{label}</span>
-      <select aria-label={label} value={String(rules?.[key] ?? "")} disabled={!rules} onChange={event => void change({ [key]: event.currentTarget.value ? Number(event.currentTarget.value) : null })}>
-        {AGES.map(days => <option key={String(days)} value={days ?? ""}>{days === null ? t("saNever") : t("saAfterDays").replace("{days}", String(days))}</option>)}
-      </select></label>;
+    <div className="sa-row"><span>{label}</span>
+      <Select aria-label={label} selectedKey={String(rules?.[key] ?? "")} isDisabled={!rules} onSelectionChange={next => void change({ [key]: next ? Number(next) : null })}>
+        {AGES.map(days => <SelectItem key={String(days)} id={String(days ?? "")}>{days === null ? t("saNever") : t("saAfterDays").replace("{days}", String(days))}</SelectItem>)}
+      </Select></div>;
   const last = info.value?.lastCleanup;
   return <>
     <section className="sa-section" aria-label={t("saDisk")}>
@@ -110,9 +112,9 @@ export function StoragePage({ admin, meetings }: { admin: AdminData; meetings?: 
       {age(t("saWorktreeAge"), "worktreeAfterDays")}
       {age(t("saBrowserAge"), "browserArtifactsAfterDays")}
       {age(t("saLogsAge"), "logsAfterDays")}
-      <label className="sa-row"><span>{t("saKeepWhen")}</span>
-        <select aria-label={t("saKeepWhen")} value={rules?.worktreeKeepWhen ?? "uncommitted-changes"} disabled={!rules} onChange={event => void change({ worktreeKeepWhen: event.currentTarget.value as CleanupKeep })}>
-          {KEEP.map(k => <option key={k.id} value={k.id}>{t(k.label)}</option>)}</select></label>
+      <div className="sa-row"><span>{t("saKeepWhen")}</span>
+        <Select aria-label={t("saKeepWhen")} selectedKey={rules?.worktreeKeepWhen ?? "uncommitted-changes"} isDisabled={!rules} onSelectionChange={key => void change({ worktreeKeepWhen: key as CleanupKeep })}>
+          {KEEP.map(k => <SelectItem key={k.id} id={k.id}>{t(k.label)}</SelectItem>)}</Select></div>
       <label className="sa-row"><span>{t("saOnMerge")}</span><input type="checkbox" role="switch" aria-label={t("saOnMerge")} checked={rules?.worktreeOnMerge ?? false} disabled={!rules} onChange={event => void change({ worktreeOnMerge: event.currentTarget.checked })} /></label>
       <label className="sa-row"><span>{t("saOnDelete")}</span><input type="checkbox" role="switch" aria-label={t("saOnDelete")} checked={rules?.worktreeOnDelete ?? false} disabled={!rules} onChange={event => void change({ worktreeOnDelete: event.currentTarget.checked })} /></label>
       {failed && <p className="sa-error" role="alert">{t("saSaveFailed")}</p>}
