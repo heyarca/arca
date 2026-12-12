@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
-import { canHandOff } from "../data/meetingHandoff";
+import { canCalendar, canHandOff } from "../data/meetingHandoff";
 import { catalogs } from "../strings/catalog";
 import { meetingHandoffFixture } from "./meeting-handoff-fixture";
 
@@ -74,15 +74,23 @@ it("keeps the draft visible and explains when the bundled daemon lacks worker ru
 });
 
 
-it("recognizes English owner aliases and leaves uncertain or physical tasks in the notes", () => {
+it("recognizes owner names and aliases and leaves other people's or physical tasks in the notes", () => {
   const promise = meetingHandoffFixture().notes.promises[0]!;
   for (const [who, what, eligible] of [
     [" Me ", "Research pricing", true], ["", "Draft an email", true], ["rILEY", "Compare prices", true],
-    ["Riley Chen", "Review the notes", false], ["owner", "Attend the planning meeting", false],
+    // Same owner rule as iOS: an owner set up as just "Riley" is "Riley Chen" too.
+    ["Riley Chen", "Review the notes", true], ["Jordan Chen", "Review the notes", false],
+    ["Riley님", "Review the notes", false], ["Rileys", "Review the notes", false],
+    ["owner", "Attend the planning meeting", false],
     ["I", "Visit the office to review the proposal", false], ["unassigned", "Have lunch", false],
   ] as const) {
     expect(canHandOff({ ...promise, who, what }, "Riley")).toBe(eligible);
   }
+  const korean = { ...promise, what: "회의록 초안 작성" };
+  for (const who of ["민성님", "민성 대표", "민성, 지현", "민성"]) expect(canHandOff({ ...korean, who }, "박민성")).toBe(true);
+  for (const who of ["민", "김민성", "지현"]) expect(canHandOff({ ...korean, who }, "박민성")).toBe(false);
+  expect(canCalendar({ ...korean, who: "민성 팀장님", what: "Visit the office" }, "박민성")).toBe(true);
+  expect(canCalendar({ ...korean, who: "미정" }, "박민성")).toBe(true);
 });
 
 it("detaches the promise when the user starts an unrelated run", async () => {
