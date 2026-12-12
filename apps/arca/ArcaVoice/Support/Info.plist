@@ -74,10 +74,23 @@
 	<true/>
 	<key>UIAppFonts</key>
 	<array>
+		<string>SatoshiToday-Medium.ttf</string>
+		<string>PretendardToday-Medium.ttf</string>
 		<string>PlusJakartaSans-Regular.ttf</string>
 		<string>PlusJakartaSans-Medium.ttf</string>
 		<string>PlusJakartaSans-SemiBold.ttf</string>
 		<string>PlusJakartaSans-Bold.ttf</string>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.and.pencil</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>새 메모</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.thezone.arca.newnote</string>
+		</dict>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

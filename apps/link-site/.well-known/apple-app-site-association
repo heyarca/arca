@@ -1,9 +1,12 @@
 {
+  "appclips": { "apps": ["Q85V836Q45.com.thezone.arca.voice.Clip"] },
   "applinks": {
     "details": [
       {
         "appIDs": ["Q85V836Q45.com.thezone.arca.voice"],
         "components": [
+          { "/": "/i/*", "comment": "Personal Arca invites" },
+          { "/": "/c/min", "comment": "Arca Ring contact card in the installed app" },
           { "/": "/t/*", "comment": "Arca item links: /t/<thread|task|approval|note>/<id>" }
         ]
       }
