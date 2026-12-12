@@ -82,7 +82,7 @@ createRoot(document.getElementById("root")!).render(
 // Ready once the scene's selects have their data.
 const settled: Record<string, () => boolean> = {
   appearance: () => document.querySelectorAll(".swift-profile-section").length > 2,
-  recording: () => Boolean(document.querySelector(".meeting-share-settings")) && !document.querySelector(".meeting-model-setting :disabled"),
+  recording: () => Boolean(document.querySelector(".meeting-share-settings")) && !document.querySelector(".meeting-model-setting :is(select, button[aria-haspopup]):disabled"),
   calendar: () => Boolean(document.querySelector("[data-testid='calendar-review']")),
   todo: () => Boolean(document.querySelector(".todo-add")),
 };
