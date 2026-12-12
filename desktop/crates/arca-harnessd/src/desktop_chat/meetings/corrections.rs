@@ -8,8 +8,8 @@
 use super::super::idle::FromPhone;
 use super::*;
 use actions::{
-    MAX_EDITS, ModelEdit, TopicEdits, apply_section, clipped_transcript, editable_topic,
-    has_saved_transcript, local_only, meeting, revision, run_model, transcript,
+    MAX_EDITS, ModelAction, ModelEdit, TopicEdits, apply_section, clipped_transcript,
+    editable_topic, has_saved_transcript, local_only, meeting, revision, run_model, transcript,
 };
 use axum::Extension;
 
@@ -229,7 +229,10 @@ pub(super) async fn correct(
             "the recording changed; try again with its latest notes",
         ));
     }
-    let edits = parse(&run_model(&s, &correction_prompt(&m, request), true).await?)?;
+    // A correction is not a confirmed note generation, so it never spends through a gateway.
+    let subscription = s.note_model()?.filter(|model| !model.allow_metered);
+    let prompt = correction_prompt(&m, request);
+    let edits = parse(&run_model(&s, &prompt, ModelAction::Summary(subscription.as_ref())).await?)?;
     let (changes, _) = preview(
         m.notes.as_ref().expect("correctable checks the note"),
         &edits,

@@ -73,6 +73,36 @@
 .meeting-setting label {
   cursor: pointer;
 }
+.meeting-model-setting, .meeting-model-confirm, .meeting-gateway-setting {
+  display: grid;
+  gap: 8px;
+}
+.meeting-gateway-setting input {
+  width: min(100%, 28rem);
+  box-sizing: border-box;
+}
+.settings-pane .meeting-setting .meeting-gateway-setting small {
+  padding-left: 0;
+}
+.meeting-gateway-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.meeting-model-setting select {
+  max-width: 100%;
+  justify-self: start;
+}
+.meeting-model-confirm {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.meeting-model-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .insights-list section {
   display: grid;
   gap: 8px;

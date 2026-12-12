@@ -1014,9 +1014,40 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
     if !cfg["providers"].is_array() {
         return Err(Failure("invalid provider catalog"));
     }
-    Ok(
-        json!({"providers":picker::mark_subscriptions(&cfg["providers"]),"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}),
-    )
+    let mut providers = picker::mark_subscriptions(&cfg["providers"]);
+    for provider in providers.as_array_mut().into_iter().flatten() {
+        let meeting_subscription = picker::meeting_subscription(provider);
+        if let Some(fields) = provider.as_object_mut() {
+            fields.insert("meetingSubscription".into(), json!(meeting_subscription));
+        }
+    }
+    Ok(json!({"providers":providers,"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}))
+}
+/// Marks the providers and models that meeting notes can reach through the configured gateway.
+fn mark_meeting_gateway(catalog: &mut Value, origin: &str) {
+    for provider in catalog["providers"].as_array_mut().into_iter().flatten() {
+        let meeting_gateway = turns::meeting_gateway_provider(provider, origin);
+        let models = provider["models"].as_array().map(|rows| {
+            rows.iter()
+                .cloned()
+                .map(|mut row| {
+                    let supported = row["slug"]
+                        .as_str()
+                        .is_some_and(|slug| turns::meeting_gateway_model(provider, slug, origin));
+                    if let Some(fields) = row.as_object_mut() {
+                        fields.insert("meetingGateway".into(), json!(supported));
+                    }
+                    row
+                })
+                .collect::<Vec<_>>()
+        });
+        if let Some(fields) = provider.as_object_mut() {
+            fields.insert("meetingGateway".into(), json!(meeting_gateway));
+            if let Some(models) = models {
+                fields.insert("models".into(), json!(models));
+            }
+        }
+    }
 }
 #[derive(Deserialize)]
 struct CatalogQuery {
@@ -1028,6 +1059,18 @@ async fn providers(
     State(s): State<App>,
     axum::extract::Query(query): axum::extract::Query<CatalogQuery>,
 ) -> Result<Json<Value>> {
+    // Meeting notes exist on macOS only. A setting that cannot be read marks no meeting route
+    // and never blocks the chat catalog; the meeting settings report it.
+    #[cfg(target_os = "macos")]
+    let origin = meetings::gateway_origin(&s.state).ok();
+    #[cfg(not(target_os = "macos"))]
+    let origin: Option<String> = None;
+    let marked = |mut value: Value| {
+        if let Some(origin) = &origin {
+            mark_meeting_gateway(&mut value, origin);
+        }
+        Json(value)
+    };
     if query.background {
         let guard = s.engine.lock().await;
         if let Some(engine) = guard.as_ref()
@@ -1035,17 +1078,17 @@ async fn providers(
         {
             let value = catalog(&engine.rpc).await?;
             s.idle.save_catalog(&value);
-            return Ok(Json(value));
+            return Ok(marked(value));
         }
         if guard.is_none()
             && let Some(catalog) = s.idle.catalog()
         {
-            return Ok(Json(catalog));
+            return Ok(marked(catalog));
         }
     }
     let value = catalog(&s.rpc().await?).await?;
     s.idle.save_catalog(&value);
-    Ok(Json(value))
+    Ok(marked(value))
 }
 #[derive(Deserialize, Default)]
 pub(super) struct Selection {
@@ -1057,6 +1100,9 @@ pub(super) struct Selection {
     talk_turn: bool,
     #[serde(skip)]
     toolless: bool,
+    /// Recording notes never classify a custom endpoint as a subscription.
+    #[serde(skip)]
+    meeting_notes: bool,
     provider: Option<String>,
     model: Option<String>,
     title: Option<String>,
@@ -1104,7 +1150,12 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     for _ in 0..12 {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
-                && (permits_metered || picker::subscription(p))
+                && (permits_metered
+                    || if sel.meeting_notes {
+                        picker::meeting_subscription(p)
+                    } else {
+                        picker::subscription(p)
+                    })
                 && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
                 && sel
                     .provider

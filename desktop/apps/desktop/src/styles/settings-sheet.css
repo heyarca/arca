@@ -31,7 +31,7 @@
 .settings-pane .ai-setup li div { min-width: 0; flex-wrap: wrap; }
 .settings-pane .meeting-setting { margin: 0; }
 .settings-pane .meeting-setting label { display: flex; align-items: flex-start; gap: 8px; font: 400 15px/20px var(--font); }
-.settings-pane .meeting-setting input, .settings-toggle input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--agent); }
+.settings-pane .meeting-setting input:is([type="checkbox"], [type="radio"]), .settings-toggle input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--agent); }
 .settings-pane .meeting-setting small { padding-left: 24px; font: 400 13px/18px var(--font); }
 .settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); cursor: pointer; }
 

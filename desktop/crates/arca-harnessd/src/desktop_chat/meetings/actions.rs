@@ -13,6 +13,8 @@ const CHAT_NOTE_BYTES: usize = 6_000;
 const CHAT_HISTORY_BYTES: usize = 12_000;
 const STORED_TURNS: usize = 100;
 pub(super) const MAX_EDITS: usize = 64;
+const INVALID_GATEWAY_NOTES: &str =
+    "The AI Gateway returned notes Arca could not use. Usage may have been billed.";
 
 pub(super) fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
     if phone.is_some() {
@@ -75,9 +77,18 @@ pub(super) fn clipped_transcript(text: &str) -> String {
     format!("{head}{OMITTED}{tail}")
 }
 
-/// Both actions use the existing model picker, verified subscription route and no-tools RPC.
-/// They do not create a general chat, run extraction, or attach calendar/screen data.
-pub(super) async fn run_model(s: &Meetings, prompt: &str, use_note_model: bool) -> Result<String> {
+pub(super) enum ModelAction<'a> {
+    Ask,
+    Summary(Option<&'a NoteModel>),
+}
+
+/// Recording actions are stateless text calls, never general chat turns. They do not create
+/// a general chat, run extraction, or attach calendar/screen data.
+pub(super) async fn run_model(
+    s: &Meetings,
+    prompt: &str,
+    action: ModelAction<'_>,
+) -> Result<String> {
     if prompt.len() > MAX_PROMPT_BYTES {
         return Err(Failure(
             "saved transcript or notes exceed the model input limit",
@@ -94,23 +105,35 @@ pub(super) async fn run_model(s: &Meetings, prompt: &str, use_note_model: bool) 
     if diagram::foreground_busy(s).await {
         return Err(Failure("a model task is already running"));
     }
-    let reply = if use_note_model && let Some(model) = s.note_model()? {
-        if let Some(call) = s.model_call.get() {
-            call(prompt.to_owned())
-        } else {
-            super::super::turns::toolless_selected(&s.chat, prompt, model.provider, model.model)
-                .await
+    // Never forward a raw provider error, which may repeat private input.
+    let native_failure = |_| Failure("could not use a signed-in subscription for this recording");
+    let paid = matches!(&action, ModelAction::Summary(Some(model)) if model.allow_metered);
+    let reply = match action {
+        ModelAction::Ask => s.call(prompt).await.map_err(native_failure)?,
+        ModelAction::Summary(Some(model)) if model.allow_metered => {
+            notes::call_metered(s, model, prompt).await?
         }
-    } else {
-        s.call(prompt).await
+        ModelAction::Summary(selection) => {
+            if let Some(call) = s.model_call.get() {
+                call(prompt.to_owned()).map_err(native_failure)?
+            } else {
+                super::super::turns::toolless_meeting_subscription(
+                    &s.chat,
+                    prompt,
+                    selection.map(|model| (model.provider.as_str(), model.model.as_str())),
+                )
+                .await
+                .map_err(native_failure)?
+            }
+        }
     };
-    // Details from a provider error can contain private input. Do not pass them to Failure,
-    // which is both surfaced to the renderer and written to the process log.
-    let reply =
-        reply.map_err(|_| Failure("could not use a signed-in subscription for this recording"))?;
     let reply = reply.trim();
     if reply.is_empty() || reply.len() > MAX_ANSWER_BYTES {
-        return Err(Failure("assistant returned an empty or oversized reply"));
+        return Err(Failure(if paid {
+            INVALID_GATEWAY_NOTES
+        } else {
+            "assistant returned an empty or oversized reply"
+        }));
     }
     Ok(reply.to_owned())
 }
@@ -221,7 +244,7 @@ pub(super) async fn ask(
     let answer = run_model(
         &s,
         &chat_prompt(&m, notes.as_ref(), &history.turns, question),
-        false,
+        ModelAction::Ask,
     )
     .await?;
     let _save = s.worker.lock().await;
@@ -258,6 +281,8 @@ pub(super) fn can_resummarize(m: &Meeting) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Resummarize {
     expected_revision: String,
+    #[serde(default, deserialize_with = "supplied_note_model")]
+    expected_note_model: Option<Option<NoteModel>>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -386,6 +411,13 @@ pub(super) async fn resummarize(
             "the recording changed; try again with its latest notes",
         ));
     }
+    let selection = s.manual_note_model(input.expected_note_model)?;
+    let paid_model = selection.as_ref().filter(|model| model.allow_metered);
+    let invalid_reply = |error| match paid_model {
+        Some(_) => Failure(INVALID_GATEWAY_NOTES),
+        None => error,
+    };
+    let action = || ModelAction::Summary(selection.as_ref());
     let started = std::time::Instant::now();
     let context = participants::Context::load(&s, &m).await?;
     // Long recordings use the same indexed chunks as automatic notes. The final edit
@@ -400,8 +432,11 @@ pub(super) async fn resummarize(
         let mut offset = 0;
         while offset < m.segments.len() {
             let (end, text) = notes::chunk(&m, offset, "", "", MAX_PROMPT_BYTES, &typed)?;
-            let reply = run_model(&s, &text, true).await?;
-            notes::append(&mut draft, notes::parse_note_text(&reply, offset..end)?);
+            let reply = run_model(&s, &text, action()).await?;
+            notes::append(
+                &mut draft,
+                notes::parse_note_text(&reply, offset..end).map_err(invalid_reply)?,
+            );
             offset = end;
         }
         if let (Some(existing), Some(draft)) = (&m.notes, &draft) {
@@ -411,7 +446,9 @@ pub(super) async fn resummarize(
         }
     }
     let edits = match prompt {
-        Some(text) => Some(parse_edits(&run_model(&s, &text, true).await?)?),
+        Some(text) => {
+            Some(parse_edits(&run_model(&s, &text, action()).await?).map_err(invalid_reply)?)
+        }
         None => None,
     };
     let _save = s.worker.lock().await;
@@ -432,10 +469,10 @@ pub(super) async fn resummarize(
         current.notes_ms = started.elapsed().as_millis() as u64;
         current.phase = Phase::Saving;
         current.error = None;
-        // The failed attempt's thread/model did not write these notes. The toolless turn has no thread.
+        // The failed attempt did not write these notes. The toolless turn has no thread.
         current.thread = None;
-        current.provider = None;
-        current.model = None;
+        current.provider = paid_model.map(|model| model.provider.clone());
+        current.model = paid_model.map(|model| model.model.clone());
         s.save(&current)?;
         if let Err(err) = notes::persist(&s, &mut current) {
             current.phase = Phase::Failed;
@@ -448,10 +485,14 @@ pub(super) async fn resummarize(
         return Ok(Json(true));
     };
     let edits = edits.ok_or(Failure("missing generated note edits"))?;
-    let summary = apply_section(edits.summary, &arca_hashline::lines(&notes.tldr))?.join("\n");
-    let decisions = apply_section(edits.decisions, &notes.decisions)?;
+    let summary = apply_section(edits.summary, &arca_hashline::lines(&notes.tldr))
+        .map_err(invalid_reply)?
+        .join("\n");
+    let decisions = apply_section(edits.decisions, &notes.decisions).map_err(invalid_reply)?;
     if summary.trim().is_empty() {
-        return Err(Failure("assistant did not return a usable summary"));
+        return Err(invalid_reply(Failure(
+            "assistant did not return a usable summary",
+        )));
     }
     let mut topics: std::collections::BTreeMap<usize, String> = Default::default();
     for change in edits.topics {
@@ -459,10 +500,15 @@ pub(super) async fn resummarize(
             .topics
             .get(change.index)
             .filter(|topic| editable_topic(topic))
-            .ok_or(Failure("assistant returned an invalid note edit"))?;
-        let new_body = apply_section(change.edits, &arca_hashline::lines(&topic.body))?.join("\n");
+            .ok_or(Failure("assistant returned an invalid note edit"))
+            .map_err(invalid_reply)?;
+        let new_body = apply_section(change.edits, &arca_hashline::lines(&topic.body))
+            .map_err(invalid_reply)?
+            .join("\n");
         if new_body.trim().is_empty() || topics.insert(change.index, new_body).is_some() {
-            return Err(Failure("assistant returned an invalid note edit"));
+            return Err(invalid_reply(Failure(
+                "assistant returned an invalid note edit",
+            )));
         }
     }
     let same_notes = notes.tldr == summary
@@ -497,6 +543,11 @@ pub(super) async fn resummarize(
         notes::link_participants(&s, &mut current)?;
     } else if same_notes {
         return Ok(Json(false));
+    }
+    if let Some(model) = paid_model {
+        current.thread = None;
+        current.provider = Some(model.provider.clone());
+        current.model = Some(model.model.clone());
     }
     s.save(&current)?;
     Ok(Json(true))
@@ -629,6 +680,147 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metered_summary_requires_matching_owner_confirmation_before_model_work() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut meeting = fixture(&s);
+        meeting.phase = Phase::Complete;
+        meeting.thread = Some("previous-thread".into());
+        meeting.provider = Some("previous-provider".into());
+        meeting.model = Some("previous-model".into());
+        let notes = meeting.notes.as_mut().unwrap();
+        notes.promises[0].receipt = Some("previous-receipt".into());
+        let summary_tag = arca_hashline::tag(1, &notes.tldr);
+        let updated_summary = json!({"summary":[{"op":"replace","pos":summary_tag,"lines":["Updated fixture summary."]}],"decisions":[]}).to_string();
+        s.save(&meeting).unwrap();
+        let model = NoteModel {
+            provider: "recording-owner-gateway".into(),
+            model: "gpt-6.2-astra".into(),
+            allow_metered: true,
+        };
+        write(&s.dir.join("note-model.json"), &model).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let expected = model.clone();
+        assert!(
+            s.gateway_call
+                .set(Box::new(move |model, prompt, origin, token| {
+                    assert!(model == &expected);
+                    assert_eq!(
+                        (origin, token),
+                        (super::super::turns::MEETING_GATEWAY_DEFAULT, None)
+                    );
+                    assert!(prompt.contains("I will send the report."));
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    if prompt.contains("Rebuild the summary") {
+                        Ok(updated_summary.clone())
+                    } else {
+                        Ok(json!({"title":"Generated fixture note","tldr":"First fixture summary.",
+                            "topics":[],"decisions":[],"promises":[]}).to_string())
+                    }
+                }))
+                .is_ok()
+        );
+        let ask_calls = Arc::new(AtomicUsize::new(0));
+        let seen = ask_calls.clone();
+        s.set_model_call(move |prompt| {
+            assert!(prompt.contains("Answer in the user's language"));
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok("Fixture answer.".into())
+        });
+        let rev = revision(&meeting).unwrap();
+        for body in [
+            json!({"expectedRevision": rev}),
+            json!({"expectedRevision": rev, "expectedNoteModel": null}),
+            json!({"expectedRevision": rev, "expectedNoteModel": {
+                "provider": model.provider, "model": model.model
+            }}),
+            json!({"expectedRevision": rev, "expectedNoteModel": {
+                "provider": model.provider, "model": "gpt-6.2-sol", "allowMetered": true
+            }}),
+            json!({"expectedRevision": rev, "expectedNoteModel": {
+                "provider": "other-gateway", "model": model.model, "allowMetered": true
+            }}),
+        ] {
+            let input = serde_json::from_value(body).unwrap();
+            let result = resummarize(State(s.clone()), Path(meeting.id), None, Json(input)).await;
+            assert_eq!(result.unwrap_err().0, NOTE_MODEL_CHANGED);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let input = || {
+            Json(Resummarize {
+                expected_revision: rev.clone(),
+                expected_note_model: Some(Some(model.clone())),
+            })
+        };
+        assert!(
+            resummarize(
+                State(s.clone()),
+                Path(meeting.id),
+                Some(Extension(FromPhone)),
+                input()
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let result = resummarize(State(s.clone()), Path(meeting.id), None, input())
+            .await
+            .unwrap();
+        assert!(result.0);
+        let saved = s.get(meeting.id).unwrap();
+        assert_eq!(saved.provider, Some(model.provider.clone()));
+        assert_eq!(saved.model, Some(model.model.clone()));
+        assert!(saved.thread.is_none());
+        let notes = saved.notes.unwrap();
+        assert_eq!(notes.tldr, "Updated fixture summary.");
+        assert_eq!(
+            notes.promises[0].receipt.as_deref(),
+            Some("previous-receipt")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Ask has no paid model selection or confirmation input, so the configured preference
+        // does not block it or change its ordinary subscription-only model path.
+        let result = ask(
+            State(s.clone()),
+            Path(meeting.id),
+            None,
+            question(Uuid::new_v4(), None, "Who will send the report?"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.0.turns[0].answer, "Fixture answer.");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(ask_calls.load(Ordering::SeqCst), 1);
+
+        let mut first = fixture(&s);
+        first.phase = Phase::TranscriptReady;
+        first.notes = None;
+        first.thread = Some("previous-thread".into());
+        first.provider = Some("previous-provider".into());
+        first.model = Some("previous-model".into());
+        s.save(&first).unwrap();
+        let request = Json(Resummarize {
+            expected_revision: revision(&first).unwrap(),
+            expected_note_model: Some(Some(model.clone())),
+        });
+        assert!(
+            resummarize(State(s.clone()), Path(first.id), None, request)
+                .await
+                .unwrap()
+                .0
+        );
+        let saved = s.get(first.id).unwrap();
+        assert_eq!(saved.provider, Some(model.provider));
+        assert_eq!(saved.model, Some(model.model));
+        assert!(saved.thread.is_none());
+        assert_eq!(saved.notes.unwrap().tldr, "First fixture summary.");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn resummary_backfills_a_legacy_meeting_across_chunks_even_with_no_note_edits() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
@@ -670,6 +862,7 @@ mod tests {
                 None,
                 Json(Resummarize {
                     expected_revision: revision(&old).unwrap(),
+                    expected_note_model: None,
                 }),
             )
             .await
@@ -721,6 +914,7 @@ mod tests {
                 None,
                 Json(Resummarize {
                     expected_revision: revision(&current).unwrap(),
+                    expected_note_model: None,
                 }),
             )
             .await
@@ -757,6 +951,7 @@ mod tests {
             Path(m.id),
             None,
             Json(Resummarize {
+                expected_note_model: None,
                 expected_revision: expected_revision.clone(),
             }),
         )
@@ -787,7 +982,10 @@ mod tests {
                 State(s.clone()),
                 Path(m.id),
                 None,
-                Json(Resummarize { expected_revision })
+                Json(Resummarize {
+                    expected_revision,
+                    expected_note_model: None
+                })
             )
             .await
             .is_err()
@@ -811,6 +1009,7 @@ mod tests {
                 Path(invalid),
                 None,
                 Json(Resummarize {
+                    expected_note_model: None,
                     expected_revision: expected_revision.clone()
                 })
             )
@@ -842,6 +1041,7 @@ mod tests {
                 Path(m.id),
                 None,
                 Json(Resummarize {
+                    expected_note_model: None,
                     expected_revision: expected_revision.clone()
                 })
             )
@@ -854,7 +1054,10 @@ mod tests {
                 State(s.clone()),
                 Path(m.id),
                 None,
-                Json(Resummarize { expected_revision })
+                Json(Resummarize {
+                    expected_revision,
+                    expected_note_model: None
+                })
             )
             .await
             .is_err()
@@ -953,6 +1156,7 @@ mod tests {
                     Path(m.id),
                     Some(Extension(FromPhone)),
                     Json(Resummarize {
+                        expected_note_model: None,
                         expected_revision: rev.clone()
                     })
                 )
@@ -966,6 +1170,7 @@ mod tests {
                     Path(m.id),
                     None,
                     Json(Resummarize {
+                        expected_note_model: None,
                         expected_revision: rev.clone()
                     })
                 )
@@ -979,6 +1184,7 @@ mod tests {
                     Path(m.id),
                     None,
                     Json(Resummarize {
+                        expected_note_model: None,
                         expected_revision: rev
                     })
                 )
@@ -1007,7 +1213,9 @@ mod tests {
             after.phase = Phase::Saving;
             after.notes.as_mut().unwrap().promises[0].receipt = None;
             s.save(&after).unwrap();
-            process(&s, &mut after).await.unwrap();
+            process_notes(&s, &mut after, NotesRun::Automatic)
+                .await
+                .unwrap();
             assert_eq!(
                 s.get(m.id).unwrap().notes.unwrap().promises[0]
                     .receipt
@@ -1057,6 +1265,7 @@ mod tests {
                 Path(m.id),
                 None,
                 Json(Resummarize {
+                    expected_note_model: None,
                     expected_revision: rev.clone()
                 })
             )
@@ -1070,6 +1279,7 @@ mod tests {
                 Path(m.id),
                 None,
                 Json(Resummarize {
+                    expected_note_model: None,
                     expected_revision: rev
                 })
             )

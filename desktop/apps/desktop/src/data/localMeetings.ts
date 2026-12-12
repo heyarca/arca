@@ -57,7 +57,7 @@ export type NoteProposal = {
   changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
 };
 export type PersonRef = { name: string; email?: string | null };
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -85,7 +85,13 @@ export type SpeakerSplit =
   | { status: "split"; count: number }
   | { status: "noVoices" | "namesConflict" };
 
-export type MeetingModel = { provider: string; model: string };
+export type MeetingModel = { provider: string; model: string; allowMetered?: true };
+/** The AI Gateway that manual meeting notes use. Its access token is write-only. `origin` is
+ *  null when the saved setting cannot be read; saving a new one replaces it. */
+export type MeetingGateway = { origin: string | null; custom: boolean; hasToken: boolean };
+/** `origin: null` returns to this Mac's gateway; `token: ""` removes the saved token. */
+export type MeetingGatewayUpdate = { origin: string | null; token?: string };
+export type MeetingNotesRequest = { expectedRevision: string; expectedNoteModel: MeetingModel | null };
 /** One recording's audio on disk, as the Storage page's Recordings section shows it. */
 export interface RecordingAudioEntry { id: string; title: string | null; createdAt: number; bytes: number; eligible: boolean }
 export type RecordingAudioStorage = {
@@ -110,7 +116,9 @@ export type LocalMeetingAudio = {
 };
 export interface LocalMeetings {
   model?(): Promise<MeetingModel | null>;
-  setModel?(choice: MeetingModel): Promise<MeetingModel>;
+  setModel?(choice: MeetingModel | null): Promise<MeetingModel | null>;
+  gateway?(): Promise<MeetingGateway>;
+  setGateway?(update: MeetingGatewayUpdate): Promise<MeetingGateway>;
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
   recent?(): Promise<MeetingRow[]>;
@@ -128,10 +136,10 @@ export interface LocalMeetings {
   saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;
   import(file: File): Promise<string>;
-  retry(id: string): Promise<string>;
+  retry(id: string, request: MeetingNotesRequest): Promise<string>;
   conversation?: MeetingChat;
-  /** Refresh the note from stored text, without ASR or sending anything. */
-  resummarize?(id: string, expectedRevision: string): Promise<boolean>;
+  /** Generate notes from the saved transcript without rerunning ASR or sharing the notes. */
+  resummarize?(id: string, request: MeetingNotesRequest): Promise<boolean>;
   /** Propose a user-directed correction; nothing is saved until applyNoteCorrection. */
   correctNote?(id: string, input: { expectedRevision: string; request: string }): Promise<NoteProposal>;
   applyNoteCorrection?(id: string, input: { revision: string; edits: unknown }): Promise<{ changed: boolean; revision: string }>;

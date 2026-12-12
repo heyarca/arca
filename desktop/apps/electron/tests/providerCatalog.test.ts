@@ -14,6 +14,19 @@ describe("pinned engine provider catalog", () => {
     expect(normalizeCatalog(catalog).map(p => [p.customClaudeServer, p.available]))
       .toEqual([[true, true], [false, true], [true, true], [false, true]]);
   });
+  it("projects meeting gateway eligibility rather than inferring it from subscription labels", () => {
+    const common = { instanceId: "codex", driver: "codex", enabled: true, installed: true, status: "ready",
+      auth: { status: "authenticated" as const }, subscription: true };
+    const local = { slug: "gpt-fixture", name: "GPT · Subscription", meetingGateway: true };
+    const native = { slug: "gpt-fixture", name: "GPT · Subscription" };
+    const rows = normalizeCatalog({ defaultRuntimeMode: "auto", providers: [
+      { ...common, meetingGateway: true, meetingSubscription: false, models: [local, { ...local, meetingGateway: false }] },
+      { ...common, meetingGateway: false, meetingSubscription: true, models: [native] },
+      { ...common, models: [native] },
+    ] });
+    expect(rows.map(p => [p.meetingGateway, p.meetingSubscription, p.models.map(m => m.meetingGateway)]))
+      .toEqual([[true, false, [true, false]], [false, true, [undefined]], [undefined, undefined, [undefined]]]);
+  });
   it("forwards validated usage windows without credential metadata", () => {
     const usageLimits = { checkedAt: "2026-12-01T09:00:00Z", credentialFingerprint: "fixture", windows: [
       { id: "primary", label: "5-hour window", kind: "session", usedPercent: 25, resetsAt: "2026-12-01T10:00:00Z" },

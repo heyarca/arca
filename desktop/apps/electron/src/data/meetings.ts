@@ -18,6 +18,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
   return {
     model: () => client.json("GET", base + "/model"),
     setModel: (choice) => client.json("POST", base + "/model", choice),
+    gateway: () => client.json("GET", base + "/gateway"),
+    setGateway: (update) => client.json("POST", base + "/gateway", update),
     list: () => client.json("GET", base),
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     recent: () => client.json("GET", base + "/recent"),
@@ -35,12 +37,12 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     },
     saveTranscript,
     deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
-    retry: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", choice()),
+    retry: (id, request) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", request),
     conversation: {
       read: (id, signal) => client.json("GET", base + "/" + encodeURIComponent(id) + "/conversation", undefined, signal),
       ask: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/conversation", input),
     },
-    resummarize: (id, expectedRevision) => client.json("POST", base + "/" + encodeURIComponent(id) + "/resummarize", { expectedRevision }),
+    resummarize: (id, request) => client.json("POST", base + "/" + encodeURIComponent(id) + "/resummarize", request),
     correctNote: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/correct", input),
     applyNoteCorrection: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/apply", input),
     undoNoteCorrection: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/notes/undo", input),

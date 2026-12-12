@@ -1810,7 +1810,9 @@ mod tests {
             },
         )
         .unwrap();
-        process_notes(&s, &mut m).await.unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
         let saved = s.get(m.id).unwrap();
         assert!(saved.phase == Phase::TranscriptReady);
         assert_eq!(meeting_row(&saved)["people"], json!(["승호"]));
