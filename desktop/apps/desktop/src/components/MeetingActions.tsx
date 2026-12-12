@@ -26,6 +26,8 @@ export function meetingActionFailureCopy(error: unknown, fallback: StringKey): S
     case "The selected meeting model is not ready on the AI Gateway. Check Settings and try again.": return "meetingActionsGatewayRouteUnavailable";
     case "Could not generate notes through the selected AI Gateway. Usage may have been billed.": return "meetingActionsGatewayFailed";
     case "The AI Gateway returned notes Arca could not use. Usage may have been billed.": return "meetingActionsGatewayInvalidNotes";
+    case "could not read the AI Gateway setting":
+    case "could not read the AI Gateway token": return "meetingActionsGatewaySetting";
     case "Transcript saved. Generate notes manually to use the selected model. Usage may be billed.": return "meetingActionsManualOnly";
     case "Meeting text exceeds the AI Gateway input limit.":
     case "saved transcript or notes exceed the model input limit": return "meetingActionsContextLimit";

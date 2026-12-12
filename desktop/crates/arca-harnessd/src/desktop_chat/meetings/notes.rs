@@ -160,11 +160,11 @@ fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Re
 }
 
 pub(super) async fn call_metered(s: &Meetings, model: &NoteModel, text: &str) -> Result<String> {
+    let (origin, token) = s.gateway()?;
     #[cfg(test)]
     if let Some(call) = s.gateway_call.get() {
-        return call(model, text);
+        return call(model, text, &origin, token.as_deref());
     }
-    let (origin, token) = s.gateway()?;
     // The shared transport returns only static, sanitized errors.
     super::super::turns::toolless_meeting_gateway(
         &s.chat,

@@ -538,6 +538,7 @@ async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<S
 // The provider catalog proves the owner's selected instance uses the configured gateway
 // origin. The request itself goes to the gateway's credential pool, not the chat runner's
 // CLI or credentials.
+#[cfg(any(test, target_os = "macos"))]
 pub(super) const MEETING_GATEWAY_DEFAULT: &str = "http://127.0.0.1:8787";
 
 /// The gateway origin (`scheme://host[:port]`) of an address, or nil when it carries

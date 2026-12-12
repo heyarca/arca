@@ -161,7 +161,9 @@ struct Meetings {
     gateway_call: std::sync::OnceLock<GatewayCall>,
 }
 #[cfg(test)]
-type GatewayCall = Box<dyn Fn(&NoteModel, &str) -> Result<String> + Send + Sync>;
+/// Test fixture for a gateway request: the model, the prompt, and the origin and token it goes to.
+type GatewayCall =
+    Box<dyn Fn(&NoteModel, &str, &str, Option<&str>) -> Result<String> + Send + Sync>;
 type ModelCall = Arc<dyn Fn(String) -> Result<String> + Send + Sync>;
 type MeetingsApp = Arc<Meetings>;
 fn now() -> i64 {
@@ -1211,7 +1213,7 @@ mod tests {
         assert!(
             reopened
                 .gateway_call
-                .set(Box::new(|_, _| panic!(
+                .set(Box::new(|_, _, _, _| panic!(
                     "automatic job must not run inference"
                 )))
                 .is_ok()
@@ -1386,8 +1388,15 @@ mod tests {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = calls.clone();
         let exact = paid.clone();
-        assert!(s.gateway_call.set(Box::new(move |model, text| {
+        // The paid retry goes to the configured gateway with that gateway's token.
+        gateway::set_for_test(
+            &s,
+            "http://studio.tail1234.ts.net:8787",
+            Some("fixture-token"),
+        );
+        assert!(s.gateway_call.set(Box::new(move |model, text, origin, token| {
             assert!(*model == exact);
+            assert_eq!((origin, token), ("http://studio.tail1234.ts.net:8787", Some("fixture-token")));
             let i = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             assert!(text.len() <= 128 * 1024 && text.contains("2026-10-01"));
             assert!(text.contains(&format!("\"index\":{i}")));
@@ -1430,7 +1439,7 @@ mod tests {
         m.segments.push(m.segments[0].clone());
         s.save(&m).unwrap();
         let path = s.dir.join("note-model.json");
-        assert!(s.gateway_call.set(Box::new(move |model, text| {
+        assert!(s.gateway_call.set(Box::new(move |model, text, _, _| {
             assert!(text.contains("\"index\":0"), "second chunk must not dispatch");
             let replacement = NoteModel { model: "gpt-stronger".into(), ..model.clone() };
             write(&path, &replacement).unwrap();
@@ -1475,7 +1484,7 @@ mod tests {
             let result = std::sync::Mutex::new(Some(returned));
             assert!(
                 s.gateway_call
-                    .set(Box::new(move |_, _| result
+                    .set(Box::new(move |_, _, _, _| result
                         .lock()
                         .unwrap()
                         .take()
@@ -2109,5 +2118,41 @@ mod tests {
         };
         assert_eq!(ids("Send report"), json!([pilot]));
         assert_eq!(ids("Book the venue"), json!([]), "not said with Pilot");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_gateway_setting_stops_a_paid_retry_before_any_request() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        fs::write(s.dir.join("gateway.json"), b"{not json").unwrap();
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        s.save(&m).unwrap();
+        assert!(
+            s.gateway_call
+                .set(Box::new(|_, _, _, _| panic!(
+                    "no request without a readable gateway"
+                )))
+                .is_ok()
+        );
+        let accepted = retry(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            retry_request(&m, Some(paid)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(accepted.0, m.id);
+        let _finished = s.worker.lock().await;
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::Failed);
+        assert_eq!(
+            saved.error.as_deref(),
+            Some("could not read the AI Gateway setting")
+        );
     }
 }

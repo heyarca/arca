@@ -84,10 +84,11 @@ pub(super) fn origin(meetings_dir: &FsPath) -> Result<String> {
     if !path.try_exists()? {
         return Ok(super::super::turns::MEETING_GATEWAY_DEFAULT.into());
     }
-    let saved: Saved = read(&path)?;
+    let unreadable = || Failure("could not read the AI Gateway setting");
+    let saved: Saved = read(&path).map_err(|_| unreadable())?;
     super::super::turns::meeting_gateway_origin(&saved.origin)
         .filter(|origin| *origin == saved.origin)
-        .ok_or(Failure("could not read the AI Gateway setting"))
+        .ok_or_else(unreadable)
 }
 
 impl Meetings {
@@ -119,10 +120,12 @@ fn view(s: &Meetings) -> Result<View> {
             has_token: false,
         });
     };
+    // A Keychain that cannot be read shows no token; Settings stays usable.
     let token = s
         .gateway_tokens
         .get(&account(&s.dir, &origin))
-        .map_err(|_| Failure("could not read the AI Gateway token"))?;
+        .ok()
+        .flatten();
     Ok(View {
         custom: origin != super::super::turns::MEETING_GATEWAY_DEFAULT,
         origin: Some(origin),
@@ -172,17 +175,22 @@ pub(super) async fn set(
     }
     let tokens = &s.gateway_tokens;
     let unavailable = |_| Failure("could not save the AI Gateway token");
-    // An unreadable setting counts as a different gateway, so it can always be replaced.
+    // An unreadable setting counts as a different gateway, so it can always be replaced. Its
+    // raw address, when there is one, still names the token to remove.
     let previous = origin(&s.dir).ok();
+    let stale = previous.clone().or_else(|| {
+        let raw: Value = read(&s.dir.join(FILE)).ok()?;
+        super::super::turns::meeting_gateway_origin(raw["origin"].as_str()?)
+    });
     if previous.as_deref() != Some(next.as_str()) {
         // Billing permission and a token were granted for one gateway; never carry them to
         // another. A running manual job stops at its next chunk when the permission is gone.
         if s.note_model()?.is_some_and(|model| model.allow_metered) {
             fs::remove_file(s.dir.join("note-model.json"))?;
         }
-        if let Some(previous) = &previous {
+        if let Some(stale) = &stale {
             tokens
-                .delete(&account(&s.dir, previous))
+                .delete(&account(&s.dir, stale))
                 .map_err(unavailable)?;
         }
         if next == super::super::turns::MEETING_GATEWAY_DEFAULT {
@@ -206,6 +214,23 @@ pub(super) async fn set(
         None => {}
     }
     Ok(Json(view(&s)?))
+}
+
+/// Saves a gateway setting directly, for tests elsewhere in the meetings module.
+#[cfg(test)]
+pub(super) fn set_for_test(s: &Meetings, origin: &str, token: Option<&str>) {
+    write(
+        &s.dir.join(FILE),
+        &Saved {
+            origin: origin.into(),
+        },
+    )
+    .unwrap();
+    if let Some(token) = token {
+        s.gateway_tokens
+            .set(&account(&s.dir, origin), token)
+            .unwrap();
+    }
 }
 
 #[cfg(test)]

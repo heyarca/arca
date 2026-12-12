@@ -81,7 +81,7 @@
   width: min(100%, 28rem);
   box-sizing: border-box;
 }
-.settings-pane .meeting-gateway-setting small {
+.settings-pane .meeting-setting .meeting-gateway-setting small {
   padding-left: 0;
 }
 .meeting-gateway-actions {

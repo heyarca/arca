@@ -704,8 +704,12 @@ mod tests {
         let expected = model.clone();
         assert!(
             s.gateway_call
-                .set(Box::new(move |model, prompt| {
+                .set(Box::new(move |model, prompt, origin, token| {
                     assert!(model == &expected);
+                    assert_eq!(
+                        (origin, token),
+                        (super::super::turns::MEETING_GATEWAY_DEFAULT, None)
+                    );
                     assert!(prompt.contains("I will send the report."));
                     seen.fetch_add(1, Ordering::SeqCst);
                     if prompt.contains("Rebuild the summary") {
