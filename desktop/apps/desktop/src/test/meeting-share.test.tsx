@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
 import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
 import { catalogs } from "../strings/catalog";
-import { pickOption, selectOptions, selectTrigger } from "./select";
+import { findSelectTrigger, pickOption, selectOptions, selectTrigger } from "./select";
 
 const labels = catalogs.en;
 const meeting: LocalMeeting = {
@@ -363,13 +363,13 @@ it("picks the default Slack channel and can clear it again", async () => {
   prefs.setSettings = vi.fn().mockImplementation(async (next) => next);
   prefs.slack = vi.fn().mockResolvedValue({ connected: true, me: "U-self", channels: [{ id: "C-team", name: "team" }] });
   render(<SharePreferences api={prefs} />);
-  const slack = await screen.findByRole("button", { name: (name) => name.endsWith(labels.meetingShareSlackDefault) });
+  const slack = await findSelectTrigger(labels.meetingShareSlackDefault);
   // A saved channel the workspace no longer lists stays visible as itself.
   expect(slack.textContent).toBe("C-gone");
   expect(selectOptions(labels.meetingShareSlackDefault)).toEqual([labels.meetingShareSlackNone, labels.meetingShareSlackMe, "#team", "C-gone"]);
   pickOption(labels.meetingShareSlackDefault, "#team");
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: "C-team" }));
-  await screen.findByRole("button", { name: (name) => name === `#team ${labels.meetingShareSlackDefault}` });
+  await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe("#team"));
   pickOption(labels.meetingShareSlackDefault, labels.meetingShareSlackNone);
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: null }));
   await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
