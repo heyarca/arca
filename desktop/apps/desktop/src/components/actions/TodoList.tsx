@@ -5,6 +5,7 @@ import { useLanguage } from "../../strings/language";
 import { addDays, dueChip, groupTodos, GROUPS, localDay, snoozeTargets, weekEnd, type CompletedTodo, type Todo, type TodoGroup } from "../../data/todos";
 import { ArcaPet } from "../ArcaPet";
 import { Icon } from "../Icon";
+import { Select, SelectItem } from "../Select";
 
 /** How long a checked row waits, with Undo, before it is written. */
 export const UNDO_MS = 4000;
@@ -235,10 +236,10 @@ function QuickAdd({ now, onAdd }: { now: Date; onAdd: (text: string, due: string
   };
   return <form className="todo-add" onSubmit={(event) => void submit(event)}>
     <input value={text} maxLength={300} placeholder={t("todoAddPlaceholder")} aria-label={t("todoAddPlaceholder")} onChange={(event) => setText(event.target.value)} />
-    <select value={due} aria-label={t("todoDueLabel")} onChange={(event) => setDue(event.target.value as typeof due)}>
-      <option value="none">{t("todoDueNone")}</option><option value="today">{t("todoDueToday")}</option>
-      <option value="tomorrow">{t("todoDueTomorrow")}</option><option value="week">{t("todoDueWeek")}</option>
-    </select>
+    <Select className="todo-add-due" aria-label={t("todoDueLabel")} selectedKey={due} onSelectionChange={(key) => setDue(key as typeof due)}>
+      <SelectItem id="none">{t("todoDueNone")}</SelectItem><SelectItem id="today">{t("todoDueToday")}</SelectItem>
+      <SelectItem id="tomorrow">{t("todoDueTomorrow")}</SelectItem><SelectItem id="week">{t("todoDueWeek")}</SelectItem>
+    </Select>
     <button type="submit" className="todo-add-button" disabled={!text.trim() || busy}>{t("todoAdd")}</button>
   </form>;
 }
