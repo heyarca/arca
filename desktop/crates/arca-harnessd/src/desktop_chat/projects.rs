@@ -2003,6 +2003,10 @@ mod isolation_tests {
             idle: Default::default(),
             briefing: briefing::Briefing::for_tests(state, memory.clone(), "fixture"),
             memory,
+            calendar: calendar::Calendar::with_provider(
+                Arc::new(calendar::tests_support::Refusing),
+                state.join("calendar-writes.json"),
+            ),
         })
     }
 
