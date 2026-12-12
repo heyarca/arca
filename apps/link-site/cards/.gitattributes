@@ -1,0 +1,2 @@
+# vCard 3.0 content lines end in CRLF.
+*.vcf -text whitespace=cr-at-eol

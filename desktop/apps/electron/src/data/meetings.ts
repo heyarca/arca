@@ -59,6 +59,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    cloudTranscription: async () =>
+      (await client.json<{ cloudTranscription: boolean }>("GET", base + "/settings")).cloudTranscription,
     audioStorage: () => client.json("GET", base + "/storage"),
     cleanAudio: () => client.json("POST", base + "/storage/clean"),
     audioRetention: async () => (await client.json<{ audioRetentionDays: number }>("GET", base + "/settings")).audioRetentionDays,

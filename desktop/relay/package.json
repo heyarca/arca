@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test *.test.mjs",
+    "test": "node --test --test-concurrency=1 *.test.mjs",
     "pretest": "cargo build --manifest-path ../Cargo.toml --locked -p arca-harnessd --features relay-e2e"
   },
   "devDependencies": {

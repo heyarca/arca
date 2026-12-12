@@ -60,6 +60,26 @@ pub(super) struct Run {
     pub title: String,
     pub created_at: String,
     pub tasks: Vec<Task>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_group: Option<String>,
+}
+
+impl Run {
+    fn require_committed(&self, state: &std::path::Path) -> Result<()> {
+        if let Some(group) = &self.launch_group {
+            return projects::require_group_committed(state, group);
+        }
+        // Older runs have no top-level marker. Keep the legacy member check, which
+        // accepts historical threads without a binding or with a path-only record.
+        for id in self
+            .tasks
+            .iter()
+            .filter_map(|task| task.thread_id.as_deref())
+        {
+            projects::require_split_admitted(state, id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -94,30 +114,70 @@ static FOLLOWING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 fn book_path(state: &std::path::Path) -> PathBuf {
     state.join("captain.json")
 }
-pub(super) fn load(state: &std::path::Path) -> Book {
-    std::fs::read(book_path(state))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+fn read_book(state: &std::path::Path) -> Result<Book> {
+    match std::fs::read(book_path(state)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Failure("invalid Captain book")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Book::default()),
+        Err(e) => Err(e.into()),
+    }
 }
-/// One read-modify-write of the book; the file is replaced whole, so a crash leaves the old one.
-pub(super) fn edit<T>(state: &std::path::Path, f: impl FnOnce(&mut Book) -> T) -> T {
-    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut book = load(state);
-    let out = f(&mut book);
+
+pub(super) fn load(state: &std::path::Path) -> Book {
+    read_book(state).unwrap_or_default()
+}
+
+fn trim_book(book: &mut Book) {
     // Keep the file small: the newest 400 notes and 40 runs.
     let n = book.notes.len().saturating_sub(400);
     book.notes.drain(..n);
     let n = book.runs.len().saturating_sub(40);
     book.runs.drain(..n);
-    let path = book_path(state);
-    let tmp = path.with_extension("tmp");
-    if let Ok(bytes) = serde_json::to_vec(&book)
-        && std::fs::write(&tmp, bytes).is_ok()
-    {
-        let _ = std::fs::rename(tmp, path);
+}
+
+fn save_book(state: &std::path::Path, book: &Book) -> Result<()> {
+    use std::io::Write;
+
+    let bytes = serde_json::to_vec(book).map_err(|_| Failure("cannot encode Captain book"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(state)?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(book_path(state)).map_err(|e| e.error)?;
+    std::fs::File::open(state)?.sync_all()?;
+    Ok(())
+}
+
+/// One read-modify-write of the book; the file is replaced whole, so a crash leaves the old one.
+pub(super) fn edit<T>(state: &std::path::Path, f: impl FnOnce(&mut Book) -> T) -> T {
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut book = load(state);
+    let out = f(&mut book);
+    trim_book(&mut book);
+    if let Err(error) = save_book(state, &book) {
+        eprintln!("Arca chat: could not save Captain book: {}", error.0);
     }
     out
+}
+
+fn approve_split(
+    state: &std::path::Path,
+    run: &Run,
+    launches: &projects::ProtectedLaunches<'_>,
+) -> Result<()> {
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let original = read_book(state)?;
+    if original.runs.iter().any(|previous| previous.id == run.id) {
+        return Err(Failure("split approval was already saved"));
+    }
+    let mut updated = original.clone();
+    updated.runs.push(run.clone());
+    trim_book(&mut updated);
+    let result = save_book(state, &updated).and_then(|()| launches.commit_split());
+    if result.is_err()
+        && let Err(error) = save_book(state, &original)
+    {
+        eprintln!("Arca chat: could not restore Captain book: {}", error.0);
+    }
+    result
 }
 
 pub(super) fn worktree_when_busy(s: &Service) -> bool {
@@ -678,7 +738,12 @@ pub(super) async fn start_split(
         return Ok(bad(message));
     }
     s.require_visible(&split.main)?;
-    if let Some(run) = load(&s.state).runs.into_iter().find(|r| r.id == split.id) {
+    if let Some(run) = read_book(&s.state)?
+        .runs
+        .into_iter()
+        .find(|r| r.id == split.id)
+    {
+        run.require_committed(&s.state)?;
         return Ok(Json(json!({"run":run})).into_response());
     }
     let rpc = s.rpc().await?;
@@ -718,35 +783,50 @@ pub(super) async fn start_split(
         };
         picks.push(choose(&rpc, &sel).await?);
     }
+    let mut launches = projects::ProtectedLaunches::for_split(&s, &rpc);
     let mut run = Run {
         id: split.id.clone(),
         main: split.main.clone(),
         title: clip(&split.title, 200),
         created_at: threads::iso_now(),
         tasks,
+        launch_group: launches.group().map(str::to_owned),
     };
-    for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
-        let (project, strategy) =
-            projects::workspace(&s, &rpc, Some(&t.project_id), true, None, None).await?;
-        let id = random_id();
-        rpc.unary("orchestration.launchThread", &json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":t.title,
-            "modelSelection":model,"runtimeMode":mode,"interactionMode":"default","workspaceStrategy":strategy,"creationSource":"web"})).await?;
-        // The worktree is bound just after launch; the part starts only once it is.
-        overlap::bound_worktree(&s, &id, s.detail(&id).await?).await?;
-        t.provider = model["instanceId"].as_str().map(str::to_owned);
-        t.model = model["model"].as_str().map(str::to_owned);
-        t.thread_id = Some(id);
+    let prepared = async {
+        for (t, (model, mode)) in run.tasks.iter_mut().zip(picks) {
+            let (project, strategy) =
+                projects::workspace(&s, &rpc, Some(&t.project_id), true, None, None).await?;
+            let id = random_id();
+            launches
+                .prepare(projects::LaunchThread {
+                    thread_id: &id,
+                    project,
+                    title: &t.title,
+                    model: &model,
+                    runtime_mode: &mode,
+                    interaction_mode: "default",
+                    workspace: strategy,
+                })
+                .await?;
+            t.provider = model["instanceId"].as_str().map(str::to_owned);
+            t.model = model["model"].as_str().map(str::to_owned);
+            t.thread_id = Some(id);
+        }
+        launches.revalidate_split().await?;
+        approve_split(&s.state, &run, &launches)
     }
-    let saved = run.clone();
-    edit(&s.state, |b| b.runs.push(saved));
+    .await;
+    launches.finish(prepared).await?;
     for index in ready(&run) {
         begin(s.clone(), run.id.clone(), index);
     }
-    let _rows = list(State(s.clone())).await?;
-    Ok(
-        Json(json!({"run":load(&s.state).runs.into_iter().find(|r| r.id == run.id)}))
-            .into_response(),
-    )
+    if let Err(error) = list(State(s.clone())).await {
+        eprintln!(
+            "Arca chat: could not refresh chat list after split approval: {}",
+            error.0
+        );
+    }
+    Ok(Json(json!({"run":run})).into_response())
 }
 
 /// Starts one part and follows it to its end in the background.
@@ -829,8 +909,13 @@ async fn finish(s: &App, run_id: &str, index: usize, thread: &str, outcome: Resu
 pub(super) fn runs_view(s: &Service) -> Value {
     let book = load(&s.state);
     let following = FOLLOWING.lock().unwrap().clone();
-    let runs = &book.runs[book.runs.len().saturating_sub(RUNS_SHOWN)..];
-    json!(runs.iter().rev().map(|r| json!({"id":r.id,"mainThreadId":r.main,"title":r.title,"createdAt":r.created_at,
+    let runs = book
+        .runs
+        .iter()
+        .rev()
+        .filter(|run| run.require_committed(&s.state).is_ok())
+        .take(RUNS_SHOWN);
+    json!(runs.map(|r| json!({"id":r.id,"mainThreadId":r.main,"title":r.title,"createdAt":r.created_at,
         "tasks":r.tasks.iter().map(|t| json!({"title":t.title,"projectId":t.project_id,"provider":t.provider,"model":t.model,
             "threadId":t.thread_id,"status":t.status,"summary":t.summary,"commit":t.commit,"after":t.after,
             "followed":t.thread_id.as_ref().is_some_and(|id| following.contains(id))})).collect::<Vec<_>>()})).collect::<Vec<_>>())
@@ -974,6 +1059,7 @@ mod tests {
             main: id(9),
             title: "Ship".into(),
             created_at: "now".into(),
+            launch_group: None,
             tasks: statuses
                 .iter()
                 .zip(afters)

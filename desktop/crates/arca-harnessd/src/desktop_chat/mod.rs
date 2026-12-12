@@ -1219,33 +1219,27 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
     )
     .await?;
     let id = random_id();
-    let isolated = strategy["type"] == "worktree";
-    if isolated {
-        projects::record_worktree(&s.state, &id, "")?;
-    }
-    let launched=rpc.unary("orchestration.launchThread",&json!({"commandId":random_id(),"threadId":id,"projectId":project,"title":sel.title.as_deref().filter(|v|!v.trim().is_empty()).unwrap_or("Arca chat").chars().take(80).collect::<String>(),"modelSelection":model,"runtimeMode":mode,"interactionMode":interaction,"workspaceStrategy":strategy,"creationSource":"web"})).await;
-    let projection = if isolated {
-        let prepared = async {
-            launched?;
-            let projection = projects::await_worktree(&s, &rpc, &id).await?;
-            let path = projection["thread"]["worktreePath"]
-                .as_str()
-                .ok_or(Failure("worktree is not attached to the thread"))?;
-            projects::record_worktree(&s.state, &id, path)?;
-            Ok(projection)
-        }
+    let title: String = sel
+        .title
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("Arca chat")
+        .chars()
+        .take(80)
+        .collect();
+    let mut launches = projects::ProtectedLaunches::new(&s, &rpc);
+    let prepared = launches
+        .prepare(projects::LaunchThread {
+            thread_id: &id,
+            project,
+            title: &title,
+            model: &model,
+            runtime_mode: &mode,
+            interaction_mode: interaction,
+            workspace: strategy,
+        })
         .await;
-        match prepared {
-            Ok(projection) => projection,
-            Err(error) => {
-                // The durable pending record still blocks access if cleanup fails or is interrupted.
-                projects::retire_unprepared(&rpc, &id).await;
-                return Err(error);
-            }
-        }
-    } else {
-        launched?["projection"].clone()
-    };
+    let projection = launches.finish(prepared).await?;
     let _rows = list(State(s)).await?;
     let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {

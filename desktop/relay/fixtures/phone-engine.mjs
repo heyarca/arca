@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Loopback T3 fixture. The daemon owns the real history projection, SSE mapper and relay client.
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -79,20 +79,22 @@ wss.on("connection", ws => {
     for (const [id, target] of subscriptions) if (target === threadId) chunk(id, [event]);
   }
   function dispatch(command) {
-    const { threadId, messageId, text, dispatchMode } = command;
+    const { threadId, messageId, text, dispatchMode, deliveryIntent } = command;
     if (threadId === hidden) throw new Error("Memory extraction must decline before dispatch");
     const projection = state.get(threadId);
     const attachments = claim(threadId, command.attachments);
     const active = projection.runs.find(run => run.status === "running");
-    if (dispatchMode.type === "steer_active") {
-      if (!active || active.id !== dispatchMode.targetRunId) throw new Error("wrong steer target");
+    // The fixture models a running provider turn that supports active steering.
+    if (deliveryIntent === "auto" && active) {
+      if (dispatchMode.type !== "queue_after_active") throw new Error("expected a queue fallback for auto steer");
       projection.messages.push({ id: messageId, role: "user", text, runId: active.id, attachments });
       const item = { id: "item-" + messageId, type: "user_message", inputIntent: "steer", messageId, runId: active.id };
       projection.turnItems.push(item);
       publish(threadId, "turn-item.updated", item);
       return;
     }
-    if (active && dispatchMode.type !== "queue_after_active") throw new Error("expected an explicit queue request");
+    if (!["queue_after_active", "start_immediately"].includes(dispatchMode.type) ||
+      (active && dispatchMode.type !== "queue_after_active")) throw new Error("unexpected dispatch mode");
     const run = { id: "run:" + messageId, userMessageId: messageId, status: active ? "queued" : "running", startedAt: null };
     projection.runs.push(run);
     projection.messages.push({ id: messageId, role: "user", text, runId: run.id, attachments });
@@ -113,7 +115,7 @@ wss.on("connection", ws => {
       projection.runtimeRequests = [];
       for (const kind of ["user_input", "command", "file-change"]) {
         const id = messageId + "-" + kind;
-        const r = { id, kind, status: "pending", responseCapability: { type: "live", providerSessionId: "session" } };
+        const r = { id, kind, runId: run.id, status: "pending", responseCapability: { type: "live", providerSessionId: "session" } };
         projection.runtimeRequests.push(r);
         const answered = new Promise(resolve => responseWaiters.set(id, resolve));
         publish(threadId, "runtime-request.updated", r, run.id);
@@ -124,6 +126,7 @@ wss.on("connection", ws => {
           publish(threadId, "turn-item.updated", item, run.id);
         }
         const response = await answered;
+        if (run.status !== "running") return;
         if (kind === "user_input" ? response.answers?.scope !== "custom scope" || "decision" in response
           : response.decision !== "decline" || "answers" in response) throw new Error("Unexpected runtime response");
         r.status = "resolved";
@@ -135,19 +138,37 @@ wss.on("connection", ws => {
       publish(threadId, "message.updated", reply);
       if (i === 1 && text.startsWith("Disconnect")) {
         // The controller releases this turn only after observing the real phone socket close.
-        while (!existsSync(join(boot.t3Home, "finish-" + messageId))) await delay(20);
+        while (run.status === "running" && !existsSync(join(boot.t3Home, "finish-" + messageId))) await delay(20);
+        if (run.status !== "running") return;
       }
     }
     publish(threadId, "turn-item.updated", { ...view.turnItems[0], runId: run.id });
     run.status = "completed";
     publish(threadId, "run.updated", run);
-    const next = projection.runs.find(r => r.status === "queued");
+    advanceQueue(threadId, projection);
+  }
+  function advanceQueue(threadId, projection) {
+    const next = projection.runs.find(r => r.status === "queued" && !r.queueHeld);
     if (next) void execute(threadId, next);
+  }
+  function interruptRun(threadId, projection, run) {
+    run.status = "interrupted";
+    for (const request of projection.runtimeRequests ?? []) {
+      if (request.runId !== run.id || request.status !== "pending") continue;
+      request.status = "cancelled";
+      request.responseCapability = { type: "not_resumable", reason: "The run was interrupted." };
+      publish(threadId, "runtime-request.updated", request, run.id);
+      responseWaiters.get(request.id)?.();
+      responseWaiters.delete(request.id);
+    }
+    publish(threadId, "run.updated", run);
+    advanceQueue(threadId, projection);
   }
   ws.on("message", data => {
     const { _tag, tag, id, payload, requestId } = JSON.parse(data);
     if (_tag === "Interrupt") subscriptions.delete(requestId);
     if (_tag !== "Request") return;
+    appendFileSync(join(boot.t3Home, "rpc-calls.jsonl"), JSON.stringify({ tag, payload }) + "\n");
     const success = value => send({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } });
     if (tag === "server.getConfig") return success({ providers: [{ instanceId: "fixture",
       driver: "codex", enabled: true, installed: true, status: "ready",
@@ -159,6 +180,18 @@ wss.on("connection", ws => {
         { id: "effort", options: [{ id: "low" }] }
       ] } }]
     }] });
+    if (tag === "orchestration.forceStopThread") {
+      const { threadId, runId } = payload;
+      const reject = fields => send({ _tag: "Exit", requestId: id, exit: { _tag: "Failure",
+        cause: [{ _tag: "Fail", error: { _tag: "OrchestrationV2ForceStopThreadError", threadId, ...fields } }] } });
+      const projection = state.get(threadId);
+      if (!projection) return reject({});
+      const active = projection.runs.findLast(run => run.status === "running");
+      const target = active ?? projection.runs.findLast(run => run.status !== "queued");
+      if (runId !== undefined && runId !== target?.id) return reject({ reason: "superseded" });
+      if (active) interruptRun(threadId, projection, active);
+      return success({ outcome: "released", sharedWithThreadIds: [] });
+    }
     if (tag === "orchestration.getTurnItem") {
       const item = state.get(payload.threadId)?.turnItems.find(item => item.id === payload.itemId);
       return success({ item });
@@ -213,4 +246,6 @@ wss.on("connection", ws => {
     throw new Error("Unexpected fixture RPC: " + tag);
   });
 });
-server.listen(boot.port, "127.0.0.1");
+server.listen(boot.port, "127.0.0.1", () => {
+  if (boot.port === 0) console.log(server.address().port);
+});

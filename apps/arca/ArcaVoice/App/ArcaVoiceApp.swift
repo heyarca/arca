@@ -14,6 +14,9 @@ struct ArcaVoiceApp: App {
     // different account is selected in Settings.
     nonisolated static let activeAccountId = AccountStore.currentAccountId()
     let container: ModelContainer
+    #if os(iOS)
+    @State private var ringInvocation: RingProfile.Invocation?
+    #endif
     @State private var language = ArcaLanguage.shared
     #if os(macOS)
     @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
@@ -122,12 +125,38 @@ struct ArcaVoiceApp: App {
         AppServices.shared.configure(container: container)
     }
 
+    @ViewBuilder
+    private var root: some View {
+        #if os(iOS)
+        // A sheet, not a root swap: the user's screen (and anything running in
+        // it) stays mounted underneath while Min's card is shown.
+        RootView()
+            .sheet(item: $ringInvocation) { invocation in
+                NavigationStack {
+                    RingCardView(code: invocation.code)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L("닫기", "Close")) { ringInvocation = nil }
+                            }
+                        }
+                }
+            }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                guard let url = activity.webpageURL else { return }
+                if let invocation = RingProfile.min.invocation(url) {
+                    ringInvocation = invocation
+                } else {
+                    _ = ItemLinkRouter.shared.open(url)
+                }
+            }
+        #else
+        RootView().onChange(of: appearance) { _, value in value.apply() }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
-                #if os(macOS)
-                .onChange(of: appearance) { _, value in value.apply() }
-                #endif
+            root
                 // Copy is resolved at render time, so switching language has to
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.

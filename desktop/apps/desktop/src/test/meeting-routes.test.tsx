@@ -254,3 +254,18 @@ it("lets a person replace a gateway setting the daemon cannot read", async () =>
   await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"));
   expect(api.setGateway).toHaveBeenCalledExactlyOnceWith({ origin: null });
 });
+
+it("says where meeting audio goes for transcription", async () => {
+  const api = {
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: vi.fn(), import: vi.fn(), retry: vi.fn(),
+    automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
+    cloudTranscription: vi.fn(async () => true),
+  } satisfies LocalMeetings;
+  const view = render(<MeetingPreferences api={api} />);
+  expect(await screen.findByText(en.meetingPrivacyCloud)).toBeTruthy();
+  expect(screen.queryByText(en.meetingPrivacy)).toBeNull();
+  view.unmount();
+  render(<MeetingPreferences api={{ ...api, cloudTranscription: vi.fn(async () => false) }} />);
+  expect(await screen.findByText(en.meetingPrivacy)).toBeTruthy();
+});

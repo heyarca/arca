@@ -11,6 +11,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:link.heyarca.app</string>
+		<string>appclips:link.heyarca.app</string>
 	</array>
 	<key>com.apple.developer.healthkit</key>
 	<true/>

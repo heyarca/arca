@@ -260,6 +260,45 @@ targets:
       testTargets:
         - ArcaSidebarUITests
 
+  ArcaClip:
+    type: application.on-demand-install-capable
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ArcaClip
+      - path: RingCard
+      - path: ArcaVoice/Features/Today/Fonts/SatoshiToday-Medium.ttf
+      - path: ArcaVoice/Features/Today/Fonts/PretendardToday-Medium.ttf
+    info:
+      path: ArcaClip/Info.plist
+      properties:
+        CFBundleDisplayName: Arca Ring
+        CFBundlePackageType: APPL
+        CFBundleVersion: "33"
+        CFBundleLocalizations: [en, ko]
+        UILaunchScreen: {}
+        UIAppFonts: [SatoshiToday-Medium.ttf, PretendardToday-Medium.ttf]
+        NSAppClip:
+          NSAppClipRequestEphemeralUserNotification: false
+          NSAppClipRequestLocationConfirmation: false
+    entitlements:
+      path: ArcaClip/ArcaClip.entitlements
+      properties:
+        com.apple.developer.parent-application-identifiers: [$(AppIdentifierPrefix)com.thezone.arca.voice]
+        com.apple.developer.associated-domains: [appclips:link.heyarca.app]
+        com.apple.developer.on-demand-install-capable: true
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.Clip
+        DEVELOPMENT_TEAM: Q85V836Q45
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: true
+        ASSETCATALOG_COMPILER_APPICON_NAME: ClipIcon
+    scheme:
+      environmentVariables:
+        _XCAppClipURL: https://link.heyarca.app/c/min?t=A7
+
   ARCA:
     type: application
     supportedDestinations: [iOS, macOS]
@@ -267,11 +306,16 @@ targets:
       - path: ArcaVoice
         excludes:
           - Resources/Fonts/SOURCE.md
+      - path: RingCard
+        destinationFilters: [iOS]
       - path: ArcaVoiceWidgets/RecordingIntents.swift
     dependencies:
       - package: ArcaVoiceKit
         product: ArcaVoiceKit
       - package: PostHog
+      - target: ArcaClip
+        embed: true
+        destinationFilters: [iOS]
       # iOS-only companions ride inside the app bundle; macOS gets none of them.
       - target: ArcaVoiceWidgets
         embed: true
@@ -294,7 +338,7 @@ targets:
           - $(AppIdentifierPrefix)app.heyarca.shared
         com.apple.security.application-groups: [group.com.thezone.arca.voice]
         # Item links https://link.heyarca.app/t/<kind>/<id> (ItemLinks.swift).
-        com.apple.developer.associated-domains: [applinks:link.heyarca.app]
+        com.apple.developer.associated-domains: [applinks:link.heyarca.app, appclips:link.heyarca.app]
     info:
       path: ArcaVoice/Support/Info.plist
       properties:
@@ -305,6 +349,8 @@ targets:
           - INAlternativeAppName: 아카
           - INAlternativeAppName: 아르카
         UIAppFonts:
+          - SatoshiToday-Medium.ttf
+          - PretendardToday-Medium.ttf
           - PlusJakartaSans-Regular.ttf
           - PlusJakartaSans-Medium.ttf
           - PlusJakartaSans-SemiBold.ttf
@@ -569,6 +615,14 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: ArcaVoiceWatch
+        excludes: [Fonts/Satoshi-ITF-FFL.txt]
+      - path: ArcaVoice/DesignSystem/ArcaPet.swift
+      - path: ArcaMax/Resources/Fonts/Pretendard-SemiBold.otf
+        buildPhase: resources
+      - path: ArcaWatchWidgets/WatchRecordingControl.swift
+    dependencies:
+      - target: ArcaWatchWidgets
+        embed: true
     info:
       path: ArcaVoiceWatch/Support/Info.plist
       properties:
@@ -578,18 +632,15 @@ targets:
         NSMicrophoneUsageDescription: "Arca records voice notes from your wrist."
         NSHealthShareUsageDescription: "Arca reads your heart rate while you measure a focus session, so it can tell you how deep you got."
         NSHealthUpdateUsageDescription: "Arca saves each focus measurement to Apple Health as mindful minutes."
-        # `audio` keeps a foreground-started recording session running after the
-        # wrist drops. The two WKBackgroundModes cover the two long-running
-        # sessions the watch app actually opens: `mindfulness` grants
-        # WKExtendedRuntimeSession while recording (WatchRuntimeGuard — the
-        # longest non-workout window watchOS offers, pending product/App Review
-        # sign-off), `workout-processing` keeps WatchDeepMeasure's HKWorkoutSession
-        # collecting heart rate. Both only run while the user started them.
+        UIAppFonts: [Satoshi-Medium.ttf, Pretendard-SemiBold.otf]
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [arca-watch]
         UIBackgroundModes: [audio]
-        WKBackgroundModes: [mindfulness, workout-processing]
+        WKBackgroundModes: [workout-processing]
     settings:
       base:
         SWIFT_VERSION: "6.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARCA_WATCH_APP"
         PRODUCT_NAME: ARCA
         PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.watchkitapp
         CODE_SIGN_STYLE: Automatic
@@ -599,3 +650,26 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: ArcaVoiceWatch/ArcaVoiceWatch.entitlements
+
+    scheme: {}
+
+  ArcaWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: ArcaWatchWidgets
+    info:
+      path: ArcaWatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Arca
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.watchkitapp.widgets
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: Q85V836Q45
+        CODE_SIGN_ENTITLEMENTS: ArcaWatchWidgets/ArcaWatchWidgets.entitlements
+        GENERATE_INFOPLIST_FILE: false

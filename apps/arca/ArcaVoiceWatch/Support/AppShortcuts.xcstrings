@@ -1,0 +1,28 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Toggle recording in ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 녹음 시작 또는 중지"
+          }
+        }
+      }
+    },
+    "Toggle Recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹음 시작/중지"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

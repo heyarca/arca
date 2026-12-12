@@ -63,15 +63,7 @@ enum MeetingDelegation {
     /// The owner's items: named after them, "me", or nobody in particular.
     /// Items another participant owns stay in the notes only.
     static func isMine(_ assignee: String?) -> Bool {
-        let name = assignee?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if name.isEmpty { return true }
-        let owner = (UserDefaults.standard.string(forKey: "ownerName") ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let mine = ["me", "나", "저", "본인", "owner"] + (owner.isEmpty ? [] : [owner])
-        if mine.contains(where: { name.caseInsensitiveCompare($0) == .orderedSame }) { return true }
-        // "박민성" in the transcript, "민성" in onboarding — or the reverse.
-        return owner.count >= 2 && (name.localizedCaseInsensitiveContains(owner)
-                                    || owner.localizedCaseInsensitiveContains(name))
+        MeetingOwner.isMine(assignee, ownerName: UserDefaults.standard.string(forKey: "ownerName") ?? "")
     }
 }
 

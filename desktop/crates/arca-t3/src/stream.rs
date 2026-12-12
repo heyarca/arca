@@ -1,6 +1,7 @@
 use tokio::sync::mpsc;
 
 use crate::client::ConnectionCommand;
+use crate::client::RequestEvents;
 use crate::client::ServerEvent;
 use crate::error::T3Error;
 use crate::event::ThreadItem;
@@ -11,11 +12,10 @@ use crate::ids::ThreadId;
 #[derive(Debug)]
 pub struct ThreadStream {
     commands: mpsc::Sender<ConnectionCommand>,
-    request_id: String,
     thread_id: ThreadId,
     initial_after_sequence: Option<u64>,
     request_completion_marker: bool,
-    events: mpsc::Receiver<ServerEvent>,
+    events: RequestEvents,
     last_sequence: Option<u64>,
     finished: bool,
 }
@@ -23,15 +23,13 @@ pub struct ThreadStream {
 impl ThreadStream {
     pub(crate) fn new(
         commands: mpsc::Sender<ConnectionCommand>,
-        request_id: String,
         thread_id: ThreadId,
         initial_after_sequence: Option<u64>,
         request_completion_marker: bool,
-        events: mpsc::Receiver<ServerEvent>,
+        events: RequestEvents,
     ) -> Self {
         Self {
             commands,
-            request_id,
             thread_id,
             initial_after_sequence,
             request_completion_marker,
@@ -99,7 +97,7 @@ impl Drop for ThreadStream {
         if !self.finished {
             let _ = self.commands.try_send(ConnectionCommand::Send(
                 serde_json::to_string(&crate::frame::ClientFrame::Interrupt {
-                    request_id: self.request_id.clone(),
+                    request_id: self.events.request_id.clone(),
                 })
                 .unwrap_or_default(),
             ));
@@ -112,20 +110,14 @@ impl Drop for ThreadStream {
 #[derive(Debug)]
 pub struct RpcStream {
     commands: mpsc::Sender<ConnectionCommand>,
-    request_id: String,
-    events: mpsc::Receiver<ServerEvent>,
+    events: RequestEvents,
     finished: bool,
 }
 
 impl RpcStream {
-    pub(crate) fn new(
-        commands: mpsc::Sender<ConnectionCommand>,
-        request_id: String,
-        events: mpsc::Receiver<ServerEvent>,
-    ) -> Self {
+    pub(crate) fn new(commands: mpsc::Sender<ConnectionCommand>, events: RequestEvents) -> Self {
         Self {
             commands,
-            request_id,
             events,
             finished: false,
         }
@@ -155,7 +147,7 @@ impl Drop for RpcStream {
         if !self.finished {
             let _ = self.commands.try_send(ConnectionCommand::Send(
                 serde_json::to_string(&crate::frame::ClientFrame::Interrupt {
-                    request_id: self.request_id.clone(),
+                    request_id: self.events.request_id.clone(),
                 })
                 .unwrap_or_default(),
             ));
