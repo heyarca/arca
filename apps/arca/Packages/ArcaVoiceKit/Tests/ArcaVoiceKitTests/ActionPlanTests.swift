@@ -66,6 +66,55 @@ import Testing
         #expect(steps.first?.status == .skipped, "an impossible day is never put on the calendar")
     }
 
+    @Test func dawnAndMorningKeepTheStatedTimeOnThatDay() {
+        #expect(PlanDate.canonical("11월 2일 새벽 1시", timeZone: seoul, reference: reference) == "2026-11-02T01:00")
+        #expect(PlanDate.canonical("11월 2일 새벽 5시 30분", timeZone: seoul, reference: reference) == "2026-11-02T05:30")
+        #expect(PlanDate.canonical("11월 2일 새벽 12시", timeZone: seoul, reference: reference) == "2026-11-02T00:00")
+        #expect(PlanDate.canonical("11/2 새벽6시 반", timeZone: seoul, reference: reference) == "2026-11-02T06:30")
+        #expect(PlanDate.canonical("11월 2일 아침 8시", timeZone: seoul, reference: reference) == "2026-11-02T08:00")
+        #expect(PlanDate.canonical("11월 2일(월) 아침 9시 반", timeZone: seoul, reference: reference) == "2026-11-02T09:30")
+        #expect(PlanDate.canonical("11월 2일 아침 11시 59분", timeZone: seoul, reference: reference) == "2026-11-02T11:59")
+        #expect(PlanDate.canonical("1월 5일 아침 7시", timeZone: seoul, reference: reference) == "2027-01-05T07:00")
+    }
+
+    @Test func dawnOrMorningHourOutsideItsRangeKeepsOnlyTheDay() {
+        // "새벽 9시" / "아침 3시" / "아침 12시" are ambiguous: the day stays, no guessed time.
+        #expect(PlanDate.canonical("11월 2일 새벽 9시", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 새벽 7시", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 아침 3시", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 아침 12시", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 새벽", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 아침 11시 60분", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 새벽 5시 75분", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 아침 11시 100분", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 새벽 3시 205분", timeZone: seoul, reference: reference) == "2026-11-02")
+        #expect(PlanDate.canonical("11월 2일 새벽 123시", timeZone: seoul, reference: reference) == "2026-11-02")
+    }
+
+    @Test func dawnAndMorningRangeEdges() {
+        #expect(PlanDate.canonical("11월 2일 새벽 6시", timeZone: seoul, reference: reference) == "2026-11-02T06:00")
+        #expect(PlanDate.canonical("11월 2일 새벽 0시", timeZone: seoul, reference: reference) == "2026-11-02T00:00")
+        #expect(PlanDate.canonical("11월 2일 아침 5시", timeZone: seoul, reference: reference) == "2026-11-02T05:00")
+        #expect(PlanDate.canonical("11월 2일 아침 4시", timeZone: seoul, reference: reference) == "2026-11-02")
+    }
+
+    @Test func morningTimeDecidesTheYearRolloverLikeOtherTimes() {
+        // A timed date is rolled by its instant, so "아침 10시" matches "오전 10시".
+        let dec1 = ISO8601DateFormatter().date(from: "2026-12-01T09:00:00+09:00")!
+        #expect(PlanDate.canonical("10월 31일 아침 10시", timeZone: seoul, reference: dec1) == "2026-10-31T10:00")
+        #expect(PlanDate.canonical("10월 31일 오전 10시", timeZone: seoul, reference: dec1) == "2026-10-31T10:00")
+        #expect(PlanDate.canonical("10월 31일", timeZone: seoul, reference: dec1) == "2027-10-31")
+    }
+
+    @Test func dawnCalendarStepIsPlannedAtTheStatedTime() {
+        let steps = ActionPlan.parse([["kind": "calendar", "title": "공항 픽업", "start": "11월 3일 새벽 4시 반"]],
+                                     wantsReply: false, timeZone: seoul, reference: reference)
+        #expect(steps.map(\.kind) == [.calendar])
+        #expect(steps.first?.status == .planned)
+        #expect(steps.first?.start == "2026-11-03T04:30")
+        #expect(steps.first?.isAllDay == false)
+    }
+
     @Test func displayIsTossShort() {
         let date = ISO8601DateFormatter().date(from: "2026-11-02T10:00:00+09:00")!
         #expect(PlanDate.display(date, allDay: false, timeZone: seoul) == "11월 2일(월) 오전 10시")

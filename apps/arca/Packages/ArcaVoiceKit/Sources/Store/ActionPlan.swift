@@ -404,7 +404,7 @@ public enum PlanDate {
     /// than a month in the past (a December mail about "1월 5일").
     public static func parseKorean(_ text: String, timeZone: TimeZone = .current,
                                    reference: Date = .now) -> (date: Date, hasTime: Bool)? {
-        let pattern = #"(?:(\d{4})\s*[년./-]\s*)?(\d{1,2})\s*(?:월|/|\.)\s*(\d{1,2})\s*일?\s*(?:\([^)]*\))?\s*(?:(오전|오후|낮|저녁|밤)?\s*(\d{1,2})\s*(?:시|:)\s*(?:(\d{1,2})\s*분?|(반))?)?"#
+        let pattern = #"(?:(\d{4})\s*[년./-]\s*)?(\d{1,2})\s*(?:월|/|\.)\s*(\d{1,2})\s*일?\s*(?:\([^)]*\))?\s*(?:(오전|오후|낮|저녁|밤|새벽|아침)?\s*(\d{1,2})\s*(?:시|:)\s*(?:(\d{1,2})\s*분?|(반))?)?"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         func group(_ i: Int) -> String? {
@@ -423,7 +423,23 @@ public enum PlanDate {
         // A stated time that can't exist ("25시", "10시 75분") is no date,
         // not a silently all-day one.
         if let stated = group(5).flatMap(Int.init), stated > 24 { return nil }
-        if var hour = group(5).flatMap(Int.init), hour <= 24 {
+        // "새벽" is 0-6 ("새벽 12시" = 0시 of that day) and "아침" is 5-11, both
+        // taken as stated on that day. An hour outside that range ("새벽 9시",
+        // "아침 3시") or a minute over 59 is ambiguous: keep the day, drop the
+        // time, never guess.
+        let early: ClosedRange<Int>? = ["새벽": 0...6, "아침": 5...11][group(4) ?? ""]
+        let earlyHour = group(5).flatMap(Int.init).map { group(4) == "새벽" && $0 == 12 ? 0 : $0 }
+        let earlyMinute = group(7) != nil ? 30 : (group(6).flatMap(Int.init) ?? 0)
+        // "아침 11시 100분": the match stops inside a number; that is no stated time.
+        let cutInNumber = Range(m.range, in: text).map { text[$0.upperBound...].first?.isNumber == true } ?? true
+        if let early, let earlyHour, early.contains(earlyHour), (0...59).contains(earlyMinute), !cutInNumber {
+            comps.hour = earlyHour
+            comps.minute = earlyMinute
+            hasTime = true
+        } else if early != nil {
+            comps.hour = 0
+            comps.minute = 0
+        } else if var hour = group(5).flatMap(Int.init), hour <= 24 {
             let meridiem = group(4)
             let stated = hour
             if let meridiem, ["오후", "저녁", "밤"].contains(meridiem), hour < 12 { hour += 12 }
