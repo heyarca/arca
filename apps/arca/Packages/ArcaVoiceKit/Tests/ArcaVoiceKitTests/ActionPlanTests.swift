@@ -32,6 +32,40 @@ import Testing
         #expect(date == ISO8601DateFormatter().date(from: "2027-01-05T09:00:00+09:00"))
     }
 
+    @Test func nightTwelveIsMidnightNotNoon() {
+        let reference = ISO8601DateFormatter().date(from: "2026-12-01T09:00:00+09:00")!
+        #expect(PlanDate.canonical("12월 12일 밤 12시", timeZone: seoul, reference: reference) == "2026-12-13T00:00")
+        #expect(PlanDate.canonical("12월 12일 낮 12시", timeZone: seoul, reference: reference) == "2026-12-12T12:00")
+        #expect(PlanDate.canonical("12월 12일 오후 12시", timeZone: seoul, reference: reference) == "2026-12-12T12:00")
+        #expect(PlanDate.canonical("12월 12일 오전 12시", timeZone: seoul, reference: reference) == "2026-12-12T00:00")
+        #expect(PlanDate.canonical("12월 12일 밤 12시 30분", timeZone: seoul, reference: reference) == "2026-12-13T00:30")
+        #expect(PlanDate.canonical("12월 12일 밤 0시", timeZone: seoul, reference: reference) == "2026-12-12T12:00",
+                "밤 0시 keeps main's behaviour; only the stated 12 is midnight")
+        #expect(PlanDate.canonical("12월 12일 밤 11시", timeZone: seoul, reference: reference) == "2026-12-12T23:00")
+        #expect(PlanDate.canonical("12월 31일 밤 12시", timeZone: seoul, reference: reference) == "2027-01-01T00:00")
+        #expect(PlanDate.canonical("12월 12일 24시", timeZone: seoul, reference: reference) == "2026-12-13T00:00")
+        #expect(PlanDate.canonical("12월 12일 저녁 7시", timeZone: seoul, reference: reference) == "2026-12-12T19:00")
+    }
+
+    @Test func impossibleDayIsNoDateNotAnotherDay() {
+        let reference = ISO8601DateFormatter().date(from: "2026-12-01T09:00:00+09:00")!
+        #expect(PlanDate.resolve("11월 31일 오전 10시", timeZone: seoul, reference: self.reference) == nil)
+        #expect(PlanDate.resolve("2월 30일", timeZone: seoul, reference: reference) == nil)
+        #expect(PlanDate.resolve("12월 8일 오전 10시 75분", timeZone: seoul, reference: reference) == nil)
+        #expect(PlanDate.resolve("12월 8일 25시 75분", timeZone: seoul, reference: reference) == nil)
+        #expect(PlanDate.resolve("12월 8일 25시", timeZone: seoul, reference: reference) == nil)
+        #expect(PlanDate.resolve("2028년 2월 29일", timeZone: seoul, reference: reference) != nil)
+        // Rolled-forward year decides validity: Feb 29 seen in Apr 2027 -> 2028 (leap).
+        let april2027 = ISO8601DateFormatter().date(from: "2027-04-10T09:00:00+09:00")!
+        #expect(PlanDate.canonical("2월 29일", timeZone: seoul, reference: april2027) == "2028-02-29")
+        let march2026 = ISO8601DateFormatter().date(from: "2026-03-10T09:00:00+09:00")!
+        #expect(PlanDate.resolve("2월 29일", timeZone: seoul, reference: march2026) == nil, "2026 is not a leap year")
+        #expect(PlanDate.resolve("12월 31일", timeZone: seoul, reference: reference) != nil)
+        let steps = ActionPlan.parse([["kind": "calendar", "title": "방문", "start": "2월 30일 오후 2시"]],
+                                     wantsReply: false, timeZone: seoul, reference: reference)
+        #expect(steps.first?.status == .skipped, "an impossible day is never put on the calendar")
+    }
+
     @Test func displayIsTossShort() {
         let date = ISO8601DateFormatter().date(from: "2026-11-02T10:00:00+09:00")!
         #expect(PlanDate.display(date, allDay: false, timeZone: seoul) == "11월 2일(월) 오전 10시")
