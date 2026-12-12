@@ -171,55 +171,102 @@ fn elevenlabs_api_key() -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     None
 }
-async fn recognize_scribe(
-    audio: &FsPath,
-    channel: Option<&str>,
-    offset: i64,
-    key: &str,
-) -> Result<Vec<Segment>> {
-    let file = multipart::Part::bytes(fs::read(audio)?)
-        .file_name("chunk.wav")
-        .mime_str("audio/wav")
-        .map_err(|_| Failure("invalid audio upload"))?;
-    let form = multipart::Form::new()
-        .text("model_id", "scribe_v2")
-        .text("diarize", "true")
-        .part("file", file);
-    let response = reqwest::Client::new()
-        .post("https://api.elevenlabs.io/v1/speech-to-text")
-        .header("xi-api-key", key)
-        .multipart(form)
-        .send()
-        .await
-        .map_err(|_| Failure("speech provider request failed"))?;
-    if !response.status().is_success() {
-        return Err(Failure("speech provider request failed"));
-    }
-    Ok(scribe_segments(
-        response
-            .json()
-            .await
-            .map_err(|_| Failure("invalid speech provider response"))?,
-        channel,
-        offset,
-    ))
+/// The ElevenLabs Scribe route, used when a key is saved. One client serves
+/// every chunk of a transcription.
+struct Scribe {
+    client: reqwest::Client,
+    endpoint: String,
+    key: String,
 }
 
+impl Scribe {
+    fn saved() -> Result<Option<Self>> {
+        elevenlabs_api_key()
+            .map(|key| Self::new(key, "https://api.elevenlabs.io/v1/speech-to-text".into()))
+            .transpose()
+    }
+
+    fn new(key: String, endpoint: String) -> Result<Self> {
+        // Transcription holds the meetings worker, so a stalled upload must end.
+        // A chunk is at most 5 minutes of 16 kHz mono PCM16 (about 10 MB); 5
+        // minutes covers that upload on a slow uplink plus Scribe's processing.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .map_err(|_| Failure("speech provider client failed"))?;
+        Ok(Self {
+            client,
+            endpoint,
+            key,
+        })
+    }
+
+    async fn recognize(
+        &self,
+        audio: &FsPath,
+        channel: Option<&str>,
+        offset: i64,
+    ) -> Result<Vec<Segment>> {
+        let file = multipart::Part::bytes(fs::read(audio)?)
+            .file_name("chunk.wav")
+            .mime_str("audio/wav")
+            .map_err(|_| Failure("invalid audio upload"))?;
+        let form = multipart::Form::new()
+            .text("model_id", "scribe_v2")
+            .text("diarize", "true")
+            .part("file", file);
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .header("xi-api-key", &self.key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|_| Failure("speech provider request failed"))?;
+        if !response.status().is_success() {
+            return Err(Failure("speech provider request failed"));
+        }
+        Ok(scribe_segments(
+            response
+                .json()
+                .await
+                .map_err(|_| Failure("invalid speech provider response"))?,
+            channel,
+            offset,
+        ))
+    }
+}
+
+/// Whether meeting audio is sent to ElevenLabs. Never exposes the key.
+pub(super) fn cloud_transcription() -> bool {
+    elevenlabs_api_key().is_some()
+}
+
+/// Scribe first when a key is saved; otherwise, or when Scribe fails for this
+/// chunk, the local Whisper model. The model is fetched the first time a chunk
+/// needs it and reused for later chunks.
 async fn run(
     s: &MeetingsApp,
     m: &Meeting,
-    model: Option<&FsPath>,
+    local: &mut Option<PathBuf>,
     audio: &FsPath,
     channel: Option<&str>,
     offset: i64,
-    key: Option<&str>,
+    scribe: Option<&Scribe>,
 ) -> Result<Vec<Segment>> {
-    if let Some(key) = key
-        && let Ok(result) = recognize_scribe(audio, channel, offset, key).await
+    if let Some(scribe) = scribe
+        && let Ok(result) = scribe.recognize(audio, channel, offset).await
     {
         return Ok(result);
     }
-    let model = model.ok_or(Failure("missing speech model"))?;
+    let model = match local {
+        Some(model) => model,
+        None => local.insert(model(&s.model_dir).await?),
+    };
     let prefix = s.folder(m.id).join("whisper");
     let result = recognize(s, model, audio, &prefix).await?;
     Ok(collapse_repeated_segments(
@@ -239,8 +286,8 @@ async fn run(
 pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     m.phase = Phase::Downloading;
     s.save(m)?;
-    let key = elevenlabs_api_key();
-    let model = if key.is_none() {
+    let scribe = Scribe::saved()?;
+    let mut local = if scribe.is_none() {
         Some(model(&s.model_dir).await?)
     } else {
         None
@@ -253,7 +300,7 @@ pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let mut segments = vec![];
     if import.exists() {
         m.duration_ms = wav_duration(&fs::read(&import)?)?;
-        segments = run(s, m, model.as_deref(), &import, None, 0, key.as_deref()).await?;
+        segments = run(s, m, &mut local, &import, None, 0, scribe.as_ref()).await?;
     } else {
         let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
         let dir = sessions.open_prepared(&m.id.to_string())?;
@@ -281,11 +328,11 @@ pub(super) async fn transcribe(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                     let result = run(
                         s,
                         m,
-                        model.as_deref(),
+                        &mut local,
                         &wav,
                         Some(channel),
                         offset + (frame / 16) as i64,
-                        key.as_deref(),
+                        scribe.as_ref(),
                     )
                     .await;
                     fs::remove_file(&wav)?;
@@ -523,5 +570,76 @@ mod tests {
             ),
             (0, 300, "같음")
         );
+    }
+
+    /// With a Scribe key, a chunk Scribe cannot transcribe still gets the
+    /// local model, fetched then and kept for later chunks. No network: the
+    /// Scribe endpoint is a closed local port, the model is already on disk,
+    /// and the speech engine is a stub.
+    #[tokio::test]
+    async fn failed_scribe_chunk_falls_back_to_the_local_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let s = super::super::tests::service_with(
+            &state,
+            super::super::share::Share::new(Arc::new(super::super::share::Offline)),
+        );
+        let m = super::super::tests::fixture(&s);
+        fs::create_dir_all(&s.model_dir).unwrap();
+        fs::File::create(s.model_dir.join("large-v3-turbo-q5_0.bin"))
+            .unwrap()
+            .set_len(MODEL_BYTES)
+            .unwrap();
+        let engine = dir.path().join("whisper/whisper-cli");
+        fs::create_dir_all(engine.parent().unwrap()).unwrap();
+        fs::write(
+            &engine,
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && out=\"$2\"; shift; done\nprintf '{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":900},\"text\":\" local words\"}]}' > \"$out.json\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let scribe = Scribe::new(
+            "synthetic-key".into(),
+            format!("http://127.0.0.1:{port}/v1/speech-to-text"),
+        )
+        .unwrap();
+        let audio = s.folder(m.id).join("chunk.wav");
+        fs::write(&audio, encode_wav(&[0; 1600]).unwrap()).unwrap();
+
+        let mut local = None;
+        let segments = run(
+            &s,
+            &m,
+            &mut local,
+            &audio,
+            Some("mic"),
+            300_000,
+            Some(&scribe),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                segments[0].start_ms,
+                segments[0].end_ms,
+                segments[0].text.as_str()
+            ),
+            (300_000, 300_900, "local words")
+        );
+        assert_eq!(
+            local.as_deref(),
+            Some(s.model_dir.join("large-v3-turbo-q5_0.bin").as_path())
+        );
+        let again = run(&s, &m, &mut local, &audio, None, 0, Some(&scribe))
+            .await
+            .unwrap();
+        assert_eq!(again[0].text, "local words");
     }
 }
