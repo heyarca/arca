@@ -1,0 +1,87 @@
+/*
+ * Select, ported from BoardUI (https://www.boardui.com/components/select), MIT licensed:
+ * Copyright (c) 2026 Mertcan Dundar Esmergul (BoardUI). The full license is in components/BoardUI-MIT.txt.
+ * BoardUI's Tailwind classes as plain CSS on the app's tokens, with BoardUI's measurements: a 10px
+ * trigger at 8px 10px, a 14px compact panel at 4px over 6px 8px rows 4px apart, and 150ms motion.
+ */
+:root {
+  --select-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 5%);
+  --select-shadow-menu: 0 1px 1px 0 rgb(0 0 0 / 4%), 0 4px 4px 0 rgb(0 0 0 / 2%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) {
+    --select-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 18%);
+    --select-shadow-menu: 0 1px 1px 0 rgb(0 0 0 / 14%), 0 4px 4px 0 rgb(0 0 0 / 10%);
+  }
+}
+:root[data-appearance="dark"] {
+  --select-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 18%);
+  --select-shadow-menu: 0 1px 1px 0 rgb(0 0 0 / 14%), 0 4px 4px 0 rgb(0 0 0 / 10%);
+}
+
+/* Inline like a native select: it hugs its value unless the layout stretches it. */
+.select { display: inline-flex; flex-direction: column; min-width: 0; max-width: 100%; vertical-align: middle; }
+.select-labelled { gap: 4px; }
+.select-label { display: flex; align-items: center; gap: 2px; color: var(--ink); font: 500 14px/20px var(--font); cursor: default; }
+
+.select-trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface2); box-shadow: var(--select-shadow-xs);
+  color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer;
+  transition: background-color .2s ease, border-color .2s ease, box-shadow .2s ease, padding .2s ease, font-size .2s ease;
+}
+.select-trigger.select-sm { gap: 4px; padding: 4px 7px; font: 500 13px/18px var(--font); }
+.select-trigger:hover { border-color: var(--line2); background: var(--surface); }
+.select-trigger:focus-visible { outline: none; }
+.select-trigger[data-focus-visible] { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.select-trigger:disabled { opacity: 1; border-color: var(--line); background: var(--surface); box-shadow: none; color: var(--mute); cursor: not-allowed; }
+.select-value { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.select-sm .select-value { gap: 4px; }
+.select-value[data-placeholder] { color: var(--placeholder); }
+.select-chevron { flex-shrink: 0; width: 16px; height: 16px; color: var(--mute); transition: transform .2s ease; }
+.select-sm .select-chevron { width: 14px; height: 14px; }
+.select-chevron[data-open] { transform: rotate(180deg); }
+
+.select-popover {
+  display: flex; flex-direction: column; max-width: calc(100vw - 32px); overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface2); box-shadow: var(--select-shadow-menu);
+  transition: opacity .15s ease-out, transform .15s ease-out, filter .15s ease-out;
+}
+/* As wide as the trigger, or as its longest row. */
+.select-popover.select-compact { width: max-content; min-width: var(--trigger-width); padding: 4px; border-radius: 14px; }
+.select-popover.select-comfortable { width: 266px; padding: 8px; }
+.select-popover[data-entering], .select-popover[data-exiting] { opacity: 0; transform: scale(.95); filter: blur(2px); }
+.select-popover[data-placement="bottom"] { transform-origin: top left; }
+.select-popover[data-placement="top"] { transform-origin: bottom left; }
+.select-popover[data-placement="left"] { transform-origin: right; }
+.select-popover[data-placement="right"] { transform-origin: left; }
+[dir="rtl"] .select-popover[data-placement="bottom"], .select-popover[dir="rtl"][data-placement="bottom"] { transform-origin: top right; }
+[dir="rtl"] .select-popover[data-placement="top"], .select-popover[dir="rtl"][data-placement="top"] { transform-origin: bottom right; }
+
+.select-list-frame { position: relative; display: flex; flex-direction: column; min-height: 0; }
+/* Six rows and half of the seventh, so a longer list reads as one that scrolls. */
+.select-list { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 0; max-height: 232px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-top: 24px; outline: none; }
+.select-sm .select-list { max-height: 219px; }
+.select-comfortable .select-list { max-height: 240px; }
+
+.select-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border-radius: 10px;
+  color: var(--ink); font: 500 14px/20px var(--font); text-align: start; outline: none; cursor: pointer;
+  transition: color .15s, background-color .15s;
+}
+.select-compact .select-item, .select-sm .select-item { padding: 6px 8px; }
+.select-sm .select-item { font: 500 13px/18px var(--font); }
+.select-item[data-focused], .select-item[data-selected] { background: var(--surface); }
+.select-item[data-disabled] { opacity: .54; cursor: not-allowed; }
+
+/* The soft top edge once the list scrolls: two masked blurs and a wash of the panel colour. */
+.select-fade { position: absolute; inset: 0 0 auto; z-index: 1; height: 24px; pointer-events: none; }
+.select-fade > div { position: absolute; inset: 0; }
+.select-fade-blur { backdrop-filter: blur(1px); mask-image: linear-gradient(to bottom, black, transparent); }
+.select-fade > .select-fade-blur-near { bottom: auto; height: 16px; backdrop-filter: blur(4px); mask-image: linear-gradient(to bottom, black, transparent); }
+.select-fade-surface { background: linear-gradient(to bottom, var(--surface2), transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .select-trigger, .select-chevron, .select-popover, .select-item { transition: none; }
+}

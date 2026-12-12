@@ -12,6 +12,10 @@ if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.sho
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event("close")); };
 }
 
+// jsdom has no CSS.escape; React Aria finds a list's rows with it. Quoted attribute values only need
+// their non-word characters escaped.
+if (typeof CSS === "undefined" || !CSS.escape) vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/[^\w-]/g, (c) => `\\${c}`) });
+
 // jsdom has no layout, so a Range has no rects. The note editor reads them to keep the caret in view.
 if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
