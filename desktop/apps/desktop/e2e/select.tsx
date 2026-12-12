@@ -1,5 +1,5 @@
 // Visual proof for the BoardUI Select port: labelled, placeholder, small, disabled and long-list selects
-// on the app's tokens. The shot script opens one with a real click. Params: theme=light|dark, lang=en|ko.
+// on the app's tokens. The shot script opens one with a real click. Params: theme=light|dark, lang=en|ko, zoom.
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import type { Key } from "react-aria-components";
@@ -12,6 +12,8 @@ const params = new URLSearchParams(location.search);
 const ko = params.get("lang") === "ko";
 document.documentElement.dataset.appearance = params.get("theme") === "dark" ? "dark" : "light";
 document.documentElement.lang = ko ? "ko" : "en";
+// Settings → Text size zooms the whole page the same way.
+if (params.get("zoom")) document.documentElement.style.zoom = params.get("zoom")!;
 const copy = ko
   ? { role: "역할", pick: "역할 선택", roles: ["관리자", "편집자", "뷰어"], language: "언어", languages: ["시스템 설정", "한국어", "English"],
     density: "밀도", densities: ["보통", "촘촘하게"], due: "마감", dues: ["마감 없음", "오늘", "내일", "다음 주"], year: "연도", locked: "잠긴 선택" }

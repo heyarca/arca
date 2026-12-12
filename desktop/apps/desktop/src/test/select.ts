@@ -1,7 +1,8 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { BoundFunctions, queries } from "@testing-library/react";
 
 type Scope = BoundFunctions<typeof queries>;
+type Name = string | RegExp;
 
 // A Select's trigger is a button named by its shown value and then its label, e.g. "English Language".
 const named = (label: string) => (name: string) => name === label || name.endsWith(` ${label}`);
@@ -15,8 +16,42 @@ export function findSelectTrigger(label: string, scope: Scope = screen): Promise
   return scope.findByRole<HTMLButtonElement>("button", { name: named(label) });
 }
 
-/** Opens the Select labelled `label` and picks the option named `option`. The list renders in a portal, so options are found on the whole screen. */
-export function pickOption(label: string, option: string, scope: Scope = screen) {
-  fireEvent.click(selectTrigger(label, scope));
-  fireEvent.click(screen.getByRole("option", { name: option }));
+export function querySelectTrigger(label: string, scope: Scope = screen): HTMLButtonElement | null {
+  return scope.queryByRole<HTMLButtonElement>("button", { name: named(label) });
+}
+
+/**
+ * The selected key. React Aria keeps a hidden native select in sync with the selection for forms
+ * and autofill; its value is the key, "" when nothing is selected.
+ */
+export function selectValue(trigger: HTMLElement): string {
+  return hiddenSelect(trigger).value;
+}
+
+// Its first option is React Aria's blank one for "nothing selected".
+const hiddenSelect = (trigger: HTMLElement) =>
+  trigger.closest(".select")!.querySelector<HTMLSelectElement>("[data-testid='hidden-select-container'] select")!;
+
+/** Opens the Select labelled `label` and returns its list. The list renders in a portal, outside `scope`. */
+export function openSelect(label: string, scope: Scope = screen) {
+  act(() => { fireEvent.click(selectTrigger(label, scope)); });
+  return within(screen.getByRole("listbox"));
+}
+
+/**
+ * The option names of the Select labelled `label`, read from its open list, which is closed again.
+ * A disabled Select cannot open, so its names come from the hidden native select's options instead.
+ */
+export function selectOptions(label: string, scope: Scope = screen): string[] {
+  const trigger = selectTrigger(label, scope);
+  if (trigger.disabled) return [...hiddenSelect(trigger).options].slice(1).map((option) => option.textContent ?? "");
+  const names = openSelect(label, scope).getAllByRole("option").map((option) => option.textContent ?? "");
+  act(() => { fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" }); });
+  return names;
+}
+
+/** Opens the Select labelled `label` and picks the option named `option`. */
+export function pickOption(label: string, option: Name, scope: Scope = screen) {
+  const list = openSelect(label, scope);
+  act(() => { fireEvent.click(list.getByRole("option", { name: option })); });
 }

@@ -5,9 +5,10 @@
  * the chevron, scroll fade, label, menu recipe and outside-press hooks are folded into this file.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, Ref, RefObject, UIEvent } from "react";
+import type { CSSProperties, ReactNode, Ref, RefObject, UIEvent } from "react";
 import {
   Button as AriaButton,
+  I18nProvider,
   Label as AriaLabel,
   ListBox as AriaListBox,
   ListBoxItem as AriaListBoxItem,
@@ -20,6 +21,7 @@ import type {
   SelectProps as AriaSelectProps,
   SelectValueRenderProps as AriaSelectValueRenderProps,
 } from "react-aria-components";
+import { useLanguage } from "../strings/language";
 import "../styles/select.css";
 
 export type SelectSize = "sm" | "md";
@@ -61,28 +63,33 @@ export function Select<T extends object>({
   useDismissOnOutsidePress(isOpen, () => setIsOpen(false), [triggerRef, popoverRef]);
   // Pressing the trigger while open closes the popover instead of reopening it.
   const allowOpenChange = useTriggerToggle(isOpen, triggerRef);
+  // React Aria's own strings and typeahead collation follow the app's language, not the system's.
+  const { lang } = useLanguage();
+  const zoom = usePageZoom(isOpen, triggerRef);
   return (
-    <AriaSelect
-      ref={ref}
-      {...props}
-      isOpen={isOpen}
-      onOpenChange={(open) => allowOpenChange(open) && setIsOpen(open)}
-      className={cx("select", label != null && "select-labelled", className)}
-    >
-      {({ isOpen }) => (
-        <>
-          {label != null && <AriaLabel className="select-label">{label}</AriaLabel>}
-          <AriaButton ref={triggerRef} className={cx("select-trigger", `select-${size}`, triggerClassName)}>
-            <AriaSelectValue className="select-value">{renderValue as never /* node or render prop */}</AriaSelectValue>
-            <ChevronDownSmall className="select-chevron" data-open={isOpen || undefined} />
-          </AriaButton>
-          <AriaPopover ref={popoverRef} isNonModal offset={4}
-            className={cx("select-popover", `select-${size}`, `select-${variant}`, popoverClassName)}>
-            <SelectList items={items}>{children}</SelectList>
-          </AriaPopover>
-        </>
-      )}
-    </AriaSelect>
+    <I18nProvider locale={lang === "ko" ? "ko-KR" : "en-US"}>
+      <AriaSelect
+        ref={ref}
+        {...props}
+        isOpen={isOpen}
+        onOpenChange={(open) => allowOpenChange(open) && setIsOpen(open)}
+        className={cx("select", label != null && "select-labelled", className)}
+      >
+        {({ isOpen }) => (
+          <>
+            {label != null && <AriaLabel className="select-label">{label}</AriaLabel>}
+            <AriaButton ref={triggerRef} className={cx("select-trigger", `select-${size}`, triggerClassName)}>
+              <AriaSelectValue className="select-value">{renderValue as never /* node or render prop */}</AriaSelectValue>
+              <ChevronDownSmall className="select-chevron" data-open={isOpen || undefined} />
+            </AriaButton>
+            <AriaPopover ref={popoverRef} isNonModal offset={4} style={zoomed(zoom)}
+              className={cx("select-popover", `select-${size}`, `select-${variant}`, popoverClassName)}>
+              <SelectList items={items}>{children}</SelectList>
+            </AriaPopover>
+          </>
+        )}
+      </AriaSelect>
+    </I18nProvider>
   );
 }
 
@@ -114,6 +121,21 @@ function SelectList<T extends object>({ items, children }: { items?: Iterable<T>
     </div>
   );
 }
+
+/**
+ * Settings → Text size zooms the page with CSS `zoom` on <html>. React Aria places the popover from
+ * zoomed client rects but writes them as left/top/width inside that zoom, so they land scaled twice.
+ * The panel's root cancels the page zoom; its content applies it again, so the menu matches the page.
+ */
+function usePageZoom(isOpen: boolean, triggerRef: RefObject<HTMLElement | null>) {
+  const [zoom, setZoom] = useState(1);
+  useLayoutEffect(() => {
+    if (isOpen) setZoom(triggerRef.current?.ownerDocument.documentElement.currentCSSZoom ?? 1);
+  }, [isOpen, triggerRef]);
+  return zoom;
+}
+
+const zoomed = (zoom: number) => zoom === 1 ? undefined : { zoom: 1 / zoom, "--select-zoom": zoom } as CSSProperties;
 
 /** Scroll distance, in px, over which the top fade ramps from 0 to 1. */
 const FADE_DISTANCE = 24;

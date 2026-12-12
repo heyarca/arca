@@ -19,13 +19,15 @@
   --select-shadow-menu: 0 1px 1px 0 rgb(0 0 0 / 14%), 0 4px 4px 0 rgb(0 0 0 / 10%);
 }
 
-/* Inline like a native select: it hugs its value unless the layout stretches it. */
-.select { display: inline-flex; flex-direction: column; min-width: 0; max-width: 100%; vertical-align: middle; }
-.select-labelled { gap: 4px; }
-.select-label { display: flex; align-items: center; gap: 2px; color: var(--ink); font: 500 14px/20px var(--font); cursor: default; }
+/* Inline like a native select: it hugs its value unless the layout stretches it. The root and label
+ * rules have no specificity, so a field class on the root (a grid field, a flex row) lays it out, and
+ * the label takes the field's own type. */
+:where(.select) { display: inline-grid; min-width: 0; max-width: 100%; vertical-align: middle; }
+:where(.select-labelled) { gap: 4px; }
+:where(.select-label) { display: flex; align-items: center; gap: 2px; cursor: default; }
 
 .select-trigger {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface2); box-shadow: var(--select-shadow-xs);
   color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer;
@@ -36,8 +38,8 @@
 .select-trigger:focus-visible { outline: none; }
 .select-trigger[data-focus-visible] { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .select-trigger:disabled { opacity: 1; border-color: var(--line); background: var(--surface); box-shadow: none; color: var(--mute); cursor: not-allowed; }
-.select-value { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.select-sm .select-value { gap: 4px; }
+.select-value { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.select-sm .select-value { gap: 4px; min-height: 18px; }
 .select-value[data-placeholder] { color: var(--placeholder); }
 .select-chevron { flex-shrink: 0; width: 16px; height: 16px; color: var(--mute); transition: transform .2s ease; }
 .select-sm .select-chevron { width: 14px; height: 14px; }
@@ -59,7 +61,7 @@
 [dir="rtl"] .select-popover[data-placement="bottom"], .select-popover[dir="rtl"][data-placement="bottom"] { transform-origin: top right; }
 [dir="rtl"] .select-popover[data-placement="top"], .select-popover[dir="rtl"][data-placement="top"] { transform-origin: bottom right; }
 
-.select-list-frame { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.select-list-frame { position: relative; display: flex; flex-direction: column; min-height: 0; zoom: var(--select-zoom, 1); }
 /* Six rows and half of the seventh, so a longer list reads as one that scrolls. */
 .select-list { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 0; max-height: 232px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-top: 24px; outline: none; }
 .select-sm .select-list { max-height: 219px; }

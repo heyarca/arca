@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Key } from "react-aria-components";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Select, SelectItem } from "../components/Select";
-import { pickOption, selectTrigger } from "./select";
+import { pickOption, selectOptions, selectTrigger, selectValue } from "./select";
 
 function Roles({ initial = "editor" as Key | null, onChange, ...props }: {
   initial?: Key | null; onChange?: (key: Key | null) => void; label?: string; "aria-label"?: string; placeholder?: string; isDisabled?: boolean;
@@ -39,6 +39,15 @@ describe("Select", () => {
     const list = screen.getByRole("listbox", { name: "Role" });
     expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "Admin", "Editor", "Owner", "Viewer"]);
     expect(within(list).getByRole("option", { name: "Editor" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("lets tests read the options and the selected key", () => {
+    render(<Roles label="Role" initial="" />);
+    expect(selectOptions("Role")).toEqual(["None", "Admin", "Editor", "Owner", "Viewer"]);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(selectValue(selectTrigger("Role"))).toBe("");
+    pickOption("Role", "Viewer");
+    expect(selectValue(selectTrigger("Role"))).toBe("viewer");
   });
 
   it("is named by aria-label without a visible label", () => {
