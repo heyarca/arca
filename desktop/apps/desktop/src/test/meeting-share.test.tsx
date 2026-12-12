@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
 import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
 import { catalogs } from "../strings/catalog";
+import { findSelectTrigger, pickOption, selectOptions, selectTrigger } from "./select";
 
 const labels = catalogs.en;
 const meeting: LocalMeeting = {
@@ -97,8 +98,8 @@ it("approves without sending when automatic send is off, and the settings save t
   render(<SharePreferences api={prefs} />);
   const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: labels.meetingShareAuto });
   expect(toggle.checked).toBe(true);
-  await act(async () => { fireEvent.change(screen.getByLabelText(labels.meetingShareDefault), { target: { value: "me" } }); });
-  expect(prefs.setSettings).toHaveBeenCalledWith({ ...settings, recipients: "me" });
+  pickOption(labels.meetingShareDefault, labels.meetingShareJustMe);
+  await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenCalledWith({ ...settings, recipients: "me" }));
 });
 
 it("marks an unconfirmed send as needing a check and sends it again only after an explicit confirm", async () => {
@@ -353,4 +354,23 @@ it("loads Slack channels once Slack shows up, even if the next read fails", asyn
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(sharing.slack).toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
+});
+
+it("picks the default Slack channel and can clear it again", async () => {
+  const settings = { autoSend: false, recipients: "attendees" as const, slackChannel: "C-gone" };
+  const prefs = api(fresh);
+  prefs.settings = vi.fn().mockResolvedValue(settings);
+  prefs.setSettings = vi.fn().mockImplementation(async (next) => next);
+  prefs.slack = vi.fn().mockResolvedValue({ connected: true, me: "U-self", channels: [{ id: "C-team", name: "team" }] });
+  render(<SharePreferences api={prefs} />);
+  const slack = await findSelectTrigger(labels.meetingShareSlackDefault);
+  // A saved channel the workspace no longer lists stays visible as itself.
+  expect(slack.textContent).toBe("C-gone");
+  expect(selectOptions(labels.meetingShareSlackDefault)).toEqual([labels.meetingShareSlackNone, labels.meetingShareSlackMe, "#team", "C-gone"]);
+  pickOption(labels.meetingShareSlackDefault, "#team");
+  await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: "C-team" }));
+  await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe("#team"));
+  pickOption(labels.meetingShareSlackDefault, labels.meetingShareSlackNone);
+  await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: null }));
+  await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
 });

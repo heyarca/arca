@@ -5,6 +5,7 @@ import { formatBytes, pdfName } from "../data/meetingPdf";
 import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
+import { Select, SelectItem } from "../components/Select";
 import "../styles/meeting-share.css";
 
 /** The text that goes out, built from the notes; the user edits it before approving. */
@@ -159,14 +160,12 @@ function SlackPicker({ targets, value, onChange, label, none }: {
 }) {
   const { t } = useLanguage();
   return (
-    <label className="meeting-share-field">{t(label)}
-      <select value={value ?? ""} onChange={(e) => onChange(e.currentTarget.value || null)}>
-        <option value="">{t(none)}</option>
-        {targets.me && <option value={targets.me}>{t("meetingShareSlackMe")}</option>}
-        {targets.channels.map((c) => <option key={c.id} value={c.id}>{"#" + c.name}</option>)}
-        {value && value !== targets.me && !targets.channels.some((c) => c.id === value) && <option value={value}>{value}</option>}
-      </select>
-    </label>
+    <Select className="meeting-share-field" label={t(label)} selectedKey={value ?? ""} onSelectionChange={(key) => onChange(String(key) || null)}>
+      <SelectItem id="">{t(none)}</SelectItem>
+      {targets.me ? <SelectItem id={targets.me}>{t("meetingShareSlackMe")}</SelectItem> : null}
+      {targets.channels.map((c) => <SelectItem key={c.id} id={c.id} textValue={c.name}>{"#" + c.name}</SelectItem>)}
+      {value && value !== targets.me && !targets.channels.some((c) => c.id === value) ? <SelectItem id={value}>{value}</SelectItem> : null}
+    </Select>
   );
 }
 
@@ -467,12 +466,11 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
         <input type="checkbox" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />{" "}
         {t("meetingShareAuto")}
       </label>
-      <label className="meeting-share-field">{t("meetingShareDefault")}
-        <select value={value.recipients} onChange={(e) => void save({ ...value, recipients: e.currentTarget.value === "me" ? "me" : "attendees" })}>
-          <option value="attendees">{t("meetingShareAttendees")}</option>
-          <option value="me">{t("meetingShareJustMe")}</option>
-        </select>
-      </label>
+      <Select className="meeting-share-field" label={t("meetingShareDefault")} selectedKey={value.recipients}
+        onSelectionChange={(key) => void save({ ...value, recipients: key === "me" ? "me" : "attendees" })}>
+        <SelectItem id="attendees">{t("meetingShareAttendees")}</SelectItem>
+        <SelectItem id="me">{t("meetingShareJustMe")}</SelectItem>
+      </Select>
       {targets?.connected
         ? <SlackPicker targets={targets} value={value.slackChannel} onChange={(slackChannel) => void save({ ...value, slackChannel })}
           label="meetingShareSlackDefault" none="meetingShareSlackNone" />

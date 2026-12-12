@@ -3,6 +3,7 @@ import type { BranchCommit, ChatDiff, ChatThread, DesktopData, ReviewDiff, Revie
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import { parsePatch } from "./checkpointPatch";
+import { Select, SelectItem } from "./Select";
 import type { FilePatch, PatchLine } from "./checkpointPatch";
 import "../styles/markdown-panel.css";
 import "../styles/checkpoint-panel.css";
@@ -244,10 +245,10 @@ export function CheckpointPanel({ data, thread, initialRun, onClose, onOpenFile,
         {source("branch-range", "diffBranch")}
         {data.branchCommits && source("commits", "diffCommits")}
       </>}
-      {run && <select aria-label={t("diffThisTurn")} value={run} onChange={e => choose(e.target.value)}>
-        {turns.map(turn => <option key={turn.runId} value={turn.runId}>{t("diffTurn").replace("{n}", String(turn.ordinal))}</option>)}</select>}
-      {commit && commits && commits !== "error" && <select aria-label={t("diffCommits")} value={commit.sha} onChange={e => setSha(e.target.value)}>
-        {commits.list.map(c => <option key={c.sha} value={c.sha}>{`${c.sha.slice(0, 7)} ${c.subject}`}</option>)}</select>}
+      {run && <Select size="sm" className="checkpoint-pick" aria-label={t("diffThisTurn")} selectedKey={run} onSelectionChange={key => choose(String(key))}>
+        {turns.map(turn => <SelectItem key={turn.runId} id={turn.runId}>{t("diffTurn").replace("{n}", String(turn.ordinal))}</SelectItem>)}</Select>}
+      {commit && commits && commits !== "error" && <Select size="sm" className="checkpoint-pick" aria-label={t("diffCommits")} selectedKey={commit.sha} onSelectionChange={key => setSha(String(key))}>
+        {commits.list.map(c => <SelectItem key={c.sha} id={c.sha} textValue={c.subject}>{`${c.sha.slice(0, 7)} ${c.subject}`}</SelectItem>)}</Select>}
     </div>
     <div className="checkpoint-controls checkpoint-view">
       <span role="radiogroup" aria-label={t("diffLayout")} className="md-toggle">

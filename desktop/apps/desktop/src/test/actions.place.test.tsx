@@ -12,6 +12,7 @@ import { useChat } from "../data/useChat";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData } from "./fixtures";
+import { pickOption } from "./select";
 
 const labels = catalogs.en;
 const today = new Date();
@@ -153,7 +154,7 @@ describe("To-dos", () => {
     const addTodo = vi.fn(async () => promise("new"));
     render(<Place data={fixtureData({ memoryIndex: async () => index([]), actions: api({ addTodo }) })} />);
     fireEvent.change(await screen.findByRole("textbox", { name: labels.todoAddPlaceholder }), { target: { value: "Call the accountant" } });
-    fireEvent.change(screen.getByRole("combobox", { name: labels.todoDueLabel }), { target: { value: "tomorrow" } });
+    pickOption(labels.todoDueLabel, labels.todoDueTomorrow);
     fireEvent.click(screen.getByRole("button", { name: labels.todoAdd }));
     await waitFor(() => expect(addTodo).toHaveBeenCalledWith({ commandId: expect.any(String), action: "Call the accountant", dueLocalDate: dayOf(1) }));
   });

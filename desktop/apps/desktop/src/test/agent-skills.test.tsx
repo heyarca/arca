@@ -4,6 +4,7 @@ import { AgentSkills, AgentSkillsPage } from "../components/AgentSkills";
 import type { AgentSkillLinks } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { findSelectTrigger, pickOption, querySelectTrigger, selectOptions, selectValue } from "./select";
 
 const t = catalogs.en;
 const projects = [
@@ -18,8 +19,8 @@ function section() {
   return within(screen.getByRole("region", { name: t.agentSkills }));
 }
 
-async function picker() {
-  return await screen.findByRole<HTMLSelectElement>("combobox", { name: t.agentSkillsProject });
+function picker() {
+  return findSelectTrigger(t.agentSkillsProject);
 }
 
 describe("Agent Skills", () => {
@@ -31,14 +32,14 @@ describe("Agent Skills", () => {
     render(<AgentSkillsPage data={data} initialProjectId="ink" />);
 
     const select = await picker();
-    expect(select.value).toBe("ink");
+    expect(selectValue(select)).toBe("ink");
     const button = await section().findByRole<HTMLButtonElement>("button", { name: "Link format" });
     expect(section().getByText(".agents/skills/format")).toBeTruthy();
     expect(section().getByText(".claude/skills/format")).toBeTruthy();
     expect(section().getByText(t.agentSkillsLinked)).toBeTruthy();
     expect(section().getByText(t.agentSkillsConflict)).toBeTruthy();
     expect(section().getByText(t.agentSkillsConflictDetail)).toBeTruthy();
-    expect(section().getAllByRole("button")).toEqual([button]);
+    expect(section().getAllByRole("button")).toEqual([select, button]);
     expect(preview).toHaveBeenCalledExactlyOnceWith("ink");
     expect(link).not.toHaveBeenCalled();
 
@@ -83,9 +84,10 @@ describe("Agent Skills", () => {
     const preview = vi.fn(async () => ({ skills: [] }));
     render(<AgentSkills api={{ preview, link: vi.fn() }} projects={similar} />);
     const select = await picker();
-    expect(within(select).getByRole("option", { name: /Paper.*\/fixture\/paper/ })).toBeTruthy();
-    expect(within(select).getByRole("option", { name: /Paper.*\/fixture\/ink/ })).toBeTruthy();
-    fireEvent.change(select, { target: { value: "ink" } });
+    const options = selectOptions(t.agentSkillsProject);
+    expect(options.some((name) => /Paper.*\/fixture\/paper/.test(name))).toBe(true);
+    expect(options.some((name) => /Paper.*\/fixture\/ink/.test(name))).toBe(true);
+    pickOption(t.agentSkillsProject, /Paper.*\/fixture\/ink/);
     const pathId = select.getAttribute("aria-describedby");
     expect(document.getElementById(pathId ?? "")?.textContent).toBe("/fixture/ink");
     expect(await section().findByText(t.agentSkillsEmpty)).toBeTruthy();
@@ -100,12 +102,13 @@ describe("Agent Skills", () => {
     const data = fixtureData({ agentSkillLinks: { preview, link }, listProjects: async () => projects });
     render(<AgentSkillsPage data={data} />);
     const select = await picker();
-    expect(select.value).toBe("");
+    expect(selectValue(select)).toBe("");
+    expect(select.textContent).toBe(t.agentSkillsChooseProject);
     expect(preview).not.toHaveBeenCalled();
 
-    fireEvent.change(select, { target: { value: "paper" } });
+    pickOption(t.agentSkillsProject, "Paper");
     await waitFor(() => expect(preview).toHaveBeenCalledWith("paper"));
-    fireEvent.change(select, { target: { value: "ink" } });
+    pickOption(t.agentSkillsProject, "Ink");
     expect(await section().findByText(t.agentSkillsEmpty)).toBeTruthy();
     await act(async () => finishPaper({ skills: [skill("paper-skill")] }));
     expect(section().queryByText("paper-skill")).toBeNull();
@@ -149,7 +152,7 @@ describe("Agent Skills", () => {
   it("offers no picker or actions on a host that cannot link skills", () => {
     render(<AgentSkills api={undefined} projects={projects} />);
     expect(section().getByText(t.agentSkillsUnavailable)).toBeTruthy();
-    expect(section().queryByRole("combobox")).toBeNull();
+    expect(querySelectTrigger(t.agentSkillsProject, section())).toBeNull();
     expect(section().queryByRole("button")).toBeNull();
   });
 });

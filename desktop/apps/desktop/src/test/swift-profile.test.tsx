@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Profile, settingsSections } from "../screens/Profile";
 import { AppearanceProvider } from "../design/appearance";
@@ -12,6 +12,7 @@ import { catalogs } from "../strings/catalog";
 import type { Language } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData, identity, relayConnection, snapshot } from "./fixtures";
+import { findSelectTrigger, pickOption, selectOptions, selectTrigger } from "./select";
 
 const labels = catalogs.en;
 type Section = "profile" | "settings";
@@ -106,10 +107,10 @@ describe("Settings sections", () => {
       }],
       [labels["settingsUi.devices"], () => within(pane()).findByText(labels["profileUi.thisMac"])],
       [labels["settingsUi.appearance"], async () => {
-        within(pane()).getByRole("combobox", { name: labels["profileUi.appearance"] });
+        selectTrigger(labels["profileUi.appearance"], within(pane()));
         within(pane()).getByRole("radiogroup", { name: labels.chatColor });
         within(pane()).getByRole("radiogroup", { name: labels.characterColor });
-        return within(pane()).findByRole("combobox", { name: labels.language });
+        return findSelectTrigger(labels.language, within(pane()));
       }],
       [labels["settingsUi.about"], () => within(pane()).findByText(labels.fontLicenses)],
     ];
@@ -141,17 +142,16 @@ describe("Settings sections", () => {
     fireEvent.click(await screen.findByRole("button", { name: labels.aiImportT3 }));
     await screen.findByText("work");
     open(labels["settingsUi.recording"]);
-    await screen.findByRole("option", { name: "work: Terra (Subscription)" });
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.textContent).toBe(labels.meetingModelDefault);
-    expect(screen.queryByRole("option", { name: /^metered: Terra/ })).toBeNull();
-    fireEvent.change(select, { target: { value: JSON.stringify(["work", "gpt-6.1-terra"]) } });
-    expect(saved).toEqual({ provider: "work", model: "gpt-6.1-terra" });
+    await waitFor(() => expect(selectOptions(labels.meetingModel)).toContain("work: Terra (Subscription)"));
+    expect(selectTrigger(labels.meetingModel).textContent).toBe(labels.meetingModelDefault);
+    expect(selectOptions(labels.meetingModel).some((name) => /^metered: Terra/.test(name))).toBe(false);
+    pickOption(labels.meetingModel, "work: Terra (Subscription)");
+    await waitFor(() => expect(saved).toEqual({ provider: "work", model: "gpt-6.1-terra" }));
     first.unmount();
     renderProfile({ data });
     open(labels["settingsUi.recording"]);
-    await screen.findByRole("option", { name: "home: Terra (Subscription)" });
-    expect((screen.getByRole("combobox") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("work: Terra (Subscription)");
+    await waitFor(() => expect(selectOptions(labels.meetingModel)).toContain("home: Terra (Subscription)"));
+    expect(selectTrigger(labels.meetingModel).textContent).toBe("work: Terra (Subscription)");
   });
 
   it("keeps the native sign-in flow in Account", async () => {
@@ -191,21 +191,22 @@ describe("Settings sections", () => {
   it("changes the language and keeps the section", async () => {
     renderProfile();
     open(labels["settingsUi.appearance"]);
-    fireEvent.change(within(pane()).getByRole("combobox", { name: labels.language }), { target: { value: "ko" } });
+    pickOption(labels.language, labels.languageKorean, within(pane()));
     expect(document.documentElement.lang).toBe("ko");
     expect(await within(pane()).findByRole("heading", { name: catalogs.ko["settingsUi.appearance"] })).toBeTruthy();
-    fireEvent.change(within(pane()).getByRole("combobox", { name: catalogs.ko.language }), { target: { value: "en" } });
+    pickOption(catalogs.ko.language, catalogs.ko.languageEnglish, within(pane()));
+    expect(document.documentElement.lang).toBe("en");
   });
 
   it("applies the appearance choice to the document", () => {
     renderProfile();
     open(labels["settingsUi.appearance"]);
-    const select = within(pane()).getByRole("combobox", { name: labels["profileUi.appearance"] });
-    fireEvent.change(select, { target: { value: "light" } });
+    const appearance = labels["profileUi.appearance"];
+    pickOption(appearance, labels["profileUi.appearanceLight"], within(pane()));
     expect(document.documentElement.dataset.appearance).toBe("light");
-    fireEvent.change(select, { target: { value: "dark" } });
+    pickOption(appearance, labels["profileUi.appearanceDark"], within(pane()));
     expect(document.documentElement.dataset.appearance).toBe("dark");
-    fireEvent.change(select, { target: { value: "system" } });
+    pickOption(appearance, labels["profileUi.appearanceSystem"], within(pane()));
     expect(document.documentElement.dataset.appearance).toBeUndefined();
   });
 });

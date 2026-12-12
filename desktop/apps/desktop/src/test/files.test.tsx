@@ -7,6 +7,7 @@ import { FilePanel, parseDelimited, splitLine } from "../components/FilePanel";
 import type { DesktopData, WorkspaceFile } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { findSelectTrigger, pickOption } from "./select";
 import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
@@ -25,7 +26,8 @@ it("shows code with line numbers and colors, jumps to a line and opens it in the
   expect(fileStyles.match(/\.file-code\s*\{([^}]+)\}/)?.[1]).toMatch(/font:\s*var\(--code-size\)\/1\.65\s+var\(--mono\)/);
   expect(container.querySelector('[data-line="2"]')?.getAttribute("aria-current")).toBe("true");
   await waitFor(() => expect(container.querySelector(".hljs-keyword")?.textContent).toBe("const"));
-  fireEvent.change(await screen.findByRole("combobox", { name: labels.fileEditor }), { target: { value: "vscode" } });
+  await findSelectTrigger(labels.fileEditor);
+  pickOption(labels.fileEditor, "VS Code");
   fireEvent.click(screen.getByRole("button", { name: labels.fileOpenIn.replace("{editor}", "VS Code") }));
   expect(openFileInEditor).toHaveBeenCalledWith("/w/src/a.ts", "t", { editor: "vscode", line: 2 });
 });

@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { LocalLibrary, MeetingPreferences } from "../screens/LocalMeetings";
 import type { ChatProvider } from "../data/contract";
 import type { LocalDetail, LocalMeetings, MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { openSelect, pickOption, selectOptions, selectTrigger, selectValue } from "./select";
 
 const en = catalogs.en;
 const apiModel = { provider: "local-codex", model: "gpt" };
@@ -41,8 +42,11 @@ function setup(initial: MeetingModel | null = null, phase: LocalDetail["meeting"
   return { api, readProviders, unmount: view.unmount, removeGateway: () => { catalog = [provider]; } };
 }
 
-const picker = () => screen.getByRole<HTMLSelectElement>("combobox", { name: en.meetingModel });
-const choose = (value: string) => fireEvent.change(picker(), { target: { value } });
+const picker = () => selectTrigger(en.meetingModel);
+const gatewayRoute = /^Local Codex: GPT \(Gateway/;
+const choose = (route: RegExp) => pickOption(en.meetingModel, route);
+// The route list renders only while the select is open; this waits for the catalog behind it.
+const routesLoaded = () => waitFor(() => expect(selectOptions(en.meetingModel).some((name) => gatewayRoute.test(name))).toBe(true));
 const allow = () => screen.getByRole<HTMLButtonElement>("button", { name: en.meetingModelAllowMetered });
 const retry = () => screen.findByRole("button", { name: en.meetingRetry });
 
@@ -51,23 +55,22 @@ it("shows subscription and metered catalog routes but never writes consent on op
   try {
     const { api } = setup();
     await act(async () => {});
-    const options = within(picker());
+    const options = openSelect(en.meetingModel);
     expect(options.getByRole("option", { name: /Codex: GPT \(Subscription\)/ })).toBeTruthy();
     expect(options.queryByRole("option", { name: /^Codex: GPT \(API/ })).toBeNull();
     expect(options.queryByRole("option", { name: /^Third-party Codex/ })).toBeNull();
     expect(options.queryByRole("option", { name: /Unverified/ })).toBeNull();
-    expect(options.getByRole("option", { name: /^Local Codex: GPT \(Gateway/ })).toBeTruthy();
-    fireEvent.mouseDown(picker());
+    expect(options.getByRole("option", { name: gatewayRoute })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     expect(api.detail).toHaveBeenCalledTimes(2);
     expect(api.setModel).not.toHaveBeenCalled();
     expect(api.retry).not.toHaveBeenCalled();
     expect(api.resummarize).not.toHaveBeenCalled();
-    choose(id(apiModel));
+    choose(gatewayRoute);
     expect(allow().disabled).toBe(false);
     expect(api.setModel).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.cancel }));
-    expect(picker().value).toBe("");
+    expect(selectValue(picker())).toBe("");
     expect(api.setModel).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
@@ -79,7 +82,7 @@ it("requires fresh consent even for a saved copy of the exact metered pair, then
     await act(async () => {});
     expect(screen.getByText(en.meetingModelPermissionNeeded)).toBeTruthy();
     expect(api.setModel).not.toHaveBeenCalled();
-    choose(id(apiModel));
+    choose(gatewayRoute);
     await act(async () => fireEvent.click(allow()));
     expect(api.setModel).toHaveBeenCalledExactlyOnceWith(metered);
     expect(api.retry).not.toHaveBeenCalled();
@@ -93,24 +96,24 @@ it("requires fresh consent even for a saved copy of the exact metered pair, then
 it.each([true, false])("returns focus to the model selector after confirmation (saved: %s)", async saved => {
   const { api } = setup();
   if (!saved) api.setModel.mockRejectedValueOnce(new Error("synthetic failure"));
-  await screen.findByRole("option", { name: /^Local Codex/ });
-  choose(id(apiModel));
+  await routesLoaded();
+  choose(gatewayRoute);
   allow().focus();
   await act(async () => fireEvent.click(allow()));
   expect(document.activeElement).toBe(picker());
-  expect(picker().value).toBe(saved ? id(apiModel) : "");
+  expect(selectValue(picker())).toBe(saved ? id(apiModel) : "");
 });
 
 it("does not steal focus after the setting unmounts during a save", async () => {
   const { api, unmount } = setup();
   let resolve!: (value: MeetingModel) => void;
   api.setModel.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-  await screen.findByRole("option", { name: /^Local Codex/ });
-  choose(id(apiModel));
+  await routesLoaded();
+  choose(gatewayRoute);
   fireEvent.click(allow());
   unmount();
   setup();
-  await screen.findByRole("option", { name: /^Local Codex/ });
+  await routesLoaded();
   const automatic = screen.getByRole("checkbox", { name: en.meetingAuto });
   automatic.focus();
   await act(async () => resolve(metered));
@@ -120,23 +123,23 @@ it("does not steal focus after the setting unmounts during a save", async () => 
 it("keeps a vanished route visible and revocable without selecting a different provider with the same model", async () => {
   const { api, readProviders, removeGateway } = setup(metered);
   await retry();
-  await waitFor(() => expect(picker().value).toBe(id(apiModel)));
+  await waitFor(() => expect(selectValue(picker())).toBe(id(apiModel)));
   removeGateway();
   await act(async () => { window.dispatchEvent(new Event("arca:providers-changed")); });
   expect(readProviders).toHaveBeenCalledTimes(2);
-  expect(picker().selectedOptions[0]?.textContent).toContain(apiModel.provider);
-  expect(picker().selectedOptions[0]?.textContent).toContain(en.aiAttention);
+  expect(picker().textContent).toContain(apiModel.provider);
+  expect(picker().textContent).toContain(en.aiAttention);
   expect(screen.getByText(en.meetingModelUnavailable)).toBeTruthy();
   expect(api.setModel).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: en.meetingModelRevoke })));
   expect(api.setModel).toHaveBeenCalledExactlyOnceWith(null);
-  expect(picker().value).toBe("");
+  expect(selectValue(picker())).toBe("");
 });
 
 it("does not save when a provider vanishes before the pending confirmation", async () => {
   const { api, removeGateway } = setup();
-  await screen.findByRole("option", { name: /^Local Codex/ });
-  choose(id(apiModel));
+  await routesLoaded();
+  choose(gatewayRoute);
   removeGateway();
   await act(async () => { window.dispatchEvent(new Event("arca:providers-changed")); });
   expect(allow().disabled).toBe(true);
@@ -209,7 +212,7 @@ it("saves another computer's gateway with a write-only token and reads the model
   expect(screen.getByLabelText<HTMLInputElement>(en.meetingGatewayToken).placeholder).toBe(en.meetingGatewayTokenSaved);
   await waitFor(() => expect(readProviders.mock.calls.length).toBeGreaterThan(reads));
   await waitFor(() => expect(api.model).toHaveBeenCalledTimes(2));
-  expect(picker().value).toBe("");
+  expect(selectValue(picker())).toBe("");
   fireEvent.click(screen.getByRole("button", { name: en.meetingGatewayUseThisMac }));
   await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"));
   expect(api.setGateway).toHaveBeenLastCalledWith({ origin: null });

@@ -5,6 +5,7 @@ import { CheckpointPanel } from "../components/CheckpointPanel";
 import { UndoTurn } from "../components/UndoTurn";
 import { parsePatch } from "../components/checkpointPatch";
 import { fixtureData } from "./fixtures";
+import { pickOption } from "./select";
 import { catalogs } from "../strings/catalog";
 
 const labels = catalogs.en;
@@ -27,7 +28,7 @@ it("shows the selected run, line numbers, syntax tokens, path copying and the wh
   await waitFor(() => expect(container.querySelector(".hljs-keyword")?.textContent).toBe("const"));
   fireEvent.click(screen.getByText(labels.diffCopyPath));
   await waitFor(() => expect(copy).toHaveBeenCalledWith("src/a.ts"));
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "b" } });
+  pickOption(labels.diffThisTurn, labels.diffTurn.replace("{n}", "2"));
   expect(await screen.findByText("src/b.ts")).toBeTruthy();
   fireEvent.click(screen.getByText(labels.diffWholeThread));
   expect(await screen.findByRole("button", { name: /all\.ts/ })).toBeTruthy();

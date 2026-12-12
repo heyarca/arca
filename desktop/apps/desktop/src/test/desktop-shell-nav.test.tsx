@@ -11,6 +11,7 @@ import { catalogs } from "../strings/catalog";
 import { connectCopy } from "../strings/connectCopy";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData, identity, snapshot } from "./fixtures";
+import { findSelectTrigger, selectTrigger, selectValue } from "./select";
 
 const labels = catalogs.en;
 const at = "2026-11-30T09:00:00Z";
@@ -85,7 +86,7 @@ describe("desktop shell navigation", () => {
 
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     fireEvent.click(await screen.findByRole("tab", { name: labels.agentSkills }));
-    expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: labels.agentSkillsProject })).value).toBe("");
+    expect(selectValue(await findSelectTrigger(labels.agentSkillsProject))).toBe("");
     expect(preview).not.toHaveBeenCalled();
   });
 
@@ -111,7 +112,7 @@ describe("desktop shell navigation", () => {
     expect(preview).not.toHaveBeenCalled();
     await act(async () => listed([project]));
     await waitFor(() => expect(preview).toHaveBeenCalledWith(project.id));
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: labels.agentSkillsProject }).value).toBe(project.id);
+    expect(selectValue(selectTrigger(labels.agentSkillsProject))).toBe(project.id);
   });
 
   it("opens Agent Skills from Scratch with no project chosen", async () => {

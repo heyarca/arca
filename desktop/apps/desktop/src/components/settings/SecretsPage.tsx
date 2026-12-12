@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AdminData, SecretsState } from "../../data/admin";
 import { reasonOf, useLoad } from "../../data/useLoad";
 import { useLanguage } from "../../strings/language";
+import { Select, SelectItem } from "../Select";
 import "../../styles/settings-admin.css";
 
 const ACCOUNT_HINT = "team.1password.com";
@@ -48,7 +49,8 @@ export function SecretsPage({ admin }: { admin: AdminData }) {
         event.preventDefault(); setChecked(undefined);
         try { setChecked(await admin.checkSecret(provider, reference)); } catch { setChecked({ ok: false, detail: null }); }
       }}>
-        {providers.length > 1 && <label className="sa-field">{t("saSecretProvider")}<select value={provider} onChange={event => setUsing(event.currentTarget.value)}>{providers.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
+        {providers.length > 1 && <Select className="sa-field" label={t("saSecretProvider")} selectedKey={provider} onSelectionChange={key => setUsing(String(key))}>
+          {providers.map(p => <SelectItem key={p.id} id={p.id} textValue={p.label}>{p.label}</SelectItem>)}</Select>}
         <label className="sa-field">{t("saSecretReference")}<input value={reference} maxLength={1024} placeholder={REFERENCE_HINT} onChange={event => setReference(event.currentTarget.value)} /></label>
         <div className="sa-actions"><button type="submit" className="button" disabled={!reference.trim()}>{t("saCheck")}</button></div>
       </form>

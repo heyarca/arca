@@ -89,8 +89,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.meeting-model-setting select {
-  max-width: 100%;
+.meeting-model-setting .select {
   justify-self: start;
 }
 .meeting-model-confirm {

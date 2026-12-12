@@ -19,7 +19,8 @@
 .todo-add { display: flex; gap: 8px; margin: 2px 0 14px; }
 .todo-add input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--surface); color: var(--ink); font: 500 16px/20px var(--font); }
 .todo-add input::placeholder { color: var(--mute); }
-.todo-add select { height: 48px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--surface); color: var(--dim); font: 500 14px/20px var(--font); }
+/* The due-date Select sits in the row at the row's height. */
+.todo-add-due .select-trigger { height: 48px; }
 .todo-add-button { height: 48px; padding: 0 18px; border: 0; border-radius: 16px; background: var(--ink); color: var(--bg); font: 600 15px/20px var(--font); cursor: pointer; transition: transform .12s, opacity .12s; }
 .todo-add-button:disabled { opacity: .35; cursor: default; }
 .todo-add-button:not(:disabled):active { transform: scale(.96); }

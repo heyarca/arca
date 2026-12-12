@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { pollWhileVisible } from "../data/visiblePolling";
-import { Icon } from "./Icon";
+import { Select, SelectItem } from "./Select";
 import type { ApprovedSource, BriefingRun, WeatherLocation } from "../data/contract";
 import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, isValidTimezone, thisMacTimezone, useBriefings } from "../data/briefings";
 import type { BriefingsApi } from "../data/briefings";
@@ -118,17 +118,11 @@ function PersonalSection({ b }: Section) {
       <input type="text" aria-label={t("briefingInterests")} value={draft.interests} disabled={b.saving}
         onChange={(event) => setDraft({ ...draft, interests: event.currentTarget.value })} />
     </label>
-    <label className="swift-profile-picker">
-      <span>{t("briefingLanguage")}</span>
-      <span className="swift-profile-picker-control">
-        <select value={draft.language} disabled={b.saving}
-          onChange={(event) => { const value = event.currentTarget.value; if (value === "en" || value === "ko") setDraft({ ...draft, language: value }); }}>
-          <option value="en" lang="en">{t("languageEnglish")}</option>
-          <option value="ko" lang="ko">{t("languageKorean")}</option>
-        </select>
-        <span className="swift-profile-picker-arrow" aria-hidden="true"><Icon name="chevron" /></span>
-      </span>
-    </label>
+    <Select className="swift-profile-picker" label={t("briefingLanguage")} selectedKey={draft.language} isDisabled={b.saving}
+      onSelectionChange={(key) => { if (key === "en" || key === "ko") setDraft({ ...draft, language: key }); }}>
+      <SelectItem id="en" lang="en">{t("languageEnglish")}</SelectItem>
+      <SelectItem id="ko" lang="ko">{t("languageKorean")}</SelectItem>
+    </Select>
     <label className="settings-toggle">
       <span>{t("briefingNudges")}</span>
       <input type="checkbox" role="switch" checked={draft.deadlineNudges} disabled={b.saving}
@@ -229,17 +223,11 @@ function SourcesSection({ b }: Section) {
       <input type="text" aria-label={t("briefingSourceUrl")} value={url} spellCheck={false} disabled={b.saving}
         onChange={(event) => setUrl(event.currentTarget.value)} />
     </label>
-    <label className="swift-profile-picker">
-      <span>{t("briefingSourceKind")}</span>
-      <span className="swift-profile-picker-control">
-        <select value={kind} disabled={b.saving}
-          onChange={(event) => { const value = event.currentTarget.value; if (value === "feed" || value === "page") setKind(value); }}>
-          <option value="page">{t("briefingSourcePage")}</option>
-          <option value="feed">{t("briefingSourceFeed")}</option>
-        </select>
-        <span className="swift-profile-picker-arrow" aria-hidden="true"><Icon name="chevron" /></span>
-      </span>
-    </label>
+    <Select className="swift-profile-picker" label={t("briefingSourceKind")} selectedKey={kind} isDisabled={b.saving}
+      onSelectionChange={(key) => { if (key === "feed" || key === "page") setKind(key); }}>
+      <SelectItem id="page">{t("briefingSourcePage")}</SelectItem>
+      <SelectItem id="feed">{t("briefingSourceFeed")}</SelectItem>
+    </Select>
     <div><button type="button" className="button" disabled={!valid || b.saving} onClick={add}>{t("briefingSourceAdd")}</button></div>
     <p className="settings-note">{t("briefingSourcePrivacy")}</p>
   </section>;

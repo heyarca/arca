@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ChatFactCard } from "../components/ChatFactCard";
 import { DossierDrawerHost, useDossierDrawer } from "../components/DossierDrawer";
 import { PersonToken } from "../components/PersonToken";
+import { pickOption, selectOptions } from "./select";
 import {
   ALIAS_KIND_LABELS,
   BRAIN_LABELS,
@@ -151,7 +152,7 @@ describe("Dossier", () => {
     const brain = createSyntheticBrain();
     renderDossier("person-hana", brain);
     await screen.findByRole("heading", { name: "Hana Kim" });
-    fireEvent.change(screen.getByRole("combobox", { name: en("aliasesSection") }), { target: { value: "handle" } });
+    pickOption(en("aliasesSection"), "Handle");
     fireEvent.change(screen.getByRole("textbox", { name: en("aliasValue") }), { target: { value: "@hana-b" } });
     fireEvent.click(screen.getByRole("button", { name: en("aliasAdd") }));
     expect(await screen.findByText("@hana-b")).toBeTruthy();
@@ -165,10 +166,10 @@ describe("Dossier", () => {
     const brain = createSyntheticBrain();
     renderDossier("person-hana", brain);
     await screen.findByRole("heading", { name: "Hana Kim" });
-    const mergeSelect = screen.getByRole("combobox", { name: en("mergeWith") });
     // The merge targets load after the dossier is ready.
-    await waitFor(() => expect(within(mergeSelect).getByRole("option", { name: "Minho Choi" })).toBeTruthy());
-    fireEvent.change(mergeSelect, { target: { value: "person-minho" } });
+    await waitFor(() => expect(selectOptions(en("mergeWith"))).toContain("Minho Choi"));
+    expect((screen.getByRole("button", { name: en("mergeAction") }) as HTMLButtonElement).disabled).toBe(true);
+    pickOption(en("mergeWith"), "Minho Choi");
     fireEvent.click(screen.getByRole("button", { name: en("mergeAction") }));
     await waitFor(async () => {
       const people = await brain.listPeople();

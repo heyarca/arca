@@ -2,8 +2,7 @@
 .meeting-share .button { align-self: flex-start; min-height: 36px; padding: 0 16px; border-radius: 18px; }
 .meeting-share-field { display: grid; gap: 6px; color: var(--dim); font: 500 13px/18px var(--font); }
 .meeting-share-field textarea,
-.meeting-share-field input,
-.meeting-share-field select {
+.meeting-share-field input {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;

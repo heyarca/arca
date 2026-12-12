@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
+import { Select, SelectItem } from "../components/Select";
 import {
   ALIAS_KIND_LABELS,
   CHANNEL_LABELS,
@@ -488,16 +489,16 @@ function AliasesCard({ dossier, brain, onChanged }: {
           </li>
         ))}
         <li className="dossier-card dossier-inline-row">
-          <select
-            className="dossier-input dossier-select"
+          <Select
+            size="sm"
             aria-label={brainLabel("aliasesSection", lang)}
-            value={draftKind}
-            onChange={(event) => setDraftKind(event.currentTarget.value as AliasKind)}
+            selectedKey={draftKind}
+            onSelectionChange={(key) => setDraftKind(key as AliasKind)}
           >
             {Object.keys(ALIAS_KIND_LABELS).map((kind) => (
-              <option key={kind} value={kind}>{ALIAS_KIND_LABELS[kind as AliasKind][lang]}</option>
+              <SelectItem key={kind} id={kind}>{ALIAS_KIND_LABELS[kind as AliasKind][lang]}</SelectItem>
             ))}
-          </select>
+          </Select>
           <input
             className="dossier-input"
             aria-label={brainLabel("aliasValue", lang)}
@@ -529,17 +530,17 @@ function MergeCard({ dossier, people, brain, onChanged }: {
     <section className="dossier-section">
       <h2 className="dossier-section-title">{brainLabel("mergeWith", lang)}</h2>
       <div className="dossier-card dossier-inline-row">
-        <select
-          className="dossier-input dossier-select"
+        <Select
+          className="dossier-merge-pick"
           aria-label={brainLabel("mergeWith", lang)}
-          value={target}
-          onChange={(event) => setTarget(event.currentTarget.value)}
+          selectedKey={target}
+          onSelectionChange={(key) => setTarget(String(key))}
         >
-          <option value="">{brainLabel("mergeWith", lang)}</option>
+          <SelectItem id="">{brainLabel("mergeWith", lang)}</SelectItem>
           {others.map((person) => (
-            <option key={person.id} value={person.id}>{person.displayName}</option>
+            <SelectItem key={person.id} id={person.id} textValue={person.displayName}>{person.displayName}</SelectItem>
           ))}
-        </select>
+        </Select>
         <button
           type="button"
           className="dossier-mini-button dossier-mini-button--strong"

@@ -169,7 +169,6 @@
   min-width: 0; padding: 7px 10px; border: 1px solid var(--line2); border-radius: var(--radius-sm);
   background: var(--surface2); color: var(--ink); font: 400 14px/20px var(--font);
 }
-.dossier-select { padding-block: 6px; }
 .dossier-mini-button {
   flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 10px;
   border: 1px solid var(--line2); border-radius: 999px; background: var(--control);
@@ -189,7 +188,7 @@
 .dossier-editor-actions { display: flex; gap: 8px; }
 .dossier-inline-row { display: flex; align-items: center; gap: 8px; }
 .dossier-inline-row .dossier-card-value { flex: 1; min-width: 0; }
-.dossier-inline-row .dossier-input { flex: 1; }
+.dossier-inline-row .dossier-input, .dossier-merge-pick { flex: 1; }
 
 /* Person tokens in note bodies, transcripts, and chat messages. */
 .person-token, .person-token-text {

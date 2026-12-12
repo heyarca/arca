@@ -5,6 +5,7 @@ import { SEASONAL_KEY } from "../data/season";
 import { CHARACTER_NAME_KEY, cleanName } from "../design/characterPrefs";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { selectTrigger } from "./select";
 
 const labels = catalogs.en;
 
@@ -39,7 +40,7 @@ describe("My Arca sheet", () => {
     expect((toggle as HTMLInputElement).checked).toBe(true);
     fireEvent.click(toggle);
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(false);
-    expect(sheet.getByRole("combobox", { name: "Season" }).hasAttribute("disabled")).toBe(true);
+    expect(selectTrigger("Season", sheet).disabled).toBe(true);
     fireEvent.click(toggle);
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(true);
   });

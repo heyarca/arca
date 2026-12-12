@@ -10,6 +10,7 @@ import { useSignIn } from "../data/useSignIn";
 import type { DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData, briefingApi, briefingSettingsBase, briefingState } from "./fixtures";
+import { pickOption, selectTrigger } from "./select";
 
 const labels = catalogs.en;
 
@@ -65,6 +66,23 @@ describe("briefing settings section", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.briefingSave }));
     await vi.waitFor(() => expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(7,
       expect.objectContaining({ morningTime: "07:30" })));
+  });
+
+  it("saves the picked briefing language and the kind of a new source", async () => {
+    const { api, data } = briefingData();
+    openBriefings(data);
+    await screen.findByRole("switch", { name: labels.briefingEnable });
+    pickOption(labels.briefingLanguage, labels.languageKorean);
+    expect(selectTrigger(labels.briefingLanguage).textContent).toBe(labels.languageKorean);
+    fireEvent.change(screen.getByLabelText(labels.briefingSourceLabel), { target: { value: "Weekly digest" } });
+    fireEvent.change(screen.getByLabelText(labels.briefingSourceUrl), { target: { value: "https://example.com/feed.xml" } });
+    pickOption(labels.briefingSourceKind, labels.briefingSourceFeed);
+    fireEvent.click(screen.getByRole("button", { name: labels.briefingSourceAdd }));
+    expect(selectTrigger(labels.briefingSourceKind).textContent).toBe(labels.briefingSourcePage);
+    fireEvent.click(screen.getByRole("button", { name: labels.briefingSave }));
+    await vi.waitFor(() => expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(7, expect.objectContaining({
+      language: "ko", sources: [expect.objectContaining({ id: "src-1" }), expect.objectContaining({ label: "Weekly digest", url: "https://example.com/feed.xml", kind: "feed" })],
+    })));
   });
 
   it("requires the processing consent before briefings can be enabled", async () => {

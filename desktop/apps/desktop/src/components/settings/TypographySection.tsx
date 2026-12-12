@@ -2,6 +2,7 @@ import { useAppearance } from "../../design/appearance";
 import { CODE_SIZES, DEFAULT_TYPOGRAPHY, ZOOMS, type Typography } from "../../design/typography";
 import type { StringKey } from "../../strings/catalog";
 import { useLanguage } from "../../strings/language";
+import { Select, SelectItem } from "../Select";
 import "../../styles/settings-admin.css";
 
 const CODE_FAMILIES: { id: Typography["codeFamily"]; label: StringKey }[] = [
@@ -14,9 +15,9 @@ export function TypographySection() {
   const { typography, setTypography } = useAppearance();
   const set = (patch: Partial<Typography>) => setTypography({ ...typography, ...patch });
   const select = <K extends keyof Typography>(label: StringKey, key: K, options: { value: Typography[K]; text: string }[], parse: (raw: string) => Typography[K]) =>
-    <label className="sa-row"><span>{t(label)}</span>
-      <select aria-label={t(label)} value={String(typography[key])} onChange={event => set({ [key]: parse(event.currentTarget.value) } as Partial<Typography>)}>
-        {options.map(o => <option key={String(o.value)} value={String(o.value)}>{o.text}</option>)}</select></label>;
+    <div className="sa-row"><span>{t(label)}</span>
+      <Select aria-label={t(label)} selectedKey={String(typography[key])} onSelectionChange={next => set({ [key]: parse(String(next)) } as Partial<Typography>)}>
+        {options.map(o => <SelectItem key={String(o.value)} id={String(o.value)}>{o.text}</SelectItem>)}</Select></div>;
   return <section className="sa-section" aria-label={t("saText")}>
     <h3>{t("saText")}</h3>
     {select("saInterfaceSize", "zoom", ZOOMS.map(z => ({ value: z, text: `${z}%` })), Number)}
