@@ -15,6 +15,7 @@ import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
 import { Icon } from "../components/Icon";
+import { Select, SelectItem } from "../components/Select";
 import { recordingDays } from "../data/recordingDays";
 import { duration } from "../strings/format";
 import { SpeakerLabel, useSpeakerControls } from "../components/MeetingSpeakers";
@@ -158,8 +159,10 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   gatewayRevision: number;
 }) {
   const { t } = useLanguage();
-  const selectId = useId(), confirmId = useId(), privacyId = useId();
-  const select = useRef<HTMLSelectElement>(null);
+  const confirmId = useId(), privacyId = useId();
+  // The Select's root; its trigger is the button inside.
+  const select = useRef<HTMLDivElement>(null);
+  const focusSelect = () => select.current?.querySelector("button")?.focus();
   const confirmation = useRef<HTMLDivElement>(null);
   const restoreSelectFocus = useRef(false);
   const [revision, setRevision] = useState(0);
@@ -202,8 +205,8 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   useEffect(() => {
     if (pending || selectDisabled || !restoreSelectFocus.current) return;
     restoreSelectFocus.current = false;
-    const input = select.current;
-    if (input && input.ownerDocument.activeElement === input.ownerDocument.body) input.focus();
+    const root = select.current;
+    if (root && root.ownerDocument.activeElement === root.ownerDocument.body) focusSelect();
   }, [pending, selectDisabled]);
   const exact = selected && options.find(o => meetingModelId(o.choice) === meetingModelId(selected));
   const needsPermission = !!(exact && exact.choice.allowMetered && selected?.allowMetered !== true);
@@ -223,22 +226,20 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   }
 
   return <div className="meeting-model-setting">
-    <label htmlFor={selectId}>{t("meetingModel")}</label>
-    <select ref={select} id={selectId} disabled={selectDisabled}
-      value={selected === undefined ? "loading" : !selected ? "" : matchesSavedRoute ? meetingModelId(selected) : "saved"}
-      onChange={e => {
-        const value = e.currentTarget.value;
-        const option = options.find(o => meetingModelId(o.choice) === value);
+    <Select ref={select} label={t("meetingModel")} isDisabled={selectDisabled}
+      selectedKey={selected === undefined ? "loading" : !selected ? "" : matchesSavedRoute ? meetingModelId(selected) : "saved"}
+      onSelectionChange={key => {
+        const option = options.find(o => meetingModelId(o.choice) === key);
         if (option?.choice.allowMetered) { setFailed(false); setPending(option); }
         else if (option) void submit(option.choice);
       }}>
-      {selected === undefined && <option value="loading">{t(settings.error ? "meetingLoadError" : "loading")}</option>}
-      <option value="" disabled={!!selected}>{t("meetingModelDefault")}</option>
-      {selected && !matchesSavedRoute && <option value="saved" disabled>
+      {selected === undefined ? <SelectItem id="loading">{t(settings.error ? "meetingLoadError" : "loading")}</SelectItem> : null}
+      <SelectItem id="" isDisabled={!!selected}>{t("meetingModelDefault")}</SelectItem>
+      {selected && !matchesSavedRoute ? <SelectItem id="saved" isDisabled>
         {`${exact?.name ?? `${selected.provider}: ${selected.model}`} (${t("aiAttention")})`}
-      </option>}
-      {options.map(o => <option key={meetingModelId(o.choice)} value={meetingModelId(o.choice)}>{optionLabel(o)}</option>)}
-    </select>
+      </SelectItem> : null}
+      {options.map(o => <SelectItem key={meetingModelId(o.choice)} id={meetingModelId(o.choice)} textValue={optionLabel(o)}>{optionLabel(o)}</SelectItem>)}
+    </Select>
     {selected && <div><button className="button" type="button" disabled={busy} onClick={() => void submit(null)}>
       {t(selected.allowMetered ? "meetingModelRevoke" : "meetingModelReset")}
     </button></div>}
@@ -248,7 +249,7 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
       <span id={privacyId}>{t("meetingModelConfirmPrivacy")}</span>
       {catalog.value && !pendingAvailable && <span role="status">{t("meetingModelUnavailable")}</span>}
       <div className="meeting-model-confirm-actions">
-        <button className="button" type="button" onClick={() => { setPending(undefined); select.current?.focus(); }}>{t("cancel")}</button>
+        <button className="button" type="button" onClick={() => { setPending(undefined); focusSelect(); }}>{t("cancel")}</button>
         <button className="button" type="button" disabled={busy || !pendingAvailable} onClick={() => {
           if (pendingAvailable) void submit(pending.choice);
         }}>{t("meetingModelAllowMetered")}</button>
