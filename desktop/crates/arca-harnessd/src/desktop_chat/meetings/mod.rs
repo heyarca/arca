@@ -588,8 +588,12 @@ fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()>
     }
     Ok(())
 }
-async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Preferences>> {
-    Ok(Json(s.prefs()?))
+/// The saved preferences, plus whether meeting audio is sent to a cloud
+/// transcription service (read-only; the key itself is never returned).
+async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
+    let mut view = json!(s.prefs()?);
+    view["cloudTranscription"] = json!(inference::cloud_transcription());
+    Ok(Json(view))
 }
 /// A write merges into the saved settings, so a caller updating one switch
 /// never resets the other (the automatic-notes toggle and audio retention

@@ -261,6 +261,8 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
+  const readCloud = useCallback(async () => (await api.cloudTranscription?.()) ?? false, [api]);
+  const cloud = useRead(readCloud, false).value;
   const [gatewayRevision, setGatewayRevision] = useState(0);
   const [updated, setUpdated] = useState<boolean>();
   const [busy, setBusy] = useState(false);
@@ -291,7 +293,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
       {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
       {api.share && <SharePreferences api={api.share} />}
 
-      <small>{t("meetingPrivacy")}</small>
+      {cloud !== undefined && <small>{t(cloud ? "meetingPrivacyCloud" : "meetingPrivacy")}</small>}
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>
   );

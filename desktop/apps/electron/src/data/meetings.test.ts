@@ -191,3 +191,11 @@ it("reads and saves the meeting notes gateway through the daemon route", async (
   expect(request.mock.calls[1]![1]!.method).toBe("POST");
   expect(JSON.parse(String(request.mock.calls[1]![1]!.body))).toEqual({ origin: "http://studio.local:8787", token: "fixture-token" });
 });
+
+it("reads whether meeting audio goes to cloud transcription from the settings", async () => {
+  const fetch = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () =>
+    Response.json({ disabled: false, audioRetentionDays: 0, cloudTranscription: true }));
+  const api = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch }));
+  await expect(api.cloudTranscription!()).resolves.toBe(true);
+  expect(new URL(String(fetch.mock.calls[0]![0])).pathname).toBe("/p/v3/meetings/settings");
+});

@@ -158,6 +158,8 @@ export interface LocalMeetings {
   deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
+  /** True when meeting audio is sent to ElevenLabs for transcription instead of staying on this Mac. */
+  cloudTranscription?(): Promise<boolean>;
   /** Recording audio on disk for the active profile and what the saved policy can reclaim. */
   audioStorage?(): Promise<RecordingAudioStorage>;
   /** Applies the saved retention rule once, now. Never touches transcripts or notes. */
