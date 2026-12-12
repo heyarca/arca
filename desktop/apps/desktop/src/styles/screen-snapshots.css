@@ -5,7 +5,7 @@
   font: 600 14px/20px var(--font);
 }
 .snapshot-section label { font-weight: 600; }
-.snapshot-section textarea, .snapshot-insights select {
+.snapshot-section textarea {
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -14,7 +14,7 @@
   font: inherit;
 }
 .snapshot-section textarea { width: 100%; box-sizing: border-box; resize: vertical; }
-.snapshot-section textarea:focus-visible, .snapshot-insights select:focus-visible { outline: 2px solid var(--agent); }
+.snapshot-section textarea:focus-visible { outline: 2px solid var(--agent); }
 .snapshot-actions, .snapshot-insights-heading { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .snapshot-insights { margin-top: 16px; }
 .snapshot-insights-heading { justify-content: space-between; margin-bottom: 8px; }

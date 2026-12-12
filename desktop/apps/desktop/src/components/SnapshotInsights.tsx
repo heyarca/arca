@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SnapshotData, SnapshotDay } from "../data/snapshots";
 import { useLanguage } from "../strings/language";
+import { Select, SelectItem } from "./Select";
 import "../styles/screen-snapshots.css";
 
 export function SnapshotInsights({ api, projectNames }: { api: SnapshotData; projectNames: string[] }) {
@@ -37,9 +38,9 @@ export function SnapshotInsights({ api, projectNames }: { api: SnapshotData; pro
   return <section className="insights-panel snapshot-insights" aria-label={t("snapshots.insights")}>
     <div className="snapshot-insights-heading">
       <h2>{t("snapshots.insights")}</h2>
-      {day && <select aria-label={t("snapshots.day")} value={day.day} onChange={event => setSelected(event.currentTarget.value)}>
-        {days.map(value => <option value={value.day} key={value.day}>{date(value.day)}</option>)}
-      </select>}
+      {day && <Select aria-label={t("snapshots.day")} selectedKey={day.day} onSelectionChange={key => setSelected(String(key))}>
+        {days.map(value => <SelectItem id={value.day} key={value.day}>{date(value.day)}</SelectItem>)}
+      </Select>}
     </div>
     {day ? <>
       <p className="settings-note">{t("snapshots.estimate")}</p>

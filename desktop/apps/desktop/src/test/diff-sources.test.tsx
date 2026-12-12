@@ -4,6 +4,7 @@ import { CheckpointPanel, splitRows } from "../components/CheckpointPanel";
 import type { ReviewSource } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { pickOption } from "./select";
 
 const labels = catalogs.en;
 const thread = { id: "t", title: "Test", createdAt: "", updatedAt: "", messages: [], checkpointTurns: [{ runId: "a", ordinal: 1 }] };
@@ -29,7 +30,7 @@ it("reads Uncommitted, the branch against its base and one commit at a time from
   fireEvent.click(screen.getByRole("button", { name: labels.diffCommits }));
   expect(await screen.findByRole("button", { name: /c1\.ts/ })).toBeTruthy();
   expect(screen.getByText("Subject 1")).toBeTruthy();
-  fireEvent.change(screen.getByRole("combobox", { name: labels.diffCommits }), { target: { value: second } });
+  pickOption(labels.diffCommits, `${second.slice(0, 7)} Older`);
   expect(await screen.findByRole("button", { name: /c2\.ts/ })).toBeTruthy();
   expect(reviewDiff).toHaveBeenLastCalledWith("t", { kind: "commit", sha: second });
   expect(branchCommits).toHaveBeenCalledTimes(1);

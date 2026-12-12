@@ -2,10 +2,10 @@
 .checkpoint-panel > .checkpoint-body { flex: 1; }
 .checkpoint-panel .md-panel-head button { margin-inline-start: auto; }
 .checkpoint-controls, .checkpoint-file header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-.checkpoint-controls button, .checkpoint-controls select { font: inherit; font-size: 13px; border: 1px solid var(--line); color: var(--ink); background: var(--surface); padding: 4px 9px; border-radius: 6px; }
+.checkpoint-controls button:not(.select-trigger) { font: inherit; font-size: 13px; border: 1px solid var(--line); color: var(--ink); background: var(--surface); padding: 4px 9px; border-radius: 6px; }
 .checkpoint-controls [aria-pressed=true] { border-color: #e8572a; }
 .checkpoint-controls { flex-wrap: wrap; }
-.checkpoint-controls select { margin-inline-start: auto; max-width: 40%; }
+.checkpoint-pick { margin-inline-start: auto; max-width: 40%; }
 .checkpoint-source-title { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .checkpoint-body { overflow: auto; min-height: 0; }
 .checkpoint-tree { padding: 10px 14px; border-bottom: 1px solid var(--line); }

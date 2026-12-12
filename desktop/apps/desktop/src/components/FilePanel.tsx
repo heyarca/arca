@@ -3,6 +3,7 @@ import type { DesktopData, WorkspaceFile } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import { MarkdownPanel } from "./MarkdownPanel";
+import { Select, SelectItem } from "./Select";
 import "../styles/markdown-panel.css";
 
 type Hljs = typeof import("highlight.js").default;
@@ -109,10 +110,11 @@ function FileView({ data, path, line, threadId, onClose }: { data: DesktopData; 
         {data.openFileInEditor && editors.length > 0 && <span className="file-open">
           <button type="button" className="changed-action" disabled={!file || file === "error"} onClick={() => open(chosen)}>
             {t("fileOpenIn").replace("{editor}", editorName(chosen, t("fileDefaultApp")))}</button>
-          {editors.length > 1 && <select aria-label={t("fileEditor")} value={chosen} onChange={e => {
-            setEditor(e.target.value);
-            try { localStorage.setItem(EDITOR_KEY, e.target.value); } catch { /* this session only */ }
-          }}>{editors.map(id => <option key={id} value={id}>{editorName(id, t("fileDefaultApp"))}</option>)}</select>}
+          {editors.length > 1 && <Select size="sm" aria-label={t("fileEditor")} selectedKey={chosen} onSelectionChange={key => {
+            const id = String(key);
+            setEditor(id);
+            try { localStorage.setItem(EDITOR_KEY, id); } catch { /* this session only */ }
+          }}>{editors.map(id => <SelectItem key={id} id={id}>{editorName(id, t("fileDefaultApp"))}</SelectItem>)}</Select>}
         </span>}
         <button type="button" className="icon-button subtle" aria-label={t("mdClose")} title={t("mdClose")} onClick={onClose}><Icon name="close" /></button>
       </span>
