@@ -361,18 +361,6 @@ pub(super) async fn compute(s: &App) -> Result<Value> {
     Ok(value)
 }
 
-/// The thread's projection once its new worktree is bound (checked every 250 ms, at most 30 s).
-pub(super) async fn bound_worktree(s: &App, id: &str, mut projection: Value) -> Result<Value> {
-    for _ in 0..120 {
-        if projection["thread"]["worktreePath"].is_string() {
-            return Ok(projection);
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        projection = s.detail(id).await?;
-    }
-    Err(Failure("the new worktree was not ready in time"))
-}
-
 /// Whether an active thread works in this project's own folder (not a worktree of it) and the
 /// folder can take a worktree.
 pub(super) async fn folder_busy(s: &App, project: &str) -> bool {
