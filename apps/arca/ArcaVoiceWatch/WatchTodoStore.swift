@@ -59,7 +59,7 @@ struct TodoListView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.circle")
                         .font(.title3)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.accentColor)
                     Text(L("할 일이 없어요", "Nothing to do"))
                         .font(.footnote.weight(.semibold))
                     Text(L("아이폰 Arca에 할 일이 생기면 여기에 보여요.", "To-dos from Arca on your iPhone show up here."))
@@ -70,9 +70,6 @@ struct TodoListView: View {
                 .padding()
             } else {
                 List {
-                    Text(L("할 일", "To-do"))
-                        .font(.system(.headline, design: .rounded, weight: .bold))
-                        .listRowBackground(Color.clear)
                     ForEach(store.open) { item in
                         Button {
                             withAnimation(.snappy) { store.complete(item.id) }
@@ -80,16 +77,16 @@ struct TodoListView: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "circle")
                                     .font(.system(size: 14))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(Color.accentColor)
                                     .padding(.top, 2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
-                                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                                        .font(.watchBrand(15, relativeTo: .footnote))
                                         .lineLimit(3)
                                     if let due = item.due {
                                         Text(due, style: .relative)
                                             .font(.caption)
-                                            .foregroundStyle(due < .now ? .orange : .secondary)
+                                            .foregroundStyle(due < .now ? Color.accentColor : .secondary)
                                     }
                                 }
                             }
@@ -99,8 +96,7 @@ struct TodoListView: View {
                 }
             }
         }
-        // No navigation title on a paged screen: watchOS puts it top-right,
-        // straight over the page dots.
+        .navigationTitle(L("오늘 할 일", "Today"))
         .onAppear { WatchSync.shared.requestTodos() }
     }
 }

@@ -2,25 +2,46 @@ import SwiftUI
 
 @main
 struct ArcaVoiceWatchApp: App {
+    @State private var path: [WatchPage] = []
+
     init() {
         WatchSync.shared.activate()
         WatchSync.shared.loadLatestVitals()
     }
 
-    /// Launch with `-ArcaStartPage 2` to open on a specific page (simulator screenshots).
-    @State private var page = UserDefaults.standard.integer(forKey: "ArcaStartPage")
-
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                TabView(selection: $page) {
-                    FaceRecordView().tag(0)
-                    TodoListView().tag(1)
-                    SummaryListView().tag(2)
-                    DeepMeasureView().tag(3)
-                }
-                .tabViewStyle(.verticalPage)
+            NavigationStack(path: $path) {
+                FaceRecordView()
+                    .navigationDestination(for: WatchPage.self) { page in
+                        switch page {
+                        case .recent: SummaryListView()
+                        case .today: TodoListView()
+                        case .settings: WatchSettingsView()
+                        }
+                    }
+            }
+            .tint(.accentColor)
+            .task { WatchRecorder.shared.refreshStatus() }
+            .onOpenURL { url in
+                guard url.scheme == "arca-watch", url.host == "record" else { return }
+                path.removeAll()
             }
         }
+    }
+}
+
+enum WatchPage: Hashable {
+    case recent, today, settings
+}
+
+extension Color {
+    static var petOrnamentInk: Color { .accentColor }
+}
+
+extension Font {
+    static func watchBrand(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+        .custom(WatchLanguage.isKorean ? "Pretendard-SemiBold" : "Satoshi-Medium",
+                size: size, relativeTo: style)
     }
 }

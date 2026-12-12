@@ -22,9 +22,6 @@ struct SummaryListView: View {
                 .padding()
             } else {
                 List {
-                    Text(L("요약", "Summaries"))
-                        .font(.system(.headline, design: .rounded, weight: .bold))
-                        .listRowBackground(Color.clear)
                     if inFlight {
                         HStack(spacing: 8) {
                             ProgressView()
@@ -39,7 +36,7 @@ struct SummaryListView: View {
                         NavigationLink(value: item.id) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title)
-                                    .font(.system(.footnote, design: .rounded, weight: .semibold))
+                                    .font(.watchBrand(15, relativeTo: .footnote))
                                     .lineLimit(2)
                                 Text(item.receivedAt, style: .relative)
                                     .font(.caption)
@@ -55,6 +52,7 @@ struct SummaryListView: View {
                 }
             }
         }
+        .navigationTitle(L("최근 녹음", "Recent recordings"))
         .onAppear { store.markRead() }
     }
 }
@@ -82,7 +80,7 @@ struct SummaryDetailView: View {
                             Image(systemName: "circle")
                                 .font(.system(size: 8))
                                 .padding(.top, 4)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.accentColor)
                             Text(action)
                                 .font(.footnote)
                         }
