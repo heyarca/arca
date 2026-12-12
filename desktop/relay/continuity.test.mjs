@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -82,6 +82,8 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   createInterface({ input: daemon.stderr }).on("line", line => {
     if (line === "Arca memory: extraction skipped (this engine cannot run memory jobs with all tools disabled)") {
       skippedExtractions++;
+    } else if (/Arca chat stream interrupted|Unexpected fixture RPC/.test(line)) {
+      t.diagnostic(line);
     }
   });
   daemon.stdin.end(bearer);
@@ -176,7 +178,9 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.deepEqual(desktopAlerts, [], "Talk must not emit desktop notifications");
   let phone = await connect();
   const list = await phone.read(phone.send("list", { details: true }), "threads");
-  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat", projectId: "project-private", projectTitle: "Fixture project", updatedAt: "2026-12-01T10:00:00.000Z" }]);
+  assert.deepEqual(list.threads, [{ id: thread, title: "Project chat", projectId: "project-private",
+    projectTitle: "Fixture project", updatedAt: "2026-12-01T10:00:00.000Z", status: null, tier: 3,
+    pinned: false, main: false, provider: "fixture", model: "fixture" }]);
   // The iPhone opens a fresh socket when the selection changes from the list to a thread.
   const leftList = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   phone.ws.close(1000);
@@ -203,6 +207,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   };
   let start = meter.length;
   id = phone.send("send", { thread, text: "Connected turn", details: true });
+  await phone.read(id, "accepted");
   assert.equal((await phone.read(id, "reply")).text, "A");
   assert.equal((await phone.read(id, "reply")).text, final);
   await phone.read(id, "done");
@@ -210,10 +215,11 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   await finish(id, 1);
   const live = report("connected turn (60 engine revisions)", start);
   assert.deepEqual(live.filter(p => p.startsWith("/frame/mac/")).sort(),
-    ["/frame/mac/done", "/frame/mac/event", "/frame/mac/reply", "/frame/mac/reply", "/frame/mac/snapshot"]);
+    ["/frame/mac/accepted", "/frame/mac/done", "/frame/mac/event", "/frame/mac/reply", "/frame/mac/reply", "/frame/mac/snapshot"]);
 
   start = meter.length;
   id = phone.send("send", { thread, text: "Disconnect this turn" });
+  await phone.read(id, "accepted");
   assert.equal((await phone.read(id, "reply")).text, "A");
   const closed = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   await object.fetch("http://test/test/cut");
@@ -235,6 +241,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
 
   start = meter.length;
   id = phone.send("send", { thread, text: "Disconnect until reopened" });
+  await phone.read(id, "accepted");
   assert.equal((await phone.read(id, "reply")).text, "A");
   const lost = once(phone.ws, "close", { signal: AbortSignal.timeout(5000) });
   await object.fetch("http://test/test/cut");
@@ -261,6 +268,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.ok(desktopAlerts.every(a => a.kind === "finished" && a.thread === thread));
 
   const active = phone.send("send", { thread, text: "Disconnect only after follow-ups" });
+  await phone.read(active, "accepted");
   assert.equal((await phone.read(active, "reply")).text, "A");
   const path = "/v3/chat/threads/" + thread;
   const followUp = async (text, dispatchMode) => {
@@ -293,7 +301,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   assert.equal(after.messages.filter(m => m.id === "answer-" + steer || m.id === "answer-" + cancel).length, 0);
   assert.equal(after.activeRunId, null);
 
-// Use the enhanced iOS wire format on an already open thread, including side requests
+  // Use the enhanced iOS wire format on an already open thread, including side requests
   // that must not cancel the subscription while a question is pending.
   await until("queue completion notifications", async () => (await jobs()).length === pushes.length);
   const watch = phone.send("open", { thread, details: true });
@@ -314,6 +322,15 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   const opened = phone.send("open", { thread, details: true });
   assert.deepEqual((await phone.read(opened, "snapshot")).pendingQuestions, [question]);
   await phone.read(phone.send("answer", { thread, ...answer }), "answered");
+  // Desktop starts wait for explicit approval. The older phone send below still auto-declines.
+  for (const kind of ["command", "file-change"]) {
+    const requestId = messageId + "-" + kind;
+    await until("desktop " + kind + " approval", () => desktopAlerts.some(event =>
+      event.kind === "approval" && event.thread === thread && event.id === requestId));
+    const { pendingApprovals } = await local(path);
+    assert.deepEqual(pendingApprovals.map(card => [card.requestId, card.kind]), [[requestId, kind]]);
+    await local(path + "/approvals/" + requestId, { decision: "decline" });
+  }
   assert.match(await reply, /event: done/);
   await phone.read(phone.send("answer", { thread, ...answer }), "error");
   assert.deepEqual((await local(path)).pendingQuestions, []);
@@ -325,6 +342,7 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   const beforePushes = pushes.length;
   start = meter.length;
   const phoneTurn = phone.send("send", { thread, text: "Ask a question", details: true });
+  await phone.read(phoneTurn, "accepted");
   const card = (await phone.read(phoneTurn, "questions")).pendingQuestions[0];
   await phone.read(phone.send("answer", { thread, question: card.requestId, answers: answer.answers }), "answered");
   await until("phone-initiated question run completes", async () => (await local(path)).messages.some(m => m.id === "answer-" + phoneTurn && m.markdown === final));
@@ -367,5 +385,8 @@ test("real desktop daemon continues a project chat across a lost Mac connection"
   });
   assert.equal(deniedUpgrade.status, 403);
   report("revoke", start);
+  const rpcCalls = readFileSync(join(profile, "engine/rpc-calls.jsonl"), "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(rpcCalls.filter(call => call.tag === "orchestration.forceStopThread"), [],
+    "relay disconnects and ordinary queue operations must not force-stop engine runs");
   t.diagnostic("Desktop queue, edit, cancel and steer preserved the phone snapshot and active reply stream.");
 });

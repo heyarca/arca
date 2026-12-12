@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -8,7 +9,6 @@ use futures_util::StreamExt;
 use futures_util::stream::SplitSink;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -33,7 +33,7 @@ type WsSink = SplitSink<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     Message,
 >;
-type SharedSink = Arc<Mutex<WsSink>>;
+type PendingRequests = Arc<Mutex<HashMap<String, mpsc::Sender<ServerEvent>>>>;
 
 pub const ORCHESTRATION_WS_PATH: &str = "/ws";
 pub const ORCHESTRATION_PROTOCOL_QUERY_PARAM: &str = "orchestrationProtocol";
@@ -71,7 +71,31 @@ pub(crate) enum ServerEvent {
 struct ConnectionShared {
     commands: mpsc::Sender<ConnectionCommand>,
     next_request_id: AtomicU64,
-    pending: Mutex<HashMap<String, mpsc::Sender<ServerEvent>>>,
+    pending: PendingRequests,
+}
+
+#[derive(Debug)]
+pub(crate) struct RequestEvents {
+    pub(crate) request_id: String,
+    pending: PendingRequests,
+    receiver: mpsc::Receiver<ServerEvent>,
+}
+
+impl RequestEvents {
+    pub(crate) async fn recv(&mut self) -> Option<ServerEvent> {
+        self.receiver.recv().await
+    }
+}
+
+impl Drop for RequestEvents {
+    fn drop(&mut self) {
+        // Close before removing so the connection cannot register this request after the drop.
+        self.receiver.close();
+        self.pending
+            .lock()
+            .expect("pending request lock")
+            .remove(&self.request_id);
+    }
 }
 
 /// A client for the pinned T3 Orchestrator V2 Effect RPC WebSocket
@@ -174,7 +198,7 @@ impl T3Client {
         let shared = Arc::new(ConnectionShared {
             commands: commands_tx,
             next_request_id: AtomicU64::new(1),
-            pending: Mutex::new(HashMap::new()),
+            pending: PendingRequests::default(),
         });
         tokio::spawn(run_connection(websocket, shared.clone(), commands_rx));
         Ok(Self { shared })
@@ -204,7 +228,7 @@ impl T3Client {
         &self,
         tag: &str,
         payload: &impl Serialize,
-    ) -> Result<(String, mpsc::Receiver<ServerEvent>), T3Error> {
+    ) -> Result<RequestEvents, T3Error> {
         let request_id = self.next_request_id();
         let frame = ClientFrame::Request {
             id: request_id.clone(),
@@ -227,7 +251,11 @@ impl T3Client {
             })
             .await
             .map_err(|_| T3Error::Closed("the connection task is not running".to_string()))?;
-        Ok((request_id, events_rx))
+        Ok(RequestEvents {
+            request_id,
+            pending: self.shared.pending.clone(),
+            receiver: events_rx,
+        })
     }
 
     /// Sends the dispatch RPC and waits for its receipt sequence
@@ -237,7 +265,7 @@ impl T3Client {
         &self,
         command: DispatchCommand,
     ) -> Result<CommandReceipt, T3Error> {
-        let (_request_id, mut events) = self
+        let mut events = self
             .send_request(DISPATCH_COMMAND_RPC_TAG, &command)
             .await?;
         match events.recv().await {
@@ -255,7 +283,7 @@ impl T3Client {
 
     /// Unary calls used by the desktop daemon. RPC tags and payloads remain server-side.
     pub async fn unary(&self, tag: &str, payload: &Value) -> Result<Value, T3Error> {
-        let (_, mut events) = self.send_request(tag, payload).await?;
+        let mut events = self.send_request(tag, payload).await?;
         match events.recv().await {
             Some(ServerEvent::Exit(exit)) => Ok(exit
                 .into_outcome()
@@ -268,10 +296,12 @@ impl T3Client {
 
     /// Reads the initial snapshot of a setup subscription and releases the stream.
     pub async fn first_snapshot(&self, tag: &str, input: &Value) -> Result<Value, T3Error> {
-        let (request_id, mut events) = self.send_request(tag, input).await?;
+        let mut events = self.send_request(tag, input).await?;
         let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv()).await;
-        let frame = serde_json::to_string(&ClientFrame::Interrupt { request_id })
-            .map_err(|_| T3Error::protocol(tag, "invalid interrupt"))?;
+        let frame = serde_json::to_string(&ClientFrame::Interrupt {
+            request_id: events.request_id.clone(),
+        })
+        .map_err(|_| T3Error::protocol(tag, "invalid interrupt"))?;
         let _ = self
             .shared
             .commands
@@ -289,7 +319,7 @@ impl T3Client {
         &self,
         input: LaunchThreadInput,
     ) -> Result<LaunchThreadResult, T3Error> {
-        let (_request_id, mut events) = self.send_request(LAUNCH_THREAD_RPC_TAG, &input).await?;
+        let mut events = self.send_request(LAUNCH_THREAD_RPC_TAG, &input).await?;
         match events.recv().await {
             Some(ServerEvent::Value(_)) => Err(T3Error::protocol(
                 LAUNCH_THREAD_RPC_TAG,
@@ -320,10 +350,9 @@ impl T3Client {
         tag: &str,
         payload: &Value,
     ) -> Result<crate::stream::RpcStream, T3Error> {
-        let (request_id, events) = self.send_request(tag, payload).await?;
+        let events = self.send_request(tag, payload).await?;
         Ok(crate::stream::RpcStream::new(
             self.shared.commands.clone(),
-            request_id,
             events,
         ))
     }
@@ -342,10 +371,9 @@ impl T3Client {
             after_sequence,
             request_completion_marker,
         };
-        let (request_id, events) = self.send_request(SUBSCRIBE_THREAD_RPC_TAG, &input).await?;
+        let events = self.send_request(SUBSCRIBE_THREAD_RPC_TAG, &input).await?;
         Ok(ThreadStream::new(
             self.shared.commands.clone(),
-            request_id,
             thread_id,
             after_sequence,
             request_completion_marker,
@@ -376,26 +404,29 @@ async fn run_connection(
     shared: Arc<ConnectionShared>,
     mut commands: mpsc::Receiver<ConnectionCommand>,
 ) {
-    let (sink, source) = websocket.split();
-    let sink: SharedSink = Arc::new(Mutex::new(sink));
-    let mut source = source;
+    let (mut sink, mut source) = websocket.split();
     let mut open = true;
     while open {
         tokio::select! {
             command = commands.recv() => match command {
                 None => {
-                    let _ = sink.lock().await.send(Message::Close(None)).await;
+                    let _ = sink.send(Message::Close(None)).await;
                     open = false;
                 }
                 Some(ConnectionCommand::Send(frame)) => {
-                    if sink.lock().await.send(Message::Text(frame.into())).await.is_err() {
+                    if sink.send(Message::Text(frame.into())).await.is_err() {
                         fail_pending(&shared, T3Error::Closed("the socket write failed".to_string())).await;
                         open = false;
                     }
                 }
                 Some(ConnectionCommand::Request { frame, request_id, events }) => {
-                    shared.pending.lock().await.insert(request_id, events);
-                    if sink.lock().await.send(Message::Text(frame.into())).await.is_err() {
+                    {
+                        let mut pending = shared.pending.lock().expect("pending request lock");
+                        if !events.is_closed() {
+                            pending.insert(request_id, events);
+                        }
+                    }
+                    if sink.send(Message::Text(frame.into())).await.is_err() {
                         fail_pending(&shared, T3Error::Closed("the socket write failed".to_string())).await;
                         open = false;
                     }
@@ -411,7 +442,7 @@ async fn run_connection(
                     open = false;
                 }
                 Some(Ok(message)) => {
-                    if handle_socket_message(&shared, &sink, message).await {
+                    if handle_socket_message(&shared, &mut sink, message).await {
                         open = false;
                     }
                 }
@@ -424,7 +455,7 @@ async fn run_connection(
 /// Handles one socket message; returns true when the connection must stop.
 async fn handle_socket_message(
     shared: &Arc<ConnectionShared>,
-    sink: &SharedSink,
+    sink: &mut WsSink,
     message: Message,
 ) -> bool {
     let frame = match message {
@@ -467,28 +498,17 @@ async fn handle_socket_message(
     };
     match frame {
         ServerFrame::Chunk { request_id, values } => {
-            let deliver = forward_values(shared, &request_id, values).await;
+            forward_values(shared, &request_id, values).await;
+            // A dropped request can still have a chunk in flight. Acknowledge it without
+            // failing the unrelated requests that share this socket.
             let ack = serde_json::to_string(&ClientFrame::Ack { request_id }).unwrap_or_default();
-            if sink
-                .lock()
-                .await
-                .send(Message::Text(ack.into()))
-                .await
-                .is_err()
-            {
+            if sink.send(Message::Text(ack.into())).await.is_err() {
                 fail_pending(
                     shared,
                     T3Error::Closed("the socket write failed".to_string()),
                 )
                 .await;
                 return true;
-            }
-            if deliver {
-                fail_pending(
-                    shared,
-                    T3Error::Closed("the subscription receiver was dropped".to_string()),
-                )
-                .await;
             }
             false
         }
@@ -508,33 +528,57 @@ async fn handle_socket_message(
     }
 }
 
-async fn forward_values(
-    shared: &Arc<ConnectionShared>,
-    request_id: &str,
-    values: Vec<Value>,
-) -> bool {
-    let pending = shared.pending.lock().await;
-    let Some(sender) = pending.get(request_id) else {
-        return false;
-    };
-    for value in values {
-        if sender.send(ServerEvent::Value(value)).await.is_err() {
-            return true;
+async fn forward_values(shared: &Arc<ConnectionShared>, request_id: &str, values: Vec<Value>) {
+    let sender = shared
+        .pending
+        .lock()
+        .expect("pending request lock")
+        .get(request_id)
+        .cloned();
+    if let Some(sender) = sender {
+        for value in values {
+            if sender.send(ServerEvent::Value(value)).await.is_err() {
+                break;
+            }
         }
     }
-    false
 }
 
 async fn deliver_terminal(shared: &Arc<ConnectionShared>, request_id: &str, event: ServerEvent) {
-    let mut pending = shared.pending.lock().await;
-    if let Some(sender) = pending.remove(request_id) {
+    let sender = shared
+        .pending
+        .lock()
+        .expect("pending request lock")
+        .remove(request_id);
+    if let Some(sender) = sender {
         let _ = sender.send(event).await;
     }
 }
 
 async fn fail_pending(shared: &Arc<ConnectionShared>, error: T3Error) {
-    let mut pending = shared.pending.lock().await;
-    for (_, sender) in pending.drain() {
+    let pending = std::mem::take(&mut *shared.pending.lock().expect("pending request lock"));
+    for (_, sender) in pending {
         let _ = sender.send(ServerEvent::Failed(error.clone())).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_request_removes_pending_entry_without_a_server_frame() {
+        let pending = PendingRequests::default();
+        let request_id = "1".to_string();
+        let (sender, receiver) = mpsc::channel(1);
+        pending.lock().unwrap().insert(request_id.clone(), sender);
+        let events = RequestEvents {
+            request_id,
+            pending: pending.clone(),
+            receiver,
+        };
+
+        drop(events);
+        assert!(pending.lock().unwrap().is_empty());
     }
 }
