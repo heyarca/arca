@@ -50,6 +50,12 @@ pub(super) fn subscription(p: &Value) -> bool {
     subscription_with_gateway_header(p, headers.as_deref().or(settings.as_deref()))
 }
 
+/// Custom endpoints are not subscriptions for meeting notes, even when general chat
+/// allows a loopback gateway marked subscription-only.
+pub(super) fn meeting_subscription(p: &Value) -> bool {
+    subscription_with_gateway_header(p, None)
+}
+
 /// The Claude agent inherits this environment from its settings file. The harness daemon does
 /// not, so read only this one allow-list header from that file and never print its contents.
 fn read_claude_custom_headers() -> Option<String> {

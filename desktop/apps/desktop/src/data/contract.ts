@@ -319,7 +319,7 @@ export type ChatSelection = {
   captain?: boolean;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
-export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[] };
+export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[]; meetingGateway?: boolean };
 export type ChatUsageWindow = {
   id: string;
   label: string;
@@ -332,6 +332,10 @@ export type ChatProvider = {
   available: boolean;
   authStatus: "authenticated" | "unauthenticated" | "unknown";
   customClaudeServer?: boolean;
+  /** Native catalog verification for tool-free meeting notes through the local gateway. */
+  meetingGateway?: boolean;
+  /** Native subscription eligibility for meeting notes, separate from chat routing. */
+  meetingSubscription?: boolean;
   usageWindows?: ChatUsageWindow[];
   models: ChatModel[];
   driver?: string;

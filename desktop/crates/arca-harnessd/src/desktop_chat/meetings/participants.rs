@@ -1109,7 +1109,9 @@ mod tests {
         let mut m = fixture(&s);
         m.created_at = created_at;
         m.notes = None;
-        process_notes(&s, &mut m).await.unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
         assert_eq!(
             names(&s.get(m.id).unwrap().participants.unwrap()),
             ["Ghost<ghost@calendar.example>", "Kim<kim@a.example>"]
@@ -1126,7 +1128,9 @@ mod tests {
         rename(&s, m.id, ("Kim", Some("kim@a.example")), ("Kim Park", b)).await;
         // Retry writes the notes again from the saved transcript.
         let mut m = s.get(m.id).unwrap();
-        process_notes(&s, &mut m).await.unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
         let rows = s.get(m.id).unwrap().participants.unwrap();
         assert_eq!(names(&rows), ["Kim Park<kim@b.example>"]);
         assert!(rows[0].confirmed);

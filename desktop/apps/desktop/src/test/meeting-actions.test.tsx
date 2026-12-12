@@ -13,7 +13,7 @@ const detail: LocalDetail = {
     notes: { title: "Synthetic release review", tldr: "Review the release.", topics: [], decisions: [], promises: [] },
     durationMs: 2000, transcriptionMs: 1, notesMs: 1, error: null,
   },
-  canResummarize: true, actionRevision: "revision-a", downloaded: 0, total: 0,
+  canResummarize: true, actionRevision: "revision-a", noteModel: null, downloaded: 0, total: 0,
 };
 const common = { list: vi.fn(), detail: vi.fn(), import: vi.fn(), retry: vi.fn(), automatic: vi.fn(), setAutomatic: vi.fn() };
 
@@ -76,6 +76,15 @@ function Summary({ api, value }: { api: LocalMeetings; value: LocalDetail }) {
   return <>{item && <button disabled={item.disabled} onClick={item.onSelect}>{item.label}</button>}{status}</>;
 }
 
+it("warns that an unsuccessful gateway re-summary may already have been billed", async () => {
+  const resummarize = vi.fn<NonNullable<LocalMeetings["resummarize"]>>().mockRejectedValue({
+    message: "Could not generate notes through the selected AI Gateway. Usage may have been billed.",
+  });
+  render(<Summary api={{ ...common, resummarize }} value={{ ...detail, noteModel: { provider: "gateway", model: "gpt", allowMetered: true } }} />);
+  fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarize }));
+  expect((await screen.findByRole("alert")).textContent).toBe(en.meetingActionsGatewayFailed);
+});
+
 it("requires the saved transcript and revision, then sends only the chosen re-summary once", async () => {
   let finish!: (changed: boolean) => void;
   const resummarize = vi.fn<NonNullable<LocalMeetings["resummarize"]>>(() => new Promise((resolve) => { finish = resolve; }));
@@ -86,7 +95,7 @@ it("requires the saved transcript and revision, then sends only the chosen re-su
   rerender(<Summary api={api} value={detail} />);
   fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarize }));
   fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarizing }));
-  expect(resummarize).toHaveBeenCalledExactlyOnceWith(detail.meeting.id, detail.actionRevision);
+  expect(resummarize).toHaveBeenCalledExactlyOnceWith(detail.meeting.id, { expectedRevision: detail.actionRevision, expectedNoteModel: null });
   expect(screen.getByRole("status").textContent).toBe(en.meetingActionsSummarizing);
   await act(async () => finish(true));
   expect(screen.getByRole("status").textContent).toBe(en.meetingActionsSummarized);
@@ -114,8 +123,8 @@ it("allows Ask and a first summary on a failed meeting with a saved transcript",
   expect(ask).not.toHaveBeenCalled();
   expect(resummarize).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: en.closeSheet }));
-  fireEvent.click(screen.getByRole("button", { name: en.meetingActionsSummarize }));
+  fireEvent.click(screen.getByRole("button", { name: en.meetingActionsGenerate }));
   await screen.findByText(en.meetingActionsSummarized);
-  expect(resummarize).toHaveBeenCalledExactlyOnceWith(failed.meeting.id, failed.actionRevision);
+  expect(resummarize).toHaveBeenCalledExactlyOnceWith(failed.meeting.id, { expectedRevision: failed.actionRevision, expectedNoteModel: null });
   expect(api.retry).not.toHaveBeenCalled();
 });

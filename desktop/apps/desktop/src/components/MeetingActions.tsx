@@ -11,14 +11,25 @@ import "../styles/meeting-actions.css";
 const QUESTION_BYTES = 4 * 1024;
 type MarkdownData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink">;
 
-function failureCopy(error: unknown, fallback: StringKey): StringKey {
+export function meetingActionFailureCopy(error: unknown, fallback: StringKey): StringKey {
   // The private daemon exposes fixed messages for recording actions. Never show a raw model error.
   const message = error && typeof error === "object" && "message" in error ? error.message : null;
   switch (message) {
     case "a model task is already running":
+    case "a meeting is processing":
     case "a recording action is already running": return "meetingActionsBusy";
     case "the conversation changed; reopen it before trying again":
-    case "the recording changed; try again with its latest notes": return "meetingActionsChanged";
+    case "the recording changed; try again with its latest notes":
+    case "The recording changed. Reopen it before trying again.": return "meetingActionsChanged";
+    case "The meeting model changed. Review it before trying again.": return "meetingActionsRouteChanged";
+    case "The selected meeting model is not ready. Check its account in Settings and try again.": return "meetingActionsRouteUnavailable";
+    case "The selected meeting model is not ready on the AI Gateway. Check Settings and try again.": return "meetingActionsGatewayRouteUnavailable";
+    case "Could not generate notes through the selected AI Gateway. Usage may have been billed.": return "meetingActionsGatewayFailed";
+    case "The AI Gateway returned notes Arca could not use. Usage may have been billed.": return "meetingActionsGatewayInvalidNotes";
+    case "could not read the AI Gateway setting":
+    case "could not read the AI Gateway token": return "meetingActionsGatewaySetting";
+    case "Transcript saved. Generate notes manually to use the selected model. Usage may be billed.": return "meetingActionsManualOnly";
+    case "Meeting text exceeds the AI Gateway input limit.":
     case "saved transcript or notes exceed the model input limit": return "meetingActionsContextLimit";
     case "this meeting conversation has reached its limit": return "meetingActionsChatLimit";
     default: return fallback;
@@ -102,7 +113,7 @@ function MeetingChatSheet({ api, id, title, data, onClose }: {
       if (latest) setHistory(latest);
       if (!latest?.turns.some((turn) => turn.id === request.id)) {
         setDraft(question);
-        setSendError(failureCopy(error, "meetingActionsChatSendFailed"));
+        setSendError(meetingActionFailureCopy(error, "meetingActionsChatSendFailed"));
       }
     } finally {
       sending.current = false;
@@ -159,19 +170,20 @@ export function useMeetingResummarize({ api, detail }: { api: LocalMeetings; det
   const busy = state?.kind === "busy";
   const revision = detail?.actionRevision;
   const waitingForRefresh = state?.kind === "saved" && state.revision === revision;
-  const available = !!detail && !!revision && detail.canResummarize && hasSavedTranscript(detail.meeting);
+  const noteModel = detail?.noteModel;
+  const available = !!detail && !!revision && noteModel !== undefined && detail.canResummarize && hasSavedTranscript(detail.meeting);
   const item = api.resummarize && detail ? {
-    label: t(busy ? "meetingActionsSummarizing" : "meetingActionsSummarize"),
-    title: t(!available ? "meetingActionsSummarizeUnavailable"
+    label: t(busy ? "meetingActionsSummarizing" : detail.meeting.notes ? "meetingActionsSummarize" : "meetingActionsGenerate"),
+    title: t(!available ? "meetingActionsSummarizeUnavailable" : noteModel?.allowMetered ? "meetingActionsMeteredNotice"
       : detail.meeting.notes ? "meetingActionsSummarizeHelp" : "meetingActionsSummarizeFirstHelp"),
     disabled: !available || busy || waitingForRefresh,
     onSelect: () => {
       if (!available || !api.resummarize || !revision || inFlight.current || waitingForRefresh) return;
       inFlight.current = true;
       setState({ kind: "busy", revision });
-      void api.resummarize(detail.meeting.id, revision).then((changed) => {
+      void api.resummarize(detail.meeting.id, { expectedRevision: revision, expectedNoteModel: noteModel }).then((changed) => {
         setState({ kind: changed ? "saved" : "unchanged", revision });
-      }, (error: unknown) => setState({ kind: "error", copy: failureCopy(error, "meetingActionsSummarizeError") })).finally(() => { inFlight.current = false; });
+      }, (error: unknown) => setState({ kind: "error", copy: meetingActionFailureCopy(error, "meetingActionsSummarizeError") })).finally(() => { inFlight.current = false; });
     },
   } : undefined;
   const status = state?.kind === "error" ? <p className="meeting-actions-status" role="alert">{t(state.copy)}</p>

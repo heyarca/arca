@@ -1,5 +1,8 @@
 use super::*;
-use axum::extract::{DefaultBodyLimit, Query};
+use axum::{
+    Extension,
+    extract::{DefaultBodyLimit, Query},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -13,6 +16,7 @@ mod capture;
 mod corrections;
 mod diagram;
 mod draft;
+mod gateway;
 mod inference;
 mod live;
 mod notes;
@@ -35,17 +39,31 @@ struct Preferences {
     #[serde(default)]
     audio_retention_days: u32,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteModel {
     provider: String,
     model: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    allow_metered: bool,
 }
 const DEFAULT_NOTE_MODEL: &str = "claude-opus-5-5";
+const NOTE_MODEL_CHANGED: &str = "The meeting model changed. Review it before trying again.";
+const NOTE_MODEL_NOT_READY: &str =
+    "The selected meeting model is not ready. Check its account in Settings and try again.";
+const RECORDING_CHANGED: &str = "The recording changed. Reopen it before trying again.";
+const METERED_NOTES_MANUAL: &str =
+    "Transcript saved. Generate notes manually to use the selected model. Usage may be billed.";
+
+// Distinguish an explicitly confirmed default from a legacy request with no model echo.
+fn supplied_note_model<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<NoteModel>>, D::Error> {
+    Option::<NoteModel>::deserialize(d).map(Some)
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Choice {
-    provider: Option<String>,
-    model: Option<String>,
     #[serde(default)]
     timezone: String,
     #[serde(default)]
@@ -121,9 +139,9 @@ struct Meetings {
     model_dir: PathBuf,
     recent: std::sync::RwLock<std::collections::BTreeMap<(i64, Uuid), IndexedMeeting>>,
     unreadable: std::sync::atomic::AtomicBool,
-    worker: Mutex<()>,
+    worker: Arc<Mutex<()>>,
     /// A manual recording action must not dispatch twice while its provider call is in flight.
-    recording_action: Mutex<()>,
+    recording_action: Arc<Mutex<()>>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
@@ -137,7 +155,15 @@ struct Meetings {
     model_call: std::sync::OnceLock<ModelCall>,
     /// Tests replace the capture sources with fixtures.
     capture_recorder: std::sync::OnceLock<capture::RecorderFactory>,
+    /// The optional access token of the configured AI Gateway, keyed by owner.
+    gateway_tokens: Arc<dyn gateway::TokenStore>,
+    #[cfg(test)]
+    gateway_call: std::sync::OnceLock<GatewayCall>,
 }
+#[cfg(test)]
+/// Test fixture for a gateway request: the model, the prompt, and the origin and token it goes to.
+type GatewayCall =
+    Box<dyn Fn(&NoteModel, &str, &str, Option<&str>) -> Result<String> + Send + Sync>;
 type ModelCall = Arc<dyn Fn(String) -> Result<String> + Send + Sync>;
 type MeetingsApp = Arc<Meetings>;
 fn now() -> i64 {
@@ -222,16 +248,16 @@ impl Meetings {
             Ok(None)
         }
     }
-    fn apply_note_model(&self, choice: &mut Choice) -> Result<()> {
-        if choice.model.is_none() {
-            if let Some(model) = self.note_model()? {
-                choice.provider = Some(model.provider);
-                choice.model = Some(model.model);
-            } else {
-                choice.model = Some(DEFAULT_NOTE_MODEL.into());
-            }
+    fn manual_note_model(&self, expected: Option<Option<NoteModel>>) -> Result<Option<NoteModel>> {
+        let saved = self.note_model()?;
+        let matches = match expected {
+            Some(expected) => expected == saved,
+            None => !saved.as_ref().is_some_and(|model| model.allow_metered),
+        };
+        if !matches {
+            return Err(Failure(NOTE_MODEL_CHANGED));
         }
-        Ok(())
+        Ok(saved)
     }
     fn folder(&self, id: Uuid) -> PathBuf {
         self.dir.join(id.to_string())
@@ -272,13 +298,8 @@ impl Meetings {
             ) {
                 return;
             }
-            if let Err(e) = process(&app, &mut meeting).await {
-                meeting.phase = Phase::Failed;
-                meeting.error = Some(e.0.into());
-                if app.save(&meeting).is_err() {
-                    eprintln!("Could not persist meeting failure");
-                }
-            }
+            run_job(&app, &mut meeting, NotesRun::Automatic).await;
+            diagram::ensure(&app, &meeting, false);
             // Tell the shell so it can raise a native alert while Arca is in
             // the background. Only the transition itself speaks; a meeting
             // that was already finished or failed before startup is silent.
@@ -323,6 +344,10 @@ impl Meetings {
         let _ = self.model_call.set(Arc::new(call));
     }
 }
+/// The AI Gateway origin meeting notes use for this profile.
+pub(super) fn gateway_origin(state: &FsPath) -> Result<String> {
+    gateway::origin(&state.join("meetings"))
+}
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     let dir = chat.state.join("meetings");
     fs::create_dir_all(&dir)?;
@@ -338,8 +363,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         model_dir,
         recent: Default::default(),
         unreadable: Default::default(),
-        worker: Mutex::new(()),
-        recording_action: Mutex::new(()),
+        worker: Default::default(),
+        recording_action: Default::default(),
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
@@ -348,6 +373,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         drawing: Default::default(),
         model_call: Default::default(),
         capture_recorder: Default::default(),
+        gateway_tokens: gateway::token_store(),
+        #[cfg(test)]
+        gateway_call: Default::default(),
     });
     if let Err(e) = recording_tools::resume_deletions(&app) {
         eprintln!(
@@ -367,7 +395,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     .insert((m.created_at, m.id), IndexedMeeting::new(&m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
-                    m.error=Some("Notes interrupted. Check the saved AI thread before requesting another run.".into());
+                    m.error = Some(if m.thread.is_some() {
+                        "Notes interrupted. Check the saved AI thread before requesting another run.".into()
+                    } else {
+                        "Notes interrupted. Try again to use the saved transcript.".into()
+                    });
                     app.save(&m)
                         .map_err(|_| Error::Config("could not recover meeting".into()))?;
                 } else {
@@ -404,6 +436,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
+        .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/storage", get(retention::measure))
         .route("/v3/meetings/storage/clean", post(retention::clean))
@@ -413,7 +446,10 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             get(recording_tools::text),
         )
         .route("/v3/meetings/{id}/delete", post(recording_tools::delete))
-        .route("/v3/meetings/{id}/retry", post(retry))
+        .route(
+            "/v3/meetings/{id}/retry",
+            post(retry).layer(DefaultBodyLimit::max(2048)),
+        )
         .route(
             "/v3/meetings/{id}/conversation",
             get(actions::conversation)
@@ -422,7 +458,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route(
             "/v3/meetings/{id}/resummarize",
-            post(actions::resummarize).layer(DefaultBodyLimit::max(512)),
+            post(actions::resummarize).layer(DefaultBodyLimit::max(2048)),
         )
         .route(
             "/v3/meetings/{id}/notes/correct",
@@ -492,13 +528,65 @@ async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteMode
 }
 async fn set_note_model(
     State(s): State<MeetingsApp>,
-    Json(model): Json<NoteModel>,
-) -> Result<Json<NoteModel>> {
-    if model.provider.trim().is_empty() || model.model.trim().is_empty() {
-        return Err(Failure("missing meeting provider or model"));
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(model): Json<Option<NoteModel>>,
+) -> Result<Json<Option<NoteModel>>> {
+    require_local(phone)?;
+    let _action = s
+        .recording_action
+        .try_lock()
+        .map_err(|_| Failure("a recording action is already running"))?;
+    let path = s.dir.join("note-model.json");
+    if let Some(model) = &model {
+        if [&model.provider, &model.model]
+            .into_iter()
+            .any(|value| value.is_empty() || value.len() > 256 || value.trim() != value)
+        {
+            return Err(Failure("invalid meeting provider or model"));
+        }
+        let _turn = s.chat.admit_turn()?;
+        let rpc = s
+            .chat
+            .rpc()
+            .await
+            .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
+        if model.allow_metered {
+            let catalog = super::catalog(&rpc)
+                .await
+                .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
+            if !gateway_model_ready(&catalog, model, &gateway::origin(&s.dir)?) {
+                return Err(Failure(NOTE_MODEL_NOT_READY));
+            }
+        } else {
+            super::choose(&rpc, &notes::subscription_selection(Some(model)))
+                .await
+                .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
+        }
+        write(&path, model)?;
+    } else if let Err(err) = fs::remove_file(path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(err.into());
     }
-    write(&s.dir.join("note-model.json"), &model)?;
     Ok(Json(model))
+}
+fn gateway_model_ready(catalog: &Value, model: &NoteModel, origin: &str) -> bool {
+    catalog["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|provider| {
+            provider["instanceId"] == model.provider
+                && super::turns::meeting_gateway_model(provider, &model.model, origin)
+        })
+}
+fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()> {
+    if phone.is_some() {
+        return Err(Failure(
+            "this recording action is available on this Mac only",
+        ));
+    }
+    Ok(())
 }
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Preferences>> {
     Ok(Json(s.prefs()?))
@@ -612,9 +700,12 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    Ok(Json(
-        json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":promises::heads(&s, &m)?}),
-    ))
+    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":promises::heads(&s, &m)?});
+    // A malformed preference blocks model work, but must not hide the saved transcript.
+    if let Ok(model) = s.note_model() {
+        detail["noteModel"] = json!(model);
+    }
+    Ok(Json(detail))
 }
 async fn import(
     State(s): State<MeetingsApp>,
@@ -632,34 +723,84 @@ async fn import(
     s.enqueue(id, choice)?;
     Ok(Json(id))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Retry {
+    expected_revision: Option<String>,
+    #[serde(default, deserialize_with = "supplied_note_model")]
+    expected_note_model: Option<Option<NoteModel>>,
+    // Compatibility with the previous renderer. Retries keep the stored recording date.
+    #[serde(rename = "date")]
+    _date: Option<String>,
+    #[serde(rename = "timezone")]
+    _timezone: Option<String>,
+}
+
 async fn retry(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
-    Json(choice): Json<Choice>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(input): Json<Retry>,
 ) -> Result<Json<Uuid>> {
-    // The explicit saved-transcript action holds this gate while its model is running.
-    let _action = s
+    require_local(phone)?;
+    // Share the manual action gate with resummarize, then transfer the worker lock
+    // to the task so nothing can change this transcript before the retry starts.
+    let action = s
         .recording_action
-        .try_lock()
+        .clone()
+        .try_lock_owned()
         .map_err(|_| Failure("a recording action is already running"))?;
-    let _guard = s
+    let guard = s
         .worker
-        .try_lock()
+        .clone()
+        .try_lock_owned()
         .map_err(|_| Failure("a meeting is processing"))?;
     let mut m = s.get(id)?;
-    if !matches!(m.phase, Phase::Failed | Phase::TranscriptReady) {
-        return Err(Failure("meeting is already processing"));
+    if m.relay.is_some() || !matches!(m.phase, Phase::Failed | Phase::TranscriptReady) {
+        return Err(Failure("meeting cannot be retried"));
     }
-    m.choice.provider = choice.provider;
-    m.choice.model = choice.model;
+    let confirmed = if let Some(expected) = input.expected_revision {
+        if actions::revision(&m)? != expected {
+            return Err(Failure(RECORDING_CHANGED));
+        }
+        true
+    } else {
+        // Only the old Failed -> Retry flow lacked a revision and model echo.
+        if m.phase != Phase::Failed || input.expected_note_model.is_some() {
+            return Err(Failure(RECORDING_CHANGED));
+        }
+        false
+    };
+    // Reject a missing or stale model echo for metered notes, including legacy retry bodies.
+    let model = s.manual_note_model(input.expected_note_model)?;
+    let retain_action = confirmed
+        && m.notes.is_none()
+        && !m.segments.is_empty()
+        && model.as_ref().is_some_and(|m| m.allow_metered);
     m.phase = if m.notes.is_some() {
         Phase::Saving
-    } else {
+    } else if m.segments.is_empty() {
         Phase::Queued
+    } else {
+        // A restart cannot resume a manual provider run. It recovers Writing as Failed.
+        Phase::Writing
     };
     m.error = None;
+    if retain_action {
+        // A paid retry is stateless; a previously failed chat is not its provenance.
+        m.thread = None;
+        m.provider = None;
+        m.model = None;
+    }
     s.save(&m)?;
-    s.queue(id);
+    let task = s.clone();
+    let action = retain_action.then_some(action);
+    tokio::spawn(async move {
+        let _guard = guard;
+        run_job(&task, &mut m, NotesRun::Retry { model, confirmed }).await;
+        drop(action);
+        diagram::ensure(&task, &m, false);
+    });
     Ok(Json(id))
 }
 /// The stdout line the shell turns into a native meeting alert. The text is
@@ -683,29 +824,61 @@ fn meeting_signal(m: &Meeting) -> Option<String> {
     ))
 }
 
-async fn process(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    process_notes(s, m).await?;
-    diagram::ensure(s, m, false);
-    Ok(())
+enum NotesRun {
+    Automatic,
+    Retry {
+        model: Option<NoteModel>,
+        confirmed: bool,
+    },
 }
-async fn process_notes(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    if m.segments.is_empty() {
+
+async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
+    if let Err(e) = process_notes(s, m, run).await {
+        m.phase = Phase::Failed;
+        m.error = Some(e.0.into());
+        if s.save(m).is_err() {
+            eprintln!("Could not persist meeting failure");
+        }
+    }
+}
+
+async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Result<()> {
+    let saved_transcript = !m.segments.is_empty();
+    if !saved_transcript {
         inference::transcribe(s, m).await?;
     }
     if m.notes.is_none() {
+        let manual_notes = saved_transcript
+            && matches!(
+                &run,
+                NotesRun::Retry {
+                    confirmed: true,
+                    ..
+                }
+            );
         let context = participants::Context::load(s, m).await?;
         context.collect(m, vec![]);
         participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
-        if s.prefs()?.disabled {
+        if !manual_notes && s.prefs()?.disabled {
             notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
+            m.error = None;
             return s.save(m);
         }
-        s.apply_note_model(&mut m.choice)?;
+        let model = match run {
+            NotesRun::Automatic => s.note_model()?,
+            NotesRun::Retry { model, .. } => model,
+        };
+        if !manual_notes && model.as_ref().is_some_and(|m| m.allow_metered) {
+            notes::link_participants(s, m)?;
+            m.phase = Phase::TranscriptReady;
+            m.error = Some(METERED_NOTES_MANUAL.into());
+            return s.save(m);
+        }
         m.phase = Phase::Writing;
         s.save(m)?;
         let started = std::time::Instant::now();
-        notes::generate(s, m, &context).await?;
+        notes::generate(s, m, model.as_ref(), &context).await?;
         m.notes_ms = started.elapsed().as_millis() as u64;
         m.phase = Phase::Saving;
         s.save(m)?;
@@ -759,8 +932,8 @@ mod tests {
             model_dir: path.join("models"),
             recent: Default::default(),
             unreadable: Default::default(),
-            worker: Mutex::new(()),
-            recording_action: Mutex::new(()),
+            worker: Default::default(),
+            recording_action: Default::default(),
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
@@ -769,6 +942,8 @@ mod tests {
             drawing: Default::default(),
             model_call: Default::default(),
             capture_recorder: Default::default(),
+            gateway_tokens: Arc::new(gateway::MemoryTokens::default()),
+            gateway_call: Default::default(),
         })
     }
     pub(super) fn fixture(s: &MeetingsApp) -> Meeting {
@@ -958,37 +1133,381 @@ mod tests {
             },
         )
         .unwrap();
-        process(&s, &mut m).await.unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
         let saved = s.get(m.id).unwrap();
         assert!(saved.phase == Phase::TranscriptReady);
         assert_eq!(saved.segments.len(), 1);
         assert!(s.chat.engine.lock().await.is_none());
     }
+    fn gateway_preference() -> NoteModel {
+        NoteModel {
+            provider: "named-owner-gateway".into(),
+            model: "gpt-6.1-terra".into(),
+            allow_metered: true,
+        }
+    }
+
+    fn save_preference(s: &MeetingsApp, model: &NoteModel) {
+        write(&s.dir.join("note-model.json"), model).unwrap();
+    }
+
+    fn retry_request(m: &Meeting, model: Option<NoteModel>) -> Json<Retry> {
+        Json(Retry {
+            expected_revision: Some(actions::revision(m).unwrap()),
+            expected_note_model: Some(model),
+            _date: None,
+            _timezone: None,
+        })
+    }
+
     #[tokio::test]
-    async fn meeting_model_defaults_to_opus_and_restores_the_selected_account_after_restart() {
+    async fn meeting_model_defaults_to_opus_legacy_pref_confers_no_consent_and_null_resets() {
         let dir = tempdir().unwrap();
-        let app = service(dir.path());
-        let mut default = Choice::default();
-        app.apply_note_model(&mut default).unwrap();
-        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
+        let s = service(dir.path());
+        let default = notes::subscription_selection(s.note_model().unwrap().as_ref());
+        assert_eq!(default.model.as_deref(), Some(DEFAULT_NOTE_MODEL));
         assert!(default.provider.is_none());
-        let _ = set_note_model(
-            State(app),
-            Json(NoteModel {
-                provider: "personal-codex".into(),
-                model: "gpt-6.1-terra".into(),
-            }),
+        assert!(default.subscription_only && default.meeting_notes);
+        assert!(!default.permits_metered());
+
+        let legacy = json!({"provider":"named-owner-gateway","model":"gpt-6.1-terra"});
+        write(&s.dir.join("note-model.json"), &legacy).unwrap();
+        let reopened = service(dir.path());
+        let stored = reopened.manual_note_model(None).unwrap().unwrap();
+        assert!(!stored.allow_metered);
+        assert_eq!(json!(&stored), legacy);
+        let selected = notes::subscription_selection(Some(&stored));
+        assert_eq!(selected.provider.as_deref(), Some("named-owner-gateway"));
+        assert_eq!(selected.model.as_deref(), Some("gpt-6.1-terra"));
+        assert!(!selected.permits_metered());
+
+        let reset = set_note_model(State(reopened.clone()), None, Json(None))
+            .await
+            .unwrap()
+            .0;
+        assert!(reset.is_none());
+        assert!(reopened.note_model().unwrap().is_none());
+        assert!(reopened.chat.engine.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn resumed_transcription_never_runs_saved_metered_notes_automatically() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        save_preference(&s, &gateway_preference());
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Transcribing;
+        // Capture and import inputs still accept recording time, not model authorization.
+        m.choice = serde_json::from_value(json!({"date":"2026-10-01","timezone":"UTC",
+            "provider":"payload-route","model":"gpt-taking-billing","allowMetered":true}))
+        .unwrap();
+        assert_eq!(
+            json!(&m.choice),
+            json!({"date":"2026-10-01","timezone":"UTC"})
+        );
+        s.save(&m).unwrap();
+        let reopened = service(dir.path());
+        assert!(
+            reopened
+                .gateway_call
+                .set(Box::new(|_, _, _, _| panic!(
+                    "automatic job must not run inference"
+                )))
+                .is_ok()
+        );
+        run_job(&reopened, &mut m, NotesRun::Automatic).await;
+        let saved = reopened.get(m.id).unwrap();
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(saved.error.as_deref(), Some(METERED_NOTES_MANUAL));
+        assert_eq!(saved.transcription_ms, 10);
+        assert_eq!(saved.segments.len(), 1);
+
+        // A crash after dispatch begins is recovered as interrupted, never resumed or billed.
+        m.phase = Phase::Writing;
+        m.thread = None;
+        reopened.save(&m).unwrap();
+        let _router = router(reopened.chat.clone()).unwrap();
+        let restored = reopened.get(m.id).unwrap();
+        assert!(restored.phase == Phase::Failed);
+        assert_eq!(
+            restored.error.as_deref(),
+            Some("Notes interrupted. Try again to use the saved transcript.")
+        );
+        assert_eq!(restored.transcription_ms, 10);
+        assert!(reopened.chat.engine.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn retry_requires_the_rendered_recording_and_metered_preference_before_dispatch() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        s.save(&m).unwrap();
+        let revision = actions::revision(&m).unwrap();
+        for body in [
+            json!({"expectedRevision":revision}),
+            json!({"expectedRevision":revision,"expectedNoteModel":null}),
+            json!({"expectedRevision":revision,"expectedNoteModel":{"provider":paid.provider,"model":paid.model}}),
+            json!({"expectedRevision":revision,"expectedNoteModel":{"provider":"different-provider","model":paid.model,"allowMetered":true}}),
+            json!({"expectedRevision":revision,"expectedNoteModel":{"provider":paid.provider,"model":"different-model","allowMetered":true}}),
+        ] {
+            let input = serde_json::from_value(body).unwrap();
+            let error = retry(State(s.clone()), Path(m.id), None, Json(input))
+                .await
+                .unwrap_err();
+            assert_eq!(error.0, NOTE_MODEL_CHANGED);
+        }
+        let mut stale = retry_request(&m, Some(paid)).0;
+        stale.expected_revision = Some("out of date".into());
+        assert_eq!(
+            retry(State(s.clone()), Path(m.id), None, Json(stale))
+                .await
+                .unwrap_err()
+                .0,
+            RECORDING_CHANGED
+        );
+        assert_eq!(actions::revision(&s.get(m.id).unwrap()).unwrap(), revision);
+        assert!(s.chat.engine.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn legacy_retry_payload_is_native_only_and_preserves_recording_metadata() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        m.choice.date = "2026-10-01".into();
+        m.choice.timezone = "Asia/Seoul".into();
+        s.save(&m).unwrap();
+        let legacy =
+            || Json(serde_json::from_value(json!({"date":"2026-12-03","timezone":"UTC"})).unwrap());
+        save_preference(&s, &gateway_preference());
+        assert_eq!(
+            retry(State(s.clone()), Path(m.id), None, legacy())
+                .await
+                .unwrap_err()
+                .0,
+            NOTE_MODEL_CHANGED
+        );
+        let reset = set_note_model(State(s.clone()), None, Json(None))
+            .await
+            .unwrap();
+        assert!(reset.0.is_none());
+        write(
+            &s.dir.join("preferences.json"),
+            &Preferences {
+                disabled: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let accepted = retry(State(s.clone()), Path(m.id), None, legacy())
+            .await
+            .unwrap();
+        assert_eq!(accepted.0, m.id);
+        let _finished = s.worker.lock().await;
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(saved.choice.date, "2026-10-01");
+        assert_eq!(saved.choice.timezone, "Asia/Seoul");
+        assert_eq!(saved.transcription_ms, m.transcription_ms);
+        assert!(s.chat.engine.lock().await.is_none());
+    }
+
+    const GATEWAY: &str = super::super::turns::MEETING_GATEWAY_DEFAULT;
+
+    #[test]
+    fn gateway_preference_validation_rejects_missing_wrong_unready_or_unverified_pairs() {
+        let model = gateway_preference();
+        let provider = json!({"instanceId":model.provider, "driver":"codex", "enabled":true,
+            "installed":true,"status":"ready","auth":{"status":"authenticated","endpoint":"http://127.0.0.1:8787/v1"},
+            "models":[{"slug":model.model}],"meetingGateway":true});
+        let catalog = |p| json!({"providers":[p]});
+        assert!(gateway_model_ready(
+            &catalog(provider.clone()),
+            &model,
+            GATEWAY
+        ));
+        assert!(!gateway_model_ready(
+            &json!({"providers":[]}),
+            &model,
+            GATEWAY
+        ));
+        for (key, value) in [
+            ("instanceId", json!("wrong-owner-route")),
+            ("status", json!("checking")),
+            ("models", json!([{ "slug": "gpt-stronger" }])),
+            (
+                "auth",
+                json!({"status":"authenticated","endpoint":"https://unverified.example"}),
+            ),
+        ] {
+            let mut changed = provider.clone();
+            changed[key] = value;
+            assert!(
+                !gateway_model_ready(&catalog(changed), &model, GATEWAY),
+                "{key}"
+            );
+        }
+        assert!(!super::super::picker::meeting_subscription(&provider));
+    }
+
+    #[tokio::test]
+    async fn metered_retry_uses_the_exact_pair_for_every_chunk_without_transcribing_again() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        m.thread = Some("previous-attempt".into());
+        m.choice.date = "2026-10-01".into();
+        for (i, marker) in ['a', 'b'].into_iter().enumerate() {
+            let segment = Segment {
+                start_ms: 5_000 * i as i64,
+                end_ms: 5_000 * (i + 1) as i64,
+                channel: None,
+                text: marker.to_string().repeat(68 * 1024),
+            };
+            if i == 0 {
+                m.segments[0] = segment;
+            } else {
+                m.segments.push(segment);
+            }
+        }
+        s.save(&m).unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = calls.clone();
+        let exact = paid.clone();
+        // The paid retry goes to the configured gateway with that gateway's token.
+        gateway::set_for_test(
+            &s,
+            "http://studio.tail1234.ts.net:8787",
+            Some("fixture-token"),
+        );
+        assert!(s.gateway_call.set(Box::new(move |model, text, origin, token| {
+            assert!(*model == exact);
+            assert_eq!((origin, token), ("http://studio.tail1234.ts.net:8787", Some("fixture-token")));
+            let i = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            assert!(text.len() <= 128 * 1024 && text.contains("2026-10-01"));
+            assert!(text.contains(&format!("\"index\":{i}")));
+            assert!(!text.contains("Calendar event JSON") && !text.contains("Screen text JSON"));
+            Ok(json!({"title":"Synthetic", "tldr":format!("Chunk {i}."),"topics":[],"decisions":[],"promises":[]}).to_string())
+        })).is_ok());
+        let accepted = retry(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            retry_request(&m, Some(paid.clone())),
         )
         .await
         .unwrap();
-        let reopened = service(dir.path());
-        let mut next = Choice::default();
-        reopened.apply_note_model(&mut next).unwrap();
-        assert_eq!(next.provider.as_deref(), Some("personal-codex"));
-        assert_eq!(next.model.as_deref(), Some("gpt-6.1-terra"));
-        reopened.apply_note_model(&mut default).unwrap();
-        assert_eq!(default.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(accepted.0, m.id);
+        let _finished = s.worker.lock().await;
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::Complete);
+        assert_eq!(saved.notes.as_ref().unwrap().tldr, "Chunk 0.\nChunk 1.");
+        assert_eq!(saved.transcription_ms, m.transcription_ms);
+        assert_eq!(json!(saved.segments), json!(m.segments));
+        assert_eq!(saved.provider.as_deref(), Some(paid.provider.as_str()));
+        assert_eq!(saved.model.as_deref(), Some(paid.model.as_str()));
+        assert!(saved.thread.is_none());
+        assert!(diagram::for_detail(&s, &saved).3);
+        assert!(s.chat.engine.lock().await.is_none());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
+
+    #[tokio::test]
+    async fn changed_metered_preference_stops_a_retry_before_the_next_chunk() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        m.segments[0].text = "a".repeat(68 * 1024);
+        m.segments.push(m.segments[0].clone());
+        s.save(&m).unwrap();
+        let path = s.dir.join("note-model.json");
+        assert!(s.gateway_call.set(Box::new(move |model, text, _, _| {
+            assert!(text.contains("\"index\":0"), "second chunk must not dispatch");
+            let replacement = NoteModel { model: "gpt-stronger".into(), ..model.clone() };
+            write(&path, &replacement).unwrap();
+            Ok(json!({"title":"Synthetic","tldr":"First chunk.","topics":[],"decisions":[],"promises":[]}).to_string())
+        })).is_ok());
+        let accepted = retry(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            retry_request(&m, Some(paid)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(accepted.0, m.id);
+        let _finished = s.worker.lock().await;
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::Failed);
+        assert_eq!(saved.error.as_deref(), Some(NOTE_MODEL_CHANGED));
+        assert!(saved.notes.is_none());
+    }
+
+    #[tokio::test]
+    async fn paid_retry_preserves_transport_errors_and_warns_for_an_invalid_note() {
+        for (returned, expected) in [
+            (
+                Err(Failure("Synthetic sanitized transport failure.")),
+                "Synthetic sanitized transport failure.",
+            ),
+            (
+                Ok("not a meeting note".to_owned()),
+                "The AI Gateway returned notes Arca could not use. Usage may have been billed.",
+            ),
+        ] {
+            let dir = tempdir().unwrap();
+            let s = service(dir.path());
+            let paid = gateway_preference();
+            save_preference(&s, &paid);
+            let mut m = fixture(&s);
+            m.notes = None;
+            m.phase = Phase::Failed;
+            s.save(&m).unwrap();
+            let result = std::sync::Mutex::new(Some(returned));
+            assert!(
+                s.gateway_call
+                    .set(Box::new(move |_, _, _, _| result
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .expect("no retry")))
+                    .is_ok()
+            );
+            let accepted = retry(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                retry_request(&m, Some(paid)),
+            )
+            .await
+            .unwrap();
+            assert_eq!(accepted.0, m.id);
+            let _finished = s.worker.lock().await;
+            let saved = s.get(m.id).unwrap();
+            assert!(saved.phase == Phase::Failed);
+            assert_eq!(saved.error.as_deref(), Some(expected));
+            assert!(saved.notes.is_none());
+        }
+    }
+
     #[test]
     fn only_import_mono_pcm16_wav_with_complete_data() {
         let mut wav = arca_audio::transcribe::encode_wav(&[0; 16000]).unwrap();
@@ -1599,5 +2118,41 @@ mod tests {
         };
         assert_eq!(ids("Send report"), json!([pilot]));
         assert_eq!(ids("Book the venue"), json!([]), "not said with Pilot");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_gateway_setting_stops_a_paid_retry_before_any_request() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        fs::write(s.dir.join("gateway.json"), b"{not json").unwrap();
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        s.save(&m).unwrap();
+        assert!(
+            s.gateway_call
+                .set(Box::new(|_, _, _, _| panic!(
+                    "no request without a readable gateway"
+                )))
+                .is_ok()
+        );
+        let accepted = retry(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            retry_request(&m, Some(paid)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(accepted.0, m.id);
+        let _finished = s.worker.lock().await;
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::Failed);
+        assert_eq!(
+            saved.error.as_deref(),
+            Some("could not read the AI Gateway setting")
+        );
     }
 }
