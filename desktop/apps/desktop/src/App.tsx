@@ -480,7 +480,8 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
                   : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople} skillProjectId={sheet.skillProjectId} />}
+      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople}
+      onOpenLibrary={() => props.onOpenLibrary(null)} skillProjectId={sheet.skillProjectId} />}
     {calendarRequest && data.calendarEvents && <CalendarEventDraft api={data.calendarEvents} initial={calendarRequest.draft} receiptKey={calendarRequest.receiptKey}
       onWritten={() => window.dispatchEvent(new Event(CALENDAR_RECEIPT_EVENT))} onClose={() => setCalendarRequest(null)} />}
   </MeetingHandoffContext.Provider>;

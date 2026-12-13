@@ -9,7 +9,7 @@ import "../styles/account-sheet.css";
 
 // Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
 // This is the only way into Settings.
-export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloadCloudProfile, onClose, onOpenPeople, skillProjectId }: {
+export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloadCloudProfile, onClose, onOpenPeople, onOpenLibrary, skillProjectId }: {
   data: DesktopData;
   section: "profile" | "settings";
   signIn: ReturnType<typeof useSignIn>;
@@ -19,6 +19,7 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloa
   reloadCloudProfile?: () => void;
   onClose: () => void;
   onOpenPeople: () => void;
+  onOpenLibrary?: () => void;
   skillProjectId?: string;
 }) {
   const { t } = useLanguage();
@@ -38,7 +39,7 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloa
         <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <div className="account-sheet-body">
           <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile}
-            initialSection={section} onOpenPeople={onOpenPeople} skillProjectId={skillProjectId} />
+            initialSection={section} onOpenPeople={onOpenPeople} onOpenLibrary={onOpenLibrary} skillProjectId={skillProjectId} />
         </div>
       </div>
     </div>

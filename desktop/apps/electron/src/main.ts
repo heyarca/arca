@@ -300,13 +300,6 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
         });
         return picked.canceled ? null : picked.filePaths[0] ?? null;
       },
-      async audio(name, extension) {
-        const picked = await dialog.showSaveDialog(owner, {
-          title: "Save a Copy of the Original Audio", defaultPath: name,
-          filters: [{ name: "Original Audio", extensions: [extension] }], properties: ["createDirectory"],
-        });
-        return picked.canceled ? null : picked.filePath ?? null;
-      },
     }, operation, ...args);
   });
   // "Ask about a screen": a global shortcut that is off until Settings turns it

@@ -64,11 +64,16 @@ afterEach(async () => { await rm(base, { recursive: true, force: true }); });
 function controller(migrate?: SwiftImport) {
   const A = { organizationId: "org-a", userId: "user-a" };
   const config = { active: A, runtime: A, trusted: true };
+  const saved = new Set<string>();
+  const migrateRecording: SwiftImport = migrate ?? (async (_lease, recording, tracks) => {
+    const alreadyImported = saved.has(recording.sourceKey);
+    saved.add(recording.sourceKey);
+    return { id: ITEM, alreadyImported, hasAudio: tracks.length > 0 };
+  });
   const pickers = {
     directory: vi.fn(async (purpose: "inspect" | "export"): Promise<string | null> => purpose === "inspect" ? source : downloads),
-    audio: vi.fn(async (): Promise<string | null> => join(downloads, "chosen.m4a")),
   };
-  const ipc = createLegacyArchiveIpc({ library: createLegacyArchiveLibrary(profile), runtimeOwner: () => config.runtime, currentOwner: async () => config.active, migrate });
+  const ipc = createLegacyArchiveIpc({ library: createLegacyArchiveLibrary(profile), runtimeOwner: () => config.runtime, currentOwner: async () => config.active, migrate: migrateRecording });
   const run = (operation: unknown, ...args: unknown[]) => ipc.run(() => {
     if (!config.trusted) throw new Error("unknown caller");
   }, pickers, operation, ...args);
@@ -81,39 +86,23 @@ const swiftReturn = process.env.ARCA_TEST_HANDOFF_RETURN;
 
 it.runIf(swiftFixture || swiftReturn)("round-trips the synthetic fixture produced by Swift", async () => {
   if (!swiftFixture || !swiftReturn) throw new Error("Set both synthetic handoff paths");
-  const { config, pickers, run, inspect } = controller();
-  pickers.directory.mockImplementation(async purpose => purpose === "inspect" ? swiftFixture : swiftReturn);
-  pickers.audio.mockResolvedValue(join(downloads, "actual.caf"));
-  const review = await inspect();
-  expect(review).toMatchObject({ account: { id: "fixture" }, entryCount: 6, fileCount: 5 });
-  expect(review.dispositions.find(d => d.collection === "Audio and attachments")?.reason).toContain("2 audio files");
-  expect(await run("list")).toEqual([]);
-  expect(await run("approve", review.reviewId)).toMatchObject({ alreadyImported: false });
-  expect(await run("approve", (await inspect()).reviewId)).toMatchObject({ alreadyImported: true });
-  const result = await run("search", review.id, "Synthetic meeting", 0) as Awaited<ReturnType<ReturnType<typeof createLegacyArchiveLibrary>["search"]>>;
-  expect(result.items).toHaveLength(1);
-  const [first] = result.items;
-  if (!first) throw new Error("Synthetic meeting is missing");
-  const item = await run("read", review.id, first.id) as Awaited<ReturnType<ReturnType<typeof createLegacyArchiveLibrary>["read"]>>;
-  expect(item.audio).toHaveLength(1);
-  const [audio] = item.audio;
-  if (!audio) throw new Error("Synthetic audio is missing");
-  const copy = () => run("saveAudio", review.id, item.id, audio.id);
-  expect(await copy()).toBe("saved");
-  expect(await readFile(join(downloads, "actual.caf"))).toEqual(await readFile(join(swiftFixture, audio.id)));
-  await expect(copy()).rejects.toThrow();
-  expect(await run("exportOriginal", review.id)).toBe("saved");
-  await expect(run("exportOriginal", review.id)).rejects.toThrow();
-  const exported = join(swiftReturn, `Arca-Swift-${review.id}`);
+  const library = createLegacyArchiveLibrary(profile);
+  const lease = { owner: { organizationId: "local", userId: "fixture" }, assertCurrent() {}, async recheck() {} };
+  const inspected = await library.inspect(lease, swiftFixture);
+  const { id } = inspected.summary;
+  expect(inspected.summary).toMatchObject({ account: { id: "fixture" }, entryCount: 6, recordingCount: 1, fileCount: 5 });
+  expect(inspected.summary.dispositions.find(d => d.collection === "Audio and attachments")?.reason).toContain("2 audio files");
+  expect((await library.approve(lease, inspected)).alreadyImported).toBe(false);
+  expect((await library.approve(lease, inspected)).alreadyImported).toBe(true);
+  expect(await library.exportOriginal(lease, id, async () => swiftReturn)).toBe("saved");
+  const exported = join(swiftReturn, `Arca-Swift-${id}`);
   const filenames = (await readdir(swiftFixture)).sort();
   expect((await readdir(exported)).sort()).toEqual(filenames);
-  for (const name of filenames) expect(await readFile(join(exported, name))).toEqual(await readFile(join(swiftFixture, name)));
-  config.active = config.runtime = { ...config.active, userId: "another-user" };
-  expect(await run("list")).toEqual([]);
+  for (const name of filenames) expect((await readFile(join(exported, name))).equals(await readFile(join(swiftFixture, name)))).toBe(true);
 });
 
-describe("Swift archive handoff", () => {
-  it("copies only a meeting from an approved archive, using verified typed records and audio", async () => {
+describe("Swift recording migration", () => {
+  it("runs one migration after review, using verified typed data and no tasks", async () => {
     const calls: Parameters<SwiftImport>[1][] = [];
     const copied = join(downloads, "stage.wav");
     const { inspect, run } = controller(async (lease, recording, tracks) => {
@@ -125,46 +114,50 @@ describe("Swift archive handoff", () => {
       return { id: ITEM, alreadyImported: false, hasAudio: true };
     });
     const review = await inspect();
-    await expect(run("copyToLibrary", review.id, ITEM)).rejects.toThrow("not found");
-    expect(calls).toEqual([]);
-    await run("approve", review.reviewId);
-    await expect(run("copyToLibrary", review.id, OTHER)).rejects.toThrow("Only recordings");
-    expect(await run("copyToLibrary", review.id, ITEM)).toEqual({ id: ITEM, alreadyImported: false, hasAudio: true });
+    expect(review).toMatchObject({ account: { id: "swift-only" }, recordingCount: 1, entryCount: 2 });
+    expect(await readdir(profile)).toEqual([]);
+    await expect(run("migrate", review.id)).rejects.toThrow("Choose and review");
+    await expect(run("read", review.id, ITEM)).rejects.toThrow("Invalid Swift archive request");
+    expect(calls).toHaveLength(0);
+    expect(await run("migrate", review.reviewId)).toEqual({ archiveId: review.id, added: 1, skipped: 0, withoutAudio: 0, failed: 0, retainedOnly: 1 });
+    await expect(run("migrate", review.reviewId)).rejects.toThrow("Choose and review");
     expect(calls).toEqual([{ sourceKey: digest(Buffer.from(JSON.stringify(["swift-only", "meeting"]))),
       title: "Stored meeting", createdAt: 12, durationMs: 4250, roughDraft: "# Swift draft\nOriginal notes", summary: "Original summary",
       topics: [], decisions: ["Decision only"], segments: [] }]);
     expect((await readFile(copied)).equals(sample)).toBe(true);
-  });
-  it("requires separate review and imports idempotently without modifying the source", async () => {
-    const { inspect, run } = controller();
-    await expect(run("approve", ITEM)).rejects.toThrow("Choose and review");
-    const review = await inspect();
-    expect(review).toMatchObject({ account: { id: "swift-only" }, entryCount: 2, fileCount: 3 });
-    expect(await readdir(profile)).toEqual([]);
-    expect(await run("list")).toEqual([]);
-    expect(await run("approve", review.reviewId)).toMatchObject({ alreadyImported: false, archive: { id: review.id } });
-    await expect(run("approve", review.reviewId)).rejects.toThrow("Choose and review");
-    expect(await run("approve", (await inspect()).reviewId)).toMatchObject({ alreadyImported: true });
-    expect(await run("list")).toMatchObject([{ id: review.id }]);
     expect((await readFile(join(source, AUDIO))).equals(sample)).toBe(true);
   });
 
-  it("lists and searches plain text, saves only attached original audio, and exports identical original bytes", async () => {
+  it("keeps a failed recording in recovery without blocking the next, and retries without duplicating", async () => {
+    const second = "00000000-0000-4000-8000-000000000001";
+    const baseRow = collections.RecordingSession[0]!;
+    const bytes = rows({ ...collections, RecordingSession: [...collections.RecordingSession,
+      { ...baseRow, id: second, directoryName: "no-original-audio", audioAssetIDs: [] }] });
+    const src = fixture();
+    const original = src.entries[0]!;
+    await writeFile(join(source, RECORD), bytes);
+    await manifest({ ...src, entries: [...src.entries, { ...original, id: second, files: [] }],
+      files: src.files.map(f => f.id === RECORD ? member(RECORD, "records", "records.json", bytes) : f) });
+    let allowAudio = false;
+    let hasTextCopy = false;
+    const { inspect, run } = controller(async (_lease, _recording, tracks) => {
+      if (tracks.length && !allowAudio) throw new Error("synthetic conversion failure");
+      const alreadyImported = !tracks.length && hasTextCopy;
+      if (!tracks.length) hasTextCopy = true;
+      return { id: ITEM, alreadyImported, hasAudio: tracks.length > 0 };
+    });
+    const review = await inspect();
+    expect(review.recordingCount).toBe(2);
+    expect(await run("migrate", review.reviewId)).toEqual({ archiveId: review.id, added: 1, skipped: 0, withoutAudio: 1, failed: 1, retainedOnly: 1 });
+    allowAudio = true;
+    expect(await run("migrate", (await inspect()).reviewId)).toEqual({ archiveId: review.id, added: 1, skipped: 1, withoutAudio: 0, failed: 0, retainedOnly: 1 });
+  });
+
+  it("saves identical recovery bytes in the same flow and does not overwrite", async () => {
     const { inspect, run, pickers } = controller();
     const { id, reviewId } = await inspect();
-    await run("approve", reviewId);
-    expect(await run("search", id, "")).toEqual({ items: [expect.objectContaining({ id: OTHER }), expect.objectContaining({ id: ITEM })], nextOffset: null });
-    expect(await run("search", id, "findme")).toMatchObject({ items: [{ id: ITEM }], nextOffset: null });
-    expect(await run("read", id, ITEM)).toEqual({ id: ITEM, kind: "meeting", title: "Meeting title", createdAt: 22,
-      text: fixture().entries[0]!.text, audio: [{ id: AUDIO, name: "Original.m4a", size: sample.length }] });
-    await expect(run("saveAudio", id, ITEM, ATTACHMENT)).rejects.toThrow("Original audio is not available");
-    await expect(run("saveAudio", id, OTHER, AUDIO)).rejects.toThrow("Original audio is not available");
-    expect(pickers.audio).not.toHaveBeenCalled();
-    await expect(run("saveAudio", id, ITEM, AUDIO)).resolves.toBe("saved");
-    expect((await readFile(join(downloads, "chosen.m4a"))).equals(sample)).toBe(true);
-    await writeFile(join(downloads, "chosen.m4a"), "existing");
-    await expect(run("saveAudio", id, ITEM, AUDIO)).rejects.toThrow("already exists");
-    expect(await readFile(join(downloads, "chosen.m4a"), "utf8")).toBe("existing");
+    await run("migrate", reviewId);
+    expect(await run("migrate", (await inspect()).reviewId)).toMatchObject({ added: 0, skipped: 1 });
     await expect(run("exportOriginal", id)).resolves.toBe("saved");
     const original = join(downloads, `Arca-Swift-${id}`);
     const expectedFiles = (await readdir(source)).sort();
@@ -175,7 +168,7 @@ describe("Swift archive handoff", () => {
     await expect(run("exportOriginal", id)).rejects.toThrow("already exists");
   });
 
-  it("binds inspection to one linked profile and does not reveal old data on either user or organization changes", async () => {
+  it("binds review, migration and recovery to the linked user and organization", async () => {
     const { inspect, run, config, ipc, pickers } = controller();
     config.trusted = false;
     await expect(inspect()).rejects.toThrow("unknown caller");
@@ -184,25 +177,23 @@ describe("Swift archive handoff", () => {
     const old = config.active;
     const review = await inspect();
     const finish = ipc.beginOwnerUpdate();
-    await expect(run("approve", review.reviewId)).rejects.toThrow("profile changed");
+    await expect(run("migrate", review.reviewId)).rejects.toThrow("profile changed");
     finish();
-    await expect(run("approve", review.reviewId)).rejects.toThrow("Choose and review");
-    await run("approve", (await inspect()).reviewId);
+    await expect(run("migrate", review.reviewId)).rejects.toThrow("Choose and review");
+    await run("migrate", (await inspect()).reviewId);
     for (const next of [{ ...old, userId: "user-b" }, { ...old, organizationId: "org-b" }]) {
       config.active = next;
-      await expect(run("list")).rejects.toThrow("profile changed");
+      await expect(run("exportOriginal", review.id)).rejects.toThrow("profile changed");
       config.runtime = next;
-      expect(await run("list")).toEqual([]);
-      await expect(run("read", review.id, ITEM)).rejects.toThrow("not found in this profile");
+      await expect(run("exportOriginal", review.id)).rejects.toThrow("not found in this profile");
       config.runtime = old;
     }
     config.active = old;
-    expect(await run("list")).toMatchObject([{ id: review.id }]);
-    pickers.audio.mockImplementationOnce(async () => {
+    pickers.directory.mockImplementationOnce(async () => {
       config.active = { ...old, organizationId: "org-b" };
-      return join(downloads, "stale.m4a");
+      return downloads;
     });
-    await expect(run("saveAudio", review.id, ITEM, AUDIO)).rejects.toThrow("profile changed");
+    await expect(run("exportOriginal", review.id)).rejects.toThrow("profile changed");
     expect(await readdir(downloads)).toEqual([]);
   });
 
@@ -210,9 +201,19 @@ describe("Swift archive handoff", () => {
     const { inspect, run, pickers } = controller();
     const { reviewId } = await inspect();
     await run("discard", reviewId);
-    await expect(run("approve", reviewId)).rejects.toThrow("Choose and review");
+    await expect(run("migrate", reviewId)).rejects.toThrow("Choose and review");
     pickers.directory.mockResolvedValueOnce(null);
     await expect(run("inspect", source)).resolves.toBeNull();
+    expect(await readdir(profile)).toEqual([]);
+  });
+
+  it("does not save an export with no recordings as a successful Library migration", async () => {
+    const src = fixture();
+    await manifest({ ...src, entries: src.entries.filter(entry => entry.kind !== "meeting") });
+    const { inspect, run } = controller();
+    const review = await inspect();
+    expect(review.recordingCount).toBe(0);
+    await expect(run("migrate", review.reviewId)).rejects.toThrow("no recordings");
     expect(await readdir(profile)).toEqual([]);
   });
 
@@ -234,14 +235,14 @@ describe("Swift archive handoff", () => {
     const { inspect, run } = controller();
     const { reviewId } = await inspect();
     await writeFile(join(source, AUDIO), Buffer.alloc(sample.length, 3));
-    await expect(run("approve", reviewId)).rejects.toThrow("file hash mismatch");
-    expect(await run("list")).toEqual([]);
+    await expect(run("migrate", reviewId)).rejects.toThrow("file hash mismatch");
+    expect(await readdir(downloads)).toEqual([]);
   });
 
-  it("refuses corrupt managed bytes and leaves no partial audio or archive export", async () => {
+  it("refuses corrupt managed bytes and leaves no partial recovery export", async () => {
     const { inspect, run } = controller();
     const { id, reviewId } = await inspect();
-    await run("approve", reviewId);
+    await run("migrate", reviewId);
     const library = join(profile, "legacy-archives-v1");
     const [scope] = await readdir(library);
     const archiveRoot = join(library, scope!);
@@ -249,7 +250,6 @@ describe("Swift archive handoff", () => {
     await unlink(join(archiveRoot, payload, AUDIO));
     await writeFile(join(archiveRoot, payload, AUDIO), Buffer.alloc(sample.length, 4));
     await expect(run("exportOriginal", id)).rejects.toThrow("file hash mismatch");
-    await expect(run("saveAudio", id, ITEM, AUDIO)).rejects.toThrow("file hash mismatch");
     expect(await readdir(downloads)).toEqual([]);
   });
 
@@ -271,11 +271,13 @@ describe("Swift archive handoff", () => {
     const { inspect, run } = controller();
     const projectsID = "66666666-6666-4666-A666-666666666666";
     const projects = Buffer.from('{"projects":{},"placements":{},"titles":{}}');
-    const withMissing = (fileID: string | null) => rows({ ...collections, RecordingSession: [], ReplyProposal: [], AudioAsset: [
+    const withMissing = (fileID: string | null) => rows({ ...collections, RecordingSession: [
+      { ...collections.RecordingSession[0]!, audioAssetIDs: [OTHER] },
+    ], ReplyProposal: [], AudioAsset: [
       { id: OTHER, relativePath: "sessions/missing.m4a", fileID, missingReason: "Local source not present" },
     ] });
     const src = fixture();
-    const doc = (bytes: Buffer) => ({ ...src, entries: [], files: [member(RECORD, "records", "records.json", bytes),
+    const doc = (bytes: Buffer) => ({ ...src, entries: [{ ...src.entries[0], files: [] }], files: [member(RECORD, "records", "records.json", bytes),
       member(projectsID, "projects", "projects.json", projects)] });
     await Promise.all([unlink(join(source, AUDIO)), unlink(join(source, ATTACHMENT)), writeFile(join(source, projectsID), projects)]);
     const empty = withMissing("");
@@ -284,7 +286,7 @@ describe("Swift archive handoff", () => {
     const missing = withMissing(null);
     await Promise.all([writeFile(join(source, RECORD), missing), manifest(doc(missing))]);
     const { id, reviewId } = await inspect();
-    await run("approve", reviewId);
+    expect(await run("migrate", reviewId)).toMatchObject({ added: 1, withoutAudio: 1, failed: 0 });
     await run("exportOriginal", id);
     const copy = join(downloads, `Arca-Swift-${id}`);
     expect((await readFile(join(copy, projectsID))).equals(projects)).toBe(true);

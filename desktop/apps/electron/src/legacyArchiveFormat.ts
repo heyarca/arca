@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import type { LegacyArchiveItemKind, LegacyArchiveItemSummary, LegacyArchiveSummary } from "../../desktop/src/data/legacyArchive";
+import type { LegacyArchiveSummary } from "../../desktop/src/data/legacyArchive";
 
 const MiB = 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * MiB;
@@ -16,10 +16,10 @@ export const isUUID = (value: unknown): value is string => typeof value === "str
 export const isDigest = (value: unknown): value is string => typeof value === "string" && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 export const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-const kinds: readonly LegacyArchiveItemKind[] = ["meeting", "task", "chat", "memory", "proposal"];
+const kinds = ["meeting", "task", "chat", "memory", "proposal"] as const;
 const fileKinds = ["records", "audio", "attachment", "projects"] as const;
 export type Asset = { id: string; size: number; sha256: string; kind: (typeof fileKinds)[number]; name: string };
-type Entry = LegacyArchiveItemSummary & { text: string; files: string[] };
+type Entry = { id: string; kind: (typeof kinds)[number]; title: string; createdAt: number; text: string; files: string[] };
 export type Archive = { bytes: Buffer; summary: LegacyArchiveSummary; entries: Entry[]; assets: Map<string, Asset> };
 export type Folder = { path: string; stats: Stats };
 
@@ -142,7 +142,7 @@ export function parseArchive(bytes: Buffer): Archive {
   return { bytes, entries, assets, summary: {
     id: digest(bytes), account: { id: string(account.id, 1024), name: string(account.name, 1024, true),
       ...(account.email === undefined ? {} : { email: string(account.email, 1024, true) }) }, createdAt: date(doc.createdAt),
-    entryCount: entries.length, fileCount: assets.size, byteCount: total + bytes.length, dispositions,
+    entryCount: entries.length, recordingCount: entries.filter(entry => entry.kind === "meeting").length, fileCount: assets.size, byteCount: total + bytes.length, dispositions,
   } };
 }
 

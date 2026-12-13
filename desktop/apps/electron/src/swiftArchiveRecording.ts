@@ -36,43 +36,47 @@ const data = (value: unknown) => {
   return list(JSON.parse(json) as unknown);
 };
 
-export function projectSwiftRecording(collections: Record<string, unknown>, archive: Archive, itemId: string) {
-  const source = findRow(index(collections.RecordingSession), itemId);
-  const note = source.noteID == null ? {} : findRow(index(collections.SessionNote), source.noteID);
-  const rawTitle = text(source.title);
-  const title = rawTitle.trim() || "Imported Swift recording";
-  const topics = data(note.relayTopicsJSON).map(value => {
-    const topic = row(value);
-    return { title: text(topic.title), body: text(topic.body) };
-  });
-  const enhanced = optionalText(note.enhancedMarkdown);
-  if (enhanced.trim()) topics.push({ title: "Swift notes", body: enhanced });
+export function swiftRecordingProjector(collections: Record<string, unknown>, archive: Archive) {
+  const recordings = index(collections.RecordingSession);
+  const notes = index(collections.SessionNote);
   const sourceSegments = index(collections.StoredSegment);
-  const segments = list(source.segmentIDs).map(id => {
-    const segment = findRow(sourceSegments, id);
-    const startMs = milliseconds(segment.start, 1000), endMs = milliseconds(segment.end, 1000);
-    if (startMs < 0 || endMs < startMs) invalid();
-    return { startMs, endMs, channel: optionalText(segment.channelRaw) || null, text: text(segment.text) };
-  }).sort((a, b) => a.startMs - b.startMs);
-  const tracks = new Map<string, { channel: string; asset: Asset }>();
   const sourceAudio = index(collections.AudioAsset);
-  for (const id of list(source.audioAssetIDs)) {
-    const audio = findRow(sourceAudio, id);
-    if (audio.fileID == null) continue;
-    const key = text(audio.fileID).toLowerCase();
-    const asset = archive.assets.get(key);
-    if (!asset || asset.kind !== "audio") return invalid();
-    const channel = text(audio.channelRaw);
-    if (tracks.has(key) && tracks.get(key)?.channel !== channel) invalid();
-    tracks.set(key, { channel, asset });
-  }
-  const durationMs = milliseconds(source.duration, 1000);
-  if (durationMs < 0) invalid();
-  const recording: SwiftRecording = {
-    sourceKey: digest(Buffer.from(JSON.stringify([archive.summary.account.id, text(source.directoryName)]))),
-    title, createdAt: milliseconds(source.createdAt), durationMs,
-    summary: optionalText(note.summaryMarkdown), roughDraft: optionalText(note.roughMarkdown), topics,
-    decisions: data(note.decisionsJSON).map(text), segments,
+  return (itemId: string) => {
+    const source = findRow(recordings, itemId);
+    const note = source.noteID == null ? {} : findRow(notes, source.noteID);
+    const rawTitle = text(source.title);
+    const title = rawTitle.trim() || "Imported Swift recording";
+    const topics = data(note.relayTopicsJSON).map(value => {
+      const topic = row(value);
+      return { title: text(topic.title), body: text(topic.body) };
+    });
+    const enhanced = optionalText(note.enhancedMarkdown);
+    if (enhanced.trim()) topics.push({ title: "Swift notes", body: enhanced });
+    const segments = list(source.segmentIDs).map(id => {
+      const segment = findRow(sourceSegments, id);
+      const startMs = milliseconds(segment.start, 1000), endMs = milliseconds(segment.end, 1000);
+      if (startMs < 0 || endMs < startMs) invalid();
+      return { startMs, endMs, channel: optionalText(segment.channelRaw) || null, text: text(segment.text) };
+    }).sort((a, b) => a.startMs - b.startMs);
+    const tracks = new Map<string, { channel: string; asset: Asset }>();
+    for (const id of list(source.audioAssetIDs)) {
+      const audio = findRow(sourceAudio, id);
+      if (audio.fileID == null) continue;
+      const key = text(audio.fileID).toLowerCase();
+      const asset = archive.assets.get(key);
+      if (!asset || asset.kind !== "audio") return invalid();
+      const channel = text(audio.channelRaw);
+      if (tracks.has(key) && tracks.get(key)?.channel !== channel) invalid();
+      tracks.set(key, { channel, asset });
+    }
+    const durationMs = milliseconds(source.duration, 1000);
+    if (durationMs < 0) invalid();
+    const recording: SwiftRecording = {
+      sourceKey: digest(Buffer.from(JSON.stringify([archive.summary.account.id, text(source.directoryName)]))),
+      title, createdAt: milliseconds(source.createdAt), durationMs,
+      summary: optionalText(note.summaryMarkdown), roughDraft: optionalText(note.roughMarkdown), topics,
+      decisions: data(note.decisionsJSON).map(text), segments,
+    };
+    return { recording, tracks: [...tracks.values()] };
   };
-  return { recording, tracks: [...tracks.values()] };
 }
