@@ -592,7 +592,7 @@ enum Content {
 
 impl Asset {
     fn chunk(&self, offset: u64) -> Result<Vec<u8>> {
-        if offset >= self.size || offset % CHUNK != 0 {
+        if offset >= self.size || !offset.is_multiple_of(CHUNK) {
             return Err(UNAVAILABLE);
         }
         let mut result = vec![0; (self.size - offset).min(CHUNK) as usize];

@@ -314,8 +314,11 @@ pub(super) async fn transcribe(
         let wav = folder.join("part.wav");
         for (i, data) in pcm.chunks(CHUNK_SAMPLES * 2).enumerate() {
             let samples: Vec<_> = data
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes)
                 .collect();
             fs::write(
                 &wav,
