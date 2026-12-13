@@ -4,5 +4,6 @@
 .swift-archive .archive-row { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 10px 12px; text-align: start; color: var(--ink); background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; }
 .swift-archive .archive-row:hover { border-color: var(--line2); }
 .swift-archive small { display: block; color: var(--dim); font: 400 13px/18px var(--font); }
+.swift-archive .archive-copy-confirm { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface2); }
 .swift-archive .archive-body { white-space: pre-wrap; user-select: text; max-height: 50vh; overflow: auto; }
 .swift-archive .sa-input { flex: 1; }

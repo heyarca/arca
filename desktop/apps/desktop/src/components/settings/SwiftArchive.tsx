@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LegacyArchiveData, LegacyArchiveItem, LegacyArchiveReview, LegacyArchiveSummary } from "../../data/legacyArchive";
 import { formatBytes } from "../../data/admin";
 import { useLanguage } from "../../strings/language";
@@ -7,6 +7,8 @@ import "../../styles/settings-admin.css";
 import "../../styles/swift-archive.css";
 
 type Page = Awaited<ReturnType<LegacyArchiveData["search"]>>;
+type Failure = "failed" | "copyFailed";
+type Notice = Failure | "saved" | "imported" | "present" | "copyDone" | "copyWithoutAudio" | "copyDuplicate";
 
 /** History is text, not executable Markdown, model context or a live work queue. */
 export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account: string }) {
@@ -18,8 +20,12 @@ export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account
   const [item, setItem] = useState<LegacyArchiveItem>();
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState("");
-  const [notice, setNotice] = useState<"saved" | "imported" | "present" | "failed">();
+  const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(true);
+  const [confirmingCopy, setConfirmingCopy] = useState(false);
+  const copyPanel = useId();
+  const copyHelp = useId();
+  const copyButton = useRef<HTMLButtonElement>(null);
   const generation = useRef(0);
   const pending = useRef<string | null>(null);
   const discard = (id: string) => api.discard(id).catch(() => {});
@@ -37,22 +43,22 @@ export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account
     };
   }, [api]);
 
-  async function run<T>(request: () => Promise<T>, apply: (value: T) => void, stale?: (value: T) => void) {
+  async function run<T>(request: () => Promise<T>, apply: (value: T) => void, options?: { stale?: (value: T) => void; failure?: Failure }) {
     if (busy) return;
     const epoch = generation.current;
     setBusy(true); setNotice(undefined);
     try {
       const result = await request();
-      if (generation.current === epoch) apply(result); else stale?.(result);
+      if (generation.current === epoch) apply(result); else options?.stale?.(result);
     } catch {
-      if (generation.current === epoch) setNotice("failed");
+      if (generation.current === epoch) setNotice(options?.failure ?? "failed");
     } finally {
       if (generation.current === epoch) setBusy(false);
     }
   }
   const pick = () => run(api.inspect, value => {
     if (value) { pending.current = value.reviewId; setReview(value); }
-  }, value => { if (value) void discard(value.reviewId); });
+  }, { stale: value => { if (value) void discard(value.reviewId); } });
   function cancel() {
     if (pending.current) void discard(pending.current);
     pending.current = null;
@@ -74,14 +80,25 @@ export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account
       setQuery(q); setSearched(q);
     });
   }
+  function closeCopyPanel() {
+    setConfirmingCopy(false);
+    copyButton.current?.focus();
+  }
+  function copyToLibrary(archiveId: string, itemId: string) {
+    closeCopyPanel();
+    void run(() => api.copyToLibrary(archiveId, itemId), ({ alreadyImported, hasAudio }) => {
+      setNotice(alreadyImported ? "copyDuplicate" : hasAudio ? "copyDone" : "copyWithoutAudio");
+    }, { failure: "copyFailed" });
+  }
   const saved = (result: "saved" | "cancelled") => { if (result === "saved") setNotice("saved"); };
   const when = (ms: number) => dateAndTime(new Date(ms).toISOString(), lang);
   const source = (value: LegacyArchiveSummary) => [value.account.name, value.account.email || value.account.id, when(value.createdAt)].join(t("actionsUi.separator"));
   const counts = (value: LegacyArchiveSummary) => t("archive.counts").replace("{items}", String(value.entryCount))
     .replace("{files}", String(value.fileCount)).replace("{size}", formatBytes(value.byteCount));
+  const failed = notice === "failed" || notice === "copyFailed";
   return <section className="sa-section swift-archive" aria-label={t("archive.title")} aria-busy={busy}>
     <h3>{t("archive.title")}</h3>
-    {notice && <p role={notice === "failed" ? "alert" : "status"} className={notice === "failed" ? "sa-error" : "sa-note"}>{t(`archive.${notice}`)}</p>}
+    {notice && <p role={failed ? "alert" : "status"} className={failed ? "sa-error" : "sa-note"}>{t(`archive.${notice}`)}</p>}
     {review ? <>
       <p>{source(review)}</p>
       <p className="sa-note">{counts(review)}</p>
@@ -97,7 +114,7 @@ export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account
       <div className="sa-actions">
         <button type="button" className="button" disabled={busy} onClick={() => {
           setNotice(undefined);
-          if (item) setItem(undefined); else { setCurrent(undefined); setPage(undefined); }
+          if (item) { setItem(undefined); setConfirmingCopy(false); } else { setCurrent(undefined); setPage(undefined); }
         }}>{t("back")}</button>
         <button type="button" className="button" disabled={busy} onClick={() => void run(() => api.exportOriginal(current.id), saved)}>{t("archive.export")}</button>
       </div>
@@ -105,6 +122,25 @@ export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account
       {item ? <>
         <h3>{item.title}</h3>
         <small>{when(item.createdAt)}</small>
+        {item.kind === "meeting" && <>
+          <div className="sa-actions">
+            <button ref={copyButton} type="button" className="button" disabled={busy} aria-expanded={confirmingCopy}
+              aria-controls={confirmingCopy ? copyPanel : undefined} onClick={() => {
+                setNotice(undefined);
+                setConfirmingCopy(expanded => !expanded);
+              }}>{t("archive.copyToLibrary")}</button>
+          </div>
+          {confirmingCopy && <div className="archive-copy-confirm" id={copyPanel} role="group" aria-label={t("archive.copyToLibrary")}
+            aria-describedby={copyHelp} onKeyDown={event => {
+              if (event.key === "Escape") { event.preventDefault(); closeCopyPanel(); }
+            }}>
+            <p className="sa-note" id={copyHelp}>{t("archive.copyConfirmHelp")}</p>
+            <div className="sa-actions">
+              <button type="button" className="button" disabled={busy} autoFocus onClick={closeCopyPanel}>{t("cancel")}</button>
+              <button type="button" className="button primary" disabled={busy} onClick={() => copyToLibrary(current.id, item.id)}>{t("archive.copyConfirm")}</button>
+            </div>
+          </div>}
+        </>}
         <div className="archive-body">{item.text}</div>
         {item.audio.map(file => <button key={file.id} type="button" className="button" disabled={busy}
           onClick={() => void run(() => api.saveAudio(current.id, item.id, file.id), saved)}>
