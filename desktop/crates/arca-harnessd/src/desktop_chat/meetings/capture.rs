@@ -7,6 +7,7 @@ use arca_audio::{
 pub(super) struct Active {
     id: Uuid,
     recording: Recording,
+    approval: scribe::Approval,
     /// What the recorder itself started with. False is the microphone-only
     /// fallback, reported to the person instead of a guessed status.
     system_audio: bool,
@@ -33,6 +34,7 @@ impl Active {
         Self {
             id,
             recording: recorder(false),
+            approval: scribe::Approval::Local,
             system_audio: false,
         }
     }
@@ -56,6 +58,16 @@ fn recorder(system: bool) -> Recording {
         Box::<MonotonicClock>::default(),
     )
 }
+pub(super) async fn command_http(
+    state: State<MeetingsApp>,
+    action: Path<String>,
+    phone: Option<Extension<super::super::idle::FromPhone>>,
+    choice: Json<Choice>,
+) -> Result<Json<Value>> {
+    require_local(phone)?;
+    command(state, action, choice).await
+}
+
 pub(super) async fn command(
     State(s): State<MeetingsApp>,
     Path(action): Path<String>,
@@ -68,6 +80,7 @@ pub(super) async fn command(
             return Err(Failure("a recording is already active"));
         }
         let id = Uuid::new_v4();
+        let approval = scribe::admit(&s, id, &choice)?;
         let dir = sessions.create(&id.to_string())?;
         let make = |system: bool| match s.capture_recorder.get() {
             Some(factory) => factory(system),
@@ -90,6 +103,7 @@ pub(super) async fn command(
         *slot = Some(Active {
             id,
             recording,
+            approval,
             system_audio,
         });
         s.live.begin(id);
@@ -104,7 +118,7 @@ pub(super) async fn command(
             }
         });
     } else if action == "stop" || action == "recover" {
-        let (id, created_at, window) = if action == "recover" {
+        let (id, created_at, window, approval) = if action == "recover" {
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
@@ -132,8 +146,13 @@ pub(super) async fn command(
                 },
                 |window| window.started_at_ms,
             );
-            (id, created_at, window)
+            (id, created_at, window, scribe::Approval::Local)
         } else {
+            let local = matches!(choice.transcription, scribe::Mode::Local);
+            if local {
+                let active = slot.as_ref().ok_or(Failure("no active recording"))?;
+                auto_yes::set_private(&s, active.id, true)?;
+            }
             let mut active = slot.take().ok_or(Failure("no active recording"))?;
             s.live.clear(active.id);
             if let Err(error) = active.recording.stop() {
@@ -148,10 +167,10 @@ pub(super) async fn command(
                     eprintln!("Could not read recording timing");
                     None
                 });
-            (active.id, stopped_at, window)
+            (active.id, stopped_at, window, if local { scribe::Approval::Local } else { active.approval })
         };
         fs::create_dir_all(s.folder(id))?;
-        s.enqueue(id, choice, created_at, window)?;
+        s.enqueue(id, choice, created_at, window, approval)?;
         return Ok(Json(json!(id)));
     } else if action == "pause" || action == "resume" {
         let a = slot.as_mut().ok_or(Failure("no active recording"))?;

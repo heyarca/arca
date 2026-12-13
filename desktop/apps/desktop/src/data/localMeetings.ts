@@ -35,6 +35,7 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
+  transcription?: "local" | "elevenLabs" | "mixed";
 }
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
 /** One per meeting, drawn once from the summary by the daemon; laid out and drawn in the app. */
@@ -114,6 +115,9 @@ export type LocalMeetingAudio = {
   /** Uniformly spaced peak amplitudes in [0, 1]. Empty when unavailable. */
   peaks: number[];
 };
+export type ScribeSettings = { scope: string | null; automatic: boolean };
+export type RecordingTranscription = { transcription: "local" } | { transcription: "allowOnce"; scribeScope: string };
+
 export interface LocalMeetings {
   autoYes?: import("./autoYes").AutoYesApi;
   model?(): Promise<MeetingModel | null>;
@@ -136,7 +140,7 @@ export interface LocalMeetings {
   };
   saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;
-  import(file: File): Promise<string>;
+  import(file: File, transcription?: RecordingTranscription): Promise<string>;
   retry(id: string, request: MeetingNotesRequest): Promise<string>;
   conversation?: MeetingChat;
   /** Generate notes from the saved transcript without rerunning ASR or sharing the notes. */
@@ -159,8 +163,8 @@ export interface LocalMeetings {
   deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
-  /** True when meeting audio is sent to ElevenLabs for transcription instead of staying on this Mac. */
-  cloudTranscription?(): Promise<boolean>;
+  /** Configured Scribe scope and whether Auto Yes currently approves new recordings. */
+  scribe?(): Promise<ScribeSettings>;
   /** Recording audio on disk for the active profile and what the saved policy can reclaim. */
   audioStorage?(): Promise<RecordingAudioStorage>;
   /** Applies the saved retention rule once, now. Never touches transcripts or notes. */

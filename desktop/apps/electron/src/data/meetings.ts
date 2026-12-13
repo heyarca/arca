@@ -1,5 +1,5 @@
 import type { LiveRecordingStatus, RecordingData } from "../../../desktop/src/data/recording";
-import type { LocalMeetingAudio, LocalMeetings } from "../../../desktop/src/data/localMeetings";
+import type { LocalMeetingAudio, LocalMeetings, RecordingTranscription, ScribeSettings } from "../../../desktop/src/data/localMeetings";
 import type { DaemonClient } from "./daemon";
 
 function choice() {
@@ -61,13 +61,13 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),
     deleteSnapshots: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/snapshots/delete", {}); },
-    import: (file) => client.upload(base + "/import?" + new URLSearchParams(Object.entries(choice())), file),
+    import: (file, transcription) => client.upload(base + "/import?" + new URLSearchParams(Object.entries({ ...choice(), ...transcription })), file),
     automatic: async () => !(await client.json<{ disabled: boolean }>("GET", base + "/settings")).disabled,
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
-    cloudTranscription: async () =>
-      (await client.json<{ cloudTranscription: boolean }>("GET", base + "/settings")).cloudTranscription,
+    scribe: async () =>
+      (await client.json<{ scribe?: ScribeSettings }>("GET", base + "/settings")).scribe ?? { scope: null, automatic: false },
     audioStorage: () => client.json("GET", base + "/storage"),
     cleanAudio: () => client.json("POST", base + "/storage/clean"),
     audioRetention: async () => (await client.json<{ audioRetentionDays: number }>("GET", base + "/settings")).audioRetentionDays,
@@ -85,7 +85,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
   };
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
-  const call = <T>(action: string) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : choice());
+  const call = <T>(action: string, transcription?: RecordingTranscription) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : { ...choice(), ...transcription });
   const listeners = new Set<(state: LiveRecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let idle = true;
@@ -97,9 +97,9 @@ export function localCapture(client: DaemonClient, generation: () => number, mic
     }, immediate ? 0 : idle ? 4000 : 800);
   }
   const onVisibility = () => schedule(true);
-  async function state(action: string) {
+  async function state(action: string, transcription?: RecordingTranscription) {
     const epoch = generation();
-    const value = { ...(await call<Omit<LiveRecordingStatus, "generation">>(action)), generation: epoch };
+    const value = { ...(await call<Omit<LiveRecordingStatus, "generation">>(action, transcription)), generation: epoch };
     if (epoch === generation()) {
       idle = value.phase === "idle";
       for (const listen of listeners) listen(value);
@@ -107,17 +107,17 @@ export function localCapture(client: DaemonClient, generation: () => number, mic
     schedule();
     return value;
   }
-  const finish = async (action: string) => {
-    const id = await call<string>(action);
+  const finish = async (action: string, transcription?: RecordingTranscription) => {
+    const id = await call<string>(action, transcription);
     await state("status");
     return id;
   };
   return {
     status: () => state("status"),
-    start: async () => {
+    start: async (_includeSystemAudio, transcription) => {
       // macOS only shows the permission prompt to this app, not to the daemon that records.
       if (microphoneAccess && !(await microphoneAccess())) throw { kind: "microphoneDenied" };
-      try { return await state("start"); }
+      try { return await state("start", transcription); }
       catch (error) {
         if (error && typeof error === "object" && "message" in error && error.message === "microphone could not start") {
           throw { kind: "microphoneDenied" };
@@ -127,7 +127,7 @@ export function localCapture(client: DaemonClient, generation: () => number, mic
     },
     pause: () => state("pause"),
     resume: () => state("resume"),
-    stop: () => finish("stop"),
+    stop: (transcription) => finish("stop", transcription),
     recover: () => finish("recover"),
     subscribe: async (listener) => {
       listeners.add(listener);

@@ -26,6 +26,7 @@ use participants::Participant;
 mod promises;
 mod recording_tools;
 mod retention;
+mod scribe;
 mod share;
 mod snapshots;
 mod speakers;
@@ -69,6 +70,10 @@ struct Choice {
     timezone: String,
     #[serde(default)]
     date: String,
+    #[serde(default, skip_serializing)]
+    transcription: scribe::Mode,
+    #[serde(default, skip_serializing, rename = "scribeScope")]
+    scribe_scope: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +137,8 @@ struct Meeting {
     thread: Option<String>,
     notes: Option<Notes>,
     transcription_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription: Option<scribe::Processing>,
     notes_ms: u64,
     duration_ms: u64,
     error: Option<String>,
@@ -148,6 +155,9 @@ struct Meetings {
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
+    scribe_binding: std::sync::Mutex<()>,
+    #[cfg(test)]
+    scribe_test_key: std::sync::Mutex<Option<String>>,
     /// Live-capture projections the status endpoint reads without touching
     /// audio, plus the test hook for its recognizer (meetings/live.rs).
     live: live::Shared,
@@ -292,7 +302,7 @@ impl Meetings {
             .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
             .collect())
     }
-    fn queue(self: &Arc<Self>, id: Uuid) {
+    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>) {
         let app = self.clone();
         tokio::spawn(async move {
             let _guard = app.worker.lock().await;
@@ -303,7 +313,12 @@ impl Meetings {
             ) {
                 return;
             }
-            run_job(&app, &mut meeting, NotesRun::Automatic).await;
+            let approval = scribe::take(&app, id, meeting.phase, once);
+            let run = match approval {
+                scribe::Approval::Local => NotesRun::Automatic,
+                approval => NotesRun::AutomaticWithScribe(approval),
+            };
+            run_job(&app, &mut meeting, run).await;
             diagram::ensure(&app, &meeting, false);
         });
     }
@@ -319,6 +334,7 @@ impl Meetings {
         choice: Choice,
         created_at: i64,
         recording_window: Option<arca_audio::RecordingWindow>,
+        approval: scribe::Approval,
     ) -> Result<()> {
         self.save(&Meeting {
             relay: None,
@@ -334,11 +350,13 @@ impl Meetings {
             thread: None,
             notes: None,
             transcription_ms: 0,
+            transcription: None,
             notes_ms: 0,
             duration_ms: 0,
             error: None,
         })?;
-        self.queue(id);
+        let once = scribe::queue(self, id, approval)?;
+        self.queue(id, once);
         Ok(())
     }
     fn brain(&self) -> &arca_brain::BrainStore {
@@ -380,6 +398,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
+        scribe_binding: Default::default(),
+        #[cfg(test)]
+        scribe_test_key: Default::default(),
         live: Default::default(),
         share,
         drawing: Default::default(),
@@ -421,7 +442,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                         m.phase,
                         Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
                     ) {
-                        app.queue(id);
+                        app.queue(id, None);
                     }
                 }
             } else {
@@ -529,7 +550,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/capture/snapshot",
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
-        .route("/v3/meetings/capture/{action}", post(capture::command))
+        .route("/v3/meetings/capture/{action}", post(capture::command_http))
         .route(
             "/v3/meetings/{id}/draft",
             get(draft::read)
@@ -611,11 +632,10 @@ fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()>
     }
     Ok(())
 }
-/// The saved preferences, plus whether meeting audio is sent to a cloud
-/// transcription service (read-only; the key itself is never returned).
+/// The saved notes preferences and available audio transcription choices.
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     let mut view = json!(s.prefs()?);
-    view["cloudTranscription"] = json!(inference::cloud_transcription());
+    view["scribe"] = scribe::settings(&s);
     Ok(Json(view))
 }
 /// A write merges into the saved settings, so a caller updating one switch
@@ -737,17 +757,20 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
 async fn import(
     State(s): State<MeetingsApp>,
     Query(choice): Query<Choice>,
+    phone: Option<Extension<super::idle::FromPhone>>,
     body: axum::body::Bytes,
 ) -> Result<Json<Uuid>> {
+    require_local(phone)?;
     let duration = inference::wav_duration(&body)?;
     if duration == 0 {
         return Err(Failure("empty audio"));
     }
     let id = Uuid::new_v4();
+    let approval = scribe::admit(&s, id, &choice)?;
     let dir = s.folder(id);
     fs::create_dir(&dir)?;
     fs::write(dir.join("import.wav"), body)?;
-    s.enqueue(id, choice, now(), None)?;
+    s.enqueue(id, choice, now(), None, approval)?;
     Ok(Json(id))
 }
 #[derive(Deserialize)]
@@ -840,6 +863,7 @@ fn meeting_signal(id: Uuid, attempt: Uuid, outcome: &str) -> String {
 
 enum NotesRun {
     Automatic,
+    AutomaticWithScribe(scribe::Approval),
     Retry {
         model: Option<NoteModel>,
         confirmed: bool,
@@ -865,7 +889,11 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
 async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Result<()> {
     let saved_transcript = !m.segments.is_empty();
     if !saved_transcript {
-        inference::transcribe(s, m).await?;
+        let approval = match &run {
+            NotesRun::AutomaticWithScribe(approval) => approval,
+            _ => &scribe::Approval::Local,
+        };
+        inference::transcribe(s, m, approval).await?;
     }
     if m.notes.is_none() {
         let manual_notes = saved_transcript
@@ -886,7 +914,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
             return s.save(m);
         }
         let model = match run {
-            NotesRun::Automatic => s.note_model()?,
+            NotesRun::Automatic | NotesRun::AutomaticWithScribe(_) => s.note_model()?,
             NotesRun::Retry { model, .. } => model,
         };
         if !manual_notes && model.as_ref().is_some_and(|m| m.allow_metered) {
@@ -957,6 +985,8 @@ mod tests {
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
+            scribe_binding: Default::default(),
+            scribe_test_key: Default::default(),
             live: Default::default(),
             share,
             drawing: Default::default(),
@@ -1002,6 +1032,7 @@ mod tests {
                 }],
             }),
             transcription_ms: 10,
+            transcription: None,
             notes_ms: 30,
             duration_ms: 5000,
             error: None,

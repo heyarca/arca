@@ -82,6 +82,8 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "import.wav"
                     | "library-upload.part"
                     | "draft.json"
+                    | "scribe-approval.json"
+                    | "part.wav"
             ) || speakers::is_work_file(name)
                 || [
                     "meeting",
@@ -89,6 +91,7 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     "share",
                     "meeting-conversation",
                     "draft",
+                    "scribe-approval",
                     "note-correction",
                     "participants-user",
                 ]

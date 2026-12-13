@@ -57,12 +57,13 @@ export function LiveCaptureStage({ api, recording, control }: {
   const [stopping, setStopping] = useState(false);
   const busy = (control?.busy ?? false) || stopping;
   const flushDraft = useRef<DraftFlush>({ current: null });
-  const stop = async () => {
+  const stop = async (keepLocal = false) => {
     setStopping(true);
     try {
       // The rough text reaches this recording before the stop does.
       await flushDraft.current.current?.();
-      await control?.stop();
+      if (keepLocal) await control?.stopPrivate();
+      else await control?.stop();
     } finally {
       setStopping(false);
     }
@@ -87,6 +88,9 @@ export function LiveCaptureStage({ api, recording, control }: {
           <button type="button" className="button" disabled={busy} onClick={() => void stop()}>
             {t("recordStop")}
           </button>
+          {api.scribe && <button type="button" className="button" disabled={busy} onClick={() => void stop(true)}>
+            {t("meetingScribeStopLocal")}
+          </button>}
         </div>
       )}
       <section className="swiftLib-card">

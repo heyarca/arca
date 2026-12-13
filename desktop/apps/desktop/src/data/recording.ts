@@ -3,6 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
 import type { RecordingError, RecordingStatus } from "../bindings";
 import type { StringKey } from "../strings/catalog";
+import type { RecordingTranscription } from "./localMeetings";
 
 export type { RecordingError, RecordingStatus };
 export type RecordingPhase = RecordingStatus["phase"];
@@ -25,10 +26,10 @@ export type LiveRecordingStatus = RecordingStatus & {
 
 export interface RecordingData {
   status(): Promise<LiveRecordingStatus>;
-  start(includeSystemAudio: boolean): Promise<RecordingStatus>;
+  start(includeSystemAudio: boolean, transcription?: RecordingTranscription): Promise<RecordingStatus>;
   pause(): Promise<RecordingStatus>;
   resume(): Promise<RecordingStatus>;
-  stop(): Promise<string | null>;
+  stop(transcription?: { transcription: "local" }): Promise<string | null>;
   recover(): Promise<string>;
   subscribe(onChange: (state: LiveRecordingStatus) => void): Promise<() => void>;
 }
@@ -138,10 +139,11 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
 
   return {
     state: visible, issue, busy, isCurrent,
-    start: () => run(() => data.start(true)),
+    start: (transcription?: RecordingTranscription) => run(() => transcription ? data.start(true, transcription) : data.start(true)),
     pause: async () => { await run(data.pause); },
     resume: async () => { await run(data.resume); },
     stop: async () => { await run(data.stop); },
+    stopPrivate: async () => { await run(() => data.stop({ transcription: "local" })); },
     recover: async () => { await run(data.recover); },
   };
 }

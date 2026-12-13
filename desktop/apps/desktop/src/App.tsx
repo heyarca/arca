@@ -6,6 +6,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icon";
 import { QuestPanel } from "./components/QuestPanel";
 import { RecordControl } from "./components/RecordControl";
+import { ScribeOptions } from "./components/ScribeOptions";
 import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
@@ -27,7 +28,8 @@ import { useSidebarPrefs } from "./data/sidebarPrefs";
 import { queueNewChatFiles } from "./data/sidebarDrafts";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
-import { requestSettingsSection } from "./data/settingsNav";
+import { requestSettingsSection, SETTINGS_SECTION_EVENT } from "./data/settingsNav";
+import type { RecordingTranscription } from "./data/localMeetings";
 import { keyOf, resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
 import { useMemory } from "./data/useMemory";
@@ -200,12 +202,19 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     openChat(null);
     setDraft(text);
   }
-  const startRecording = async () => {
+  useEffect(() => {
+    const open = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === "autoYes" && !sheet) openSettings();
+    };
+    window.addEventListener(SETTINGS_SECTION_EVENT, open);
+    return () => window.removeEventListener(SETTINGS_SECTION_EVENT, open);
+  }, [openSettings, sheet]);
+  const startRecording = async (transcription?: RecordingTranscription) => {
     if (!identity && !data.localMeetings) { openProfile(); return; }
     setRecordRequested(true);
     if (["idle", "finished", "failed"].includes(capture.state.phase)) {
       if (data.localMeetings) {
-        if (!(await capture.start())) return;
+        if (!(await capture.start(transcription))) return;
       } else {
         void capture.start();
       }
@@ -354,7 +363,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           </nav>
           <ThreadList chat={chat} active={place === "chat"} onOpen={openChat} />
           <div className="sidebar-bottom">
-            <RecordControl controller={capture} variant="sidebar" onRecord={startRecording} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
+            <RecordControl controller={capture} variant="sidebar" onRecord={() => void startRecording()} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
+            {data.localMeetings?.scribe && ["idle", "finished", "failed"].includes(capture.state.phase) &&
+              <ScribeOptions key={signIn.ownerGeneration} disabled={capture.busy || !capture.isCurrent}
+                read={data.localMeetings.scribe} choose={choice => void startRecording(choice)} />}
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
               aria-expanded={sheet !== null} title={identity?.email || t("account")}>
               <span className="initial-avatar" aria-hidden="true">{(accountName ?? identity?.email ?? t("me")).slice(0, 1).toUpperCase()}</span>
@@ -369,14 +381,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingControl={capture}
+            harness={harness} chat={chat} onRecord={() => void startRecording()} recordingState={capture.state} recordingControl={capture}
             localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              harness={harness} chat={chat} onRecord={startRecording} recordingState={capture.state} recordingControl={capture}
+              harness={harness} chat={chat} onRecord={() => void startRecording()} recordingState={capture.state} recordingControl={capture}
               localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}

@@ -17,7 +17,7 @@ function controlFake(state: LiveRecordingStatus): RecordingController {
   return {
     state, issue: null, busy: false, isCurrent: true,
     start: vi.fn(async () => true), pause: vi.fn(async () => {}), resume: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}), recover: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}), stopPrivate: vi.fn(async () => {}), recover: vi.fn(async () => {}),
   };
 }
 
@@ -51,6 +51,17 @@ function library(overrides: Partial<Parameters<typeof LocalLibrary>[0]> & { api:
   const props = { data: fixtureData(), api, chrome: null, query: "", recording, recordingControl: recording ? controlFake(recording) : undefined, ...rest };
   return { props, view: render(<LocalLibrary {...props} />) };
 }
+
+it("stops the active capture with per-recording exclusion only on the explicit private action", async () => {
+  const recording = liveStatus();
+  const control = controlFake(recording);
+  const api = apiWith([], { scribe: vi.fn(async () => ({ scope: "fixture", automatic: true })) });
+  library({ api, recording, recordingControl: control });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: labels.meetingScribeStopLocal })));
+  expect(control.stopPrivate).toHaveBeenCalledOnce();
+  expect(control.stop).not.toHaveBeenCalled();
+});
 
 it("warns that only the microphone is captured while the recording runs", async () => {
   const api = apiWith([]);

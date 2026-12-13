@@ -181,6 +181,7 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
         thread: None,
         notes: None,
         transcription_ms: 0,
+        transcription: None,
         notes_ms: 0,
         duration_ms: 0,
         error: None,
