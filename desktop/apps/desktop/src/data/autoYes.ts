@@ -1,6 +1,6 @@
 export const autoActions = ["gmailImport", "gmailAnalysis", "scribe", "audioSync", "draftSync"] as const;
 export type AutoAction = typeof autoActions[number];
-export type AutoScope = { kind: AutoAction; id: string; label: string; group?: string; requires?: string };
+export type AutoScope = { kind: AutoAction; id: string; label: string; group?: string; requires?: string; filter?: "inbox" | "allMail"; metered?: boolean };
 export type AutoEvent = {
   at: number;
   event: "completed" | "receiptTimeUnavailable" | "failed" | "skipped" | "enabled" | "revoked" | "paused" | "excluded" | "included";

@@ -111,13 +111,7 @@ fn credential(s: &Meetings) -> Option<Credential> {
 
 pub(super) async fn scopes(s: &MeetingsApp) -> Vec<auto_yes::Scope> {
     credential(s)
-        .map(|c| {
-            auto_yes::Scope::new(
-                KIND,
-                &c.scope,
-                "ElevenLabs Scribe (api.elevenlabs.io); your API account may be charged",
-            )
-        })
+        .map(|c| auto_yes::Scope::new(KIND, &c.scope, "ElevenLabs Scribe (api.elevenlabs.io)"))
         .into_iter()
         .collect()
 }

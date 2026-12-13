@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { autoActions, type AutoPolicy, type AutoScope, type AutoUpdate, type AutoYesApi } from "../../data/autoYes";
+import { Select, SelectItem } from "../Select";
 import { useLanguage } from "../../strings/language";
 import { dateAndTime } from "../../strings/format";
 import "../../styles/settings-admin.css";
@@ -10,7 +11,8 @@ const setups = {
 } as const;
 
 function same(a: AutoScope, b: AutoScope) {
-  return a.kind === b.kind && a.id === b.id && a.label === b.label && a.group === b.group && a.requires === b.requires;
+  return a.kind === b.kind && a.id === b.id && a.label === b.label && a.group === b.group && a.requires === b.requires
+    && a.filter === b.filter && a.metered === b.metered;
 }
 function includes(list: AutoScope[], scope: AutoScope) {
   return list.some(s => same(s, scope));
@@ -27,6 +29,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
   const { t, lang } = useLanguage();
   const [policy, setPolicy] = useState<AutoPolicy>();
   const [options, setOptions] = useState<AutoScope[]>();
+  const [mailId, setMailId] = useState<string>();
   const [draft, setDraft] = useState<AutoScope[]>();
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +41,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
     const request = ++generation.current;
     const changed = () => reload(n => n + 1);
     window.addEventListener("arca:auto-yes-changed", changed);
-    setPolicy(undefined); setOptions(undefined); setDraft(undefined);
+    setMailId(undefined); setPolicy(undefined); setOptions(undefined); setDraft(undefined);
     setError(false); setReview(false); setBusy(false);
     const fail = () => { if (request === generation.current) setError(true); };
     // Local settings, including Pause, must remain accessible while destinations are offline.
@@ -67,6 +70,15 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
   const available = options ?? [];
   const saved = policy?.selected ?? [];
   const chosen = draft ?? available.filter(o => includes(saved, o));
+  const filters = available.filter(o => o.kind === "gmailImport");
+  const filter = filters.find(o => o.id === mailId) ?? filters.find(o => includes(chosen, o)) ?? filters[0];
+  function destination(s: AutoScope) {
+    const billing = s.metered === undefined ? undefined : t(s.metered ? "gmailMemory.metered" : "gmailMemory.subscription");
+    return [s.label, s.filter && t(`gmailMemory.${s.filter}`), billing].filter(Boolean).join(t("actionsUi.separator"));
+  }
+  function shown(o: AutoScope) {
+    return o.kind === "gmailImport" ? o.id === filter?.id : !o.requires || o.requires === filter?.id;
+  }
   const active = !!saved.length && !policy?.paused;
   const removed = saved.filter(o => !includes(chosen, o));
   const unchanged = !removed.length && saved.length === chosen.length;
@@ -79,7 +91,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
     // Keep a chosen filter and never broaden it to another mailbox or folder.
     let next = [...chosen];
     for (const kind of autoActions) {
-      for (const s of available.filter(o => o.kind === kind)) {
+      for (const s of available.filter(o => o.kind === kind && shown(o))) {
         if (includes(next, s) || (s.group && next.some(p => p.group === s.group)) || !eligible(next, s)) continue;
         next = add(next, s);
       }
@@ -103,9 +115,9 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
         <h3 ref={heading} tabIndex={-1}>{t("autoYes.confirm")}</h3>
         <p className="sa-note">{t("autoYes.unchanged")}</p>
         {chosen.map(o => <div key={o.kind + o.id} className="sa-row auto-choice"><span>
-          {t(`autoYes.${o.kind}`)}<small>{o.label}</small><small>{t(`autoYes.${o.kind}Hint`)}</small>
+          {t(`autoYes.${o.kind}`)}<small>{destination(o)}</small><small>{t(`autoYes.${o.kind}Hint`)}</small>
         </span></div>)}
-        {removed.map(o => <p className="sa-note" key={o.kind + o.id}>{[t("autoYes.revoke"), t(`autoYes.${o.kind}`), o.label].join(t("actionsUi.separator"))}</p>)}
+        {removed.map(o => <p className="sa-note" key={o.kind + o.id}>{[t("autoYes.revoke"), t(`autoYes.${o.kind}`), destination(o)].join(t("actionsUi.separator"))}</p>)}
         <p className="sa-note">{t("autoYes.later")}</p>
         <div className="sa-actions">
           <button className="button" type="button" disabled={busy} onClick={() => setReview(false)}>{t("autoYes.back")}</button>
@@ -119,11 +131,21 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
           <button type="button" className="button" disabled={busy || !options.length} onClick={selectAll}>{t("autoYes.selectAll")}</button>
           <button type="button" className="button" disabled={busy || !chosen.length} onClick={() => setDraft([])}>{t("autoYes.clear")}</button>
         </div>
+        {filters.length > 1 && <div className="sa-row">
+          <span>{t("gmailMemory.filter")}</span>
+          <Select aria-label={t("gmailMemory.filter")} selectedKey={filter?.id} isDisabled={busy} onSelectionChange={key => {
+            if (key === filter?.id) return;
+            setMailId(String(key));
+            setDraft(chosen.filter(o => o.kind !== "gmailImport" && o.kind !== "gmailAnalysis"));
+          }}>
+            {filters.map(o => <SelectItem key={o.id} id={o.id}>{o.filter ? t(`gmailMemory.${o.filter}`) : o.label}</SelectItem>)}
+          </Select>
+        </div>}
         {autoActions.map(kind => {
-          const rows = available.filter(o => o.kind === kind);
+          const rows = available.filter(o => o.kind === kind && shown(o));
           const name = t(`autoYes.${kind}`);
           return rows.length ? rows.map(o => <label className="sa-row auto-choice" key={kind + o.id}>
-            <span>{name}<small>{o.label}</small><small>{t(eligible(chosen, o) ? `autoYes.${kind}Hint` : "autoYes.noMail")}</small></span>
+            <span>{name}<small>{destination(o)}</small><small>{t(eligible(chosen, o) ? `autoYes.${kind}Hint` : "autoYes.noMail")}</small></span>
             <input type="checkbox" checked={includes(chosen, o)} disabled={busy || !eligible(chosen, o)}
               onChange={e => choose(o, e.currentTarget.checked)} />
           </label>) : <div key={kind} className="sa-row auto-choice"><span>{name}<small>{t(`autoYes.${setups[kind]}`)}</small></span></div>;
@@ -140,7 +162,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
       <h3>{t("autoYes.history")}</h3>
       <ol>{policy.history.map(({ at, event, scope }, index) => <li key={index}>
         <span>{scope && <>{t(`autoYes.${scope.kind}`)}{t("actionsUi.separator")}</>}{t(`autoYes.${event}`)}</span>
-        {scope && <small>{scope.label}</small>}
+        {scope && <small>{destination(scope)}</small>}
         <small>{dateAndTime(new Date(at).toISOString(), lang)}</small>
       </li>)}</ol>
     </section>}

@@ -70,12 +70,6 @@ impl Filter {
             Self::AllMail => "allMail",
         }
     }
-    fn label(self) -> &'static str {
-        match self {
-            Self::Inbox => "Inbox",
-            Self::AllMail => "All Mail (excluding Spam and Trash)",
-        }
-    }
 }
 
 pub(super) enum Read {
@@ -549,23 +543,18 @@ pub(super) async fn scopes(s: &MeetingsApp) -> Vec<auto_yes::Scope> {
     let model = model_route(s).await;
     let mut scopes = Vec::new();
     for filter in Filter::CHOICES {
-        let target = format!("{} / {}", mailbox.address, filter.label());
-        scopes.push(auto_yes::Scope::new(IMPORT, &mailbox.scope(s, filter), &target).group(IMPORT));
+        let import = mailbox.scope(s, filter);
+        let mut option = auto_yes::Scope::new(IMPORT, &import, &mailbox.address).group(IMPORT);
+        option.filter = Some(filter.key().into());
+        scopes.push(option);
         if let Some(model) = &model {
-            let billing = if model.origin.is_some() {
-                "usage may be billed"
-            } else {
-                "subscription limits apply"
-            };
-            scopes.push(
-                auto_yes::Scope::new(
-                    ANALYSIS,
-                    &model.id(s, &mailbox, filter),
-                    &format!("{target}; {}; {billing}", model.destination),
-                )
-                .group(ANALYSIS)
-                .requires(&mailbox.scope(s, filter)),
-            );
+            let mut analysis =
+                auto_yes::Scope::new(ANALYSIS, &model.id(s, &mailbox, filter), &model.destination)
+                    .group(ANALYSIS)
+                    .requires(&import);
+            analysis.filter = Some(filter.key().into());
+            analysis.metered = Some(model.origin.is_some());
+            scopes.push(analysis);
         }
     }
     scopes

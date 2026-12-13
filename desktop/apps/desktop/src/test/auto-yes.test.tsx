@@ -4,6 +4,7 @@ import { AutoYes, RecordingExclusion } from "../components/settings/AutoYes";
 import type { AutoPolicy, AutoScope, AutoYesApi } from "../data/autoYes";
 import { catalogs } from "../strings/catalog";
 import { settingsSections } from "../screens/Profile";
+import { pickOption } from "./select";
 import { fixtureData } from "./fixtures";
 
 const en = catalogs.en;
@@ -40,7 +41,7 @@ it("reviews only eligible choices and saves one explicit profile-bound approval"
   expect(screen.getAllByRole<HTMLInputElement>("checkbox").every(i => !i.checked)).toBe(true);
   expect(check(/Analyze imported/).disabled).toBe(true);
   fireEvent.click(button(en["autoYes.selectAll"]));
-  expect(check(/Import new.*All Mail/).checked).toBe(false);
+  expect(screen.queryByRole("checkbox", { name: /Import new.*All Mail/ })).toBeNull();
   expect(check(/Analyze imported/).checked).toBe(true);
   fireEvent.click(check(/Sync private/));
   fireEvent.click(button("Review choices (3)"));
@@ -48,8 +49,10 @@ it("reviews only eligible choices and saves one explicit profile-bound approval"
   expect(screen.queryByText(en["autoYes.draftSync"])).toBeNull();
   expect(api.update).not.toHaveBeenCalled();
   fireEvent.click(button(en["autoYes.back"]));
+  pickOption(en["gmailMemory.filter"], "All Mail");
+  expect(check(/Import new.*All Mail/).checked).toBe(false);
+  expect(screen.queryByRole("checkbox", { name: /Analyze imported/ })).toBeNull();
   fireEvent.click(check(/Import new.*All Mail/));
-  expect(check(/Analyze imported/).checked).toBe(false);
   fireEvent.click(button("Review choices (2)"));
   fireEvent.click(button("Enable Auto Yes (2)"));
   await screen.findByText(en["autoYes.on"]);

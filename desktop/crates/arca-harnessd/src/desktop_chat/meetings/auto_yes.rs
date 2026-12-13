@@ -19,6 +19,10 @@ pub(super) struct Scope {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered: Option<bool>,
 }
 
 impl Scope {
@@ -29,6 +33,8 @@ impl Scope {
             label: label.into(),
             group: None,
             requires: None,
+            filter: None,
+            metered: None,
         }
     }
     pub(super) fn group(mut self, group: &str) -> Self {
