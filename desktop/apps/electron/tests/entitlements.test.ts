@@ -24,7 +24,7 @@ it("signs the app with the hardened-runtime entitlement for every declared usage
 
 it("preserves native TCC entitlements when Builder signs the bundled executables", () => {
   const config = readFileSync(join(root, "electron-builder.yml"), "utf8");
-  const inherited = config.match(/^  entitlementsInherit: (\S+)$/m)?.[1];
+  const inherited = config.match(/^ {2}entitlementsInherit: (\S+)$/m)?.[1];
   expect(inherited).toBeDefined();
   const keys = [...readFileSync(join(root, inherited!), "utf8").matchAll(/<key>([^<]+)<\/key><true\/>/g)]
     .map(match => match[1]);

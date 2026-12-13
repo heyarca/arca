@@ -86,7 +86,7 @@ export function verifySignature({ info, entitlements, team, required, runtime })
 
 function verifyReleaseCode(path, { execute, team, required = [], app = false, image = false }) {
   const requirement = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-    + ` and certificate leaf[subject.OU] = \"${team}\"`;
+    + ` and certificate leaf[subject.OU] = "${team}"`;
   execute("/usr/bin/codesign", ["--verify", "--strict", ...(app ? ["--deep"] : []), "-R", requirement, path]);
   const info = execute("/usr/bin/codesign", ["--display", "--verbose=4", path], { stderr: true });
   const xml = image ? "" : execute("/usr/bin/codesign", ["--display", "--entitlements", "-", "--xml", path]);
