@@ -246,7 +246,7 @@ import Testing
             switch q["op"] as? String {
             case "list":
                 var rows: [Any] = [["id": "1", "uid": uid, "rev": revision]]
-                if malformed { rows.append(["id": "2", "uid": "not-a-uuid", "rev": "bad"]) }
+                if malformed { rows.append(["id": "2", "uid": "invalid/record", "rev": "bad"]) }
                 if remote[later] != nil { rows.append(["id": "3", "uid": later, "rev": "other"]) }
                 return ["shareAuthorityV1": true, "rows": rows]
             case "get":

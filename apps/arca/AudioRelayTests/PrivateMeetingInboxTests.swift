@@ -37,7 +37,7 @@ import Testing
                 let mac = id != phoneOriginal
                 let row: [String: Any] = ["uid": id, "title": "Synthetic meeting", "sourceRaw": mac ? "macMeeting" : "voiceMemo",
                                           "macOriginV1": mac, "stateRaw": "ready", "createdAt": 1000, "updatedAt": 1000,
-                                          "duration": 3, "summaryMarkdown": "Fixture"]
+                                          "duration": 3, "segments": [], "summaryMarkdown": "Fixture"]
                 let data = try JSONSerialization.data(withJSONObject: row)
                 return ["data": data.base64EncodedString(), "size": data.count]
             default:
