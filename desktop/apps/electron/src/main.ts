@@ -14,6 +14,8 @@ import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { profileCloudRequest, profileToken } from "./profileCloud";
 import { createScreenAsk } from "./screenAsk";
+import { createLegacyArchiveLibrary } from "./legacyArchive";
+import { createLegacyArchiveIpc } from "./legacyArchiveIpc";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -280,6 +282,31 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  const legacyArchive = createLegacyArchiveIpc({
+    library: createLegacyArchiveLibrary(app.getPath("userData")),
+    runtimeOwner: () => chatProxy && !quitting ? chatOwnerAtStart : null,
+    currentOwner: async () => chatOwner(await signInStore.load()),
+  });
+  ipcMain.handle("arca:legacy-archive", (event, operation: unknown, ...args: unknown[]) => {
+    trusted(event);
+    const owner = mainWindow!;
+    return legacyArchive.run(() => trusted(event), {
+      async directory(purpose) {
+        const picked = await dialog.showOpenDialog(owner, {
+          title: purpose === "inspect" ? "Choose a Swift Mac Archive" : "Choose a Folder for the Original Archive",
+          properties: purpose === "inspect" ? ["openDirectory"] : ["openDirectory", "createDirectory"],
+        });
+        return picked.canceled ? null : picked.filePaths[0] ?? null;
+      },
+      async audio(name, extension) {
+        const picked = await dialog.showSaveDialog(owner, {
+          title: "Save a Copy of the Original Audio", defaultPath: name,
+          filters: [{ name: "Original Audio", extensions: [extension] }], properties: ["createDirectory"],
+        });
+        return picked.canceled ? null : picked.filePath ?? null;
+      },
+    }, operation, ...args);
+  });
   // "Ask about a screen": a global shortcut that is off until Settings turns it
   // on, captures the display under the pointer, and hands the PNG to the
   // renderer as a chat draft attachment. The capture precedes every focus
@@ -469,14 +496,17 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     return signInStore.load();
   });
   async function changeOwner(update: () => void | Promise<void>) {
-    const before = JSON.stringify(chatOwner(await signInStore.load()));
-    await update();
-    if (before === JSON.stringify(chatOwner(await signInStore.load()))) return;
-    openFromMeetingAlert = null;
-    if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
-      app.relaunch();
-      app.quit();
-    }
+    const endUpdate = legacyArchive.beginOwnerUpdate();
+    try {
+      const before = JSON.stringify(chatOwner(await signInStore.load()));
+      await update();
+      if (before === JSON.stringify(chatOwner(await signInStore.load()))) return;
+      openFromMeetingAlert = null;
+      if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
+        app.relaunch();
+        app.quit();
+      }
+    } finally { endUpdate(); }
   }
   ipcMain.handle("arca:sign-in-record:save", (event, record: string) => {
     trusted(event);

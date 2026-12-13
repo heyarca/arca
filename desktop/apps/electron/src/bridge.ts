@@ -66,6 +66,7 @@ export type ArcaBridge = {
   profileCloud(operation: "read" | "save", origin: string, profile?: unknown): Promise<import("./profileCloud").ProfileCloudResult>;
   // "Ask about a screen": the global shortcut capture into a chat draft.
   screenAsk?: import("../../desktop/src/data/screenAsk").ScreenAskData;
+  legacyArchive: import("../../desktop/src/data/legacyArchive").LegacyArchiveData;
 };
 
 // The browser launcher result mirrors the Tauri typedError envelope for a

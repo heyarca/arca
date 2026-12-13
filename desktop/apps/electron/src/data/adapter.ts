@@ -60,6 +60,7 @@ export interface ArcaElectronBridge {
   system?: ArcaBridge["system"];
   profileCloud?: ArcaBridge["profileCloud"];
   screenAsk?: ArcaBridge["screenAsk"];
+  legacyArchive?: ArcaBridge["legacyArchive"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -177,6 +178,7 @@ export async function createElectronRuntime(
         resolved.notes!.forgetWriting!(claimId, expectedRevision) } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(resolved.screenAsk ? { screenAsk: resolved.screenAsk } : {}),
+      ...(local && resolved.legacyArchive ? { legacyArchive: resolved.legacyArchive } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
         openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),

@@ -5,6 +5,7 @@ import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as N
 
 import type { GestureReceipt, GestureRequest } from "./brain";
 import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
+import type { LegacyArchiveData } from "./legacyArchive";
 import type { ScreenAskData } from "./screenAsk";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
@@ -451,6 +452,8 @@ export interface DesktopData {
   snapshots?: import("./snapshots").SnapshotData;
   /** "Ask about a screen": the global shortcut into a chat draft (the Electron shell). */
   screenAsk?: ScreenAskData;
+  /** Read-only Swift Mac handoff, in the private Electron runtime only. */
+  legacyArchive?: LegacyArchiveData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
     setEnabled(value: boolean): Promise<void>;

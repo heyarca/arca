@@ -148,6 +148,16 @@ contextBridge.exposeInMainWorld(
       ipcRenderer.on("arca:linked", forward);
       return () => ipcRenderer.removeListener("arca:linked", forward);
     },
+    legacyArchive: {
+      inspect: () => ipcRenderer.invoke("arca:legacy-archive", "inspect"),
+      approve: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "approve", reviewId),
+      discard: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "discard", reviewId),
+      list: () => ipcRenderer.invoke("arca:legacy-archive", "list"),
+      search: (id, query, offset) => ipcRenderer.invoke("arca:legacy-archive", "search", id, query, offset),
+      read: (id, itemId) => ipcRenderer.invoke("arca:legacy-archive", "read", id, itemId),
+      saveAudio: (id, itemId, fileId) => ipcRenderer.invoke("arca:legacy-archive", "saveAudio", id, itemId, fileId),
+      exportOriginal: (id) => ipcRenderer.invoke("arca:legacy-archive", "exportOriginal", id),
+    },
     profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),
     screenAsk: {
       status: () => ipcRenderer.invoke("arca:screen-ask", "status"),
