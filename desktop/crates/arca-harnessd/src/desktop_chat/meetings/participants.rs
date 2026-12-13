@@ -91,7 +91,7 @@ pub(super) struct Context {
 
 impl Context {
     pub async fn load(s: &Meetings, m: &Meeting) -> Result<Self> {
-        let event = share::invited(s, m.created_at, m.duration_ms as i64).await;
+        let event = share::invited(s, m).await;
         let mut owner: HashSet<String> = ["me", "i", "user", "나", "저", "본인"]
             .into_iter()
             .map(String::from)
@@ -1082,7 +1082,7 @@ mod tests {
         ) -> std::result::Result<Value, share::ToolError> {
             Ok(Value::Null)
         }
-        async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
             let end = self.0["endAt"].as_i64().unwrap();
             vec![arca_connectors::Item {
                 account: "a".into(),
@@ -1108,6 +1108,10 @@ mod tests {
         std::fs::write(s.dir.join("preferences.json"), r#"{"disabled":true}"#).unwrap();
         let mut m = fixture(&s);
         m.created_at = created_at;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: created_at - 1_800_000,
+            ended_at_ms: created_at,
+        });
         m.notes = None;
         process_notes(&s, &mut m, NotesRun::Automatic)
             .await

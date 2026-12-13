@@ -173,7 +173,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const notch = data.system?.notch;
   useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
   // A finished or failed background recording raises a native alert; its click opens the same item.
-  useEffect(() => data.chatAlerts?.onOpenMeeting?.(openLibrary), [data.chatAlerts, openLibrary]);
+  useEffect(() => data.chatAlerts?.onOpenMeeting?.(id => {
+    openLibrary(id);
+    if (id === null) setLibrarySearch(false);
+  }), [data.chatAlerts, openLibrary]);
   // The notch draws the same Arca in the same saved color.
   const { characterId } = useAppearance();
   useEffect(() => { notch?.setCharacter?.(characterId === DEFAULT_CHARACTER_ID ? null : characterHue(characterId)); }, [notch, characterId]);

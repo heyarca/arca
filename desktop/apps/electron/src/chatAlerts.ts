@@ -9,11 +9,11 @@ export const BRIEFING_THREAD_ID = "arca-briefings";
 
 export type ChatSignalKind = "finished" | "failed" | "approval" | "question" | "refresh" | "briefing" | "overdue" | "meeting";
 /** How a background meeting finished; the shell keeps the alert text generic. */
-export type MeetingOutcome = "notes" | "transcript" | "failed";
+export type MeetingOutcome = "notes" | "transcript" | "failed" | "interrupted";
 export type ChatSignal = { kind: ChatSignalKind; thread: string; id: string; notify?: boolean; outcome?: MeetingOutcome };
 
 const MEETING_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MEETING_OUTCOMES: MeetingOutcome[] = ["notes", "transcript", "failed"];
+const MEETING_OUTCOMES: MeetingOutcome[] = ["notes", "transcript", "failed", "interrupted"];
 
 export function readChatSignal(line: string): ChatSignal | null {
   if (!line.startsWith("chat-event ")) return null;
@@ -43,8 +43,8 @@ export function chatAlertCoordinator(host: {
   badge(n: number): void;
   show(kind: "finished" | "failed" | "approval" | "question" | "briefing" | "overdue" | "meeting", open: () => void, meeting?: MeetingOutcome): void;
   open(thread: string): void;
-  /** A finished meeting opens the Library, not a chat thread. */
-  openMeeting(id: string): void;
+  /** A meeting alert opens a Library item or recording recovery. */
+  openMeeting(id: string, outcome?: MeetingOutcome): void;
   refresh(thread: string): void;
 }) {
   let count = 0;
@@ -59,20 +59,15 @@ export function chatAlertCoordinator(host: {
       // history or a muted notification must still update the open view.
       if (s.kind !== "finished" && s.kind !== "meeting") host.refresh(s.thread);
       if (s.kind === "refresh") return;
-      // The stable briefing message id is the dedupe key: a crash-replayed
-      // event for a committed message never alerts twice. The daemon prints a
-      // meeting line once per processing run, so a repeated line is a retry's
-      // new outcome and alerts again.
-      if (s.kind !== "meeting") {
-        const key = JSON.stringify([s.kind, s.thread, s.id]);
-        if (seen.has(key)) return;
-        seen.add(key);
-        if (seen.size > 1024) seen.delete(seen.values().next().value!);
-      }
+      // A meeting retry gets a new id. A duplicate of the same attempt does not.
+      const key = JSON.stringify([s.kind, s.thread, s.id]);
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (seen.size > 1024) seen.delete(seen.values().next().value!);
       if (s.notify === false) return;
       if (!host.enabled() || host.focused()) return;
       host.badge(++count);
-      if (s.kind === "meeting") host.show(s.kind, () => host.openMeeting(s.thread), s.outcome);
+      if (s.kind === "meeting") host.show(s.kind, () => host.openMeeting(s.thread, s.outcome), s.outcome);
       else host.show(s.kind, () => host.open(s.thread));
     },
   };

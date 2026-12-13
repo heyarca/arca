@@ -7,11 +7,17 @@ guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
 }
 let store = EKEventStore()
 let now = Date()
-let predicate = store.predicateForEvents(
-    withStart: now.addingTimeInterval(-7 * 86400),
-    end: now.addingTimeInterval(30 * 86400),
-    calendars: nil
-)
+let args = CommandLine.arguments
+let interval: (Date, Date)
+if args.count == 4, let start = Int64(args[2]), let end = Int64(args[3]), start < end {
+    interval = (
+        Date(timeIntervalSince1970: Double(start) / 1000),
+        Date(timeIntervalSince1970: Double(end) / 1000)
+    )
+} else {
+    interval = (now.addingTimeInterval(-7 * 86400), now.addingTimeInterval(30 * 86400))
+}
+let predicate = store.predicateForEvents(withStart: interval.0, end: interval.1, calendars: nil)
 let events = store.events(matching: predicate).filter { $0.status != .canceled }
 func identity(_ attendee: EKParticipant) -> [String: String] {
     let email = attendee.url.scheme == "mailto" ? String(attendee.url.absoluteString.dropFirst(7)) : ""

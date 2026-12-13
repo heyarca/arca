@@ -50,22 +50,26 @@ struct CalendarRow {
 
 impl Source for Calendar {
     fn read(&self) -> Result<Vec<Item>, ReadError> {
-        self.read_events(false)
+        self.read_events(None)
     }
 }
 
 impl Calendar {
     /// Include the calendar owner's identity only for the meeting roster's self filter.
-    pub fn for_meeting(&self) -> Result<Vec<Item>, ReadError> {
-        self.read_events(true)
+    pub fn for_meeting(&self, start_ms: i64, end_ms: i64) -> Result<Vec<Item>, ReadError> {
+        self.read_events(Some((start_ms, end_ms)))
     }
 
-    fn read_events(&self, include_recorder: bool) -> Result<Vec<Item>, ReadError> {
+    fn read_events(&self, recording: Option<(i64, i64)>) -> Result<Vec<Item>, ReadError> {
         if !cfg!(target_os = "macos") {
             return Err(ReadError::NotAuthorized);
         }
-        let output = std::process::Command::new("/usr/bin/swift")
-            .args(["-e", include_str!("calendar_reader.swift")])
+        let mut command = std::process::Command::new("/usr/bin/swift");
+        command.args(["-e", include_str!("calendar_reader.swift")]);
+        if let Some((start, end)) = recording {
+            command.args(["-", &start.to_string(), &end.to_string()]);
+        }
+        let output = command
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(|_| ReadError::Unavailable)?;
@@ -86,7 +90,7 @@ impl Calendar {
                 body: row.title,
                 participants: row.participants,
                 candidates: vec![],
-                reference: if include_recorder {
+                reference: if recording.is_some() {
                     json!({"endAt":row.end,"recorder":row.recorder})
                 } else {
                     json!({"endAt":row.end})

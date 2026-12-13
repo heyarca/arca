@@ -172,6 +172,7 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
         participants: None,
         id,
         created_at: r.created.round() as i64,
+        recording_window: None,
         phase: Phase::Complete,
         choice: Choice::default(),
         segments: vec![],

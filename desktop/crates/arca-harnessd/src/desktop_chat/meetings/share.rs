@@ -154,7 +154,7 @@ pub(super) trait Connections: Send + Sync {
     ) -> std::result::Result<Value, ToolError> {
         Err(ToolError::not_sent("attachments are not supported"))
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item>;
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item>;
     /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
     async fn refresh(&self) {}
     /// The page that connects `toolkit` for this account, when the server can do that. An Err
@@ -386,8 +386,8 @@ impl Connections for Composio {
     }
     /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
     /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        calendar_via(self).await
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+        calendar_via(self, start, end).await
     }
 }
 
@@ -464,11 +464,14 @@ async fn put_presigned(
 }
 /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
 /// account isn't added to macOS Calendar), the connected Google Calendar.
-async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
-    let local =
-        tokio::task::spawn_blocking(|| arca_connectors::Calendar.for_meeting().unwrap_or_default())
-            .await
-            .unwrap_or_default();
+async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+    let local = tokio::task::spawn_blocking(move || {
+        arca_connectors::Calendar
+            .for_meeting(start, end)
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
     if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
         return local;
     }
@@ -480,8 +483,8 @@ async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
                     .ok()
             })
     };
-    let now = now();
-    let (Some(from), Some(to)) = (rfc(now - 7 * 86_400_000), rfc(now + 86_400_000)) else {
+    // The Google API ignores milliseconds. Round the upper bound outwards.
+    let (Some(from), Some(to)) = (rfc(start), rfc(end.saturating_add(999))) else {
         return local;
     };
     let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
@@ -642,8 +645,8 @@ impl Connections for Cloud {
         // S3, not Arca: a plain client, so the device credential stays with Arca's server.
         put_presigned(&reqwest::Client::new(), response, file).await
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        calendar_via(self).await
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+        calendar_via(self, start, end).await
     }
     async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
         let failed = |m: &str| ToolError::not_sent(m.to_owned());
@@ -760,20 +763,16 @@ fn normalized(recipients: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// Calendar attendees for a recording. Recordings are stamped when they stop,
-/// so the meeting ran [end - duration, end]. Returns the emails to pre-select,
-/// which is non-empty only when exactly one event overlaps and it starts and
-/// ends within TOLERANCE of the recording. Otherwise the most-overlapping event
-/// comes back as an unselected suggestion: (title, emails).
+/// Exactly one overlapping event with a close end and a plausible start can
+/// be matched. Otherwise the largest overlap is only a suggestion.
 fn matching_events(
     items: &[arca_connectors::Item],
+    start: i64,
     end: i64,
-    duration: i64,
 ) -> (
     Option<&arca_connectors::Item>,
     Option<&arca_connectors::Item>,
 ) {
-    let start = end - duration.max(60_000);
     let overlapping: Vec<_> = items
         .iter()
         .filter_map(|item| {
@@ -802,8 +801,8 @@ fn matching_events(
 /// necessarily that account's, so even a matching event is only a suggestion the user must tick.
 fn attendees(
     items: &[arca_connectors::Item],
+    start: i64,
     end: i64,
-    duration: i64,
     preselect: bool,
 ) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let emails = |item: &arca_connectors::Item| -> Vec<String> {
@@ -815,7 +814,7 @@ fn attendees(
                 .map(str::to_owned),
         )
     };
-    let (matched, suggestion) = matching_events(items, end, duration);
+    let (matched, suggestion) = matching_events(items, start, end);
     let (matched, suggestion) = if preselect {
         (matched, suggestion)
     } else {
@@ -832,9 +831,11 @@ fn attendees(
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
 /// invited, so the notes can name people instead of "an advisor". Only the event the share card
 /// would pre-select, so a nearby meeting never lends its names.
-pub(super) async fn invited(s: &Meetings, end: i64, duration: i64) -> Option<Value> {
-    let items = s.share.fresh(s).await.calendar().await;
-    let (matched, _) = matching_events(&items, end, duration);
+pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
+    let window = m.recording_window?;
+    let (start, end) = (window.started_at_ms, window.ended_at_ms);
+    let items = s.share.fresh(s).await.calendar(start, end).await;
+    let (matched, _) = matching_events(&items, start, end);
     let event = matched?;
     Some(
         json!({"title": event.body, "invited": event.participants, "recorder":event.reference.get("recorder")}),
@@ -1111,13 +1112,23 @@ pub(super) async fn state(
         let me = s.share.owner(&s).await;
         recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
-            let items = tools.calendar().await;
+            let (start, end) = m.recording_window.map_or_else(
+                || {
+                    (
+                        m.created_at
+                            .saturating_sub(m.duration_ms.clamp(60_000, i64::MAX as u64) as i64),
+                        m.created_at,
+                    )
+                },
+                |window| (window.started_at_ms, window.ended_at_ms),
+            );
+            let items = tools.calendar(start, end).await;
+            // A legacy timestamp or another profile's calendar can only suggest.
             let (matched, suggested) = attendees(
                 &items,
-                m.created_at,
-                m.duration_ms as i64,
-                // Only the signed-out Mac user's own calendar is trusted to pick people.
-                s.chat.owner == "local",
+                start,
+                end,
+                m.recording_window.is_some() && s.chat.owner == "local",
             );
             recipients.extend(matched);
             suggestion = suggested.and_then(|(title, emails)| {
@@ -1423,7 +1434,7 @@ impl Connections for Offline {
     async fn tool(&self, _: &str, _: &str, _: Value) -> std::result::Result<Value, ToolError> {
         Err(ToolError::not_sent("offline"))
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
+    async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
         vec![]
     }
 }
@@ -1503,7 +1514,7 @@ mod tests {
                 .push((toolkit.into(), slug.into(), file.bytes.len()));
             Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":"fixture/key"}))
         }
-        async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
             self.events
                 .iter()
                 .map(|e| arca_connectors::Item {
@@ -1634,6 +1645,10 @@ mod tests {
         m.phase = Phase::Complete;
         m.created_at = 3_500_000;
         m.duration_ms = 2_000_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: 1_500_000,
+            ended_at_ms: 3_500_000,
+        });
         s.save(&m).unwrap();
         let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
         assert_eq!(
@@ -1672,9 +1687,8 @@ mod tests {
 
     #[test]
     fn a_signed_in_account_never_preselects_calendar_attendees_only_suggests_them() {
-        let (end, duration) = (3_500_000, 2_000_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration, false);
+        let (picked, suggested) = attendees(&[close], 1_500_000, 3_500_000, false);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1684,15 +1698,14 @@ mod tests {
 
     #[test]
     fn attendees_are_preselected_only_for_one_close_matching_event() {
-        // Recording ran [1_500_000, 3_500_000].
-        let (end, duration) = (3_500_000, 2_000_000);
+        let (start, end) = (1_500_000, 3_500_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration, true);
+        let (picked, suggested) = attendees(&[close], start, end, true);
         assert_eq!(picked, vec!["guest@example.com"]);
         assert!(suggested.is_none());
         // One overlapping event, but it runs an hour past the recording.
         let long = event(1_500_000, 7_200_000, &["late@example.com"]);
-        let (picked, suggested) = attendees(&[long], end, duration, true);
+        let (picked, suggested) = attendees(&[long], start, end, true);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1701,12 +1714,12 @@ mod tests {
         // Two overlapping events: suggest the larger overlap, select nobody.
         let a = event(1_000_000, 4_000_000, &["a@example.com"]);
         let b = event(3_000_000, 6_000_000, &["b@example.com"]);
-        let (picked, suggested) = attendees(&[b, a], end, duration, true);
+        let (picked, suggested) = attendees(&[b, a], start, end, true);
         assert!(picked.is_empty());
         assert_eq!(suggested.unwrap().1, vec!["a@example.com".to_owned()]);
         // Nothing overlapping: nothing at all.
         let far = event(10_000_000, 11_000_000, &["far@example.com"]);
-        assert_eq!(attendees(&[far], end, duration, true), (vec![], None));
+        assert_eq!(attendees(&[far], start, end, true), (vec![], None));
     }
 
     #[test]
@@ -1714,17 +1727,66 @@ mod tests {
         // 12/4: booked 23:30-24:00, the guest ran late, recorded 23:51-24:00 (9 minutes).
         let (slot, min) = (1_796_394_600_000_i64, 60_000);
         let booked = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981, true);
+        let end = slot + 30 * min + 21_267;
+        let (picked, suggested) = attendees(&[booked], end - 548_981, end, true);
         assert_eq!(picked, vec!["brian@heybaro.com"]);
         assert!(suggested.is_none());
         // A recording that runs well past its slot is another meeting: suggest only.
         let early = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min, true);
+        let (picked, _) = attendees(&[early], slot + 30 * min, slot + 60 * min, true);
         assert!(picked.is_empty());
         // A short recording early in a long block is not that block's meeting.
         let block = event(slot, slot + 4 * 60 * min, &["team@example.com"]);
-        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min, true);
+        let (picked, _) = attendees(&[block], slot + 30 * min, slot + 60 * min, true);
         assert!(picked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recovered_recording_uses_its_own_event_and_legacy_timing_only_suggests() {
+        let day = 86_400_000;
+        let start = 1_796_394_600_000;
+        let end = start + 1_800_000;
+        let temp = tempdir().unwrap();
+        let s = service_with(
+            temp.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![
+                    event(start, end, &["original@example.com"]),
+                    event(start + day, end + day, &["unrelated@example.com"]),
+                ],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.created_at = start;
+        m.duration_ms = 1_800_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: start,
+            ended_at_ms: end,
+        });
+        s.save(&m).unwrap();
+        let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+        assert_eq!(
+            read["recipients"],
+            json!(["owner@example.com", "original@example.com"])
+        );
+        assert_eq!(
+            invited(&s, &m).await.unwrap()["invited"][0]["email"],
+            "original@example.com"
+        );
+
+        // An older record only carries the queue/recovery timestamp. It must not select guests.
+        m.recording_window = None;
+        m.created_at = end + day;
+        s.save(&m).unwrap();
+        let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+        assert_eq!(read["recipients"], json!(["owner@example.com"]));
+        assert_eq!(
+            read["suggestion"]["emails"],
+            json!(["unrelated@example.com"])
+        );
+        assert!(invited(&s, &m).await.is_none());
     }
 
     #[test]
@@ -1766,10 +1828,12 @@ mod tests {
         m.phase = Phase::Complete;
         m.created_at = slot + 1_821_267;
         m.duration_ms = 548_981;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: m.created_at - m.duration_ms as i64,
+            ended_at_ms: m.created_at,
+        });
         s.save(&m).unwrap();
-        let named = invited(&s, m.created_at, m.duration_ms as i64)
-            .await
-            .unwrap();
+        let named = invited(&s, &m).await.unwrap();
         assert_eq!(named["title"], "Sync");
         assert_eq!(named["invited"][0]["email"], "brian@heybaro.com");
         let read = state(State(s), Path(m.id)).await.unwrap().0;
@@ -1800,6 +1864,10 @@ mod tests {
         let mut m = fixture(&s);
         m.created_at = slot + 1_800_000;
         m.duration_ms = 1_800_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: slot,
+            ended_at_ms: m.created_at,
+        });
         m.segments[0].text = "박민성입니다. 승호님 들어오셨네요. 준호가 말합니다.".into();
         m.notes = None;
         write(

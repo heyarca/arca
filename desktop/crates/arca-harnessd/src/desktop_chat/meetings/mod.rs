@@ -120,6 +120,8 @@ struct Meeting {
     relay: Option<sync::Replica>,
     id: Uuid,
     created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording_window: Option<arca_audio::RecordingWindow>,
     phase: Phase,
     choice: Choice,
     segments: Vec<Segment>,
@@ -156,6 +158,8 @@ struct Meetings {
     model_call: std::sync::OnceLock<ModelCall>,
     /// Tests replace the capture sources with fixtures.
     capture_recorder: std::sync::OnceLock<capture::RecorderFactory>,
+    #[cfg(test)]
+    meeting_events: std::sync::Mutex<Vec<String>>,
     /// The optional access token of the configured AI Gateway, keyed by owner.
     gateway_tokens: Arc<dyn gateway::TokenStore>,
     #[cfg(test)]
@@ -301,20 +305,27 @@ impl Meetings {
             }
             run_job(&app, &mut meeting, NotesRun::Automatic).await;
             diagram::ensure(&app, &meeting, false);
-            // Tell the shell so it can raise a native alert while Arca is in
-            // the background. Only the transition itself speaks; a meeting
-            // that was already finished or failed before startup is silent.
-            if let Some(line) = meeting_signal(&meeting) {
-                println!("{line}");
-            }
         });
     }
-    fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
+    fn report(&self, id: Uuid, outcome: &str) {
+        let line = meeting_signal(id, Uuid::new_v4(), outcome);
+        #[cfg(test)]
+        self.meeting_events.lock().unwrap().push(line.clone());
+        println!("{line}");
+    }
+    fn enqueue(
+        self: &Arc<Self>,
+        id: Uuid,
+        choice: Choice,
+        created_at: i64,
+        recording_window: Option<arca_audio::RecordingWindow>,
+    ) -> Result<()> {
         self.save(&Meeting {
             relay: None,
             participants: None,
             id,
-            created_at: now(),
+            created_at,
+            recording_window,
             phase: Phase::Queued,
             choice,
             segments: vec![],
@@ -374,6 +385,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         drawing: Default::default(),
         model_call: Default::default(),
         capture_recorder: Default::default(),
+        #[cfg(test)]
+        meeting_events: Default::default(),
         gateway_tokens: gateway::token_store(),
         #[cfg(test)]
         gateway_call: Default::default(),
@@ -734,7 +747,7 @@ async fn import(
     let dir = s.folder(id);
     fs::create_dir(&dir)?;
     fs::write(dir.join("import.wav"), body)?;
-    s.enqueue(id, choice)?;
+    s.enqueue(id, choice, now(), None)?;
     Ok(Json(id))
 }
 #[derive(Deserialize)]
@@ -743,7 +756,7 @@ struct Retry {
     expected_revision: Option<String>,
     #[serde(default, deserialize_with = "supplied_note_model")]
     expected_note_model: Option<Option<NoteModel>>,
-    // Compatibility with the previous renderer. Retries keep the stored recording date.
+    // Compatibility with the previous renderer. Retries keep the stored recording timing.
     #[serde(rename = "date")]
     _date: Option<String>,
     #[serde(rename = "timezone")]
@@ -817,25 +830,12 @@ async fn retry(
     });
     Ok(Json(id))
 }
-/// The stdout line the shell turns into a native meeting alert. The text is
-/// the shell's own generic copy, so nothing here carries note content; the id
-/// key keeps a repeated transition in one session from alerting twice.
-fn meeting_signal(m: &Meeting) -> Option<String> {
-    let outcome = match m.phase {
-        Phase::Complete => "notes",
-        Phase::TranscriptReady => "transcript",
-        Phase::Failed => "failed",
-        _ => return None,
-    };
-    Some(format!(
+/// The shell supplies generic copy. Each attempt has its own dedupe key.
+fn meeting_signal(id: Uuid, attempt: Uuid, outcome: &str) -> String {
+    format!(
         "chat-event {}",
-        json!({
-            "kind": "meeting",
-            "thread": m.id,
-            "id": format!("{}:{outcome}", m.id),
-            "outcome": outcome,
-        })
-    ))
+        json!({"kind": "meeting", "thread": id, "id": attempt, "outcome": outcome})
+    )
 }
 
 enum NotesRun {
@@ -853,6 +853,12 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
         if s.save(m).is_err() {
             eprintln!("Could not persist meeting failure");
         }
+    }
+    match m.phase {
+        Phase::Complete => s.report(m.id, "notes"),
+        Phase::TranscriptReady => s.report(m.id, "transcript"),
+        Phase::Failed => s.report(m.id, "failed"),
+        _ => {}
     }
 }
 
@@ -956,6 +962,7 @@ mod tests {
             drawing: Default::default(),
             model_call: Default::default(),
             capture_recorder: Default::default(),
+            meeting_events: Default::default(),
             gateway_tokens: Arc::new(gateway::MemoryTokens::default()),
             gateway_call: Default::default(),
         })
@@ -968,6 +975,7 @@ mod tests {
             participants: None,
             id,
             created_at: now(),
+            recording_window: None,
             phase: Phase::Saving,
             choice: Choice::default(),
             segments: vec![Segment {
@@ -1098,38 +1106,65 @@ mod tests {
         assert_eq!(rows[0].due_local_date.as_deref(), Some("2026-12-04"));
     }
 
-    #[test]
-    fn a_finished_or_failed_transition_speaks_and_in_progress_phases_stay_silent() {
+    #[tokio::test]
+    async fn processing_failure_and_each_retry_report_one_terminal_outcome() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let dir = tempdir().unwrap();
-        let mut m = fixture(&service(dir.path()));
-        m.phase = Phase::Complete;
-        let line = meeting_signal(&m).unwrap();
-        assert!(line.starts_with("chat-event "));
-        let signal: Value = serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
-        assert_eq!(signal["kind"], json!("meeting"));
-        assert_eq!(signal["thread"], json!(m.id.to_string()));
-        assert_eq!(signal["outcome"], json!("notes"));
-        assert_eq!(signal["id"], json!(format!("{}:notes", m.id)));
-        let outcome = |m: &Meeting| {
-            let line = meeting_signal(m).unwrap();
-            let signal: Value =
-                serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
-            signal["outcome"].clone()
-        };
-        m.phase = Phase::TranscriptReady;
-        assert_eq!(outcome(&m), json!("transcript"));
-        m.phase = Phase::Failed;
-        assert_eq!(outcome(&m), json!("failed"));
-        for (name, silent) in [
-            ("queued", Phase::Queued),
-            ("downloading", Phase::Downloading),
-            ("transcribing", Phase::Transcribing),
-            ("writing", Phase::Writing),
-            ("saving", Phase::Saving),
-        ] {
-            m.phase = silent;
-            assert!(meeting_signal(&m).is_none(), "{name}");
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Queued;
+        s.save(&m).unwrap();
+        run_job(&s, &mut m, NotesRun::Automatic).await;
+        assert!(m.phase == Phase::Failed);
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        let calls = AtomicUsize::new(0);
+        assert!(s.gateway_call.set(Box::new(move |_, _, _, _| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(Failure("synthetic failure"));
+            }
+            Ok(json!({"title":"Review","tldr":"Review is complete.","topics":[],"decisions":[],"promises":[]}).to_string())
+        })).is_ok());
+        for _ in 0..2 {
+            let saved = s.get(m.id).unwrap();
+            let _ = retry(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                retry_request(&saved, Some(paid.clone())),
+            )
+            .await
+            .unwrap();
+            drop(s.worker.lock().await);
         }
+        let events: Vec<Value> = s
+            .meeting_events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| serde_json::from_str(line.strip_prefix("chat-event ").unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["failed", "failed", "notes"]
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event["kind"] == "meeting" && event["thread"] == json!(m.id))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event["id"].as_str().unwrap())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            events.len()
+        );
     }
 
     #[tokio::test]

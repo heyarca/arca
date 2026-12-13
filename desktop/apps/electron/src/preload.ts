@@ -39,8 +39,10 @@ contextBridge.exposeInMainWorld(
       },
       onOpenMeeting: listener => {
         let active = true;
-        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(meeting => {
-          if (active && typeof meeting === "string") listener(meeting);
+        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(target => {
+          if (!active || !target) return;
+          if (target.kind === "recording" && typeof target.id === "string") listener(target.id);
+          else if (target.kind === "recovery") listener(null);
         }); };
         ipcRenderer.on("arca:open-meeting", forward);
         queueMicrotask(() => { if (active) forward(); });

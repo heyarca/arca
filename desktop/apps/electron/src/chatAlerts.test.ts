@@ -51,6 +51,7 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid.toUpperCase()}","id":"x","outcome":"notes"}`)).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${hex}","id":"x","outcome":"notes"}`)).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"interrupted-1","outcome":"interrupted"}`)?.outcome).toBe("interrupted");
     expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x","outcome":"finished"}`)).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"meeting","thread":"${uuid}","id":"x","outcome":"failed","notify":true}`)).toBeNull();
   });
@@ -154,14 +155,25 @@ describe("chatAlertCoordinator", () => {
     expect(failed.calls.show).toEqual([]);
   });
 
-  it("alerts a retried meeting that fails again in the same session", () => {
-    const { h, calls } = host();
+  it("alerts each new attempt, without replaying a duplicate or alerting in focus", () => {
+    let focused = false;
+    const { h, calls } = host({ focused: () => focused });
     const alerts = chatAlertCoordinator(h);
     const uuid = "0e8c4e58-8bc0-4d6e-9d36-4a8ba1d0f3aa";
-    const line = "chat-event " + JSON.stringify({ kind: "meeting", thread: uuid, id: `${uuid}:failed`, outcome: "failed" });
-    alerts.receive(readChatSignal(line)!);
-    alerts.receive(readChatSignal(line)!);
-    expect(calls.show).toEqual(["meeting:failed", "meeting:failed"]);
+    const emit = (id: string, outcome: string) => {
+      const line = "chat-event " + JSON.stringify({ kind: "meeting", thread: uuid, id, outcome });
+      alerts.receive(readChatSignal(line)!);
+    };
+    emit("attempt-1", "failed");
+    emit("attempt-1", "failed");
+    emit("attempt-2", "failed");
+    emit("attempt-3", "notes");
+    focused = true;
+    emit("capture-1", "interrupted");
+    focused = false;
+    emit("capture-1", "interrupted");
+    emit("capture-2", "interrupted");
+    expect(calls.show).toEqual(["meeting:failed", "meeting:failed", "meeting:notes", "meeting:interrupted"]);
   });
 });
 
