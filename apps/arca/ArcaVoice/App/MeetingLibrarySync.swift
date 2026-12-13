@@ -442,7 +442,8 @@ enum MeetingLibrarySync {
                     for field in shareKeys { incoming[field] = row[field] }
                 }
             }
-            if try bytes(incoming) != bytes(remoteFields) {
+            let confirmOrigin = shareSupported && incoming[macOrigin] as? Bool == true && incoming["confirmAuthorityV1"] as? Bool == true
+            if try bytes(incoming) != bytes(remoteFields) || confirmOrigin {
                 next = try await push(incoming, uid: uid, base: rev, exchange: exchange)
                 guard !defaults.bool(forKey: deletion) else { return }
                 // Do not replace edits made after this upload started.

@@ -34,6 +34,7 @@ const en = {
   elsewhereClaimed: "Sharing was started on another device.",
   elsewhereUncertain: "Check sharing on the device that recorded this meeting.",
   elsewhereFailed: "The share was not delivered. Review it on the recording device.",
+  upgrade: "Update Arca on your iPhone and reconnect before sharing this meeting.",
   recordingDevice: "Approve and send on the device that recorded this meeting.",
   pdfBadge: "PDF",
   pdfMaking: "Making the PDF…",
@@ -67,6 +68,7 @@ const ko: typeof en = {
   elsewhereClaimed: "다른 기기에서 공유를 시작했어요.",
   elsewhereUncertain: "이 회의를 녹음한 기기에서 공유 상태를 확인해 주세요.",
   elsewhereFailed: "전송하지 못했어요. 녹음한 기기에서 확인해 주세요.",
+  upgrade: "iPhone에서 Arca를 업데이트한 후 다시 연결해야 이 회의록을 공유할 수 있어요.",
   recordingDevice: "이 회의를 녹음한 기기에서 승인하고 보내 주세요.",
   pdfBadge: "PDF",
   pdfMaking: "PDF를 만들고 있어요…",
@@ -93,7 +95,7 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 type CardState = ShareState & {
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: {
-    status?: "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
+    status?: "upgrade" | "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
     sharedAt?: number | string | null;
     sharedTo?: string | null;
     sharedSlackChannel?: string | null;
@@ -289,7 +291,8 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
   if (state.elsewhere) {
     const { status, sharedTo, sharedSlackChannel } = state.elsewhere;
-    const label = status === "remote" ? words.recordingDevice
+    const label = status === "upgrade" ? words.upgrade
+      : status === "remote" ? words.recordingDevice
       : status === "uncertain" ? words.elsewhereUncertain
       : status === "failed" ? words.elsewhereFailed
       : status === "partial" ? words.elsewherePartial

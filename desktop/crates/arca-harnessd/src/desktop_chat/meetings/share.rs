@@ -1387,7 +1387,14 @@ pub(super) async fn state(
         }
     }
     if let Some(elsewhere) = foreign_claim(&m, shared.as_ref()).or_else(|| {
-        (!sync::locally_authored_for_sharing(&s, &m)).then(|| json!({"status":"remote"}))
+        if !sync::locally_authored_for_sharing(&s, &m) {
+            Some(json!({"status":"remote"}))
+        } else {
+            m.relay
+                .as_ref()
+                .filter(|r| r.local_author.is_none())
+                .map(|_| json!({"status":"upgrade"}))
+        }
     }) {
         return Ok(Json(
             json!({"elsewhere":elsewhere,"recipients":[],"autoSend":false,
@@ -1519,6 +1526,11 @@ pub(super) async fn approve(
     if foreign_claim(&m, Some(&shared)).is_some() {
         return Err(Failure(
             "meeting sharing needs reconciliation on the source device",
+        ));
+    }
+    if m.relay.as_ref().is_some_and(|r| r.local_author.is_none()) {
+        return Err(Failure(
+            "reconnect an updated iPhone before sharing this meeting",
         ));
     }
     if !sync::locally_authored_for_sharing(&s, &m) {
@@ -2839,8 +2851,19 @@ mod tests {
                 .is_err()
         );
         assert!(fake.calls.lock().unwrap().is_empty());
-        // A pre-upgrade original with its native import copy can still share.
+        // A native file proves the origin, not that an old copy can no longer send.
         fs::write(s.folder(m.id).join("import.wav"), b"synthetic import").unwrap();
+        let legacy = s.get(m.id).unwrap();
+        s.refresh_index(&legacy).unwrap();
+        assert!(
+            send(&s, &m, approval(&["me@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+        let (rev, wire) = shared_document(&s, m.id).await;
+        assert_eq!(wire["confirmAuthorityV1"], true);
+        assert!(put_document(&s, m.id, Some(&rev), wire).await["rev"].is_string());
         send(&s, &m, approval(&["me@example.com"], None, true))
             .await
             .unwrap();

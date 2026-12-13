@@ -163,7 +163,12 @@ fn project(s: &Meetings, m: &Meeting) -> Value {
 fn document(s: &Meetings, m: &Meeting) -> Value {
     let mut wire = content(s, m);
     // Only this host can vouch for its originals. Never relay a peer's assertion.
-    wire["macOriginV1"] = json!(locally_authored_for_sharing(s, m));
+    let original = locally_authored_for_sharing(s, m);
+    if original && m.relay.as_ref().is_some_and(|r| r.local_author.is_none()) {
+        // Legacy originals need a round trip from an upgraded peer before a new send.
+        wire["confirmAuthorityV1"] = json!(true);
+    }
+    wire["macOriginV1"] = json!(original);
     normalize_share(&mut wire);
     share::project(s, m.id, &mut wire);
     wire
@@ -409,6 +414,7 @@ fn apply(
     let local_author = old.as_ref().is_some_and(locally_authored);
     let recorded_origin = match old.as_ref() {
         None => Some(false),
+        Some(m) if locally_authored_for_sharing(s, m) => Some(true),
         Some(m) => m
             .relay
             .as_ref()
@@ -448,6 +454,7 @@ fn apply(
     }
     if let Some(fields) = wire.as_object_mut() {
         fields.remove("macOriginV1");
+        fields.remove("confirmAuthorityV1");
     }
     merge_share_fields(&mut wire, &prev);
     if wire["segments"].as_array().is_some_and(Vec::is_empty) && !m.segments.is_empty() {
