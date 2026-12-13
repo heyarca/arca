@@ -58,7 +58,7 @@ export type NoteProposal = {
   changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
 };
 export type PersonRef = { name: string; email?: string | null };
-export type LocalDetail = { meeting: LocalMeeting; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+export type LocalDetail = { meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {

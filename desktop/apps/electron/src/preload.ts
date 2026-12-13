@@ -155,6 +155,7 @@ contextBridge.exposeInMainWorld(
       list: () => ipcRenderer.invoke("arca:legacy-archive", "list"),
       search: (id, query, offset) => ipcRenderer.invoke("arca:legacy-archive", "search", id, query, offset),
       read: (id, itemId) => ipcRenderer.invoke("arca:legacy-archive", "read", id, itemId),
+      copyToLibrary: (id, itemId) => ipcRenderer.invoke("arca:legacy-archive", "copyToLibrary", id, itemId),
       saveAudio: (id, itemId, fileId) => ipcRenderer.invoke("arca:legacy-archive", "saveAudio", id, itemId, fileId),
       exportOriginal: (id) => ipcRenderer.invoke("arca:legacy-archive", "exportOriginal", id),
     },

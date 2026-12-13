@@ -2,7 +2,7 @@ import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLegacyArchiveLibrary } from "./legacyArchive";
+import { createLegacyArchiveLibrary, type SwiftImport } from "./legacyArchive";
 import { digest } from "./legacyArchiveFormat";
 import { createLegacyArchiveIpc } from "./legacyArchiveIpc";
 import type { LegacyArchiveReview } from "../../desktop/src/data/legacyArchive";
@@ -15,9 +15,13 @@ const OTHER = "55555555-5555-4555-A555-555555555555";
 const sample = Buffer.alloc(2 * 1024 * 1024 + 3, 0x35);
 const attachment = Buffer.from("Attachment is not playable audio");
 const collections = {
-  RecordingSession: [{ id: ITEM, directoryName: "meeting", createdAt: 12.345, audioAssetIDs: [AUDIO], segmentIDs: [] }],
+  RecordingSession: [{ id: ITEM, title: "Stored meeting", directoryName: "meeting", createdAt: 12.345, duration: 4.25,
+    audioAssetIDs: [AUDIO], segmentIDs: [], noteID: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa" }],
   AudioAsset: [{ id: AUDIO, channelRaw: "mic", relativePath: "meeting/Original.m4a", fileID: AUDIO.toLowerCase() }],
-  StoredSegment: [], SpeakerRecord: [], SessionNote: [], TodoTask: [], TaskStep: [], ChatLogEntry: [], MemoryFact: [],
+  StoredSegment: [], SpeakerRecord: [], SessionNote: [{ id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    roughMarkdown: "# Swift draft\nOriginal notes", summaryMarkdown: "Original summary",
+    decisionsJSON: Buffer.from(JSON.stringify(["Decision only"])).toString("base64") }],
+  TodoTask: [], TaskStep: [], ChatLogEntry: [], MemoryFact: [],
   ReplyProposal: [{ id: OTHER, attachmentFileID: ATTACHMENT, attachmentPath: "fixture.pdf" }], ActionProposal: [],
 };
 const rows = (collections: object) => Buffer.from(JSON.stringify({ schema: 1, collections }));
@@ -57,14 +61,14 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(base, { recursive: true, force: true }); });
 
-function controller() {
+function controller(migrate?: SwiftImport) {
   const A = { organizationId: "org-a", userId: "user-a" };
   const config = { active: A, runtime: A, trusted: true };
   const pickers = {
     directory: vi.fn(async (purpose: "inspect" | "export"): Promise<string | null> => purpose === "inspect" ? source : downloads),
     audio: vi.fn(async (): Promise<string | null> => join(downloads, "chosen.m4a")),
   };
-  const ipc = createLegacyArchiveIpc({ library: createLegacyArchiveLibrary(profile), runtimeOwner: () => config.runtime, currentOwner: async () => config.active });
+  const ipc = createLegacyArchiveIpc({ library: createLegacyArchiveLibrary(profile), runtimeOwner: () => config.runtime, currentOwner: async () => config.active, migrate });
   const run = (operation: unknown, ...args: unknown[]) => ipc.run(() => {
     if (!config.trusted) throw new Error("unknown caller");
   }, pickers, operation, ...args);
@@ -109,6 +113,28 @@ it.runIf(swiftFixture || swiftReturn)("round-trips the synthetic fixture produce
 });
 
 describe("Swift archive handoff", () => {
+  it("copies only a meeting from an approved archive, using verified typed records and audio", async () => {
+    const calls: Parameters<SwiftImport>[1][] = [];
+    const copied = join(downloads, "stage.wav");
+    const { inspect, run } = controller(async (lease, recording, tracks) => {
+      await lease.recheck();
+      calls.push(recording);
+      const [first] = tracks;
+      if (!first) throw new Error("missing test track");
+      await first.copyTo(copied);
+      return { id: ITEM, alreadyImported: false, hasAudio: true };
+    });
+    const review = await inspect();
+    await expect(run("copyToLibrary", review.id, ITEM)).rejects.toThrow("not found");
+    expect(calls).toEqual([]);
+    await run("approve", review.reviewId);
+    await expect(run("copyToLibrary", review.id, OTHER)).rejects.toThrow("Only recordings");
+    expect(await run("copyToLibrary", review.id, ITEM)).toEqual({ id: ITEM, alreadyImported: false, hasAudio: true });
+    expect(calls).toEqual([{ sourceKey: digest(Buffer.from(JSON.stringify(["swift-only", "meeting"]))),
+      title: "Stored meeting", createdAt: 12, durationMs: 4250, roughDraft: "# Swift draft\nOriginal notes", summary: "Original summary",
+      topics: [], decisions: ["Decision only"], segments: [] }]);
+    expect((await readFile(copied)).equals(sample)).toBe(true);
+  });
   it("requires separate review and imports idempotently without modifying the source", async () => {
     const { inspect, run } = controller();
     await expect(run("approve", ITEM)).rejects.toThrow("Choose and review");

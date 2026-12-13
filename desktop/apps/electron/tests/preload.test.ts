@@ -76,10 +76,12 @@ describe("the window.arca preload surface", () => {
     void archive.inspect();
     void archive.approve("review");
     void archive.saveAudio("archive", "item", "file");
+    void archive.copyToLibrary("archive", "item");
     void archive.exportOriginal("archive");
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "approve", "review"],
-      ["arca:legacy-archive", "saveAudio", "archive", "item", "file"], ["arca:legacy-archive", "exportOriginal", "archive"],
+      ["arca:legacy-archive", "saveAudio", "archive", "item", "file"], ["arca:legacy-archive", "copyToLibrary", "archive", "item"],
+      ["arca:legacy-archive", "exportOriginal", "archive"],
     ]);
   });
 

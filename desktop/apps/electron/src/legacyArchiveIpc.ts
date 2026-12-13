@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { createLegacyArchiveLibrary, type ArchiveLease, type ArchiveOwner, type InspectedArchive } from "./legacyArchive";
+import { createLegacyArchiveLibrary, type ArchiveLease, type ArchiveOwner, type InspectedArchive, type SwiftImport } from "./legacyArchive";
 import { isDigest, isUUID } from "./legacyArchiveFormat";
 
 type Dependencies = {
   library: ReturnType<typeof createLegacyArchiveLibrary>;
   runtimeOwner: () => ArchiveOwner | null;
   currentOwner: () => Promise<ArchiveOwner | null>;
+  migrate?: SwiftImport;
 };
 type Pickers = {
   directory(purpose: "inspect" | "export"): Promise<string | null>;
@@ -15,7 +16,7 @@ type Pickers = {
 const matches = (left: ArchiveOwner | null, right: ArchiveOwner) =>
   left?.userId === right.userId && left.organizationId === right.organizationId;
 
-export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner }: Dependencies) {
+export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner, migrate }: Dependencies) {
   let generation = 0;
   let ownerUpdates = 0;
   let busy = false;
@@ -84,6 +85,9 @@ export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner }: 
           case "read":
             if (!isDigest(id) || !isUUID(first)) break;
             return library.read(lease, id, first);
+          case "copyToLibrary":
+            if (!isDigest(id) || !isUUID(first) || !migrate) break;
+            return library.copyToLibrary(lease, id, first, migrate);
           case "saveAudio":
             if (!isDigest(id) || !isUUID(first) || !isUUID(second)) break;
             return library.saveAudio(lease, id, first, second, pickers.audio);

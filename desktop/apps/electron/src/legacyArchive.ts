@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { linkSync } from "node:fs";
 import { mkdir, mkdtemp, open, opendir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
-import { assertFolder, digest, folder, isDigest, MANIFEST, readArchive, readReference, streamAsset, type Archive, type Asset, type Folder } from "./legacyArchiveFormat";
+import { assertFolder, digest, folder, isDigest, MANIFEST, readArchive, readReference, readSwiftCollections, streamAsset, type Archive, type Asset, type Folder } from "./legacyArchiveFormat";
+import { projectSwiftRecording, type SwiftRecording } from "./swiftArchiveRecording";
 import type { LegacyArchiveItem, LegacyArchiveItemSummary, LegacyArchiveSummary } from "../../desktop/src/data/legacyArchive";
 
 const LIBRARY = "legacy-archives-v1";
@@ -23,6 +24,12 @@ export type ArchiveLease = {
   assertCurrent(): void;
   recheck(): Promise<void>;
 };
+export type SwiftImport = (lease: ArchiveLease, recording: SwiftRecording, audio: readonly {
+  channel: string;
+  name: string;
+  size: number;
+  copyTo(path: string): Promise<void>;
+}[]) => Promise<{ id: string; alreadyImported: boolean; hasAudio: boolean }>;
 export type InspectedArchive = { source: Folder; summary: LegacyArchiveSummary };
 type Location = { directory: Folder; archive: Archive };
 const byDate = (a: { createdAt: number; id: string }, b: { createdAt: number; id: string }) => b.createdAt - a.createdAt || a.id.localeCompare(b.id);
@@ -216,6 +223,17 @@ export function createLegacyArchiveLibrary(userData: string) {
         return asset?.kind === "audio" ? [{ id: asset.id, name: asset.name, size: asset.size }] : [];
       });
       return { ...itemSummary(entry), text: entry.text, audio };
+    },
+
+    async copyToLibrary(lease: ArchiveLease, id: string, itemID: string, migrate: SwiftImport) {
+      const { directory, archive } = await managed(lease, id);
+      if (getEntry(archive, itemID).kind !== "meeting") throw new Error("Only recordings can be copied into the Library");
+      const { recording, tracks } = projectSwiftRecording(await readSwiftCollections(directory, archive), archive, itemID);
+      await lease.recheck();
+      return migrate(lease, recording, tracks.map(({ channel, asset }) => ({
+        channel, name: asset.name, size: asset.size,
+        copyTo: path => copyAsset(directory, asset, archive.assets, path, lease),
+      })));
     },
 
     async saveAudio(lease: ArchiveLease, id: string, itemID: string, fileID: string,

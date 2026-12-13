@@ -30,6 +30,7 @@ export interface LegacyArchiveData {
   list(): Promise<LegacyArchiveSummary[]>;
   search(archiveId: string, query: string, offset?: number): Promise<{ items: LegacyArchiveItemSummary[]; nextOffset: number | null }>;
   read(archiveId: string, itemId: string): Promise<LegacyArchiveItem>;
+  copyToLibrary(archiveId: string, itemId: string): Promise<{ id: string; alreadyImported: boolean; hasAudio: boolean }>;
   saveAudio(archiveId: string, itemId: string, fileId: string): Promise<"saved" | "cancelled">;
   exportOriginal(archiveId: string): Promise<"saved" | "cancelled">;
 }

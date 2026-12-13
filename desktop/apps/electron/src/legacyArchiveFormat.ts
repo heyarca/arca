@@ -279,6 +279,14 @@ export async function readArchive(dir: Folder, expected?: string): Promise<Archi
   return parseArchive(bytes);
 }
 
+export async function readSwiftCollections(dir: Folder, archive: Archive) {
+  const records = [...archive.assets.values()].find(asset => asset.kind === "records");
+  if (!records) return invalid("records are missing");
+  const bytes = await readBytes(dir, records.id, MAX_RECORDS_BYTES);
+  if (bytes.length !== records.size || digest(bytes) !== records.sha256) invalid("file hash mismatch");
+  return object(json(bytes).collections);
+}
+
 export async function readReference(dir: Folder, name: string): Promise<string> {
   return (await readBytes(dir, name, 64, true)).toString("utf8");
 }
