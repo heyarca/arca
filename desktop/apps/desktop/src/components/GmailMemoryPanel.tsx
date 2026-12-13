@@ -21,9 +21,9 @@ function issueOf(error: unknown): GmailIssue {
 }
 function Message({ message }: { message: GmailMessage }) {
   const { lang, t } = useLanguage();
-  return <span className="memory-row-text">
+  return <span className="gmail-excerpt">
     <strong>{message.subject || t("gmailMemory.noSubject")}</strong>
-    <span>{message.sender || t("gmailMemory.noSender")} / {new Date(message.date).toLocaleString(locale[lang])}</span>
+    <span>{message.sender || t("gmailMemory.noSender")}{t("actionsUi.separator")}{new Date(message.date).toLocaleString(locale[lang])}</span>
     {message.snippet && <span className="mi-snippet">{message.snippet}</span>}
   </span>;
 }
@@ -90,10 +90,10 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
     setSelected(ids => ids.includes(id) ? ids.filter(other => other !== id) : [...ids, id]);
   }
 
-  return <section className="swift-profile-section" aria-label="Gmail">
-    <h3>Gmail</h3>
+  return <section className="sa-section gmail-memory" aria-label={t("gmailMemory.title")}>
+    <h3>{t("gmailMemory.title")}</h3>
     <p className="settings-note">{t("gmailMemory.intro")}</p>
-    {status?.mailbox && <p className="settings-note">{t("gmailMemory.mailbox")}: <strong>{status.mailbox}</strong></p>}
+    {status?.mailbox && <p className="settings-note">{t("gmailMemory.mailbox")}{t("actionsUi.separator")}<strong>{status.mailbox}</strong></p>}
     {status?.issue && <p className="settings-note">{t(issues[status.issue])}</p>}
     {issue && <p role="alert">{t(issues[issue])}</p>}
     {notice && <p role="status">{t(`gmailMemory.${notice}`)}</p>}
@@ -105,7 +105,7 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
         }}>
           {status?.filters.map(option => <SelectItem key={option.id} id={option.id}>{t(`gmailMemory.${option.filter}`)}</SelectItem>)}
         </Select>
-        {!preview && <button type="button" disabled={busy} onClick={() => {
+        {!preview && <button className="button" type="button" disabled={busy} onClick={() => {
           clearBatch();
           const current = generation.current;
           void perform(async () => {
@@ -115,22 +115,22 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
           }, result => { ticket.current = result.ticket; setPreview(result); });
         }}>{t("gmailMemory.preview")}</button>}
       </>}
-      {!preview && <button type="button" disabled={busy} onClick={() => {
+      {!preview && <button className="button" type="button" disabled={busy} onClick={() => {
         clearBatch();
         void perform(() => api.status(), setStatus);
       }}>{t("gmailMemory.checkAgain")}</button>}
-      {filter && autoYes && <button type="button" onClick={() => requestSettingsSection("autoYes")}>{t("gmailMemory.autoYes")}</button>}
+      {filter && autoYes && <button className="button" type="button" onClick={() => requestSettingsSection("autoYes")}>{t("gmailMemory.autoYes")}</button>}
     </div>
     {preview && <div>
       {preview.rows.length ? <fieldset disabled={busy}>
         <legend>{t("gmailMemory.select")}</legend>
-        {preview.rows.map(row => <label className="memory-row" key={row.id}>
+        {preview.rows.map(row => <label className="gmail-choice" key={row.id}>
           <input type="checkbox" checked={selected.includes(row.id)} onChange={() => toggle(row.id)} />
           <Message message={row.mail} />
         </label>)}
       </fieldset> : <p>{t("gmailMemory.empty")}</p>}
       <div className="mi-actions">
-        {preview.rows.length > 0 && <button type="button" disabled={busy || !selected.length} onClick={() => {
+        {preview.rows.length > 0 && <button className="button" type="button" disabled={busy || !selected.length} onClick={() => {
           const ids = selected;
           const id = preview.ticket;
           // A confirmed preview is single-use. Any failure requires a fresh review.
@@ -141,34 +141,34 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
             setStatus(view => view && { ...view, hasImports: true });
             setNotice("imported");
           });
-        }}>{t("gmailMemory.confirmImport")} ({selected.length})</button>}
-        <button type="button" disabled={busy} onClick={() => void perform(cancelPreview, () => {})}>{t("gmailMemory.cancel")}</button>
+        }}>{t("gmailMemory.count").replace("{action}", t("gmailMemory.confirmImport")).replace("{count}", String(selected.length))}</button>}
+        <button className="button" type="button" disabled={busy} onClick={() => void perform(cancelPreview, () => {})}>{t("gmailMemory.cancel")}</button>
       </div>
     </div>}
     {saved.length > 0 && <div>
       <p className="settings-note">{t("gmailMemory.analysisHelp")}</p>
       {filter && model ? <fieldset disabled={busy}>
         <legend>{t("gmailMemory.selectAnalysis")}</legend>
-        <p>{model.destination}. {t(model.metered ? "gmailMemory.metered" : "gmailMemory.subscription")}</p>
-        {saved.map(row => <label className="memory-row" key={row.id}>
+        <p>{model.destination}{t("actionsUi.separator")}{t(model.metered ? "gmailMemory.metered" : "gmailMemory.subscription")}</p>
+        {saved.map(row => <label className="gmail-choice" key={row.id}>
           <input type="checkbox" checked={selected.includes(row.id)} onChange={() => toggle(row.id)} />
           <Message message={row.mail} />
           {summaries.find(summary => summary.id === row.id)?.summary}
         </label>)}
-        <button type="button" disabled={!selected.length} onClick={() => {
+        <button className="button" type="button" disabled={!selected.length} onClick={() => {
           void perform(() => api.analyze(filter.id, model.id, selected), result => {
             setSummaries(result);
             setSelected([]);
             setNotice("analyzed");
           });
-        }}>{t("gmailMemory.allowOnce")} ({selected.length})</button>
+        }}>{t("gmailMemory.count").replace("{action}", t("gmailMemory.allowOnce")).replace("{count}", String(selected.length))}</button>
       </fieldset> : <p>{t("gmailMemory.noModel")}</p>}
     </div>}
     {status?.hasImports && <div>
-      <button type="button" disabled={busy} onClick={() => setConfirmRemove(true)}>{t("gmailMemory.remove")}</button>
+      <button className="button" type="button" disabled={busy} onClick={() => setConfirmRemove(true)}>{t("gmailMemory.remove")}</button>
       {confirmRemove && <div role="group" aria-label={t("gmailMemory.remove")}>
         <p>{t("gmailMemory.removeHelp")}</p>
-        <button type="button" disabled={busy} onClick={() => void perform(async () => {
+        <button className="button" type="button" disabled={busy} onClick={() => void perform(async () => {
           await cancelPreview();
           return api.remove();
         }, () => {
@@ -176,7 +176,7 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
           setConfirmRemove(false);
           setNotice("removed");
         })}>{t("gmailMemory.confirmRemove")}</button>
-        <button type="button" disabled={busy} onClick={() => setConfirmRemove(false)}>{t("gmailMemory.cancel")}</button>
+        <button className="button" type="button" disabled={busy} onClick={() => setConfirmRemove(false)}>{t("gmailMemory.cancel")}</button>
       </div>}
     </div>}
   </section>;
