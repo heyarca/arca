@@ -606,6 +606,11 @@ async fn set_note_model(
     Json(model): Json<Option<NoteModel>>,
 ) -> Result<Json<Option<NoteModel>>> {
     require_local(phone)?;
+    let _gmail_selection = s
+        .gmail
+        .analysis_selection
+        .try_lock()
+        .map_err(|_| Failure("Gmail analysis is already running"))?;
     let _action = s
         .recording_action
         .try_lock()

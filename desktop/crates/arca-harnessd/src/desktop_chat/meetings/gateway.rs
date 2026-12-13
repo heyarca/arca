@@ -158,6 +158,11 @@ pub(super) async fn set(
     Json(update): Json<Update>,
 ) -> Result<Json<View>> {
     require_local(phone)?;
+    let _gmail_selection = s
+        .gmail
+        .analysis_selection
+        .try_lock()
+        .map_err(|_| Failure("Gmail analysis is already running"))?;
     let _action = s
         .recording_action
         .try_lock()

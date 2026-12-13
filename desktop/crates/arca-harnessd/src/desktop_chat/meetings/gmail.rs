@@ -13,6 +13,7 @@ const IMPORT: &str = "gmailImport";
 const ANALYSIS: &str = "gmailAnalysis";
 const SOURCE: &str = "import:gmail";
 const LIMIT: usize = 8;
+const PAGES_PER_RUN: usize = 4;
 const LOOKBACK_MS: i64 = 2 * 86_400_000;
 const PREVIEW_MS: i64 = 5 * 60_000;
 const INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -23,6 +24,7 @@ pub(super) enum Issue {
     Disconnected,
     MailboxAmbiguous,
     ReadDenied,
+    ReceiptTimeUnavailable,
     Unavailable,
     ScopeChanged,
     PreviewExpired,
@@ -35,9 +37,19 @@ impl IntoResponse for Issue {
         let code = json!(self);
         (
             StatusCode::CONFLICT,
-            Json(json!({"code":code,"message":"Gmail request could not be completed"})),
+            Json(json!({"code":code,"message":self.message()})),
         )
             .into_response()
+    }
+}
+impl Issue {
+    fn message(self) -> &'static str {
+        match self {
+            Self::ReceiptTimeUnavailable => {
+                "Gmail did not provide a verified receipt time. Preview and import these messages manually."
+            }
+            _ => "Gmail request could not be completed",
+        }
     }
 }
 fn storage(_: BrainError) -> Issue {
@@ -261,20 +273,28 @@ fn messages(
 ) -> GmailResult<(Vec<Mail>, Option<String>)> {
     let data = payload(data);
     let rows = data["messages"].as_array().ok_or(Issue::ReadDenied)?;
+    if automatic && rows.len() > LIMIT {
+        return Err(Issue::Unavailable);
+    }
     let mut ids = HashSet::new();
     let mut mails = Vec::new();
     for row in rows.iter().take(LIMIT) {
         if !matches_filter(row, filter) {
             continue;
         }
+        let date = match timestamp(row, automatic) {
+            Some(date) => date,
+            None if automatic => return Err(Issue::ReceiptTimeUnavailable),
+            None => continue,
+        };
         let Some(id) = ["messageId", "id", "message_id"]
             .iter()
             .find_map(|key| row[key].as_str())
             .filter(|id| upstream_id(id))
         else {
-            continue;
-        };
-        let Some(date) = timestamp(row, automatic) else {
+            if automatic {
+                return Err(Issue::Unavailable);
+            }
             continue;
         };
         if !(start..end).contains(&date) || !ids.insert(id) {
@@ -307,11 +327,16 @@ fn messages(
             },
         });
     }
-    let next = data["nextPageToken"]
-        .as_str()
-        .or(data["next_page_token"].as_str())
+    let token = ["nextPageToken", "next_page_token"]
+        .into_iter()
+        .find_map(|key| data.get(key).filter(|token| !token.is_null()));
+    let next = token
+        .and_then(Value::as_str)
         .filter(|t| !t.is_empty() && t.len() <= 4096)
         .map(str::to_owned);
+    if automatic && token.is_some() && next.is_none() {
+        return Err(Issue::Unavailable);
+    }
     Ok((mails, next))
 }
 
@@ -320,6 +345,7 @@ pub(super) struct StateData {
     /// One manual batch per profile. Nothing in a preview is written to disk.
     preview: Mutex<Option<Preview>>,
     operation: Mutex<()>,
+    pub(super) analysis_selection: Mutex<()>,
     #[cfg(test)]
     model: std::sync::OnceLock<ModelRoute>,
     #[cfg(test)]
@@ -359,24 +385,38 @@ fn save_mail(
         .import_events(EventChannel::Email, SOURCE, Some(&object), false, 1)
         .map_err(storage)?
         .pop();
-    let same_revision = current.as_ref().is_some_and(|e| e.content_hash == rev);
-    let event = if let Some(active) = current.as_ref().filter(|e| !e.source_ref.is_null()) {
-        let revoked = store.event_is_revoked(&active.id).map_err(storage)?;
-        if same_revision && !revoked {
-            active.clone()
-        } else {
-            retire(store, active)?;
-            if automatic && revoked {
+    let event = if let Some(current) = &current {
+        if store.event_is_revoked(&current.id).map_err(storage)? {
+            // Finish a removal interrupted after revocation. Only manual import may restore it.
+            retire(store, current)?;
+            if automatic {
                 return Ok(None);
             }
             make_event(store, mailbox, &object, &rev, meta, mail)?
+        } else if current.content_hash == rev {
+            current.clone()
+        } else {
+            make_event(store, mailbox, &object, &rev, meta, mail)?
         }
-    } else if automatic && current.is_some() {
-        // Local removal is a tombstone. Only an explicit import may add the same mail again.
-        return Ok(None);
     } else {
         make_event(store, mailbox, &object, &rev, meta, mail)?
     };
+    if current.is_some() {
+        // Record the replacement before retiring older revisions, then index it last. A
+        // retry can finish either step, and an interrupted update is not a removal tombstone.
+        loop {
+            let batch = store
+                .import_events(EventChannel::Email, SOURCE, Some(&object), true, 50)
+                .map_err(storage)?;
+            let mut older = batch.iter().filter(|other| other.id != event.id).peekable();
+            if older.peek().is_none() {
+                break;
+            }
+            for other in older {
+                retire(store, other)?;
+            }
+        }
+    }
     let text = format!(
         "{}\n{}\n{}",
         mail.snippet.subject, mail.snippet.sender, mail.snippet.snippet
@@ -876,7 +916,8 @@ async fn summarize(
     // Freeze the saved provider and gateway selection for the sole dispatch. Note preferences
     // cannot change during this request; grant changes remain immediately effective.
     let _selection = s
-        .recording_action
+        .gmail
+        .analysis_selection
         .try_lock()
         .map_err(|_| Issue::AnalysisUnavailable)?;
     let text = model_call(s, route, &prompt, check)
@@ -890,6 +931,7 @@ async fn summarize(
     if reply.len() != todo.len() {
         return Err(Issue::AnalysisUnavailable);
     }
+    ensure_mailbox(s, account).await?;
     if !allowed() {
         return Err(Issue::ScopeChanged);
     }
@@ -956,7 +998,17 @@ async fn model_call<F: Future<Output = Result<()>> + Send>(
 struct Cursor {
     grant: String,
     through: i64,
+    #[serde(default)]
+    pending: Option<Window>,
 }
+
+#[derive(Deserialize, Serialize)]
+struct Window {
+    start: i64,
+    end: i64,
+    page: Option<String>,
+}
+
 fn live(s: &Meetings, kind: &str, scope: &str, id: &str) -> bool {
     auto_yes::grant(s, kind, scope).is_some_and(|g| g.id == id)
 }
@@ -993,6 +1045,7 @@ async fn run(s: &Meetings, end: i64) {
     let audit = match result {
         Ok(true) => "completed",
         Ok(false) | Err(Issue::ScopeChanged) => "skipped",
+        Err(Issue::ReceiptTimeUnavailable) => "receiptTimeUnavailable",
         Err(_) => "failed",
     };
     if live(s, IMPORT, &id, &grant.id) {
@@ -1009,26 +1062,64 @@ async fn sync_new(
     end: i64,
 ) -> GmailResult<bool> {
     let file = s.dir.join("gmail-cursor.json");
-    let cursor = read::<Cursor>(&file).ok().filter(|c| c.grant == grant.id);
-    let start = cursor
-        .map_or(grant.since, |c| c.through.max(grant.since))
-        .max(end.saturating_sub(LOOKBACK_MS));
-    if start >= end {
-        return Ok(false);
-    }
+    let mut cursor = read::<Cursor>(&file)
+        .ok()
+        .filter(|c| c.grant == grant.id)
+        .unwrap_or_else(|| Cursor {
+            grant: grant.id.clone(),
+            through: grant.since,
+            pending: None,
+        });
     let active = || live(s, IMPORT, scope, &grant.id);
+    if !active() {
+        return Err(Issue::ScopeChanged);
+    }
+    if cursor.pending.is_none() {
+        let start = cursor.through.max(grant.since);
+        let end = end.min(start.saturating_add(LOOKBACK_MS));
+        if start >= end {
+            return Ok(false);
+        }
+        // Freeze the query even if the first read fails. Moving the lookback floor on
+        // retries could otherwise age unread messages out of the requested window.
+        cursor.pending = Some(Window {
+            start,
+            end,
+            page: None,
+        });
+        write(&file, &cursor).map_err(|_| Issue::Unavailable)?;
+    }
     let mut added = false;
-    let mut page = None;
-    let mut seen = HashSet::new();
-    // At most four pages per run. Keep the watermark if another page may still contain new mail.
-    for _ in 0..4 {
+    let mut seen: HashSet<_> = cursor
+        .pending
+        .as_ref()
+        .and_then(|w| w.page.clone())
+        .into_iter()
+        .collect();
+    for index in 0..PAGES_PER_RUN {
+        let Some(window) = cursor.pending.as_mut() else {
+            break;
+        };
         if !active() {
             return Err(Issue::ScopeChanged);
         }
-        let (rows, next) = fetch(s, mailbox, filter, start, end, page.take(), true).await?;
+        if index != 0 {
+            // Revalidate the mailbox after processing the previous page.
+            ensure_mailbox(s, mailbox).await?;
+            if !active() {
+                return Err(Issue::ScopeChanged);
+            }
+        }
+        let (start, end) = (window.start, window.end);
+        let (rows, next) = fetch(s, mailbox, filter, start, end, window.page.clone(), true).await?;
         ensure_mailbox(s, mailbox).await?;
         if !active() {
             return Err(Issue::ScopeChanged);
+        }
+        if let Some(token) = &next
+            && !seen.insert(token.clone())
+        {
+            return Err(Issue::Unavailable);
         }
         let mut imported = vec![];
         for mail in &rows {
@@ -1039,32 +1130,23 @@ async fn sync_new(
                 imported.push((id, mail.snippet.date));
             }
         }
+        if !active() {
+            return Err(Issue::ScopeChanged);
+        }
+        if next.is_some() {
+            window.page = next;
+        } else {
+            cursor.through = end;
+            cursor.pending = None;
+        }
+        // A retry may see an already-saved message, but never skips an unsaved page.
+        write(&file, &cursor).map_err(|_| Issue::Unavailable)?;
         added |= !imported.is_empty();
         if !imported.is_empty() && auto_yes::active(s, ANALYSIS) {
             analyze_new(s, mailbox, filter, active, imported).await;
         }
-        let Some(next) = next else {
-            if !active() {
-                return Err(Issue::ScopeChanged);
-            }
-            write(
-                &file,
-                &Cursor {
-                    grant: grant.id.clone(),
-                    through: end,
-                },
-            )
-            .map_err(|_| Issue::Unavailable)?;
-            return Ok(added);
-        };
-        if !seen.insert(next.clone()) {
-            return Err(Issue::Unavailable);
-        }
-        // Revalidate before each further authorized mail read.
-        ensure_mailbox(s, mailbox).await?;
-        page = Some(next);
     }
-    Err(Issue::Unavailable)
+    Ok(added)
 }
 async fn analyze_new(
     s: &Meetings,

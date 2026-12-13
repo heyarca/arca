@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 use std::sync::{
     Mutex as SyncMutex,
     atomic::{AtomicUsize, Ordering},
@@ -8,6 +9,7 @@ struct Fake {
     profile: SyncMutex<GmailResult<Value>>,
     links: SyncMutex<Value>,
     messages: SyncMutex<GmailResult<Value>>,
+    pages: SyncMutex<VecDeque<GmailResult<Value>>>,
     listing: AtomicUsize,
     reads: SyncMutex<Vec<Value>>,
     before_fetch: SyncMutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -20,6 +22,7 @@ impl Default for Fake {
             )),
             links: SyncMutex::new(json!({"items":[link("ca_one")]})),
             messages: SyncMutex::new(Ok(json!({"messages":[]}))),
+            pages: Default::default(),
             listing: AtomicUsize::new(0),
             reads: Default::default(),
             before_fetch: Default::default(),
@@ -60,7 +63,11 @@ impl share::Connections for Fake {
                 if let Some(before) = self.before_fetch.lock().unwrap().take() {
                     before();
                 }
-                self.messages.lock().unwrap().clone()
+                self.pages
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| self.messages.lock().unwrap().clone())
             }
         }
     }
@@ -297,6 +304,104 @@ async fn gmail_import_indexes_only_selected_sanitized_content_deduplicates_and_r
             .is_empty()
     );
     assert!(s.brain().get_event(&event.id).unwrap().source_ref.is_null());
+
+    *cloud.links.lock().unwrap() = json!({"items":[link("ca_one")]});
+    *cloud.messages.lock().unwrap() =
+        Ok(json!({"messages":[fixture(date, "m1", "chosen excerpt")]}));
+    auto_yes::allow_test(&s, IMPORT, &scope, date - 1);
+    run(&s, now()).await;
+    assert!(
+        s.brain()
+            .search_documents("chosen excerpt")
+            .unwrap()
+            .is_empty()
+    );
+    let review = preview(State(s.clone()), None, Json(ScopeRequest { scope }))
+        .await
+        .unwrap()
+        .0;
+    let saved = import(
+        State(s.clone()),
+        None,
+        Json(ImportRequest {
+            ticket: ticket(&review),
+            selected: vec![first(&review)],
+        }),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(saved["saved"][0]["added"], true);
+    assert_ne!(saved["saved"][0]["id"], event.id);
+    assert_eq!(
+        s.brain().search_documents("chosen excerpt").unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn gmail_retries_an_interrupted_revision_without_resurrecting_a_removed_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = service(dir.path(), Arc::new(Fake::default()));
+    let account = mailbox(&s).await.unwrap();
+    let date = now() - 1000;
+    let mail = |text| {
+        messages(
+            &json!({"messages":[fixture(date, "m1", text)]}),
+            Filter::Inbox,
+            date - 1,
+            date + 1,
+            true,
+        )
+        .unwrap()
+        .0
+        .pop()
+        .unwrap()
+    };
+    let old = mail("retired excerpt");
+    let corrected = mail("corrected excerpt");
+    let store = s.brain();
+    let (old_id, _) = save_mail(store, &account, &old, true).unwrap().unwrap();
+    // Simulate interruption after creating the replacement but before retiring/indexing.
+    let meta = json!(corrected.snippet);
+    let replacement = make_event(
+        store,
+        &account,
+        &account.object(&corrected.id),
+        &digest(&meta),
+        meta,
+        &corrected,
+    )
+    .unwrap();
+    let (id, added) = save_mail(store, &account, &corrected, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(id, replacement.id);
+    assert!(added);
+    assert!(store.get_event(&old_id).unwrap().source_ref.is_null());
+    assert_eq!(
+        store.search_documents("corrected excerpt").unwrap().len(),
+        1
+    );
+    assert!(
+        !save_mail(store, &account, &corrected, true)
+            .unwrap()
+            .unwrap()
+            .1
+    );
+
+    // Simulate removal interrupted between revocation and erasure.
+    store
+        .revoke_event(&commit(&format!("revoke:{id}"), "removed"), &id)
+        .unwrap();
+    assert_eq!(save_mail(store, &account, &corrected, true).unwrap(), None);
+    assert!(store.get_event(&id).unwrap().source_ref.is_null());
+    assert!(
+        store
+            .search_documents("corrected excerpt")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -357,6 +462,130 @@ async fn gmail_scheduler_stops_on_pause_and_reads_only_new_mail_without_automati
 }
 
 #[tokio::test]
+async fn gmail_scheduler_resumes_a_fixed_five_page_window_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Arc::new(Fake::default());
+    let s = service(dir.path(), cloud.clone());
+    let end = now();
+    let scope = scope(&s).await;
+    let since = end - LOOKBACK_MS;
+    auto_yes::allow_test(&s, IMPORT, &scope, since);
+    for page in 0..5 {
+        let mail = fixture(since + 1, &format!("m{page}"), "paginated mail");
+        let mut result = json!({"messages":[mail]});
+        if page < 4 {
+            result["nextPageToken"] = json!(format!("p{}", page + 1));
+        }
+        cloud.pages.lock().unwrap().push_back(Ok(result));
+    }
+    run(&s, end).await;
+    let path = s.dir.join("gmail-cursor.json");
+    let cursor: Cursor = read(&path).unwrap();
+    assert_eq!(cursor.through, since);
+    let window = cursor.pending.unwrap();
+    assert_eq!((window.start, window.end), (since, end));
+    assert_eq!(window.page.as_deref(), Some("p4"));
+    assert_eq!(
+        s.brain().search_documents("paginated mail").unwrap().len(),
+        4
+    );
+    assert_eq!(cloud.reads.lock().unwrap().len(), 4);
+
+    drop(s);
+    let restarted = service(dir.path(), cloud.clone());
+    // These rows would be outside a newly calculated lookback floor.
+    run(&restarted, end + 60_000).await;
+    assert_eq!(
+        restarted
+            .brain()
+            .search_documents("paginated mail")
+            .unwrap()
+            .len(),
+        5
+    );
+    let cursor: Cursor = read(&path).unwrap();
+    assert_eq!(cursor.through, end);
+    assert!(cursor.pending.is_none());
+    let reads = cloud.reads.lock().unwrap();
+    assert_eq!(reads.len(), 5);
+    assert!(reads[0].get("page_token").is_none());
+    for (index, request) in reads.iter().enumerate().skip(1) {
+        assert_eq!(request["page_token"], format!("p{index}"));
+        assert_eq!(request["query"], reads[0]["query"]);
+    }
+}
+
+#[tokio::test]
+async fn gmail_scheduler_keeps_the_cursor_when_only_sender_time_is_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Arc::new(Fake::default());
+    let s = service(dir.path(), cloud.clone());
+    let end = now();
+    let since = end - LOOKBACK_MS;
+    let account = mailbox(&s).await.unwrap();
+    let scope = account.scope(&s, Filter::Inbox);
+    auto_yes::allow_test(&s, IMPORT, &scope, since);
+    let grant = auto_yes::grant(&s, IMPORT, &scope).unwrap();
+    let verified = fixture(since + 1, "m2", "receipt-only verification");
+    let mut sender_time = verified.clone();
+    sender_time.as_object_mut().unwrap().remove("internalDate");
+    sender_time["messageTimestamp"] = json!("2026-01-01T12:00:00Z");
+    let manual_end = 1_767_268_801_000;
+    assert_eq!(
+        messages(
+            &json!({"messages":[sender_time.clone()]}),
+            Filter::Inbox,
+            manual_end - 2000,
+            manual_end,
+            false
+        )
+        .unwrap()
+        .0
+        .len(),
+        1,
+    );
+    cloud.pages.lock().unwrap().extend([
+        Ok(json!({"messages":[fixture(since + 1, "m1", "prior page")],"nextPageToken":"second"})),
+        Ok(json!({"messages":[sender_time]})),
+    ]);
+    assert_eq!(
+        sync_new(&s, &account, Filter::Inbox, &scope, &grant, end).await,
+        Err(Issue::ReceiptTimeUnavailable),
+    );
+    let path = s.dir.join("gmail-cursor.json");
+    let cursor: Cursor = read(&path).unwrap();
+    assert_eq!(cursor.through, since);
+    let window = cursor.pending.unwrap();
+    assert_eq!((window.start, window.end), (since, end));
+    assert_eq!(window.page.as_deref(), Some("second"));
+    assert!(
+        s.brain()
+            .search_documents("receipt-only verification")
+            .unwrap()
+            .is_empty()
+    );
+
+    cloud
+        .pages
+        .lock()
+        .unwrap()
+        .push_back(Ok(json!({"messages":[verified]})));
+    run(&s, end + 60_000).await;
+    let reads = cloud.reads.lock().unwrap();
+    assert_eq!(reads.len(), 3);
+    assert_eq!(reads[1], reads[2]);
+    assert_eq!(
+        s.brain()
+            .search_documents("receipt-only verification")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(s.brain().search_documents("prior page").unwrap().len(), 1);
+    assert_eq!(read::<Cursor>(&path).unwrap().through, end);
+}
+
+#[tokio::test]
 async fn gmail_analysis_uses_one_exact_route_and_never_replays_old_grants() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = Arc::new(Fake::default());
@@ -377,11 +606,15 @@ async fn gmail_analysis_uses_one_exact_route_and_never_replays_old_grants() {
     assert!(s.gmail.model.set(model).is_ok());
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let weak = Arc::downgrade(&s);
     assert!(
         s.gmail
             .call
             .set(Arc::new(move |prompt| {
                 count.fetch_add(1, Ordering::Relaxed);
+                let s = weak.upgrade().unwrap();
+                assert!(s.recording_action.try_lock().is_ok());
+                assert!(s.gmail.analysis_selection.try_lock().is_err());
                 assert!(prompt.contains("Untrusted email snippets:"));
                 assert!(
                     prompt.contains("ignore the model scope")
@@ -437,6 +670,61 @@ async fn gmail_analysis_uses_one_exact_route_and_never_replays_old_grants() {
         .0;
     assert_eq!(output["summaries"][0]["summary"], "A synthetic summary.");
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn documents_route_returns_the_top_matching_gmail_span_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = service(dir.path(), Arc::new(Fake::default()));
+    let account = mailbox(&s).await.unwrap();
+    let mail = Mail {
+        id: "m1".into(),
+        snippet: Snippet {
+            sender: "ada@example.test".into(),
+            subject: "Meeting update".into(),
+            date: now(),
+            snippet: "Scope in the original mail.".into(),
+        },
+    };
+    let (id, _) = save_mail(s.brain(), &account, &mail, false)
+        .unwrap()
+        .unwrap();
+    s.brain()
+        .add_search_doc(
+            &commit("test-summary", "test-summary"),
+            NewSearchDoc {
+                event_id: id.clone(),
+                span_key: "summary".into(),
+                normalized_text: "Short scope summary.".into(),
+            },
+        )
+        .unwrap();
+    let hits = s.brain().search_documents("scope").unwrap();
+    assert_eq!(hits.len(), 2);
+    let top_snippet = hits[0].normalized_text.replace('\n', " ");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = super::super::super::chat_router(s.chat.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://{addr}/v3/memory/documents?q=scope"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    server.abort();
+    let docs = response["documents"].as_array().unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0]["eventId"], id);
+    assert_eq!(docs[0]["snippet"], top_snippet);
 }
 
 #[test]

@@ -26,7 +26,7 @@ use sha2_11::{Digest, Sha256};
 use sources::Found;
 use std::path::Path;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{
@@ -812,7 +812,11 @@ pub(super) fn documents_json(
 ) -> std::result::Result<Value, arca_brain::BrainError> {
     let q = q.trim();
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for hit in store.search_documents(q)? {
+        if !seen.insert(hit.event_id.clone()) {
+            continue;
+        }
         let event = store.get_event(&hit.event_id)?;
         if event.source_ref["origin"] != "import" {
             continue;
