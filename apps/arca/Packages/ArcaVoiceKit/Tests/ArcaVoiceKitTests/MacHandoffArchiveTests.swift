@@ -168,6 +168,22 @@ struct MacHandoffArchiveTests {
         _ = try seedAndExport(to: outputURL, inputs: inputs)
     }
 
+    @Test func restoreSyntheticFixtureAfterElectronExportWhenRequested() throws {
+        guard let input = ProcessInfo.processInfo.environment["ARCA_TEST_HANDOFF_INPUT"] else { return }
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = URL(fileURLWithPath: input, isDirectory: true)
+        #expect(try decodeManifest(at: archive).account.id == account.id)
+        try verifyRestoredCopy(archive: archive, to: root.appendingPathComponent("restored"), projects: fixtureProjects())
+    }
+
+    private func fixtureProjects() -> ChatProjectsState {
+        ChatProjectsState(
+            projects: ["fixture-project": .init(id: "fixture-project", name: "Fixture Project", createdAt: time, updatedAt: time, editedBy: "fixture")],
+            placements: ["fixture-chat": .init(projectId: "fixture-project", source: .manual, updatedAt: time, editedBy: "fixture")],
+            titles: ["fixture-chat": .init(title: "Synthetic chat title", source: .manual, updatedAt: time, editedBy: "fixture")])
+    }
+
     private func seedAndExport(to archive: URL, inputs: URL) throws -> ChatProjectsState {
         let context = try ModelContext(memoryContainer())
         let sessions = inputs.appendingPathComponent("sessions")
@@ -263,10 +279,7 @@ struct MacHandoffArchiveTests {
         action.planJSON = #"[{"text":"Synthetic historic action plan"}]"#
         context.insert(action)
         try context.save()
-        let projects = ChatProjectsState(
-            projects: ["fixture-project": .init(id: "fixture-project", name: "Fixture Project", createdAt: time, updatedAt: time, editedBy: "fixture")],
-            placements: ["fixture-chat": .init(projectId: "fixture-project", source: .manual, updatedAt: time, editedBy: "fixture")],
-            titles: ["fixture-chat": .init(title: "Synthetic chat title", source: .manual, updatedAt: time, editedBy: "fixture")])
+        let projects = fixtureProjects()
         var lastID: Int = 0
         try MacHandoffArchive.export(context: context, account: account, sessions: sessions, attachmentVault: vault,
                                      projects: projects, to: archive, now: time, makeID: {

@@ -114,11 +114,18 @@ and unexpected requests or resets as failures until resolved.
    not a successful lossless rollback. Stop cutover until the owner can recover
    that data. Verify no duplicate transfer, calendar write or upload on launch
    or reconnect.
-4. Rehearse fallback to the last supported Swift Mac release with the same
-   synthetic paired-device data. Confirm the handoff and recovery instructions
-   work without copying credentials or assuming compatible private stores.
-   Confirm iOS/watchOS builds and paired sync still pass, and preserve a route
-   to restore the Swift Mac download if the rollout is stopped.
+4. Follow the [Swift Mac handoff instructions](../../apps/arca/docs/mac-handoff.md)
+   with a synthetic legacy account. On the installed apps, pause that account's
+   relay, export, explicitly review and import the archive, and verify search,
+   notes, audio, excluded and missing files, and profile isolation. Save the
+   original archive from Electron and restore it into a fresh offline Swift
+   store. Then reopen the original Swift account, verify its data is unchanged,
+   and explicitly resume its relay. Test the last supported Swift Mac release
+   and its documented recovery path. The archive is read-only in Electron;
+   record how every retained workflow and mutable record is recovered, including
+   work created after switching. Stop cutover if required data is only readable
+   and the required workflow cannot resume. Confirm iOS/watchOS builds and
+   paired sync still pass, and keep the Swift Mac download recoverable.
 5. Before retirement, require evidence for signed artifacts, the matrix,
    updater and both rollback rehearsals on the exact candidate. Include the
    approved performance ceilings, VoiceOver in Chat, Library and Record,

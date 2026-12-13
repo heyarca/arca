@@ -9,6 +9,12 @@
 
 The export contains the active account's eleven SwiftData collections, including orphaned records. The manifest provides readable meeting transcripts and notes, task steps, chat conversations, memory facts, and proposals. The typed records preserve logical fields and relationships. The archive also contains referenced local audio, chat images, readable attachments inside the configured document vault, and chat project state. It does not copy the raw database, settings, credentials, sync consent, diagnostics, unreferenced files, or unrelated app sidecars. Historical status and receipts are retained as records. User-authored content is not redacted.
 
+## Import into Electron
+
+In the linked Electron profile, open **Settings > Import > Swift Mac archive**. Choose the export folder. Review the source account, target profile, counts, and unavailable or excluded files before approving the read-only copy. Review does not import anything. The archive stays local to the destination organization and user. It does not populate the active Library, tasks, chats, or Brain, and cannot run an old proposal or resume an old task or sync grant.
+
+Open the archive to search and read its indexed entries. Use **Save audio copy** to save an individual audio asset, or **Save original archive** to write all the original records and files for recovery. Neither action replaces existing data. Attachments and project state remain in the original archive; the Electron reader does not open them. Use a local folder on a filesystem that supports hard links when saving audio or the original archive. Do not remove the original Swift profile just because the archive can be opened.
+
 ## Restore a new offline copy
 
 In Swift Mac, choose **File > Restore Archive to Offline Copy**. Select a Swift Mac v1 archive and choose a new folder outside Arca's account storage. Restore validates all listed files and creates a detached SwiftData store with CloudKit disabled, an audio directory, local attachment copies, and a project sidecar when present. This does not register, switch, or sign in an account. It does not open any media, start a background service, authorize uploads, or replay proposals or tasks. The offline folder is for recovery and inspection, not a folder to copy over a live Arca database.
@@ -37,4 +43,29 @@ ARCA_TEST_HANDOFF_OUTPUT=/path/to/scratch/swift-handoff-fixture \
   --filter MacHandoffArchiveTests/emitDeterministicSyntheticFixtureWhenRequested
 ```
 
-No live account, permissions, recording, or network access is part of the test. A UI or packaged-app check is separate from these tests.
+To run the complete synthetic Swift → Electron → Swift test, start from the repository root:
+
+```sh
+root="$PWD"
+scratch="$(mktemp -d)"
+mkdir "$scratch/return"
+(
+  cd "$root/apps/arca/Packages/ArcaVoiceKit"
+  ARCA_TEST_HANDOFF_OUTPUT="$scratch/source" \
+    swift test --skip-update --disable-automatic-resolution -j 2 \
+    --filter MacHandoffArchiveTests/emitDeterministicSyntheticFixtureWhenRequested
+)
+(
+  cd "$root/desktop"
+  ARCA_TEST_HANDOFF_INPUT="$scratch/source" ARCA_TEST_HANDOFF_RETURN="$scratch/return" \
+    pnpm --filter @arca/electron exec vitest run src/legacyArchive.test.ts -t 'round-trips the synthetic fixture'
+)
+(
+  cd "$root/apps/arca/Packages/ArcaVoiceKit"
+  ARCA_TEST_HANDOFF_INPUT="$(find "$scratch/return" -name 'Arca-Swift-*' -type d)" \
+    swift test --skip-update --disable-automatic-resolution -j 2 \
+    --filter MacHandoffArchiveTests/restoreSyntheticFixtureAfterElectronExportWhenRequested
+)
+```
+
+The middle test compares every file to the original bytes. The final test opens the new offline store and checks representative records, relationships, media bytes and explicit missing assets. No live account, permissions, recording, or network access is part of these tests. They do not operate the system file pickers, test the signed apps, or prove cutover readiness.

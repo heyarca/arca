@@ -68,6 +68,42 @@ function controller() {
   return { config, pickers, run, inspect, ipc };
 }
 
+const swiftFixture = process.env.ARCA_TEST_HANDOFF_INPUT;
+const swiftReturn = process.env.ARCA_TEST_HANDOFF_RETURN;
+
+it.runIf(swiftFixture || swiftReturn)("round-trips the synthetic fixture produced by Swift", async () => {
+  if (!swiftFixture || !swiftReturn) throw new Error("Set both synthetic handoff paths");
+  const { config, pickers, run, inspect } = controller();
+  pickers.directory.mockImplementation(async purpose => purpose === "inspect" ? swiftFixture : swiftReturn);
+  pickers.audio.mockResolvedValue(join(downloads, "actual.caf"));
+  const review = await inspect();
+  expect(review).toMatchObject({ account: { id: "fixture" }, entryCount: 6, fileCount: 5 });
+  expect(review.dispositions.find(d => d.collection === "Audio and attachments")?.reason).toContain("2 audio files");
+  expect(await run("list")).toEqual([]);
+  expect(await run("approve", review.reviewId)).toMatchObject({ alreadyImported: false });
+  expect(await run("approve", (await inspect()).reviewId)).toMatchObject({ alreadyImported: true });
+  const result = await run("search", review.id, "Synthetic meeting", 0) as Awaited<ReturnType<ReturnType<typeof createLegacyArchiveLibrary>["search"]>>;
+  expect(result.items).toHaveLength(1);
+  const [first] = result.items;
+  if (!first) throw new Error("Synthetic meeting is missing");
+  const item = await run("read", review.id, first.id) as Awaited<ReturnType<ReturnType<typeof createLegacyArchiveLibrary>["read"]>>;
+  expect(item.audio).toHaveLength(1);
+  const [audio] = item.audio;
+  if (!audio) throw new Error("Synthetic audio is missing");
+  const copy = () => run("saveAudio", review.id, item.id, audio.id);
+  expect(await copy()).toBe("saved");
+  expect(await readFile(join(downloads, "actual.caf"))).toEqual(await readFile(join(swiftFixture, audio.id)));
+  await expect(copy()).rejects.toThrow();
+  expect(await run("exportOriginal", review.id)).toBe("saved");
+  await expect(run("exportOriginal", review.id)).rejects.toThrow();
+  const exported = join(swiftReturn, `Arca-Swift-${review.id}`);
+  const filenames = (await readdir(swiftFixture)).sort();
+  expect((await readdir(exported)).sort()).toEqual(filenames);
+  for (const name of filenames) expect(await readFile(join(exported, name))).toEqual(await readFile(join(swiftFixture, name)));
+  config.active = config.runtime = { ...config.active, userId: "another-user" };
+  expect(await run("list")).toEqual([]);
+});
+
 describe("Swift archive handoff", () => {
   it("requires separate review and imports idempotently without modifying the source", async () => {
     const { inspect, run } = controller();
