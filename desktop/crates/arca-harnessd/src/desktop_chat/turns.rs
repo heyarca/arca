@@ -437,7 +437,7 @@ fn title_seed(p: &Value, text: &str) -> Option<String> {
 /// downgrade to message.dispatch when a stale or external engine lacks it.
 const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
 
-fn require_toolless(binary: &std::path::Path) -> Result<()> {
+pub(super) fn require_toolless(binary: &std::path::Path) -> Result<()> {
     let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
     if version.is_ok_and(|v| v.trim() == "2") {
         Ok(())
@@ -497,6 +497,16 @@ pub(super) async fn toolless_meeting_subscription(
     text: &str,
     selection: Option<(&str, &str)>,
 ) -> Result<String> {
+    checked_subscription(s, text, selection, || async { Ok(()) }).await
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn checked_subscription<F: Future<Output = Result<()>> + std::marker::Send>(
+    s: &App,
+    text: &str,
+    selection: Option<(&str, &str)>,
+    final_check: impl FnOnce() -> F + std::marker::Send,
+) -> Result<String> {
     let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     let rpc = s.rpc().await?;
@@ -512,6 +522,7 @@ pub(super) async fn toolless_meeting_subscription(
         },
     )
     .await?;
+    final_check().await?;
     run_toolless_rpc(&rpc, text, &model).await
 }
 
@@ -624,6 +635,19 @@ pub(super) async fn toolless_meeting_gateway(
     origin: &str,
     token: Option<&str>,
 ) -> Result<String> {
+    checked_gateway(s, text, provider, model, origin, token, || async { Ok(()) }).await
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn checked_gateway<F: Future<Output = Result<()>> + std::marker::Send>(
+    s: &App,
+    text: &str,
+    provider: &str,
+    model: &str,
+    origin: &str,
+    token: Option<&str>,
+    final_check: impl FnOnce() -> F + std::marker::Send,
+) -> Result<String> {
     if text.is_empty() || text.len() > 128 * 1024 {
         return Err(Failure("Meeting text exceeds the AI Gateway input limit."));
     }
@@ -641,6 +665,7 @@ pub(super) async fn toolless_meeting_gateway(
     }
     let client = meeting_gateway_client()?;
     let endpoint = format!("{origin}/v1/chat/completions");
+    final_check().await?;
     gateway_completion(
         gateway_request(&client, &endpoint, model, text, token),
         model,

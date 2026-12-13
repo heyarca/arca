@@ -410,6 +410,7 @@ export interface DesktopData {
   dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
   /** "Bring in my memory": find the notes and files already on this Mac and import them into the local Brain. */
   memoryImport?: import("./memoryImport").MemoryImportData;
+  gmailMemory?: import("./gmailMemory").GmailMemoryData;
   memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;

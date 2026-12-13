@@ -18,6 +18,7 @@ mod corrections;
 mod diagram;
 mod draft;
 mod gateway;
+mod gmail;
 mod inference;
 mod live;
 mod notes;
@@ -162,6 +163,7 @@ struct Meetings {
     /// audio, plus the test hook for its recognizer (meetings/live.rs).
     live: live::Shared,
     share: share::Share,
+    gmail: gmail::StateData,
     /// Meetings whose diagram is being drawn right now.
     drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     /// Tests replace the subscription call with a fixture reply.
@@ -403,6 +405,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         scribe_test_key: Default::default(),
         live: Default::default(),
         share,
+        gmail: Default::default(),
         drawing: Default::default(),
         model_call: Default::default(),
         capture_recorder: Default::default(),
@@ -456,6 +459,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
     retention::autorun(&app);
+    gmail::autorun(&app);
+    let gmail = gmail::router(app.clone());
     Ok(Router::new()
         .route("/v3/talk/prepare", post(inference::prepare))
         .route(
@@ -565,7 +570,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/snapshots/delete",
             post(snapshots::remove),
         )
-        .with_state(app))
+        .with_state(app)
+        .merge(gmail))
 }
 async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteModel>>> {
     Ok(Json(s.note_model()?))
@@ -989,6 +995,7 @@ mod tests {
             scribe_test_key: Default::default(),
             live: Default::default(),
             share,
+            gmail: Default::default(),
             drawing: Default::default(),
             model_call: Default::default(),
             capture_recorder: Default::default(),

@@ -4,6 +4,7 @@
 use super::*;
 
 const FILE: &str = "gateway.json";
+pub(super) const REVISION: &str = "gmail-gateway-revision";
 const TOKEN_SERVICE: &str = "com.thezone.arca.harnessd.meeting-gateway";
 
 /// The gateway access token. One Keychain item per profile directory and gateway origin, so a
@@ -182,6 +183,9 @@ pub(super) async fn set(
         let raw: Value = read(&s.dir.join(FILE)).ok()?;
         super::super::turns::meeting_gateway_origin(raw["origin"].as_str()?)
     });
+    if token.is_some() || previous.as_deref() != Some(next.as_str()) {
+        write(&s.dir.join(REVISION), &Uuid::new_v4())?;
+    }
     if previous.as_deref() != Some(next.as_str()) {
         // Billing permission and a token were granted for one gateway; never carry them to
         // another. A running manual job stops at its next chunk when the permission is gone.

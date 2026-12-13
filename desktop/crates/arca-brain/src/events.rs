@@ -147,6 +147,58 @@ impl BrainStore {
         })
     }
 
+    /// Recent import revisions for one exact source or one exact imported object.
+    /// Use the source's explicit namespace, never a wildcard supplied by the caller.
+    pub fn import_events(
+        &self,
+        channel: EventChannel,
+        source_account: &str,
+        source_object: Option<&str>,
+        with_content_only: bool,
+        limit: usize,
+    ) -> Result<Vec<Event>, BrainError> {
+        self.with_tx(|tx, _| {
+            let sql = format!(
+                "SELECT {EVENT_COLUMNS} FROM events \
+                WHERE channel = ?1 AND source_account = ?2 \
+                AND (?3 IS NULL OR source_object = ?3) AND (NOT ?4 OR source_ref != 'null') \
+                ORDER BY recorded_seq DESC LIMIT ?5"
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map(
+                params![
+                    channel.as_str(),
+                    source_account,
+                    source_object,
+                    with_content_only,
+                    limit as i64
+                ],
+                event_from_row,
+            )?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
+    /// Erase content and provenance details of an already revoked import while keeping the
+    /// event's opaque identity so automatic import cannot restore a deleted document.
+    pub fn erase_revoked_import(&self, event_id: &str) -> Result<(), BrainError> {
+        self.with_tx(|tx, _| {
+            let event = fetch_event_tx(tx, event_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("event {event_id}")))?;
+            if event.source_ref == serde_json::Value::Null && event_revoked_tx(tx, event_id)? {
+                return Ok(());
+            }
+            if event.source_ref["origin"] != "import" || !event_revoked_tx(tx, event_id)? {
+                return Err(BrainError::Invalid("event is not a revoked import".into()));
+            }
+            // Imported Gmail snippets are not embedded; only their FTS and text rows exist.
+            tx.execute("DELETE FROM search_fts WHERE rowid IN (SELECT id FROM search_docs WHERE event_id = ?1)", [event_id])?;
+            tx.execute("DELETE FROM search_docs WHERE event_id = ?1", [event_id])?;
+            tx.execute("UPDATE events SET source_ref = 'null', content_hash = 'removed' WHERE id = ?1", [event_id])?;
+            Ok(())
+        })
+    }
+
     /// Fetch one event by id, including revoked ones.
     pub fn get_event(&self, event_id: &str) -> Result<Event, BrainError> {
         self.with_tx(|tx, _| {

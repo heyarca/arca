@@ -16,6 +16,7 @@ import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
+import { GmailMemoryPanel } from "../components/GmailMemoryPanel";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
@@ -74,7 +75,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
-            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
+            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport || data?.gmailMemory)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : section === "screenAsk" ? Boolean(data?.screenAsk)
                 : true);
@@ -143,7 +144,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
-                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
+                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
@@ -164,6 +165,7 @@ function MemorySettings({ data }: { data: DesktopData }) {
       <p className="settings-note">{t("miHint")}</p>
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
     </section>}
+    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings)} />}
     {folder && <MemoryFolder openFolder={folder} />}
   </>;
 }

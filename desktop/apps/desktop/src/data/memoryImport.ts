@@ -41,7 +41,7 @@ export type ImportStatus = {
 
 export type ImportedDocument = {
   eventId: string;
-  source: ImportSourceId;
+  source: ImportSourceId | "gmail";
   title: string;
   path: string;
   modifiedAt: number;

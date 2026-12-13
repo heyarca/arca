@@ -237,6 +237,24 @@ impl BrainStore {
         })
     }
 
+    /// Read one indexed span by its source, excluding revoked documents.
+    pub fn search_document_text(
+        &self,
+        event_id: &str,
+        span_key: &str,
+    ) -> Result<Option<String>, BrainError> {
+        self.with_tx(|tx, _| {
+            Ok(tx
+                .query_row(
+                    "SELECT normalized_text FROM search_docs WHERE event_id = ?1 AND span_key = ?2
+                 AND NOT EXISTS (SELECT 1 FROM event_revocations WHERE event_id = ?1)",
+                    params![event_id, span_key],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+    }
+
     /// Full-text search over indexed event spans, ranked by bm25. Documents
     /// whose source event was revoked are dropped before results are
     /// returned, per the doc's re-check rule. Queries shorter than the

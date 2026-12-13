@@ -199,9 +199,9 @@ export function ImportedGroup({ rows }: { rows: ImportedDocument[] }) {
     <h2>{t("miDocuments")}</h2>
     <ul>{rows.map(row => <li key={row.eventId} className="memory-row" title={row.path}>
       <span className="memory-row-text">
-        <span className="memory-row-title">{row.title}</span>
+        <span className="memory-row-title">{row.title || (row.source === "gmail" ? t("gmailMemory.noSubject") : "")}</span>
         <span className="mi-snippet">{row.snippet}</span>
-        <span className="memory-row-detail">{t(NAME[row.source])}</span>
+        <span className="memory-row-detail">{row.source === "gmail" ? `Gmail (${row.path})` : t(NAME[row.source])}</span>
       </span>
     </li>)}</ul>
   </section>;

@@ -157,6 +157,17 @@ pub(super) trait Connections: Send + Sync {
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item>;
     /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
     async fn refresh(&self) {}
+    /// Read-only Gmail import never uses the cached sharing account or local credentials.
+    async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
+        Err(super::gmail::Issue::Disconnected)
+    }
+    async fn gmail_read(
+        &self,
+        _account: &str,
+        _read: super::gmail::Read,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        Err(super::gmail::Issue::Disconnected)
+    }
     /// The page that connects `toolkit` for this account, when the server can do that. An Err
     /// means "not here": the UI sends the user to Settings.
     async fn connect(&self, _toolkit: &str) -> std::result::Result<String, ToolError> {
@@ -252,6 +263,9 @@ impl Share {
     /// The tools, bound to this daemon's owner and profile.
     fn tools(&self, s: &Meetings) -> &dyn Connections {
         self.tools.bind(&s.chat.owner, &s.chat.state);
+        &*self.tools
+    }
+    pub(super) fn gmail_tools(&self) -> &dyn Connections {
         &*self.tools
     }
     /// The tools with what is connected read again (rate-limited by the tools themselves).
@@ -537,6 +551,33 @@ impl Cloud {
             .header("x-arca-device", token)
             .header("x-arca-expected-owner", &self.owner))
     }
+    async fn gmail_json(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        use super::gmail::Issue;
+        let mut response = self
+            .authorized(request)
+            .map_err(|_| Issue::Disconnected)?
+            .send()
+            .await
+            .map_err(|_| Issue::Unavailable)?;
+        match response.status().as_u16() {
+            200 => {}
+            401 | 404 => return Err(Issue::Disconnected),
+            403 => return Err(Issue::ReadDenied),
+            _ => return Err(Issue::Unavailable),
+        }
+        // Bound untrusted provider responses before parsing. Never log the response.
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Issue::Unavailable)? {
+            if body.len() + chunk.len() > 256 * 1024 {
+                return Err(Issue::Unavailable);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| Issue::Unavailable)
+    }
     async fn json(
         &self,
         request: reqwest::RequestBuilder,
@@ -561,6 +602,28 @@ impl Connections for Cloud {
             .ok()
             .and_then(|a| a.as_ref().map(|(_, m)| m.contains_key(toolkit)))
             .unwrap_or(false)
+    }
+    async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
+        self.gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
+            .await
+    }
+    async fn gmail_read(
+        &self,
+        account: &str,
+        read: super::gmail::Read,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        let (slug, arguments) = read.request();
+        let data = self
+            .gmail_json(
+                self.http
+                    .post(format!("{}/tools/execute/{slug}", self.base))
+                    .json(&json!({"connected_account_id":account,"arguments":arguments})),
+            )
+            .await?;
+        if data["successful"] != true || !data["data"].is_object() {
+            return Err(super::gmail::Issue::ReadDenied);
+        }
+        Ok(data["data"].clone())
     }
     async fn refresh(&self) {
         let fresh = self
