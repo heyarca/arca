@@ -1618,6 +1618,7 @@
   "screenAsk.conflict": "Another app is already using {shortcut}. Turn it off there, then try again.",
   "screenAsk.permissionRequired": "Allow Arca under Screen & System Audio Recording in macOS System Settings. If macOS asks you to quit and reopen Arca, do so before trying again.",
   "screenAsk.systemSettings": "Open System Settings",
+  "screenAsk.recheckPermission": "Check access again",
   "screenAsk.loading": "Loading the shortcut…",
   "screenAsk.error": "Couldn't update the shortcut. Try again.",
   "errProviderExpired": "Your {name} sign-in expired. Please sign in again.",

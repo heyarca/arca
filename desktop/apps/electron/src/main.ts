@@ -306,7 +306,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     screen,
     capturer: desktopCapturer,
     permission: () => process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") === "granted",
-    openPermissionSettings: () => { void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"); },
+    openPermissionSettings: () => shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
     present: () => {
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
       app.focus({ steal: true });

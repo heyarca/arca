@@ -54,7 +54,9 @@ export function ScreenAskSettings({ api }: { api: ScreenAskData }) {
         <p role="status" className="settings-note">{t("screenAsk.permissionRequired")}</p>
         <div className="snapshot-actions">
           <button type="button" className="button" disabled={busy}
-            onClick={() => void action(async () => { await api.openPermissionSettings(); return status; })}>{t("screenAsk.systemSettings")}</button>
+            onClick={() => void action(async () => { await api.openPermissionSettings(); return api.status(); })}>{t("screenAsk.systemSettings")}</button>
+          <button type="button" className="button" disabled={busy}
+            onClick={() => void action(api.status)}>{t("screenAsk.recheckPermission")}</button>
         </div>
       </section>}
       {failed && <p role="alert">{t("screenAsk.error")}</p>}
