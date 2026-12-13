@@ -167,7 +167,16 @@ pub(super) async fn command(
                     eprintln!("Could not read recording timing");
                     None
                 });
-            (active.id, stopped_at, window, if local { scribe::Approval::Local } else { active.approval })
+            (
+                active.id,
+                stopped_at,
+                window,
+                if local {
+                    scribe::Approval::Local
+                } else {
+                    active.approval
+                },
+            )
         };
         fs::create_dir_all(s.folder(id))?;
         s.enqueue(id, choice, created_at, window, approval)?;

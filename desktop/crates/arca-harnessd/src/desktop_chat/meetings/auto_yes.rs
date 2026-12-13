@@ -92,7 +92,10 @@ impl Policy {
         let mut groups = BTreeSet::new();
         for scope in &chosen {
             if !available.contains(scope)
-                || scope.requires.as_ref().is_some_and(|id| !chosen.iter().any(|c| c.matches("gmailImport", id)))
+                || scope
+                    .requires
+                    .as_ref()
+                    .is_some_and(|id| !chosen.iter().any(|c| c.matches("gmailImport", id)))
                 || !unique.insert((&scope.kind, &scope.id))
                 || scope.group.as_ref().is_some_and(|g| !groups.insert(g))
             {
