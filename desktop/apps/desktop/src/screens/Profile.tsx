@@ -163,12 +163,14 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
 function MemorySettings({ data }: { data: DesktopData }) {
   const { t } = useLanguage();
   const folder = data.notes?.openFolder;
+  const connect = data.localMeetings?.share?.connect;
   return <>
     {data.memoryImport && <section className="swift-profile-section">
       <p className="settings-note">{t("miHint")}</p>
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
     </section>}
-    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings?.autoYes)} />}
+    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings?.autoYes)}
+      connect={connect ? async () => data.openMarkdownLink((await connect("GMAIL")).url) : undefined} />}
     {folder && <MemoryFolder openFolder={folder} />}
   </>;
 }

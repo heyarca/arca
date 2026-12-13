@@ -26,6 +26,17 @@ const panel = (api: GmailMemoryData) => render(<LanguageProvider><GmailMemoryPan
 afterEach(() => localStorage.removeItem("appLanguage"));
 
 describe("Gmail Memory", () => {
+  it("starts linking only on an explicit click and never reads messages as part of linking", async () => {
+    const api = fixture();
+    api.status.mockResolvedValueOnce({ issue: "disconnected", filters: [], hasImports: false });
+    const connect = vi.fn(async () => {});
+    render(<GmailMemoryPanel api={api} autoYes connect={connect} />);
+    const link = await screen.findByRole("button", { name: en["gmailMemory.connect"] });
+    expect(connect).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    await waitFor(() => expect(connect).toHaveBeenCalledOnce());
+    expect(api.preview).not.toHaveBeenCalled();
+  });
   it("opening the panel checks metadata only; explicit selection gates import and analysis separately", async () => {
     const api = fixture();
     panel(api);

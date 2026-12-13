@@ -28,7 +28,7 @@ function Message({ message }: { message: GmailMessage }) {
   </span>;
 }
 
-export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoYes: boolean }) {
+export function GmailMemoryPanel({ api, autoYes, connect }: { api: GmailMemoryData; autoYes: boolean; connect?: () => Promise<void> }) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<GmailStatus>();
   const [scope, setScope] = useState("");
@@ -119,6 +119,8 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
         clearBatch();
         void perform(() => api.status(), setStatus);
       }}>{t("gmailMemory.checkAgain")}</button>}
+      {connect && (status?.issue === "disconnected" || status?.issue === "readDenied" || issue === "readDenied") &&
+        <button className="button" type="button" disabled={busy} onClick={() => void perform(connect, () => {})}>{t("gmailMemory.connect")}</button>}
       {filter && autoYes && <button className="button" type="button" onClick={() => requestSettingsSection("autoYes")}>{t("gmailMemory.autoYes")}</button>}
     </div>
     {preview && <div>
