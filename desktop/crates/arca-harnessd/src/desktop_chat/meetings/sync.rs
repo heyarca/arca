@@ -15,55 +15,91 @@ pub(super) struct Replica {
     pub(super) projection: Value,
 }
 
-const SHARE_KEYS: [&str; 4] = [
-    "sharedAt",
-    "sharedTo",
-    "sharedSlackChannel",
-    "sharedReceipts",
-];
+pub(super) fn share_timestamp(marker: &Value) -> Option<i64> {
+    if let Some(number) = marker.as_f64() {
+        // Swift can emit fractional milliseconds. Use the same canonical precision on both peers.
+        return (number.is_finite() && number.abs() <= 8_640_000_000_000_000.0)
+            .then_some(number.round() as i64);
+    }
+    marker
+        .as_str()?
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(|date| date.as_millisecond())
+}
 
-fn merge_share_fields(wire: &mut Value, previous: &Value) {
-    // Sent state only spreads. A device that has not heard about a send is
-    // silent about it, so an absent or null field must not erase the claim.
-    if previous["sharedAt"].is_string() {
-        for key in SHARE_KEYS {
-            if !wire[key].is_string() && previous[key].is_string() {
-                wire[key] = previous[key].clone();
+fn nonempty(marker: &Value) -> bool {
+    !marker.is_null() && marker.as_str().is_none_or(|s| !s.trim().is_empty())
+}
+
+pub(super) fn share_claim(wire: &Value) -> bool {
+    wire["sharedNeedsReconciliation"] == true
+        || [
+            "sharedAt",
+            "sharedReceipts",
+            "sharedTo",
+            "sharedSlackChannel",
+        ]
+        .iter()
+        .any(|key| nonempty(&wire[*key]))
+}
+
+fn normalize_share(wire: &mut Value) {
+    if !share_claim(wire) {
+        return;
+    }
+    let ms = share_timestamp(&wire["sharedAt"]);
+    let malformed_fields = ["sharedReceipts", "sharedTo", "sharedSlackChannel"]
+        .iter()
+        .any(|key| !wire[*key].is_null() && !wire[*key].is_string());
+    if ms.is_none() || malformed_fields {
+        wire["sharedNeedsReconciliation"] = json!(true);
+    }
+    // An old phone must still see a claim. Zero is a placeholder, not delivery evidence.
+    wire["sharedAt"] = json!(ms.unwrap_or(0));
+    if let Some(fields) = wire.as_object_mut() {
+        for key in ["sharedReceipts", "sharedTo", "sharedSlackChannel"] {
+            if fields.get(key).is_some_and(|v| !v.is_string()) {
+                fields.remove(key);
             }
         }
     }
 }
 
-pub(super) fn record_share(
-    s: &Meetings,
-    id: Uuid,
-    shared_at: &str,
-    shared_to: Option<&str>,
-    slack_channel: Option<&str>,
-    receipts: Option<&str>,
-) -> Result<()> {
-    let mut m = s.get(id)?;
-    if m.relay.is_none() {
-        return Ok(());
+pub(super) fn merge_share_fields(wire: &mut Value, previous: &Value) {
+    normalize_share(wire);
+    if !share_claim(previous) {
+        return;
     }
-    let projection = project(s, &m);
-    let replica = m.relay.as_mut().expect("checked above");
-    replica.wire["sharedAt"] = json!(shared_at);
-    if let Some(value) = shared_to {
-        replica.wire["sharedTo"] = json!(value);
+    let had_incoming = share_claim(wire);
+    let mut prior = previous.clone();
+    normalize_share(&mut prior);
+    let incoming_ledger = share::WireLedger::read(&wire["sharedReceipts"]);
+    let prior_ledger = share::WireLedger::read(&prior["sharedReceipts"]);
+    if let (Some(mut ledger), Some(incoming)) = (prior_ledger.clone(), incoming_ledger.as_ref())
+        && ledger.key == incoming.key
+    {
+        ledger.merge(incoming);
+        ledger.write(wire);
+    } else {
+        // Incompatible claims stay blocked and keep the saved evidence. A legacy omission is
+        // silence, including omissions by clients that already echo the normalized timestamp.
+        if had_incoming
+            && (wire["sharedAt"] != prior["sharedAt"]
+                || matches!((&prior_ledger, &incoming_ledger), (Some(_), Some(_))))
+        {
+            wire["sharedNeedsReconciliation"] = json!(true);
+        }
+        for key in ["sharedReceipts", "sharedTo", "sharedSlackChannel"] {
+            if nonempty(&prior[key]) {
+                wire[key] = prior[key].clone();
+            }
+        }
     }
-    if let Some(value) = slack_channel {
-        replica.wire["sharedSlackChannel"] = json!(value);
+    wire["sharedAt"] = prior["sharedAt"].clone();
+    if prior["sharedNeedsReconciliation"] == true {
+        wire["sharedNeedsReconciliation"] = json!(true);
     }
-    if let Some(value) = receipts {
-        replica.wire["sharedReceipts"] = json!(value);
-    }
-    replica.projection = projection;
-    s.save(&m)
-}
-
-pub(super) fn shared_at(m: &Meeting) -> Option<&str> {
-    m.relay.as_ref()?.wire["sharedAt"].as_str()
 }
 
 pub(super) fn wire(m: &Meeting) -> Option<&Value> {
@@ -80,6 +116,20 @@ pub(super) fn locally_authored(m: &Meeting) -> bool {
                 || m.transcription_ms > 0
                 || m.notes_ms > 0
         })
+    })
+}
+
+pub(super) fn locally_authored_for_sharing(s: &Meetings, m: &Meeting) -> bool {
+    let Some(replica) = &m.relay else {
+        return true;
+    };
+    replica.local_author.unwrap_or_else(|| {
+        // Locally generated notes do not prove who originally recorded a legacy row.
+        // Only the original native import file or an owner-verified native capture does.
+        retention::import_bytes(s, m.id).is_ok_and(|bytes| bytes > 0)
+            || arca_audio::OwnerSessions::open_existing(&s.chat.state, "desktop")
+                .and_then(|sessions| sessions.open_prepared(&m.id.to_string()))
+                .is_ok()
     })
 }
 
@@ -110,6 +160,13 @@ fn project(s: &Meetings, m: &Meeting) -> Value {
 }
 
 fn document(s: &Meetings, m: &Meeting) -> Value {
+    let mut wire = content(s, m);
+    normalize_share(&mut wire);
+    share::project(s, m.id, &mut wire);
+    wire
+}
+
+fn content(s: &Meetings, m: &Meeting) -> Value {
     let projection = project(s, m);
     let Some(replica) = &m.relay else {
         return projection;
@@ -402,13 +459,15 @@ pub(super) async fn exchange(
     State(s): State<MeetingsApp>,
     Json(q): Json<Value>,
 ) -> Result<Json<Value>> {
-    let _guard = s.worker.lock().await;
     let op = q["op"].as_str().unwrap_or_default();
+    let _sharing = if op == "put" {
+        Some(s.share.lock.lock().await)
+    } else {
+        None
+    };
+    let _guard = s.worker.lock().await;
     if op == "list" {
         let after = q["after"].as_str().unwrap_or_default();
-        if s.unreadable.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(Failure("could not read local meetings"));
-        }
         let index = s
             .recent
             .read()
@@ -420,7 +479,7 @@ pub(super) async fn exchange(
             .collect();
         rows.sort_unstable_by_key(|row| row["id"].as_str());
         rows.truncate(64);
-        return Ok(Json(json!({"rows":rows})));
+        return Ok(Json(json!({"rows":rows,"shareAuthorityV1":true})));
     }
     let uid = q["uid"]
         .as_str()

@@ -88,7 +88,7 @@ fn capture_audio(
 
 /// The import copy is Arca's own file in the meeting folder: a regular file
 /// owned like the folder, never a symlink or a file anywhere else.
-fn import_bytes(s: &Meetings, id: Uuid) -> Result<u64> {
+pub(super) fn import_bytes(s: &Meetings, id: Uuid) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
     let folder = s.folder(id);
     let dir = match fs::symlink_metadata(&folder) {

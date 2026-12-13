@@ -1136,13 +1136,213 @@ pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
 }
 
 /// The relay claim, when another device made it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TargetKind {
+    Gmail,
+    Slack,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TargetState {
+    Pending,
+    Failed,
+    Unknown,
+    Sent,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct WireTarget {
+    kind: TargetKind,
+    address: String,
+    state: TargetState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct WireLedger {
+    pub(super) key: String,
+    targets: Vec<WireTarget>,
+}
+
+impl WireLedger {
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        let ledger: Self = serde_json::from_str(value.as_str()?).ok()?;
+        (!ledger.key.trim().is_empty()
+            && !ledger.targets.is_empty()
+            && ledger
+                .targets
+                .iter()
+                .all(|target| !target.address.trim().is_empty()))
+        .then_some(ledger)
+    }
+
+    pub(super) fn merge(&mut self, incoming: &Self) {
+        for target in &incoming.targets {
+            if let Some(saved) = self.targets.iter_mut().find(|saved| {
+                target.kind == saved.kind && target.address.eq_ignore_ascii_case(&saved.address)
+            }) {
+                if target.state > saved.state {
+                    *saved = target.clone();
+                } else if target.state == saved.state && saved.receipt.is_none() {
+                    saved.receipt.clone_from(&target.receipt);
+                }
+            } else {
+                self.targets.push(target.clone());
+            }
+        }
+    }
+
+    pub(super) fn write(&self, wire: &mut Value) {
+        wire["sharedReceipts"] = json!(serde_json::to_string(self).expect("serializable receipts"));
+        let emails = self
+            .targets
+            .iter()
+            .filter(|target| target.kind == TargetKind::Gmail && target.state == TargetState::Sent)
+            .map(|target| target.address.as_str())
+            .collect::<Vec<_>>();
+        let slack = self
+            .targets
+            .iter()
+            .find(|target| target.kind == TargetKind::Slack && target.state == TargetState::Sent)
+            .map(|target| target.address.as_str());
+        if !emails.is_empty() {
+            wire["sharedTo"] = json!(emails.join(", "));
+        }
+        if let Some(channel) = slack {
+            wire["sharedSlackChannel"] = json!(channel);
+        }
+    }
+}
+
+fn local_claim_key(id: Uuid, at: i64) -> String {
+    format!("desktop:{id}:{at}")
+}
+
+fn claimed_at(shared: &Shared) -> Option<i64> {
+    sync::share_timestamp(&json!(shared.claimed_at))
+}
+
+pub(super) fn project(s: &Meetings, id: Uuid, wire: &mut Value) {
+    let shared = match load(s, id) {
+        Ok(Some(shared)) => shared,
+        Ok(None) => return,
+        Err(_) => {
+            wire["sharedNeedsReconciliation"] = json!(true);
+            if sync::share_timestamp(&wire["sharedAt"]).is_none() {
+                wire["sharedAt"] = json!(0);
+            }
+            return;
+        }
+    };
+    let Some(at) = claimed_at(&shared) else {
+        if shared.claimed_at.is_some()
+            || shared
+                .emails
+                .iter()
+                .chain(shared.slack.as_ref())
+                .any(|d| d.started_at.is_some() || d.delivered())
+        {
+            wire["sharedNeedsReconciliation"] = json!(true);
+            if sync::share_timestamp(&wire["sharedAt"]).is_none() {
+                wire["sharedAt"] = json!(0);
+            }
+        }
+        return;
+    };
+    let target = |kind, d: &Delivery| WireTarget {
+        kind,
+        address: d.to.clone(),
+        state: if d.delivered() {
+            TargetState::Sent
+        } else if d.unknown() {
+            TargetState::Unknown
+        } else if d.error.is_some() {
+            TargetState::Failed
+        } else {
+            TargetState::Pending
+        },
+        receipt: d.receipt.clone(),
+    };
+    let ledger = WireLedger {
+        key: local_claim_key(id, at),
+        targets: shared
+            .emails
+            .iter()
+            .map(|d| target(TargetKind::Gmail, d))
+            .chain(shared.slack.as_ref().map(|d| target(TargetKind::Slack, d)))
+            .collect(),
+    };
+    let previous = wire.clone();
+    wire["sharedAt"] = json!(at);
+    ledger.write(wire);
+    sync::merge_share_fields(wire, &previous);
+}
+
+async fn save_share(s: &Meetings, id: Uuid, shared: &Shared) -> Result<()> {
+    let _worker = s.worker.lock().await;
+    let m = s.get(id)?;
+    write(&s.folder(id).join("share.json"), shared)?;
+    s.recent
+        .write()
+        .map_err(|_| Failure("could not index local meetings"))?
+        .insert((m.created_at, m.id), IndexedMeeting::new(s, &m));
+    Ok(())
+}
+
 fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
-    let remote = sync::shared_at(m)?;
-    if shared.and_then(|sh| sh.claimed_at.as_deref()) == Some(remote) {
+    let remote = sync::wire(m).filter(|wire| sync::share_claim(wire))?;
+    let ledger = WireLedger::read(&remote["sharedReceipts"]);
+    let at = sync::share_timestamp(&remote["sharedAt"]);
+    if let Some(shared) = shared
+        && let Some(local) = claimed_at(shared)
+        && at == Some(local)
+        && remote["sharedNeedsReconciliation"] != true
+        && (ledger
+            .as_ref()
+            .is_some_and(|l| l.key == local_claim_key(m.id, local))
+            || (ledger.is_none() && remote["sharedAt"].as_str() == shared.claimed_at.as_deref()))
+    {
         return None;
     }
+    let status = if at.is_none() || remote["sharedNeedsReconciliation"] == true {
+        "uncertain"
+    } else if let Some(ledger) = &ledger {
+        if ledger
+            .targets
+            .iter()
+            .all(|target| target.state == TargetState::Sent)
+        {
+            "complete"
+        } else if ledger
+            .targets
+            .iter()
+            .any(|target| target.state == TargetState::Sent)
+        {
+            "partial"
+        } else if ledger
+            .targets
+            .iter()
+            .any(|target| target.state == TargetState::Unknown)
+        {
+            "uncertain"
+        } else if ledger
+            .targets
+            .iter()
+            .all(|target| target.state == TargetState::Failed)
+        {
+            "failed"
+        } else {
+            "claimed"
+        }
+    } else {
+        "uncertain"
+    };
     Some(
-        json!({"sharedAt": remote, "sharedTo": sync::wire(m).and_then(|w| w["sharedTo"].as_str())}),
+        json!({"status":status,"sharedAt": at,"sharedTo":remote["sharedTo"],
+        "sharedSlackChannel":remote["sharedSlackChannel"],"targets":ledger.map(|l| l.targets)}),
     )
 }
 
@@ -1160,6 +1360,14 @@ pub(super) async fn state(
                 d.error = Some(UNKNOWN.into());
             }
         }
+    }
+    if let Some(elsewhere) = foreign_claim(&m, shared.as_ref()).or_else(|| {
+        (!sync::locally_authored_for_sharing(&s, &m)).then(|| json!({"status":"remote"}))
+    }) {
+        return Ok(Json(
+            json!({"elsewhere":elsewhere,"recipients":[],"autoSend":false,
+            "gmail":false,"slack":false,"canConnect":false}),
+        ));
     }
     let tools = s.share.fresh(&s).await;
     let gmail = tools.connected("GMAIL");
@@ -1204,7 +1412,6 @@ pub(super) async fn state(
         }
     }
     Ok(Json(json!({
-        "elsewhere": foreign_claim(&m, shared.as_ref()),
         "shared": shared,
         "recipients": normalized(recipients),
         "suggestion": suggestion,
@@ -1277,10 +1484,25 @@ pub(super) async fn approve(
     }
     let attachment = a.attachment.as_ref().map(Attachment::pdf).transpose()?;
     let _sending = s.share.lock.lock().await;
+    // A meeting may have changed while this request waited. Incoming relay commits
+    // use the same lock, so an old view cannot authorize an external request.
+    let m = s.get(id)?;
+    if m.phase != Phase::Complete || m.notes.is_none() {
+        return Err(Failure("meeting notes are not ready"));
+    }
     let mut shared = load(&s, id)?.unwrap_or_default();
-    // Another device already claimed this meeting: never send from here too.
     if foreign_claim(&m, Some(&shared)).is_some() {
-        return Err(Failure("already shared from another device"));
+        return Err(Failure(
+            "meeting sharing needs reconciliation on the source device",
+        ));
+    }
+    if !sync::locally_authored_for_sharing(&s, &m) {
+        return Err(Failure(
+            "approve and send on the device that created this meeting",
+        ));
+    }
+    if shared.claimed_at.is_some() && claimed_at(&shared).is_none() {
+        return Err(Failure("meeting sharing needs reconciliation"));
     }
     // Under the lock nothing is in flight: a claim without a result was cut off.
     for d in shared.emails.iter_mut().chain(shared.slack.as_mut()) {
@@ -1322,28 +1544,27 @@ pub(super) async fn approve(
             Some(d) if d.delivered() => {}
             // An unknown Slack post is kept on record, never replaced by another channel.
             Some(d) if d.unknown() && !(a.resend_unknown && d.to == channel) => {}
+            Some(d) if d.to == channel => queue.push(None),
             _ => {
                 shared.slack = Some(Delivery::new(channel));
                 queue.push(None);
             }
         }
     }
-    let path = s.folder(id).join("share.json");
-    write(&path, &shared)?;
+    save_share(&s, id, &shared).await?;
     if !a.send || queue.is_empty() {
         return Ok(Json(json!(shared)));
     }
-    // Claim the relay record while holding the same lock as share.json. This
-    // closes the Mac/iPhone race before the first external request starts.
+    // Save the claim before any external request. The library projects this ledger even
+    // when the meeting has never been edited by a phone.
     let claimed_at = match shared.claimed_at.clone() {
         Some(claim) => claim,
         None => jiff::Timestamp::from_millisecond(now())
             .map_err(|_| Failure("could not timestamp meeting share"))?
             .to_string(),
     };
-    shared.claimed_at = Some(claimed_at.clone());
-    write(&path, &shared)?;
-    sync::record_share(&s, id, &claimed_at, None, None, None)?;
+    shared.claimed_at = Some(claimed_at);
+    save_share(&s, id, &shared).await?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
     // The PDF is uploaded once for every email in this click. If that fails the emails are not
@@ -1390,16 +1611,19 @@ pub(super) async fn approve(
                 .as_mut()
                 .ok_or(Failure("missing Slack delivery"))?,
         };
+        let already_uncertain = delivery.unknown();
         if refused {
-            delivery.started_at = None;
-            delivery.error = Some("This Slack destination is not allowed".into());
-            write(&path, &shared)?;
+            if !already_uncertain {
+                delivery.error = Some("This Slack destination is not allowed".into());
+            }
+            save_share(&s, id, &shared).await?;
             continue;
         }
         if let (Some(_), Some(message)) = (target, &upload_failed) {
-            delivery.started_at = None;
-            delivery.error = Some(message.clone());
-            write(&path, &shared)?;
+            if !already_uncertain {
+                delivery.error = Some(message.clone());
+            }
+            save_share(&s, id, &shared).await?;
             continue;
         }
         let kind = if target.is_some() { "gmail" } else { "slack" };
@@ -1408,7 +1632,7 @@ pub(super) async fn approve(
         delivery.started_at = Some(now());
         delivery.error = None;
         let to = delivery.to.clone();
-        write(&path, &shared)?;
+        save_share(&s, id, &shared).await?;
         let result = match target {
             Some(_) => {
                 let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
@@ -1445,43 +1669,11 @@ pub(super) async fn approve(
                 delivery.sent_at = Some(now());
                 delivery.receipt = receipt(&data);
             }
-            Err(e) if e.maybe_sent => delivery.error = Some(UNKNOWN.into()),
+            Err(e) if e.maybe_sent || already_uncertain => delivery.error = Some(UNKNOWN.into()),
             Err(e) => delivery.error = Some(e.message),
         }
-        write(&path, &shared)?;
+        save_share(&s, id, &shared).await?;
     }
-    let shared_to = shared
-        .emails
-        .iter()
-        .filter(|d| d.sent_at.is_some())
-        .map(|d| d.to.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let slack_channel = shared
-        .slack
-        .as_ref()
-        .filter(|d| d.sent_at.is_some())
-        .map(|d| d.to.as_str());
-    let receipts = shared
-        .emails
-        .iter()
-        .filter_map(|d| d.receipt.as_ref().map(|r| format!("gmail:{}={r}", d.to)))
-        .chain(
-            shared
-                .slack
-                .as_ref()
-                .and_then(|d| d.receipt.as_ref().map(|r| format!("slack:{}={r}", d.to))),
-        )
-        .collect::<Vec<_>>()
-        .join("; ");
-    sync::record_share(
-        &s,
-        id,
-        &claimed_at,
-        (!shared_to.is_empty()).then_some(shared_to.as_str()),
-        slack_channel,
-        (!receipts.is_empty()).then_some(receipts.as_str()),
-    )?;
     Ok(Json(json!(shared)))
 }
 
@@ -2456,41 +2648,194 @@ mod tests {
         assert_eq!(read["elsewhere"]["sharedTo"], "me@example.com");
     }
 
+    async fn shared_document(s: &MeetingsApp, id: Uuid) -> (String, Value) {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let state = State(s.clone());
+        let name = id.to_string().to_uppercase();
+        let list = sync::exchange(state.clone(), Json(json!({"op":"list"})))
+            .await
+            .unwrap()
+            .0;
+        let rev = list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(id))
+            .unwrap()["rev"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let response = sync::exchange(state, Json(json!({"op":"get","uid":name,"rev":rev})))
+            .await
+            .unwrap()
+            .0;
+        let wire =
+            serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
+                .unwrap();
+        (rev, wire)
+    }
+
+    async fn put_document(s: &MeetingsApp, id: Uuid, base: Option<&str>, wire: Value) -> Value {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        sync::exchange(
+            State(s.clone()),
+            Json(json!({"op":"put","uid":id,"base":base,
+            "size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()})),
+        )
+        .await
+        .unwrap()
+        .0
+    }
+
     #[tokio::test]
-    async fn local_send_emits_the_shared_wire_keys_and_its_own_claim_allows_a_retry() {
+    async fn local_send_without_replica_keeps_receipts_on_stale_edits_and_retry() {
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         fake.fail.lock().unwrap().push("bad@example.com".into());
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
-        add_relay(&s, &m, json!({}));
-        let _ = send(
+        let (old_rev, mut old_wire) = shared_document(&s, m.id).await;
+        assert!(old_wire["sharedAt"].is_null());
+        send(
             &s,
             &m,
             approval(&["me@example.com", "bad@example.com"], Some("U0SELF"), true),
         )
         .await
         .unwrap();
-        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
-        let wire = sync::wire(&saved).unwrap();
-        let claim = wire["sharedAt"].as_str().unwrap().to_owned();
+        assert!(s.get(m.id).unwrap().relay.is_none());
+        let (rev, wire) = shared_document(&s, m.id).await;
+        let claim = wire["sharedAt"].as_i64().unwrap();
         assert_eq!(wire["sharedTo"], "me@example.com");
         assert_eq!(wire["sharedSlackChannel"], "U0SELF");
+        let ledger = WireLedger::read(&wire["sharedReceipts"]).unwrap();
+        assert!(ledger.targets[0].state == TargetState::Sent);
+        assert!(ledger.targets[1].state == TargetState::Failed);
+        assert_eq!(ledger.targets[0].receipt.as_deref(), Some("msg-1"));
+        old_wire["title"] = json!("Stale phone edit");
         assert_eq!(
-            wire["sharedReceipts"],
-            "gmail:me@example.com=msg-1; slack:U0SELF=msg-3"
+            put_document(&s, m.id, Some(&old_rev), old_wire.clone()).await["conflict"],
+            true
         );
-        // This Mac's own claim does not block retrying the failed recipient.
+        let ack = put_document(&s, m.id, Some(&rev), old_wire).await;
+        let (rev, wire) = shared_document(&s, m.id).await;
+        assert_eq!(
+            ack["rev"], rev,
+            "acknowledge the effective revision, not submitted bytes"
+        );
+        assert_eq!(wire["sharedAt"], claim);
+        assert_eq!(wire["sharedTo"], "me@example.com");
+        assert!(sync::locally_authored_for_sharing(
+            &s,
+            &s.get(m.id).unwrap()
+        ));
+
+        // The caller can lose the acknowledgment. A new process still reads share.json,
+        // and an explicit retry addresses the known failure without repeating successes.
+        let s = service_with(dir.path(), Share::new(fake.clone()));
         fake.fail.lock().unwrap().clear();
-        let card = state(State(s.clone()), Path(m.id)).await.unwrap().0;
-        assert!(card["elsewhere"].is_null());
-        let again = send(&s, &m, approval(&["bad@example.com"], None, true))
-            .await
-            .unwrap();
+        let again = send(
+            &s,
+            &m,
+            approval(&["me@example.com", "bad@example.com"], Some("U0SELF"), true),
+        )
+        .await
+        .unwrap();
         assert!(again["emails"][1]["sentAt"].is_i64());
         assert_eq!(fake.calls.lock().unwrap().len(), 4);
-        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
-        assert_eq!(sync::wire(&saved).unwrap()["sharedAt"], claim.as_str());
+        let (_, wire) = shared_document(&s, m.id).await;
+        assert_eq!(wire["sharedAt"], claim);
+        assert_eq!(wire["sharedTo"], "me@example.com, bad@example.com");
+    }
+
+    #[tokio::test]
+    async fn imported_phone_meeting_defers_before_and_after_its_phone_claim() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../../../apps/arca/Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/NotesShare/share-wire.json")).unwrap();
+        let id = Uuid::parse_str(fixture["numeric"]["uid"].as_str().unwrap()).unwrap();
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let new = put_document(&s, id, None, fixture["omitted"].clone()).await;
+        let m = s.get(id).unwrap();
+        assert!(!sync::locally_authored_for_sharing(&s, &m));
+        assert_eq!(
+            state(State(s.clone()), Path(id)).await.unwrap().0["elsewhere"]["status"],
+            "remote"
+        );
+        assert!(
+            send(&s, &m, approval(&["sent@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        let next = put_document(&s, id, new["rev"].as_str(), fixture["numeric"].clone()).await;
+        assert_eq!(
+            state(State(s.clone()), Path(id)).await.unwrap().0["elsewhere"]["status"],
+            "partial"
+        );
+        let legacy = put_document(&s, id, next["rev"].as_str(), fixture["legacyISO"].clone()).await;
+        let (rev, wire) = shared_document(&s, id).await;
+        assert_eq!(legacy["rev"], rev);
+        assert_eq!(wire["sharedAt"], fixture["numeric"]["sharedAt"]);
+        assert_eq!(wire["sharedTo"], "sent@example.com");
+        assert!(
+            send(&s, &m, approval(&["sent@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_replica_with_locally_generated_notes_is_not_a_recording_origin() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        assert!(m.provider.is_some());
+        add_relay(&s, &m, json!({}));
+        assert!(
+            send(&s, &m, approval(&["me@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+        // A pre-upgrade original with its native import copy can still share.
+        fs::write(s.folder(m.id).join("import.wav"), b"synthetic import").unwrap();
+        send(&s, &m, approval(&["me@example.com"], None, true))
+            .await
+            .unwrap();
+        assert_eq!(fake.calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn waiting_approval_rereads_unknown_share_marker_under_lock() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let lock = s.share.lock.lock().await;
+        let waiting = tokio::spawn({
+            let s = s.clone();
+            let id = m.id;
+            async move {
+                approve(
+                    State(s),
+                    Path(id),
+                    Json(approval(&["me@example.com"], None, true)),
+                )
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        add_relay(&s, &m, json!({"sharedAt":{"future":"claim"}}));
+        drop(lock);
+        assert!(waiting.await.unwrap().is_err());
+        assert!(fake.calls.lock().unwrap().is_empty());
+        assert_eq!(
+            state(State(s), Path(m.id)).await.unwrap().0["elsewhere"]["status"],
+            "uncertain"
+        );
     }
 
     fn pdf(name: &str, body: &[u8]) -> AttachmentInput {
