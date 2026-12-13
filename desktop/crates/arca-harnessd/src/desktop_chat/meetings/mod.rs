@@ -12,6 +12,7 @@ use std::{
 use uuid::Uuid;
 
 mod actions;
+mod auto_yes;
 mod capture;
 mod corrections;
 mod diagram;
@@ -426,6 +427,15 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route(
             "/v3/talk/transcribe",
             post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
+        )
+        .route(
+            "/v3/meetings/auto-yes",
+            get(auto_yes::settings).post(auto_yes::update),
+        )
+        .route("/v3/meetings/auto-yes/choices", get(auto_yes::choices))
+        .route(
+            "/v3/meetings/{id}/exclude",
+            get(auto_yes::exclusion).post(auto_yes::exclude),
         )
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))

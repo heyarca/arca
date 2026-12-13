@@ -80,7 +80,7 @@ fn local_only(phone: Option<Extension<FromPhone>>) -> Result<()> {
 /// one of this owner's capture sessions (the active recording or an
 /// interrupted one) that was not deleted. The check only reads: the active
 /// session may still be empty, and nothing here may remove it.
-fn owned(s: &Meetings, id: Uuid) -> Result<bool> {
+pub(super) fn owned(s: &Meetings, id: Uuid) -> Result<bool> {
     if s.folder(id).join("meeting.json").is_file() {
         return Ok(true);
     }
