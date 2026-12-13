@@ -1,3 +1,4 @@
+import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useRef, useState } from "react";
 import type { LocalMeetings } from "../data/localMeetings";
 import type { LiveLine, LiveRecordingStatus, RecordingController } from "../data/recording";
@@ -119,6 +120,7 @@ export function LiveCaptureStage({ api, recording, control }: {
           </div>
         )}
       </section>
+      {api.autoYes && recording.sessionId && <RecordingExclusion key={recording.sessionId} api={api.autoYes} id={recording.sessionId} />}
       {api.draft && recording.sessionId && (
         <section className="swiftLib-card">
           <h3>{t("meetingDraftTitle")}</h3>

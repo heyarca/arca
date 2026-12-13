@@ -115,6 +115,7 @@ export type LocalMeetingAudio = {
   peaks: number[];
 };
 export interface LocalMeetings {
+  autoYes?: import("./autoYes").AutoYesApi;
   model?(): Promise<MeetingModel | null>;
   setModel?(choice: MeetingModel | null): Promise<MeetingModel | null>;
   gateway?(): Promise<MeetingGateway>;

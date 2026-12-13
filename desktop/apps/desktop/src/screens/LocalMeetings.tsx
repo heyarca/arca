@@ -1,3 +1,4 @@
+import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   promisesThisWeek,
@@ -513,6 +514,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         </section>
       ) : null}
       <RecordingAudioBar playback={playback} />
+      {api.autoYes && <RecordingExclusion key={id} api={api.autoYes} id={id} />}
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">
           {(["notes", "transcript"] as const).map((item) => (

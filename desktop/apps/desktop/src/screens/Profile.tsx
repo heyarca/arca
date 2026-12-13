@@ -19,6 +19,7 @@ import { MemoryImportPanel } from "../components/MemoryImport";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
+import { AutoYes } from "../components/settings/AutoYes";
 import { Account } from "./Account";
 import { MeetingPreferences } from "./LocalMeetings";
 import { RelayAttach } from "./RelayAttach";
@@ -36,7 +37,7 @@ const TypographySection = lazy(() => import("../components/settings/TypographySe
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m => ({ default: m.AgentSkillsPage })));
 
-export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "autoYes" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
@@ -50,6 +51,7 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
   secrets: { label: "saSecrets", icon: "store" },
   import: { label: "saImport", icon: "forward" },
   notifications: { label: "chatNotifications", icon: "bell" },
+  autoYes: { label: "autoYes.title", icon: "bolt" },
   briefings: { label: "settingsUi.briefings", icon: "bolt" },
   recording: { label: "settingsUi.recording", icon: "mic" },
   memory: { label: "settingsMemoryFolder", icon: "library" },
@@ -69,6 +71,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" || section === "import" ? Boolean(data?.admin)
       : section === "providers" ? Boolean(data?.providerAction)
       : section === "notifications" ? Boolean(data?.chatAlerts)
+      : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
             : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
@@ -126,6 +129,8 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
+          : section === "autoYes" && data?.localMeetings?.autoYes ? <AutoYes api={data.localMeetings.autoYes}
+              account={signIn.state.status === "linked" ? signIn.state.identity.email : null} />
           : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>
           : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
           : section === "skills" && data ? <Suspense fallback={null}><AgentSkillsPage data={data} initialProjectId={skillProjectId} /></Suspense>

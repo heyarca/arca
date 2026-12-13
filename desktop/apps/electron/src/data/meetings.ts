@@ -16,6 +16,13 @@ function choice() {
 export function localMeetings(client: DaemonClient, baseUrl?: string, saveTranscript?: LocalMeetings["saveTranscript"]): LocalMeetings {
   const base = "/v3/meetings";
   return {
+    autoYes: {
+      read: () => client.json("GET", base + "/auto-yes"),
+      choices: () => client.json("GET", base + "/auto-yes/choices"),
+      update: input => client.json("POST", base + "/auto-yes", input),
+      excluded: id => client.json("GET", `${base}/${encodeURIComponent(id)}/exclude`),
+      exclude: (id, excluded) => client.json("POST", `${base}/${encodeURIComponent(id)}/exclude`, { excluded }),
+    },
     model: () => client.json("GET", base + "/model"),
     setModel: (choice) => client.json("POST", base + "/model", choice),
     gateway: () => client.json("GET", base + "/gateway"),
