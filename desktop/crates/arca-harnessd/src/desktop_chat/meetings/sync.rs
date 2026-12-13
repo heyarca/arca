@@ -2,6 +2,8 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
+mod actions_wire;
+
 const CHUNK: usize = 96 * 1024;
 const MAX_RECORD: usize = 32 * 1024 * 1024;
 
@@ -149,13 +151,12 @@ fn project(s: &Meetings, m: &Meeting) -> Value {
         })
         .collect();
     let decisions = notes.map(|n| &n.decisions);
-    let actions:Vec<_> = notes.into_iter().flat_map(|n| &n.promises).map(|p|
-        json!({"text":p.what,"assigneeName":p.who,"dueText":p.due,"evidence":m.segments.get(p.segment).map(|s|vec![s.start_ms as f64 / 1000.0])})).collect();
+    let actions = actions_wire::project(m);
     json!({"uid":m.id.to_string().to_uppercase(),"title":title,"createdAt":m.created_at,"updatedAt":m.created_at,
         "stateRaw":"ready","sourceRaw":"macMeeting","duration":m.duration_ms as f64 / 1000.0,
         "participants":participants::project(m),"summaryMarkdown":summary,"topics":topics,
         "decisionsJSON":STANDARD.encode(serde_json::to_vec(&decisions.cloned().unwrap_or_default()).unwrap()),
-        "actionItemsJSON":STANDARD.encode(serde_json::to_vec(&actions).unwrap()),
+        "actionItemsJSON":actions_wire::encode(&actions),
         "segments":speakers::project(s, m)})
 }
 
@@ -173,7 +174,7 @@ fn content(s: &Meetings, m: &Meeting) -> Value {
     };
     let mut wire = replica.wire.clone();
     for (key, value) in projection.as_object().unwrap() {
-        if replica.projection.get(key) != Some(value) {
+        if key != actions_wire::KEY && replica.projection.get(key) != Some(value) {
             match key.as_str() {
                 "participants"
                     if replica.local_author.is_none()
@@ -203,6 +204,7 @@ fn content(s: &Meetings, m: &Meeting) -> Value {
     if replica.local_author.is_none() {
         migrate_legacy_topics(m, &mut wire);
     }
+    wire[actions_wire::KEY] = actions_wire::encode_for_relay(&document_actions(m));
     wire
 }
 
@@ -267,12 +269,93 @@ fn migrate_legacy_topics(m: &Meeting, wire: &mut Value) {
     }
 }
 
-pub(super) fn manifest(s: &Meetings, m: &Meeting) -> Option<Value> {
+fn document_actions(m: &Meeting) -> Vec<Value> {
+    let original = actions_wire::project(m);
+    let Some(replica) = &m.relay else {
+        return original;
+    };
+    let Some(received) = actions_wire::decode(&replica.wire[actions_wire::KEY]) else {
+        return original;
+    };
+    actions_wire::reconcile_projection(
+        m,
+        original,
+        &actions_wire::decode(&replica.projection[actions_wire::KEY]).unwrap_or_default(),
+        received,
+    )
+}
+
+pub(super) struct Index {
+    pub(super) id: Uuid,
+    uid: Value,
+    // The indexed fields do not depend on the ledger. Revision calculation
+    // joins current deadlines to these cached actions, rather than invalidating
+    // and rereading every meeting file after any Brain transaction.
+    rest_hash: String,
+    actions: Vec<Value>,
+    links: actions_wire::Links,
+}
+
+impl Index {
+    fn take(m: &Meeting, doc: &mut Value) -> Self {
+        let raw = doc.as_object_mut().unwrap().remove(actions_wire::KEY);
+        let actions = raw
+            .as_ref()
+            .and_then(actions_wire::decode)
+            .unwrap_or_default();
+        let rest_hash = hash(&serde_json::to_vec(doc).unwrap());
+        Self {
+            id: m.id,
+            uid: doc["uid"].clone(),
+            rest_hash,
+            actions,
+            links: actions_wire::links(m),
+        }
+    }
+
+    fn actions(&self, heads: &promises::Heads) -> Vec<Value> {
+        actions_wire::with_heads(&self.actions, &self.links, heads)
+    }
+
+    fn revision(&self, actions: &Value) -> String {
+        let mut digest = Sha256::new();
+        digest.update(self.rest_hash.as_bytes());
+        digest.update(actions.as_str().unwrap().as_bytes());
+        format!("{:x}", digest.finalize())
+    }
+
+    fn manifest(&self, heads: &promises::Heads) -> Value {
+        json!({"id":self.id,"uid":self.uid,"rev":self.revision(&actions_wire::encode(&self.actions(heads)))})
+    }
+}
+
+pub(super) fn index(s: &Meetings, m: &Meeting) -> Option<Index> {
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {
         return None;
     }
-    let doc = document(s, m);
-    Some(json!({"id":m.id,"uid":doc["uid"],"rev":hash(&serde_json::to_vec(&doc).unwrap())}))
+    Some(Index::take(m, &mut document(s, m)))
+}
+
+fn effective_document(s: &Meetings, m: &Meeting, heads: &promises::Heads) -> (Value, String) {
+    let mut doc = document(s, m);
+    let view = Index::take(m, &mut doc);
+    let actions = actions_wire::encode(&view.actions(heads));
+    let rev = view.revision(&actions);
+    doc[actions_wire::KEY] = actions;
+    (doc, rev)
+}
+
+pub(super) fn effective_actions(m: &Meeting, heads: &promises::Heads) -> Vec<Promise> {
+    let actions = document_actions(m);
+    actions_wire::effective(
+        m,
+        actions_wire::with_heads(&actions, &actions_wire::links(m), heads),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn manifest(s: &Meetings, m: &Meeting) -> Option<Value> {
+    Some(index(s, m)?.manifest(&promises::heads(s, m).ok()?))
 }
 
 fn stable_id(uid: &str) -> Result<Uuid> {
@@ -308,7 +391,14 @@ struct WireSegment {
     channel: String,
 }
 
-fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()> {
+fn apply(
+    s: &Meetings,
+    id: Uuid,
+    wire: Value,
+    old: Option<Meeting>,
+    current: Option<&Value>,
+    heads: &promises::Heads,
+) -> Result<Meeting> {
     let r: Record =
         serde_json::from_value(wire.clone()).map_err(|_| Failure("invalid meeting record"))?;
     if stable_id(&r.uid)? != id || wire["stateRaw"] != "ready" {
@@ -344,8 +434,8 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {
         return Err(Failure("meeting is still processing"));
     }
-    let fresh = !s.folder(id).join("meeting.json").exists();
-    let prev = if fresh { Value::Null } else { document(s, &m) };
+    let fresh = current.is_none();
+    let prev = current.cloned().unwrap_or_default();
     let mut wire = wire;
     if let (Some(previous), Some(incoming)) = (prev.as_object(), wire.as_object_mut()) {
         // Older Swift clients re-encode the fields they know. Missing fields
@@ -414,33 +504,12 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     {
         n.decisions = decisions;
     }
-    if changed("actionItemsJSON")
-        && let Some(bytes) = wire["actionItemsJSON"]
-            .as_str()
-            .and_then(|x| STANDARD.decode(x).ok())
-        && let Ok(items) = serde_json::from_slice::<Vec<Value>>(&bytes)
-    {
-        n.promises = items
-            .into_iter()
-            .filter_map(|a| {
-                Some(Promise {
-                    who: a["assigneeName"].as_str().unwrap_or_default().into(),
-                    what: a["text"].as_str()?.into(),
-                    beneficiary: None,
-                    due: a["dueText"].as_str().map(String::from),
-                    segment: a["evidence"]
-                        .get(0)
-                        .and_then(Value::as_f64)
-                        .and_then(|t| {
-                            m.segments
-                                .iter()
-                                .position(|s| s.start_ms == (t * 1000.).round() as i64)
-                        })
-                        .unwrap_or(0),
-                    receipt: None,
-                })
-            })
-            .collect();
+    let before = current
+        .and_then(|doc| actions_wire::decode(&doc[actions_wire::KEY]))
+        .unwrap_or_default();
+    if !wire[actions_wire::KEY].is_null() || !before.is_empty() {
+        wire[actions_wire::KEY] =
+            actions_wire::accept(s, &m, &wire[actions_wire::KEY], before, heads)?;
     }
     m.relay = Some(Replica {
         local_author: recorded_origin,
@@ -452,7 +521,8 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
         replica.projection = projection;
     }
     fs::create_dir_all(s.folder(id))?;
-    s.save(&m)
+    s.save(&m)?;
+    Ok(m)
 }
 
 pub(super) async fn exchange(
@@ -472,13 +542,22 @@ pub(super) async fn exchange(
             .recent
             .read()
             .map_err(|_| Failure("could not index local meetings"))?;
-        let mut rows: Vec<_> = index
+        let mut page: Vec<_> = index
             .values()
             .filter_map(|entry| entry.replica.as_ref())
-            .filter(|row| row["id"].as_str().is_some_and(|id| id > after))
+            .filter(|entry| entry.id.to_string().as_str() > after)
             .collect();
-        rows.sort_unstable_by_key(|row| row["id"].as_str());
-        rows.truncate(64);
+        page.sort_unstable_by_key(|entry| entry.id);
+        page.truncate(64);
+        let heads = promises::heads_for(
+            &s,
+            page.iter()
+                .flat_map(|entry| entry.links.values().map(String::as_str)),
+        )?;
+        let rows: Vec<_> = page
+            .into_iter()
+            .map(|entry| entry.manifest(&heads))
+            .collect();
         return Ok(Json(json!({"rows":rows,"shareAuthorityV1":true})));
     }
     let uid = q["uid"]
@@ -501,25 +580,29 @@ pub(super) async fn exchange(
     {
         return Err(Failure("meeting is still processing"));
     }
-    let current = old.as_ref().map(|m| document(&s, m));
-    if let Some(w) = &current
+    let heads = match &old {
+        Some(m) => promises::heads(&s, m)?,
+        None => Default::default(),
+    };
+    let current = old.as_ref().map(|m| effective_document(&s, m, &heads));
+    if let Some((w, _)) = &current
         && !w["uid"].as_str().is_some_and(|v| {
             v == uid || (Uuid::parse_str(v).is_ok() && v.eq_ignore_ascii_case(uid))
         })
     {
         return Err(Failure("meeting identifier collision"));
     }
-    let bytes = current.as_ref().map(|v| serde_json::to_vec(v).unwrap());
-    let rev = bytes.as_deref().map(hash);
+    let rev = current.as_ref().map(|(_, rev)| rev.as_str());
     let offset = q["offset"]
         .as_u64()
         .and_then(|v| usize::try_from(v).ok())
         .unwrap_or(0);
     if op == "get" {
-        if rev.as_deref() != q["rev"].as_str() {
+        if rev != q["rev"].as_str() {
             return Ok(Json(json!({"conflict":true})));
         }
-        let data = bytes.ok_or(Failure("meeting missing"))?;
+        let (doc, _) = current.ok_or(Failure("meeting missing"))?;
+        let data = serde_json::to_vec(&doc).unwrap();
         let part = data.get(offset..).ok_or(Failure("invalid offset"))?;
         return Ok(Json(
             json!({"data":STANDARD.encode(&part[..part.len().min(CHUNK)]),"size":data.len()}),
@@ -528,7 +611,7 @@ pub(super) async fn exchange(
     if op != "put" {
         return Err(Failure("invalid operation"));
     }
-    if rev.as_deref() != q["base"].as_str() {
+    if rev != q["base"].as_str() {
         return Ok(Json(json!({"conflict":true})));
     }
     let upload = Uuid::parse_str(q["upload"].as_str().unwrap_or_default())
@@ -570,8 +653,21 @@ pub(super) async fn exchange(
     let mut data = Vec::with_capacity(size);
     file.read_to_end(&mut data)?;
     let wire: Value = serde_json::from_slice(&data).map_err(|_| Failure("invalid record"))?;
-    apply(&s, id, wire, old)?;
-    let next = hash(&serde_json::to_vec(&document(&s, &s.get(id)?)).unwrap());
+    let saved = match apply(
+        &s,
+        id,
+        wire,
+        old,
+        current.as_ref().map(|(doc, _)| doc),
+        &heads,
+    ) {
+        Ok(saved) => saved,
+        Err(Failure(actions_wire::CONFLICT)) => {
+            return Ok(Json(json!({"conflict":true,"reason":"actionItems"})));
+        }
+        Err(error) => return Err(error),
+    };
+    let (_, next) = effective_document(&s, &saved, &promises::heads(&s, &saved)?);
     drop(file);
     let _ = fs::remove_file(path);
     Ok(Json(json!({"rev":next})))
@@ -610,7 +706,7 @@ mod tests {
         edit["summaryMarkdown"] = json!("Edited summary only");
         edit.as_object_mut().unwrap().remove("topics");
         edit["extension"] = json!({"future": true});
-        apply(&s, id, edit, Some(m)).unwrap();
+        apply(&s, id, edit, Some(m), Some(&before), &Default::default()).unwrap();
         let reopened = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));
         let m = reopened.get(id).unwrap();
         assert!(locally_authored(&m));
@@ -633,10 +729,158 @@ mod tests {
         fs::create_dir_all(other.folder(id)).unwrap();
         let mut forwarded = document(&reopened, &m);
         forwarded["localAuthor"] = json!(true);
-        apply(&other, id, forwarded, None).unwrap();
+        apply(&other, id, forwarded, None, None, &Default::default()).unwrap();
         let other = other.get(id).unwrap();
         assert!(!locally_authored(&other));
         assert!(!actions::can_resummarize(&other));
         assert!(!corrections::correctable(&other));
+    }
+
+    use tempfile::tempdir;
+
+    async fn request(s: &MeetingsApp, q: Value) -> Value {
+        exchange(State(s.clone()), Json(q)).await.unwrap().0
+    }
+
+    async fn upload(s: &MeetingsApp, uid: &Value, rev: &Value, wire: &Value) -> Value {
+        let bytes = serde_json::to_vec(wire).unwrap();
+        request(
+            s,
+            json!({"op":"put","uid":uid,"base":rev,"offset":0,"upload":Uuid::new_v4(),
+            "size":bytes.len(),"data":STANDARD.encode(bytes)}),
+        )
+        .await
+    }
+
+    async fn get(s: &MeetingsApp, entry: &Value) -> Value {
+        let reply = request(s, json!({"op":"get","uid":entry["uid"],"rev":entry["rev"]})).await;
+        serde_json::from_slice(&STANDARD.decode(reply["data"].as_str().unwrap()).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn deadlines_change_the_cached_revision_and_reverse_edits_keep_receipts() {
+        let path = tempdir().unwrap();
+        let s = service_with(path.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut original = fixture(&s);
+        original.phase = Phase::Complete;
+        original.choice.timezone = "Pacific/Kiritimati".into();
+        original.notes.as_mut().unwrap().promises.push(Promise {
+            who: "Alex".into(),
+            what: "Review minutes".into(),
+            beneficiary: None,
+            due: None,
+            segment: 0,
+            receipt: None,
+        });
+        notes::persist(&s, &mut original).unwrap();
+        s.save(&original).unwrap();
+        let first = request(&s, json!({"op":"list"})).await["rows"][0].clone();
+        let offline = get(&s, &first).await;
+        let original_items = actions_wire::decode(&offline[actions_wire::KEY]).unwrap();
+        let receipts: Vec<_> = original
+            .notes
+            .as_ref()
+            .unwrap()
+            .promises
+            .iter()
+            .map(|p| p.receipt.clone().unwrap())
+            .collect();
+        let heads = promises::heads(&s, &original).unwrap();
+        let input = serde_json::from_value(json!({"receipt":receipts[0],"due":"2026-12-19","expectedSeq":heads[&receipts[0]].seq,"editId":"fixture"})).unwrap();
+        promises::edit_due(State(s.clone()), Path(original.id), None, Json(input))
+            .await
+            .unwrap();
+        let second = request(&s, json!({"op":"list"})).await["rows"][0].clone();
+        assert_ne!(first["rev"], second["rev"]);
+        assert_eq!(
+            upload(&s, &first["uid"], &first["rev"], &offline).await["conflict"],
+            true
+        );
+        let mut current = get(&s, &second).await;
+        let mut items = actions_wire::decode(&current[actions_wire::KEY]).unwrap();
+        assert_eq!(items[0]["dueDay"], "2026-12-19");
+        assert!(items[0]["due"].is_null());
+        assert_eq!(items[0]["id"], original_items[0]["id"]);
+        items[1]["text"] = json!("Review the final minutes");
+        items[1]["dueDay"] = json!("2026-12-21");
+        items[1]["futureEvidence"] = json!({"label":"preserve me"});
+        items[1]["todoTaskUID"] = json!("foreign-task-id");
+        current[actions_wire::KEY] = actions_wire::encode(&items);
+        let ack = upload(&s, &second["uid"], &second["rev"], &current).await;
+        let third = request(&s, json!({"op":"list"})).await["rows"][0].clone();
+        assert_eq!(ack["rev"], third["rev"]);
+        let mut current = get(&s, &third).await;
+        let mut items = actions_wire::decode(&current[actions_wire::KEY]).unwrap();
+        assert_eq!(items[0]["dueDay"], "2026-12-19");
+        assert_eq!(items[1]["futureEvidence"]["label"], "preserve me");
+        assert!(items[1]["todoTaskUID"].is_null());
+        assert_eq!(items[1]["evidence"], original_items[1]["evidence"]);
+        items[0].as_object_mut().unwrap().remove("dueDay");
+        items[0].as_object_mut().unwrap().remove("dueText");
+        items[0]["dueCleared"] = json!(true);
+        current[actions_wire::KEY] = actions_wire::encode(&items);
+        let ack = upload(&s, &third["uid"], &third["rev"], &current).await;
+        let fourth = request(&s, json!({"op":"list"})).await["rows"][0].clone();
+        assert_eq!(ack["rev"], fourth["rev"]);
+        assert_eq!(request(&s, json!({"op":"list"})).await["rows"][0], fourth);
+
+        let reopened = s.get(original.id).unwrap();
+        let decoded = reopened.notes.as_ref().unwrap();
+        assert_eq!(decoded.promises[0].due.as_deref(), Some("2026-12-04"));
+        assert_eq!(decoded.promises[1].what, "Review minutes");
+        assert_eq!(decoded.promises[1].due, None);
+        let ledger = promises::heads(&s, &reopened).unwrap();
+        assert!(ledger[&receipts[0]].due_local_date.is_none());
+        assert_eq!(
+            ledger[&receipts[1]].due_local_date.as_deref(),
+            Some("2026-12-21")
+        );
+        assert_eq!(
+            ledger[&receipts[1]].due_timezone.as_deref(),
+            Some("Pacific/Kiritimati")
+        );
+        assert_eq!(s.brain().list_promises(None).unwrap().len(), 2);
+        let Json(output) = recording_tools::text(State(s.clone()), Path(original.id))
+            .await
+            .unwrap();
+        assert!(output["notes"]["promises"][0]["due"].is_null());
+        assert_eq!(
+            output["notes"]["promises"][1]["what"],
+            "Review the final minutes"
+        );
+        assert_eq!(output["notes"]["promises"][1]["receipt"], receipts[1]);
+        assert_eq!(manifest(&s, &reopened).unwrap(), fourth);
+        let mut regenerated = reopened;
+        regenerated.notes.as_mut().unwrap().promises[1].what = "Check minutes".into();
+        s.save(&regenerated).unwrap();
+        assert_eq!(
+            promises::effective_notes(&s, &regenerated)
+                .unwrap()
+                .unwrap()
+                .promises[1]
+                .what,
+            "Review the final minutes"
+        );
+    }
+
+    #[tokio::test]
+    async fn changed_legacy_action_identity_does_not_take_over_a_receipt() {
+        let path = tempdir().unwrap();
+        let s = service_with(path.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let entry = request(&s, json!({"op":"list"})).await["rows"][0].clone();
+        let mut wire = get(&s, &entry).await;
+        let mut items = actions_wire::decode(&wire[actions_wire::KEY]).unwrap();
+        items[0].as_object_mut().unwrap().remove("id");
+        items[0]["text"] = json!("Unrelated action");
+        wire[actions_wire::KEY] = actions_wire::encode(&items);
+        assert_eq!(
+            upload(&s, &entry["uid"], &entry["rev"], &wire).await["reason"],
+            "actionItems"
+        );
+        assert_eq!(request(&s, json!({"op":"list"})).await["rows"][0], entry);
     }
 }

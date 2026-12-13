@@ -204,7 +204,7 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 struct IndexedMeeting {
-    replica: Option<Value>,
+    replica: Option<sync::Index>,
     row: Value,
     text: String,
 }
@@ -234,7 +234,7 @@ impl IndexedMeeting {
         Self {
             row,
             text: text.to_lowercase(),
-            replica: sync::manifest(s, m),
+            replica: sync::index(s, m),
         }
     }
 }
@@ -773,11 +773,15 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
     let speakers = speakers::detail(&s, &m).ok();
     let action_revision = actions::revision(&m)?;
+    let heads = promises::heads(&s, &m)?;
     let mut meeting = json!(m);
+    if m.notes.is_some() {
+        meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
+    }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":promises::heads(&s, &m)?});
+    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
         detail["noteModel"] = json!(model);
