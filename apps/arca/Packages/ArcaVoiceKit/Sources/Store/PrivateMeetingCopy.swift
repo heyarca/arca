@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A device transfer installs one read-only copy beside the local session. It
 /// never mutates the session, its audio asset list, or its editable notes.
@@ -33,6 +34,9 @@ public final class PrivateMeetingCopy {
     private static let draftLimit = 512 * 1024
     private static let fileLimit = 24
     private static let manifestFile = "manifest.json"
+    public static let rootName = ".private-meeting-copies"
+    private static let stagingPrefix = ".pending-"
+    private static let liveStaging = Mutex<Set<String>>([])
 
     private let staging: URL
     private let destination: URL
@@ -56,25 +60,65 @@ public final class PrivateMeetingCopy {
     public init(root: URL, kind: Kind, revision: String, assets: [Asset]) throws {
         guard Self.valid(revision: revision, kind: kind, assets: assets) else { throw CopyError.invalid }
         let files = FileManager.default
+        let root = root.standardizedFileURL
         try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: Self.protection)
+        guard try Self.isDirectory(root) else { throw CopyError.invalid }
         destination = root.appendingPathComponent(kind.rawValue, isDirectory: true)
         guard !files.fileExists(atPath: destination.path) else { throw CopyError.occupied }
-        // Temporary contents are just as private as a completed copy and excluded from backup.
-        var staging = root.appendingPathComponent(".pending-" + UUID().uuidString, isDirectory: true)
-        try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: Self.protection)
-        do {
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try staging.setResourceValues(values)
-        } catch {
-            try? files.removeItem(at: staging)
-            throw error
+        staging = try Self.liveStaging.withLock { live in
+            try Self.reapAbandoned(in: root, keeping: live)
+            var pending = root.appendingPathComponent(Self.stagingPrefix + UUID().uuidString, isDirectory: true)
+            try files.createDirectory(at: pending, withIntermediateDirectories: false, attributes: Self.protection)
+            do {
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try pending.setResourceValues(values)
+            } catch {
+                try? files.removeItem(at: pending)
+                throw error
+            }
+            live.insert(pending.path)
+            return pending
         }
-        self.staging = staging
         manifest = Manifest(revision: revision, assets: assets)
     }
 
-    deinit { try? FileManager.default.removeItem(at: staging) }
+    deinit {
+        Self.liveStaging.withLock { live in
+            try? FileManager.default.removeItem(at: staging)
+            live.remove(staging.path)
+        }
+    }
+
+    /// Clean process-terminated staging even when its offer is no longer listed.
+    public static func reapAbandoned(inSessionsAt sessions: URL) throws {
+        let files = FileManager.default
+        let sessions = sessions.standardizedFileURL
+        guard files.fileExists(atPath: sessions.path) else { return }
+        guard try isDirectory(sessions) else { throw CopyError.invalid }
+        try liveStaging.withLock { live in
+            for session in try files.contentsOfDirectory(at: sessions, includingPropertiesForKeys: nil) {
+                guard UUID(uuidString: session.lastPathComponent) != nil, try isDirectory(session) else { continue }
+                try reapAbandoned(in: session.appendingPathComponent(rootName, isDirectory: true), keeping: live)
+            }
+        }
+    }
+
+    private static func reapAbandoned(in root: URL, keeping live: Set<String>) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: root.path), try isDirectory(root) else { return }
+        for candidate in try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            let name = candidate.lastPathComponent
+            guard name.hasPrefix(stagingPrefix), UUID(uuidString: String(name.dropFirst(stagingPrefix.count))) != nil,
+                  !live.contains(candidate.standardizedFileURL.path), try isDirectory(candidate) else { continue }
+            try files.removeItem(at: candidate)
+        }
+    }
+
+    private static func isDirectory(_ url: URL) throws -> Bool {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        return values.isDirectory == true && values.isSymbolicLink == false
+    }
 
     public func append(_ bytes: Data, file index: Int, offset requested: Int) throws {
         guard index == nextFile, index < manifest.assets.count, requested == offset else { throw CopyError.invalid }
@@ -109,7 +153,8 @@ public final class PrivateMeetingCopy {
 
     public static func installed(root: URL, kind: Kind) -> Installed? {
         let dir = root.appendingPathComponent(kind.rawValue, isDirectory: true)
-        guard let raw = try? Data(contentsOf: dir.appendingPathComponent(manifestFile)), raw.count <= 4096,
+        guard (try? isDirectory(root)) == true, (try? isDirectory(dir)) == true,
+              let raw = try? Data(contentsOf: dir.appendingPathComponent(manifestFile)), raw.count <= 4096,
               let manifest = try? JSONDecoder().decode(Manifest.self, from: raw),
               valid(revision: manifest.revision, kind: kind, assets: manifest.assets) else { return nil }
         for (index, asset) in manifest.assets.enumerated() {
