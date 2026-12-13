@@ -27,6 +27,7 @@
   "autoYes.history": "최근 활동",
   "autoYes.enabled": "승인함",
   "autoYes.revoked": "해제함",
+  "autoYes.receiptTimeUnavailable": "Gmail에서 수신 시각을 가져올 수 없어요. 읽기 권한을 확인하거나 직접 미리 보세요.",
   "autoYes.completed": "완료",
   "autoYes.failed": "실패",
   "autoYes.skipped": "건너뜀",

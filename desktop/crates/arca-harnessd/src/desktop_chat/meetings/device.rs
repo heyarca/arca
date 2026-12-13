@@ -420,12 +420,9 @@ async fn handle(s: &Meetings, peer: &MeetingPeer, body: Request) -> Result<Json<
             if let Some(once) = p.once {
                 pending.once.retain(|o| o.id != once);
             }
-            auto_yes::record(
-                s,
-                kind.key(),
-                &pair.id.to_string(),
-                if occupied { "skipped" } else { "completed" },
-            );
+            if let Some(grant) = &p.grant {
+                auto_yes::record(s, grant, if occupied { "skipped" } else { "completed" });
+            }
             Ok(Json(json!({"received": true})))
         }
     }
@@ -434,6 +431,7 @@ async fn handle(s: &Meetings, peer: &MeetingPeer, body: Request) -> Result<Json<
 struct Permit {
     id: String,
     once: Option<Uuid>,
+    grant: Option<auto_yes::Grant>,
 }
 
 fn permit(
@@ -457,12 +455,14 @@ fn permit(
         return Some(Permit {
             id: once.id.to_string(),
             once: Some(once.id),
+            grant: None,
         });
     }
     let grant = auto_yes::grant(s, kind.key(), &pair.id.to_string())?;
     Admission::admitted(s, meeting, &grant.id).then_some(Permit {
-        id: grant.id,
+        id: grant.id.clone(),
         once: None,
+        grant: Some(grant),
     })
 }
 

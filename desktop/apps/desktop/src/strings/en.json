@@ -27,6 +27,7 @@
   "autoYes.history": "Recent activity",
   "autoYes.enabled": "Approved",
   "autoYes.revoked": "Revoked",
+  "autoYes.receiptTimeUnavailable": "Gmail did not return receipt times. Check read access or preview messages manually.",
   "autoYes.completed": "Completed",
   "autoYes.failed": "Failed",
   "autoYes.skipped": "Skipped",

@@ -1049,7 +1049,7 @@ async fn run(s: &Meetings, end: i64) {
         Err(_) => "failed",
     };
     if live(s, IMPORT, &id, &grant.id) {
-        auto_yes::record(s, IMPORT, &id, audit);
+        auto_yes::record(s, &grant, audit);
     }
 }
 
@@ -1178,8 +1178,7 @@ async fn analyze_new(
     if allowed() {
         auto_yes::record(
             s,
-            ANALYSIS,
-            &id,
+            &grant,
             if result.is_ok() {
                 "completed"
             } else {

@@ -48,7 +48,7 @@ impl Scope {
 pub(super) struct Grant {
     pub id: String,
     pub since: i64,
-    scope: Scope,
+    pub scope: Scope,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,6 +56,8 @@ struct Entry {
     at: i64,
     event: String,
     scope: Option<Scope>,
+    #[serde(default)]
+    approval: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -76,13 +78,14 @@ impl Policy {
             Ok(Self::default())
         }
     }
-    fn note(&mut self, event: &str, scope: Option<Scope>) {
+    fn note(&mut self, event: &str, approval: Option<&Grant>) {
         self.history.insert(
             0,
             Entry {
                 at: now(),
                 event: event.into(),
-                scope,
+                scope: approval.map(|g| g.scope.clone()),
+                approval: approval.map(|g| g.id.clone()),
             },
         );
         self.history.truncate(HISTORY);
@@ -104,7 +107,7 @@ impl Policy {
         }
         let old = std::mem::take(&mut self.grants);
         for revoked in old.iter().filter(|g| !chosen.contains(&g.scope)) {
-            self.note("revoked", Some(revoked.scope.clone()));
+            self.note("revoked", Some(revoked));
         }
         let since = now();
         for scope in chosen {
@@ -113,12 +116,13 @@ impl Policy {
             {
                 self.grants.push(existing.clone());
             } else {
-                self.note("enabled", Some(scope.clone()));
-                self.grants.push(Grant {
+                let grant = Grant {
                     id: Uuid::new_v4().to_string(),
                     since,
                     scope,
-                });
+                };
+                self.note("enabled", Some(&grant));
+                self.grants.push(grant);
             }
         }
         self.paused = false;
@@ -153,14 +157,15 @@ pub(super) fn grant(s: &Meetings, kind: &str, id: &str) -> Option<Grant> {
     state.grants.into_iter().find(|g| g.scope.matches(kind, id))
 }
 
-pub(super) fn record(s: &Meetings, kind: &str, id: &str, result: &str) {
-    if !matches!(result, "completed" | "failed" | "skipped") {
+pub(super) fn record(s: &Meetings, admitted: &Grant, result: &str) {
+    if !matches!(
+        result,
+        "completed" | "failed" | "skipped" | "receiptTimeUnavailable"
+    ) {
         return;
     }
     let _ = modify(s, |state| {
-        if let Some(g) = state.grants.iter().find(|g| g.scope.matches(kind, id)) {
-            state.note(result, Some(g.scope.clone()));
-        }
+        state.note(result, Some(admitted));
         Ok(())
     });
 }
@@ -396,13 +401,29 @@ mod tests {
         changed.label = "other".into();
         assert!(apply(&s, enable(&s, 0, &[changed]), &choices).is_err());
         apply(&s, enable(&s, 0, &choices[..1]), &choices).unwrap();
-        record(&s, "gmailImport", "a", "completed");
-        record(&s, "gmailImport", "a", "private message");
+        let admitted = grant(&s, "gmailImport", "a").unwrap();
+        record(&s, &admitted, "completed");
+        record(&s, &admitted, "private message");
         let state = Policy::load(&s).unwrap();
         assert_eq!(state.history.len(), 2);
         assert_eq!(state.history[0].event, "completed");
         assert!(active(&s, "gmailImport"));
         assert!(!active(&other, "gmailImport"));
+    }
+
+    #[test]
+    fn a_late_result_keeps_the_original_approval_after_replacement() {
+        let dir = tempdir().unwrap();
+        let s = app(dir.path());
+        allow_test(&s, "scribe", "account", 1);
+        let original = grant(&s, "scribe", "account").unwrap();
+        apply(&s, Update::Disable, &[]).unwrap();
+        allow_test(&s, "scribe", "account", 2);
+        record(&s, &original, "failed");
+        let state = Policy::load(&s).unwrap();
+        let logged = state.history[0].approval.as_ref().unwrap();
+        assert_eq!(logged, &original.id);
+        assert_ne!(logged, &state.grants[0].id);
     }
 
     #[tokio::test]

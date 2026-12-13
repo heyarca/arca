@@ -132,8 +132,7 @@ pub(super) fn settings(s: &Meetings) -> Value {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Automatic {
-    scope: String,
-    grant: String,
+    grant: auto_yes::Grant,
     admitted_at: i64,
 }
 
@@ -167,11 +166,8 @@ pub(super) fn admit(s: &Meetings, id: Uuid, choice: &Choice) -> Result<Approval>
             Ok(credential(s)
                 .and_then(|c| {
                     let grant = auto_yes::grant(s, KIND, &c.scope)?;
-                    (grant.since <= admitted_at).then_some(Approval::Automatic(Automatic {
-                        scope: c.scope,
-                        grant: grant.id,
-                        admitted_at,
-                    }))
+                    (grant.since <= admitted_at)
+                        .then_some(Approval::Automatic(Automatic { grant, admitted_at }))
                 })
                 .unwrap_or_default())
         }
@@ -220,9 +216,11 @@ pub(super) fn authorize(s: &Meetings, id: Uuid, approval: &Approval) -> Option<S
     let c = credential(s)?;
     match approval {
         Approval::Once(scope) if *scope == c.scope => Some(c.key),
-        Approval::Automatic(approval) if approval.scope == c.scope => {
+        Approval::Automatic(approval)
+            if approval.grant.scope.kind == KIND && approval.grant.scope.id == c.scope =>
+        {
             let grant = auto_yes::grant(s, KIND, &c.scope)?;
-            (approval.grant == grant.id && approval.admitted_at >= grant.since).then_some(c.key)
+            (approval.grant.id == grant.id && approval.admitted_at >= grant.since).then_some(c.key)
         }
         _ => None,
     }
@@ -230,7 +228,7 @@ pub(super) fn authorize(s: &Meetings, id: Uuid, approval: &Approval) -> Option<S
 
 pub(super) fn record(s: &Meetings, approval: &Approval, outcome: &str) {
     if let Approval::Automatic(approval) = approval {
-        auto_yes::record(s, KIND, &approval.scope, outcome);
+        auto_yes::record(s, &approval.grant, outcome);
     }
 }
 

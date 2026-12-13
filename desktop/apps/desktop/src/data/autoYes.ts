@@ -3,7 +3,7 @@ export type AutoAction = typeof autoActions[number];
 export type AutoScope = { kind: AutoAction; id: string; label: string; group?: string; requires?: string };
 export type AutoEvent = {
   at: number;
-  event: "completed" | "failed" | "skipped" | "enabled" | "revoked" | "paused" | "excluded" | "included";
+  event: "completed" | "receiptTimeUnavailable" | "failed" | "skipped" | "enabled" | "revoked" | "paused" | "excluded" | "included";
   scope: AutoScope | null;
 };
 export type AutoPolicy = {
