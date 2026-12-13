@@ -45,6 +45,8 @@ public final class RecordingSession {
     public var participantsJSON: Data?
     /// Set at local capture creation, never by a replica import. Nil only for migrated rows.
     public var locallyAuthoredForSharing: Bool?
+    /// Authenticated library host that recorded this replica. Local metadata only.
+    public var meetingLibraryOriginHost: String?
     /// Last local mutation — relay merge is last-writer-wins.
     public var updatedAt: Date = Date.now
 

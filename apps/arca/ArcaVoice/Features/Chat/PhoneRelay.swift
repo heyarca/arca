@@ -373,7 +373,8 @@ final class PhoneRelay {
             func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
                 try await Self.exchange(socket, collection, body, check: check)
             }
-            try? await MeetingLibrarySync.run(context: context, scope: scope, accountID: localAccount, reportActionConflict: { uid, conflict in
+            try? await MeetingLibrarySync.run(context: context, scope: scope, hostID: host, accountID: localAccount,
+                                              audioExists: MeetingShareSend.localAudioExists, reportActionConflict: { uid, conflict in
                 guard (try? check()) != nil else { return }
                 if conflict { self.actionConflictsByScope[scope, default: []].insert(uid) }
                 else { self.actionConflictsByScope[scope]?.remove(uid) }

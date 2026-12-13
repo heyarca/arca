@@ -12,33 +12,12 @@ import UIKit
 enum MeetingShareSend {
     private static var activeShares: Set<String> = []
 
-    /// Recover old local recordings only when local assets exist and neither relay has
-    /// evidence of a remote copy. New and downloaded rows have explicit provenance.
     static func canShareHere(_ session: RecordingSession) -> Bool {
-        #if os(iOS)
-        if MeetingLibrarySync.hasUnsupportedSharePeer(for: session.directoryName) { return false }
-        #endif
-        if let local = session.locallyAuthoredForSharing { return local }
-        guard [.voiceMemo, .watchMemo, .imported, .macMeeting].contains(session.source),
-              SyncRecordingID.isValid(session.directoryName),
-              !session.audioAssets.isEmpty else { return false }
-        let uid = session.directoryName
-        #if os(iOS)
-        // An Electron meeting is projected as macMeeting but was not recorded by this phone.
-        guard session.source != .macMeeting else { return false }
-        #endif
-        let library = AccountDefaults.key("meetingLibrary.v1.")
-        let github = AccountDefaults.key("relaySessionShas.v2.")
-        let checkpointUID = UUID(uuidString: uid)?.uuidString ?? uid
-        let filename = uid + ".json"
-        for (key, raw) in UserDefaults.standard.dictionaryRepresentation() {
-            if key.hasPrefix(library), key.hasSuffix("." + checkpointUID) { return false }
-            if key.hasPrefix(github), let shas = raw as? [String: String], shas[filename] != nil { return false }
-        }
-        return session.audioAssets.contains { asset in
-            asset.relativePath.hasPrefix(uid + "/") &&
-                FileManager.default.fileExists(atPath: SessionPaths.resolve(relativePath: asset.relativePath).path)
-        }
+        MeetingLibrarySync.canShareHere(session, audioExists: localAudioExists)
+    }
+
+    static func localAudioExists(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: SessionPaths.resolve(relativePath: path).path)
     }
 
     static var useRecordingDevice: String {

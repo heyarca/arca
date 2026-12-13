@@ -10,7 +10,9 @@ enum MeetingLibrarySync {
     enum SyncError: Error, Equatable { case invalidRecord, conflict, actionConflict }
 
     private static let actionKey = "actionItemsJSON"
-    private static let authorityKey = ".shareAuthorityV1"
+    private static let shareAuthority = "shareAuthorityV1"
+    private static let authorityKey = "." + shareAuthority
+    private static let macOrigin = "macOriginV1"
     private static let shareKeys: Set<String> = [
         "sharedAt", "sharedTo", "sharedSlackChannel", "sharedReceipts", "sharedNeedsReconciliation"
     ]
@@ -57,7 +59,8 @@ enum MeetingLibrarySync {
         return wire
     }
 
-    private static func apply(_ row: Object, uid: String, to local: RecordingSession?, context: ModelContext) throws -> RecordingSession {
+    private static func apply(_ row: Object, uid: String, originHost: String?, to local: RecordingSession?,
+                              context: ModelContext) throws -> RecordingSession {
         var update = try decode(row, uid: uid)
         let participants: [MeetingParticipant]?
         do {
@@ -68,6 +71,22 @@ enum MeetingLibrarySync {
         }
         let session = local ?? RecordingSession(title: update.title, source: .shared, directoryName: uid)
         if local == nil { context.insert(session) }
+        if let originHost, session.locallyAuthoredForSharing != true {
+            // The library did not yet have a local replica source on early clients.
+            #if os(iOS)
+            let isReplica = session.source == .shared || session.source == .macMeeting
+            #else
+            let isReplica = session.source == .shared
+            #endif
+            if isReplica, row[macOrigin] as? Bool == true, update.sourceRaw == SessionSource.macMeeting.rawValue,
+               session.meetingLibraryOriginHost == nil || session.meetingLibraryOriginHost == originHost {
+                session.source = .shared
+                session.locallyAuthoredForSharing = false
+                session.meetingLibraryOriginHost = originHost
+            } else if session.meetingLibraryOriginHost == originHost {
+                session.meetingLibraryOriginHost = nil
+            }
+        }
         update.roughMarkdown = nil
         update.enhancedMarkdown = nil
         update.sourceRaw = session.sourceRaw
@@ -104,13 +123,48 @@ enum MeetingLibrarySync {
         defaults.set(true, forKey: deletedKey(uid, accountID: accountID))
     }
 
-    static func hasUnsupportedSharePeer(for uid: String, defaults: UserDefaults = .standard) -> Bool {
+    static func hasUnsupportedSharePeer(for uid: String, accountID: String = AccountStore.currentAccountId(),
+                                        defaults: UserDefaults = .standard) -> Bool {
         let marker = "." + key(uid)
-        let prefix = AccountDefaults.key("meetingLibrary.v1.")
+        let prefix = AccountDefaults.key("meetingLibrary.v1.", accountId: accountID)
         return defaults.dictionaryRepresentation().keys.contains { checkpoint in
             guard checkpoint.hasPrefix(prefix), checkpoint.hasSuffix(marker) else { return false }
             let scope = String(checkpoint.dropLast(marker.count))
             return !defaults.bool(forKey: scope + authorityKey)
+        }
+    }
+
+    static func canShareHere(_ session: RecordingSession, accountID: String = AccountStore.currentAccountId(),
+                             defaults: UserDefaults = .standard, audioExists: (String) -> Bool) -> Bool {
+        #if os(iOS)
+        if hasUnsupportedSharePeer(for: session.directoryName, accountID: accountID, defaults: defaults) { return false }
+        #endif
+        return session.locallyAuthoredForSharing ?? provesLegacyLocalOrigin(session, accountID: accountID,
+                                                                           defaults: defaults, audioExists: audioExists)
+    }
+
+    private static func provesLegacyLocalOrigin(_ session: RecordingSession, accountID: String,
+                                                defaults: UserDefaults, audioExists: (String) -> Bool) -> Bool {
+        let uid = session.directoryName
+        guard session.locallyAuthoredForSharing == nil,
+              [.voiceMemo, .watchMemo, .imported, .macMeeting].contains(session.source),
+              SyncRecordingID.isValid(uid), !session.audioAssets.isEmpty else { return false }
+        #if os(iOS)
+        // A Mac library replica was not recorded by this phone.
+        guard session.source != .macMeeting else { return false }
+        #endif
+        let library = AccountDefaults.key("meetingLibrary.v1.", accountId: accountID)
+        let github = AccountDefaults.key("relaySessionShas.v2.", accountId: accountID)
+        let checkpoint = "." + key(uid)
+        let filename = uid + ".json"
+        for (name, raw) in defaults.dictionaryRepresentation() {
+            if name.hasPrefix(library), name.hasSuffix(checkpoint) { return false }
+            if name.hasPrefix(github), let shas = raw as? [String: String],
+               shas.keys.contains(where: { $0.caseInsensitiveCompare(filename) == .orderedSame }) { return false }
+        }
+        return session.audioAssets.contains { asset in
+            let path = asset.relativePath
+            return path.hasPrefix(uid + "/") && !path.split(separator: "/").contains("..") && audioExists(path)
         }
     }
 
@@ -130,7 +184,9 @@ enum MeetingLibrarySync {
     }
 
     private static func push(_ row: Object, uid: String, base: String?, exchange: Exchange) async throws -> String {
-        let data = try bytes(row)
+        var upload = row
+        upload.removeValue(forKey: macOrigin)
+        let data = try bytes(upload)
         guard data.count <= 32 * 1024 * 1024 else { throw SyncError.invalidRecord }
         let transfer = UUID().uuidString
         var offset = 0
@@ -148,9 +204,16 @@ enum MeetingLibrarySync {
         throw SyncError.invalidRecord
     }
 
-    static func run(context: ModelContext, scope: String, accountID: String = AccountStore.currentAccountId(),
-                    defaults: UserDefaults = .standard, reportActionConflict: (String, Bool) -> Void = { _, _ in },
-                    exchange: Exchange) async throws {
+    static func run(context: ModelContext, scope: String, hostID: String? = nil,
+                    accountID: String = AccountStore.currentAccountId(), defaults: UserDefaults = .standard,
+                    audioExists: (String) -> Bool = { _ in false },
+                    reportActionConflict: (String, Bool) -> Void = { _, _ in },
+                    exchange send: Exchange) async throws {
+        func exchange(_ query: Object) async throws -> Object {
+            var query = query
+            query[shareAuthority] = true
+            return try await send(query)
+        }
         let prefix = AccountDefaults.key("meetingLibrary.v1." + scope, accountId: accountID)
         var locals = Dictionary(try context.fetch(FetchDescriptor<RecordingSession>()).map { (key($0.directoryName), $0) },
                                 uniquingKeysWith: { $0.updatedAt >= $1.updatedAt ? $0 : $1 })
@@ -159,7 +222,8 @@ enum MeetingLibrarySync {
             do {
                 try await reconcile(uid: uid, rev: rev, local: local, context: context, defaults: defaults,
                                     marker: prefix + "." + key(uid), deletion: deletedKey(uid, accountID: accountID),
-                                    shareSupported: supported, exchange: exchange)
+                                    originHost: supported ? hostID : nil, shareSupported: supported,
+                                    accountID: accountID, audioExists: audioExists, exchange: exchange)
                 reportActionConflict(key(uid), false)
             } catch let error as SyncError {
                 if error == .actionConflict { reportActionConflict(key(uid), true) }
@@ -171,7 +235,7 @@ enum MeetingLibrarySync {
         repeat {
             let page = try await exchange(["op":"list", "after":after])
             guard let rows = page["rows"] as? [Any] else { throw SyncError.invalidRecord }
-            supported = page["shareAuthorityV1"] as? Bool == true
+            supported = page[shareAuthority] as? Bool == true
             defaults.set(supported, forKey: prefix + authorityKey)
             let pageStart = after
             for raw in rows {
@@ -266,7 +330,8 @@ enum MeetingLibrarySync {
     }
 
     private static func reconcile(uid: String, rev: String?, local: RecordingSession?, context: ModelContext,
-                                  defaults: UserDefaults, marker: String, deletion: String, shareSupported: Bool,
+                                  defaults: UserDefaults, marker: String, deletion: String, originHost: String?,
+                                  shareSupported: Bool, accountID: String, audioExists: (String) -> Bool,
                                   exchange: Exchange) async throws {
         guard !defaults.bool(forKey: deletion) else { return }
         let checkpoint = defaults.dictionary(forKey: marker)
@@ -304,11 +369,17 @@ enum MeetingLibrarySync {
                 // Do not replace edits made after this upload started.
                 if try local.flatMap(payload).map(hashes) != fingerprint { return }
             }
-            let saved = try apply(incoming, uid: uid, to: local, context: context)
+            let saved = try apply(incoming, uid: uid, originHost: originHost, to: local, context: context)
             guard let normalized = try payload(saved) else { throw SyncError.invalidRecord }
             fingerprint = try hashes(normalized)
             row = normalized
         } else if let local, row != nil {
+            // Persist proof before a successful first upload can create a checkpoint.
+            // A matching remote row or any existing relay history is ambiguous.
+            if shareSupported, provesLegacyLocalOrigin(local, accountID: accountID, defaults: defaults, audioExists: audioExists) {
+                local.locallyAuthoredForSharing = true
+                try context.save()
+            }
             var participants = local.participants
             var assignedIdentity = false
             for index in participants.indices where participants[index].rosterId == nil {
@@ -325,7 +396,7 @@ enum MeetingLibrarySync {
             next = try await push(upload, uid: uid, base: nil, exchange: exchange)
             guard !defaults.bool(forKey: deletion) else { return }
             if try payload(local).map(hashes) != fingerprint { return }
-            let saved = try apply(upload, uid: uid, to: local, context: context)
+            let saved = try apply(upload, uid: uid, originHost: nil, to: local, context: context)
             row = try payload(saved)
             fingerprint = try row.map(hashes)
         }

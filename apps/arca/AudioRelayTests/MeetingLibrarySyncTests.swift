@@ -26,7 +26,7 @@ import Testing
         let scope = UUID().uuidString
         let firstPerson = UUID().uuidString, secondPerson = UUID().uuidString
         var mac: Object = ["uid":macID,"title":"Mac fixture","createdAt":1000,"updatedAt":1000,"sourceRaw":"macMeeting",
-                           "stateRaw":"ready","duration":3,"summaryMarkdown":"Mac project notes",
+                           "stateRaw":"ready","duration":3,"summaryMarkdown":"Mac project notes","macOriginV1":true,
                            "roughMarkdown":"Legacy explicit relay fixture", "extension":["extra":true],
                            "topics":[["title":"Planning", "body":"Independent topic"]],
                            "segments":[["text":"A synthetic turn", "start":0, "end":2, "channelRaw":"systemAudio",
@@ -37,6 +37,7 @@ import Testing
         var remote: [String:(String,Data)] = [macID:("1",try JSONSerialization.data(withJSONObject: mac))]
         var puts = 0, gets = 0, staging = Data()
         func exchange(_ q: Object) async throws -> Object {
+            #expect(q["shareAuthorityV1"] as? Bool == true)
             switch q["op"] as? String {
             case "list":
                 return ["shareAuthorityV1":true, "rows":remote.sorted { $0.key < $1.key }.map { ["id":$0.key,"uid":$0.key,"rev":$0.value.0] }]
@@ -60,13 +61,16 @@ import Testing
                     let text = String(decoding: staging, as: UTF8.self)
                     #expect(!text.contains("private/audio"))
                     #expect(!text.contains("Private phone draft fixture"))
-                    remote[uid] = (rev,staging)
+                    #expect(!text.contains("macOriginV1"))
+                    var saved = try #require(JSONSerialization.jsonObject(with: staging) as? Object)
+                    if uid == macID { saved["macOriginV1"] = true }
+                    remote[uid] = (rev,try JSONSerialization.data(withJSONObject: saved))
                     return ["rev":rev]
                 }
                 return ["offset":staging.count]
             }
         }
-        try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
+        try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture", exchange: exchange)
         #expect(puts > 1)
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
         let imported = try #require(context.fetch(FetchDescriptor<RecordingSession>()).first { $0.directoryName == macID })
@@ -74,6 +78,8 @@ import Testing
         #expect(imported.note?.roughMarkdown == "")
         #expect(imported.note?.relayTopics.map(\.body) == ["Independent topic"])
         #expect(imported.source == .shared)
+        #expect(imported.meetingLibraryOriginHost == "mac-fixture")
+        #expect(!MeetingLibrarySync.canShareHere(imported, audioExists: { _ in true }))
         #expect(imported.segments.first?.relaySpeakerName == "Rae")
         #expect(imported.segments.first?.speakerKey == "stable-key")
         #expect(imported.segments.first?.speaker == nil)
@@ -82,7 +88,7 @@ import Testing
         #expect(imported.participants.first?.confirmed == true)
         let firstCount = puts
         let firstGets = gets
-        try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
+        try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture", exchange: exchange)
         #expect(puts == firstCount && gets == firstGets)
         // Both peers edit different fields with the connection down.
         imported.title = "Phone edit"
@@ -90,7 +96,7 @@ import Testing
         try context.save()
         mac["summaryMarkdown"] = "Mac offline edit"
         remote[macID] = ("2",try JSONSerialization.data(withJSONObject: mac))
-        try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
+        try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture", exchange: exchange)
         #expect(imported.title == "Phone edit" && imported.note?.summaryMarkdown == "Mac offline edit")
         #expect(local.audioAssets.map(\.relativePath) == ["private/audio.m4a"])
         #expect(local.note?.roughMarkdown == "Private phone draft fixture")
@@ -101,7 +107,7 @@ import Testing
         try context.save()
         // The revision has not changed on the host. A local edit still pulls
         // that document first so newer, unknown fields are not overwritten.
-        try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
+        try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture", exchange: exchange)
         let remoteData = try #require(remote[macID]?.1)
         let roundTrip = try #require(JSONSerialization.jsonObject(with: remoteData) as? Object)
         let roster = try #require(roundTrip["participants"] as? [Object])
@@ -115,9 +121,62 @@ import Testing
         #expect(roundTrip["roughMarkdown"] as? String == "Legacy explicit relay fixture")
         #expect(imported.note?.relayTopics.map(\.body) == ["Independent topic"])
         let after = puts
-        try await MeetingLibrarySync.run(context: ModelContext(container), scope: scope, exchange: exchange)
+        try await MeetingLibrarySync.run(context: ModelContext(container), scope: scope, hostID: "mac-fixture", exchange: exchange)
         #expect(puts == after)
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
+    }
+
+    @Test func firstSyncRetainsOnlyProvenLegacySendAuthority() async throws {
+        typealias Object = MeetingLibrarySync.Object
+        let schema = Schema([RecordingSession.self, SessionNote.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: config)
+        let context = container.mainContext
+        let suite = "LegacyOriginFixture." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = "fixture-account"
+        func migratedRecording() -> RecordingSession {
+            let session = RecordingSession(title: "Pre-upgrade recording", source: .voiceMemo)
+            session.state = .ready
+            session.note = SessionNote(summaryMarkdown: "Fixture")
+            session.locallyAuthoredForSharing = nil
+            session.audioAssets = [AudioAsset(channel: .microphone, relativePath: session.directoryName + "/audio.m4a", duration: 3)]
+            context.insert(session)
+            return session
+        }
+        let original = migratedRecording(), ambiguous = migratedRecording()
+        let checkpoint = AccountDefaults.key("meetingLibrary.v1.host." + original.directoryName, accountId: account)
+        let github = AccountDefaults.key("relaySessionShas.v2.fixture", accountId: account)
+        defaults.set([ambiguous.directoryName.lowercased() + ".json": "relay-checkpoint"], forKey: github)
+        try context.save()
+        func audioExists(_ path: String) -> Bool {
+            path == original.audioAssets.first?.relativePath || path == ambiguous.audioAssets.first?.relativePath
+        }
+        var uploads = Set<String>()
+        func exchange(_ q: Object) async throws -> Object {
+            #expect(q["shareAuthorityV1"] as? Bool == true)
+            switch q["op"] as? String {
+            case "list": return ["shareAuthorityV1": true, "rows": []]
+            case "put":
+                let uid = try #require(q["uid"] as? String)
+                uploads.insert(uid)
+                if uid == original.directoryName {
+                    #expect(original.locallyAuthoredForSharing == true)
+                    #expect(defaults.dictionary(forKey: checkpoint) == nil)
+                }
+                return ["rev":"1"]
+            default: throw MeetingLibrarySync.SyncError.invalidRecord
+            }
+        }
+        try await MeetingLibrarySync.run(context: context, scope: "host", accountID: account, defaults: defaults,
+                                         audioExists: audioExists, exchange: exchange)
+        #expect(uploads == [original.directoryName, ambiguous.directoryName])
+        #expect(defaults.dictionary(forKey: checkpoint)?["rev"] as? String == "1")
+        // This is the same authority gate used by manual approval, with no real send.
+        #expect(MeetingLibrarySync.canShareHere(original, accountID: account, defaults: defaults, audioExists: audioExists))
+        #expect(ambiguous.locallyAuthoredForSharing == nil)
+        #expect(!MeetingLibrarySync.canShareHere(ambiguous, accountID: account, defaults: defaults, audioExists: audioExists))
     }
 
     @Test func actionConflictKeepsLocalEditAndAdoptsShareClaimWhileLaterRowsSync() async throws {
