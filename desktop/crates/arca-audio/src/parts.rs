@@ -738,9 +738,12 @@ impl PartStore {
                 let Some(file) = session_fs::open_file(part, channel.filename(), false)? else {
                     continue;
                 };
-                // Ignore an incomplete or damaged track rather than treating its metadata as audio.
-                if !matches!(caf::frames(&file, false), Ok(frames) if frames > 0) {
-                    continue;
+                match caf::frames(&file, false) {
+                    Ok(0) => continue,
+                    Ok(_) => {}
+                    // A damaged part may have contained later audio. Do not
+                    // use an earlier part as a trusted end in that case.
+                    Err(_) => return Ok(None),
                 }
                 let ms = file
                     .metadata()?
@@ -961,6 +964,27 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn damaged_later_part_never_turns_an_earlier_end_into_a_trusted_window() {
+        let parent = tempdir().unwrap();
+        let directory = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        directory.mark_capture_started(1).unwrap();
+        let store = PartStore::create(&directory).unwrap();
+        let mut first = store.new_part(false).unwrap();
+        first.write(Channel::Microphone, packet(160)).unwrap();
+        first.close().unwrap();
+        assert!(directory.recording_window(false).unwrap().is_some());
+        let second = store.new_part(false).unwrap();
+        second.close().unwrap();
+        let damaged = directory.path().join("part-1/microphone.caf");
+        fs::write(&damaged, b"damaged").unwrap();
+        assert_eq!(directory.recording_window(true).unwrap(), None);
+        // A later recovery may quarantine the damaged track. Its absence does
+        // not make the earlier track trustworthy for calendar matching.
+        fs::remove_file(damaged).unwrap();
+        assert_eq!(directory.recording_window(false).unwrap(), None);
+    }
 
     #[test]
     fn completion_requires_every_sync_before_and_after_marker_rename() {
