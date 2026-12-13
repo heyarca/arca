@@ -179,7 +179,8 @@ import Testing
         func migratedRecording() -> RecordingSession {
             let session = RecordingSession(title: "Pre-upgrade recording", source: .voiceMemo)
             session.state = .ready
-            session.note = SessionNote(summaryMarkdown: "Fixture")
+            session.note = SessionNote()
+            session.note?.summaryMarkdown = "Fixture"
             session.locallyAuthoredForSharing = nil
             session.audioAssets = [AudioAsset(channel: .microphone, relativePath: session.directoryName + "/audio.m4a", duration: 3)]
             context.insert(session)
