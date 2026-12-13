@@ -209,7 +209,7 @@ struct IndexedMeeting {
     text: String,
 }
 impl IndexedMeeting {
-    fn new(m: &Meeting) -> Self {
+    fn new(s: &Meetings, m: &Meeting) -> Self {
         let row = meeting_row(m);
         let mut text = String::new();
         if let Some(notes) = &m.notes {
@@ -234,7 +234,7 @@ impl IndexedMeeting {
         Self {
             row,
             text: text.to_lowercase(),
-            replica: sync::manifest(m),
+            replica: sync::manifest(s, m),
         }
     }
 }
@@ -287,7 +287,14 @@ impl Meetings {
             .write()
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
-        rows.insert((m.created_at, m.id), IndexedMeeting::new(m));
+        rows.insert((m.created_at, m.id), IndexedMeeting::new(self, m));
+        Ok(())
+    }
+    fn refresh_index(&self, m: &Meeting) -> Result<()> {
+        self.recent
+            .write()
+            .map_err(|_| Failure("could not index local meetings"))?
+            .insert((m.created_at, m.id), IndexedMeeting::new(self, m));
         Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
@@ -433,7 +440,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 app.recent
                     .write()
                     .map_err(|_| Error::Config("could not index local meetings".into()))?
-                    .insert((m.created_at, m.id), IndexedMeeting::new(&m));
+                    .insert((m.created_at, m.id), IndexedMeeting::new(&app, &m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error = Some(if m.thread.is_some() {
@@ -1105,7 +1112,13 @@ mod tests {
         let mut wire: Value =
             serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
                 .unwrap();
-        assert!(wire["summaryMarkdown"].as_str().unwrap().contains("Cedar"));
+        assert_eq!(wire["topics"][0]["body"], "Cedar");
+        assert!(
+            !wire["summaryMarkdown"]
+                .as_str()
+                .unwrap()
+                .contains("## Projects")
+        );
         wire["roughMarkdown"] = "phone offline edit".repeat(9000).into();
         let data = serde_json::to_vec(&wire).unwrap();
         let transfer = Uuid::new_v4();
@@ -1120,17 +1133,12 @@ mod tests {
             .0;
         assert_eq!(stale["conflict"], true);
         let persisted = s.get(id).unwrap();
-        assert_eq!(sync::manifest(&persisted).unwrap()["rev"], last["rev"]);
+        assert_eq!(sync::manifest(&s, &persisted).unwrap()["rev"], last["rev"]);
         assert_eq!(
-            persisted
-                .notes
-                .unwrap()
-                .topics
-                .iter()
-                .filter(|t| t.title == "Notes")
-                .count(),
-            1
+            sync::wire(&persisted).unwrap()["roughMarkdown"],
+            wire["roughMarkdown"]
         );
+        assert_eq!(persisted.notes.unwrap().topics[0].title, "Projects");
         assert_eq!(s.ids().unwrap().len(), 65);
         assert_eq!(
             fs::read(s.folder(id).join("import.wav")).unwrap(),

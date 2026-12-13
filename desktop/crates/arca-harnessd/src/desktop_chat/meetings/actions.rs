@@ -272,7 +272,7 @@ pub(super) fn has_saved_transcript(m: &Meeting) -> bool {
 pub(super) fn can_resummarize(m: &Meeting) -> bool {
     // A Swift replica can contain human-authored content that this projection cannot yet
     // distinguish from generated text. Its note and action payloads stay untouched.
-    m.relay.is_none()
+    sync::locally_authored(m)
         && has_saved_transcript(m)
         && (m.notes.is_none() || m.phase == Phase::Complete)
 }
@@ -1314,7 +1314,10 @@ mod tests {
         m.phase = Phase::Failed;
         assert!(!can_resummarize(&m));
         m.phase = Phase::Complete;
-        m.relay = Some(serde_json::from_value(json!({"wire":{},"projection":{}})).unwrap());
+        m.relay = Some(
+            serde_json::from_value(json!({"local_author":false,"wire":{},"projection":{}}))
+                .unwrap(),
+        );
         assert!(!can_resummarize(&m));
         m.notes = None;
         assert!(!can_resummarize(&m));

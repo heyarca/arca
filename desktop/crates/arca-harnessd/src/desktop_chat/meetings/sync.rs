@@ -7,6 +7,9 @@ const MAX_RECORD: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Replica {
+    // This never comes from SessionWire; a peer cannot claim this Mac recorded it.
+    #[serde(default)]
+    pub(super) local_author: Option<bool>,
     pub(super) wire: Value,
     // Allows a later native retry to replace its projection without erasing phone-only fields.
     pub(super) projection: Value,
@@ -43,7 +46,7 @@ pub(super) fn record_share(
     if m.relay.is_none() {
         return Ok(());
     }
-    let projection = project(&m);
+    let projection = project(s, &m);
     let replica = m.relay.as_mut().expect("checked above");
     replica.wire["sharedAt"] = json!(shared_at);
     if let Some(value) = shared_to {
@@ -67,59 +70,151 @@ pub(super) fn wire(m: &Meeting) -> Option<&Value> {
     m.relay.as_ref().map(|r| &r.wire)
 }
 
+pub(super) fn locally_authored(m: &Meeting) -> bool {
+    m.relay.as_ref().is_none_or(|replica| {
+        // Legacy imports never populated any of this local processing state.
+        replica.local_author.unwrap_or_else(|| {
+            m.provider.is_some()
+                || m.model.is_some()
+                || m.thread.is_some()
+                || m.transcription_ms > 0
+                || m.notes_ms > 0
+        })
+    })
+}
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn project(m: &Meeting) -> Value {
+fn project(s: &Meetings, m: &Meeting) -> Value {
     let notes = m.notes.as_ref();
     let title = notes.map(|n| n.title.as_str()).unwrap_or("Meeting");
-    let mut summary = notes.map(|n| n.tldr.clone()).unwrap_or_default();
-    let mut people = vec![];
-    if let Some(n) = notes {
-        for topic in &n.topics {
-            summary.push_str(&format!("\n\n## {}\n{}", topic.title, topic.body));
-            if matches!(topic.title.as_str(), "Participants" | "참석자") {
-                people.extend(
-                    topic
-                        .body
-                        .lines()
-                        .map(|name| json!({"name":name,"origin":"typed"})),
-                );
-            }
-        }
-    }
+    let summary = notes.map(|n| n.tldr.as_str()).unwrap_or_default();
+    let topics: Vec<_> = notes
+        .iter()
+        .flat_map(|n| &n.topics)
+        .filter(|topic| {
+            !participants::is_roster_topic(&topic.title) && !is_legacy_phone_note(m, topic)
+        })
+        .collect();
     let decisions = notes.map(|n| &n.decisions);
     let actions:Vec<_> = notes.into_iter().flat_map(|n| &n.promises).map(|p|
         json!({"text":p.what,"assigneeName":p.who,"dueText":p.due,"evidence":m.segments.get(p.segment).map(|s|vec![s.start_ms as f64 / 1000.0])})).collect();
     json!({"uid":m.id.to_string().to_uppercase(),"title":title,"createdAt":m.created_at,"updatedAt":m.created_at,
         "stateRaw":"ready","sourceRaw":"macMeeting","duration":m.duration_ms as f64 / 1000.0,
-        "participants":people,"summaryMarkdown":summary,"roughMarkdown":"",
+        "participants":participants::project(m),"summaryMarkdown":summary,"topics":topics,
         "decisionsJSON":STANDARD.encode(serde_json::to_vec(&decisions.cloned().unwrap_or_default()).unwrap()),
         "actionItemsJSON":STANDARD.encode(serde_json::to_vec(&actions).unwrap()),
-        "segments":m.segments.iter().map(|s|json!({"start":s.start_ms as f64/1000.0,"end":s.end_ms as f64/1000.0,
-            "text":s.text,"channelRaw":s.channel.as_deref().unwrap_or("microphone"),"isFinal":true})).collect::<Vec<_>>()})
+        "segments":speakers::project(s, m)})
 }
 
-fn document(m: &Meeting) -> Value {
-    let projection = project(m);
+fn document(s: &Meetings, m: &Meeting) -> Value {
+    let projection = project(s, m);
     let Some(replica) = &m.relay else {
         return projection;
     };
     let mut wire = replica.wire.clone();
     for (key, value) in projection.as_object().unwrap() {
         if replica.projection.get(key) != Some(value) {
-            wire[key] = value.clone()
+            match key.as_str() {
+                "participants"
+                    if replica.local_author.is_none()
+                        && !locally_authored(m)
+                        && m.participants.is_none()
+                        && wire[key].is_array() => {}
+                "participants" => {
+                    let mut rows = value.as_array().cloned().unwrap_or_default();
+                    participants::preserve_wire_fields(
+                        &mut rows,
+                        wire[key].as_array().map_or(&[], Vec::as_slice),
+                    );
+                    wire[key] = json!(rows);
+                }
+                // Topic data is opaque to older phones. Keep extensions on an
+                // unambiguously matched topic when Mac edits its body.
+                "topics" => wire[key] = preserve_topics(value, &wire[key]),
+                "segments" => {
+                    let previous = json!({"segments": wire[key]});
+                    wire[key] = value.clone();
+                    speakers::merge_wire(&mut wire, &previous, false);
+                }
+                _ => wire[key] = value.clone(),
+            }
         }
+    }
+    if replica.local_author.is_none() {
+        migrate_legacy_topics(m, &mut wire);
     }
     wire
 }
 
-pub(super) fn manifest(m: &Meeting) -> Option<Value> {
+fn is_legacy_phone_note(m: &Meeting, topic: &Topic) -> bool {
+    let Some(replica) = &m.relay else {
+        return false;
+    };
+    let key = match topic.title.as_str() {
+        "Notes" => "roughMarkdown",
+        "Enhanced notes" => "enhancedMarkdown",
+        _ => return false,
+    };
+    replica.wire[key].as_str() == Some(topic.body.as_str())
+}
+
+fn preserve_topics(current: &Value, old: &Value) -> Value {
+    let Some(rows) = current.as_array() else {
+        return current.clone();
+    };
+    let Some(old) = old.as_array() else {
+        return current.clone();
+    };
+    json!(
+        rows.iter()
+            .map(|row| {
+                let mut matches = old.iter().filter(|v| v["title"] == row["title"]);
+                if let Some(previous) = matches.next()
+                    && matches.next().is_none()
+                {
+                    let mut merged = previous.clone();
+                    merged["body"] = row["body"].clone();
+                    merged
+                } else {
+                    row.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
+fn migrate_legacy_topics(m: &Meeting, wire: &mut Value) {
+    // The old Mac projected this exact suffix into its summary. Strip it
+    // only when the original topics are still available to verify it.
+    if !locally_authored(m) {
+        return;
+    }
+    let Some(notes) = &m.notes else {
+        return;
+    };
+    let suffix: String = notes
+        .topics
+        .iter()
+        .filter(|topic| !is_legacy_phone_note(m, topic))
+        .map(|topic| format!("\n\n## {}\n{}", topic.title, topic.body))
+        .collect();
+    if !suffix.is_empty()
+        && let Some(summary) = wire["summaryMarkdown"]
+            .as_str()
+            .and_then(|s| s.strip_suffix(&suffix))
+    {
+        wire["summaryMarkdown"] = json!(summary);
+    }
+}
+
+pub(super) fn manifest(s: &Meetings, m: &Meeting) -> Option<Value> {
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {
         return None;
     }
-    let doc = document(m);
+    let doc = document(s, m);
     Some(json!({"id":m.id,"uid":doc["uid"],"rev":hash(&serde_json::to_vec(&doc).unwrap())}))
 }
 
@@ -143,14 +238,9 @@ struct Record {
     created: f64,
     duration: f64,
     segments: Vec<WireSegment>,
-    #[serde(default)]
-    participants: Vec<Value>,
     #[serde(rename = "summaryMarkdown")]
     summary: Option<String>,
-    #[serde(rename = "roughMarkdown")]
-    rough: Option<String>,
-    #[serde(rename = "enhancedMarkdown")]
-    enhanced: Option<String>,
+    topics: Option<Vec<Topic>>,
 }
 #[derive(Deserialize)]
 struct WireSegment {
@@ -167,6 +257,14 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     if stable_id(&r.uid)? != id || wire["stateRaw"] != "ready" {
         return Err(Failure("invalid meeting identity or state"));
     }
+    let local_author = old.as_ref().is_some_and(locally_authored);
+    let recorded_origin = match old.as_ref() {
+        None => Some(false),
+        Some(m) => m
+            .relay
+            .as_ref()
+            .map_or(Some(true), |replica| replica.local_author),
+    };
     let mut m = old.unwrap_or_else(|| Meeting {
         relay: None,
         participants: None,
@@ -189,16 +287,40 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {
         return Err(Failure("meeting is still processing"));
     }
-    let prev = m
-        .relay
-        .as_ref()
-        .map(|r| r.wire.clone())
-        .unwrap_or_else(|| project(&m));
-    let mut wire = wire;
-    merge_share_fields(&mut wire, &prev);
     let fresh = !s.folder(id).join("meeting.json").exists();
+    let prev = if fresh { Value::Null } else { document(s, &m) };
+    let mut wire = wire;
+    if let (Some(previous), Some(incoming)) = (prev.as_object(), wire.as_object_mut()) {
+        // Older Swift clients re-encode the fields they know. Missing fields
+        // do not clear future extensions or the separately stored topics.
+        for (key, value) in previous {
+            incoming.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    merge_share_fields(&mut wire, &prev);
+    if wire["segments"].as_array().is_some_and(Vec::is_empty) && !m.segments.is_empty() {
+        wire["segments"] = prev["segments"].clone();
+    }
+    if let Some(rows) = wire.get_mut("participants").and_then(Value::as_array_mut)
+        && (fresh || m.participants.is_none() || prev["participants"].as_array() != Some(rows))
+    {
+        participants::apply_replica(
+            s,
+            &mut m,
+            rows,
+            prev["participants"].as_array().map_or(&[], Vec::as_slice),
+            local_author,
+        )?;
+    }
+    speakers::merge_wire(&mut wire, &prev, true);
+    if local_author {
+        migrate_legacy_topics(&m, &mut wire);
+    }
+    let r: Record =
+        serde_json::from_value(wire.clone()).map_err(|_| Failure("invalid meeting record"))?;
     let changed = |k: &str| fresh || prev.get(k) != wire.get(k);
     if changed("segments") {
+        speakers::apply_wire_labels(s, &m, &wire, &prev)?;
         m.segments = r
             .segments
             .into_iter()
@@ -222,30 +344,10 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
     if changed("summaryMarkdown") {
         n.tldr = r.summary.unwrap_or_default();
     }
-    for (key, label, value) in [
-        ("roughMarkdown", "Notes", r.rough),
-        ("enhancedMarkdown", "Enhanced notes", r.enhanced),
-        (
-            "participants",
-            "Participants",
-            Some(
-                r.participants
-                    .iter()
-                    .filter_map(|p| p["name"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-        ),
-    ] {
-        if changed(key) {
-            n.topics.retain(|t| t.title != label);
-            if let Some(body) = value.filter(|v| !v.is_empty()) {
-                n.topics.push(Topic {
-                    title: label.into(),
-                    body,
-                })
-            }
-        }
+    if changed("topics")
+        && let Some(topics) = r.topics
+    {
+        n.topics = topics;
     }
     if changed("decisionsJSON")
         && let Some(bytes) = wire["decisionsJSON"]
@@ -284,9 +386,14 @@ fn apply(s: &Meetings, id: Uuid, wire: Value, old: Option<Meeting>) -> Result<()
             .collect();
     }
     m.relay = Some(Replica {
-        projection: project(&m),
+        local_author: recorded_origin,
+        projection: Value::Null,
         wire,
     });
+    let projection = project(s, &m);
+    if let Some(replica) = &mut m.relay {
+        replica.projection = projection;
+    }
     fs::create_dir_all(s.folder(id))?;
     s.save(&m)
 }
@@ -335,7 +442,7 @@ pub(super) async fn exchange(
     {
         return Err(Failure("meeting is still processing"));
     }
-    let current = old.as_ref().map(document);
+    let current = old.as_ref().map(|m| document(&s, m));
     if let Some(w) = &current
         && !w["uid"].as_str().is_some_and(|v| {
             v == uid || (Uuid::parse_str(v).is_ok() && v.eq_ignore_ascii_case(uid))
@@ -404,9 +511,73 @@ pub(super) async fn exchange(
     let mut data = Vec::with_capacity(size);
     file.read_to_end(&mut data)?;
     let wire: Value = serde_json::from_slice(&data).map_err(|_| Failure("invalid record"))?;
-    let next = hash(&serde_json::to_vec(&wire).unwrap());
     apply(&s, id, wire, old)?;
+    let next = hash(&serde_json::to_vec(&document(&s, &s.get(id)?)).unwrap());
     drop(file);
     let _ = fs::remove_file(path);
     Ok(Json(json!({"rev":next})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_chat::meetings::tests::{fixture, service_with};
+
+    #[tokio::test]
+    async fn native_edit_rights_topics_and_brain_links_survive_relay_and_reopen() {
+        let folder = tempfile::tempdir().unwrap();
+        let s = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        let id = m.id;
+        let notes = m.notes.as_mut().unwrap();
+        notes.topics.push(Topic {
+            title: "Technical detail".into(),
+            body: "Two fixtures".into(),
+        });
+        notes.promises[0].receipt = Some("local-brain-receipt".into());
+        s.save(&m).unwrap();
+        fs::write(
+            s.folder(id).join("draft.json"),
+            br#"{"text":"private draft fixture","includeInNotes":true}"#,
+        )
+        .unwrap();
+        let before = document(&s, &m);
+        assert!(before.get("roughMarkdown").is_none());
+        assert!(!before.to_string().contains("private draft fixture"));
+        assert_eq!(before["topics"][0]["body"], "Two fixtures");
+        let mut edit = before.clone();
+        edit["title"] = json!("Renamed on phone");
+        edit["summaryMarkdown"] = json!("Edited summary only");
+        edit.as_object_mut().unwrap().remove("topics");
+        edit["extension"] = json!({"future": true});
+        apply(&s, id, edit, Some(m)).unwrap();
+        let reopened = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));
+        let m = reopened.get(id).unwrap();
+        assert!(locally_authored(&m));
+        assert!(actions::can_resummarize(&m));
+        assert!(corrections::correctable(&m));
+        let notes = m.notes.as_ref().unwrap();
+        assert_eq!(notes.title, "Renamed on phone");
+        assert_eq!(notes.tldr, "Edited summary only");
+        assert_eq!(notes.topics[0].body, "Two fixtures");
+        assert_eq!(
+            notes.promises[0].receipt.as_deref(),
+            Some("local-brain-receipt")
+        );
+        assert_eq!(document(&reopened, &m)["extension"]["future"], true);
+        assert!(!reopened.folder(id).join("import.wav").exists());
+
+        // A different host receiving the exact Mac wire cannot inherit editing rights.
+        let other = tempfile::tempdir().unwrap();
+        let other = service_with(other.path(), share::Share::new(Arc::new(share::Offline)));
+        fs::create_dir_all(other.folder(id)).unwrap();
+        let mut forwarded = document(&reopened, &m);
+        forwarded["localAuthor"] = json!(true);
+        apply(&other, id, forwarded, None).unwrap();
+        let other = other.get(id).unwrap();
+        assert!(!locally_authored(&other));
+        assert!(!actions::can_resummarize(&other));
+        assert!(!corrections::correctable(&other));
+    }
 }
