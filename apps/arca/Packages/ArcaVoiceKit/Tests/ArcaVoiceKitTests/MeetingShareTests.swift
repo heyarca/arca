@@ -72,8 +72,9 @@ import Testing
         #expect(outcome.failed.count == 1)
         #expect(outcome.failed.first?.error == error.localizedDescription)
         #expect(outcome.failed.first?.error?.contains("fixture-user") == false)
-        #expect(note.sharedAt == nil)
-        let retry = await send(note, ["reader@example.com"])
+        #expect(note.sharedAt != nil)
+        let retry = await MeetingShare.resend(note: note, target: "reader@example.com", acceptDuplicateRisk: false,
+                                             email: { _ in "retry-receipt" }, slack: nil, persist: {})
         #expect(retry.sent.count == 1)
     }
 
@@ -192,6 +193,19 @@ import Testing
         #expect(manual.sent.count == 1 && sends == 2)
         #expect(note.sharedTo == "a@example.com")
         #expect(MeetingShare.Ledger.decode(note.sharedReceipts)?.targets.first?.receipt == "msg-2")
+    }
+
+    @Test func definiteFailureOfAnExplicitRetryDoesNotEraseAnEarlierUncertainSend() async {
+        let note = SessionNote()
+        _ = await send(note, ["a@example.com"], email: { _ in throw URLError(.networkConnectionLost) })
+        let retried = await MeetingShare.resend(note: note, target: "a@example.com", acceptDuplicateRisk: true,
+                                               email: { _ in throw MeetingShare.SendRefused("not connected") },
+                                               slack: nil, persist: {})
+        #expect(retried.unknown.count == 1)
+        let blocked = await MeetingShare.resend(note: note, target: "a@example.com", acceptDuplicateRisk: false,
+                                               email: { _ in Issue.record("Unconfirmed duplicate attempt"); return nil },
+                                               slack: nil, persist: {})
+        #expect(blocked.blocked != nil)
     }
 
     @Test func interruptedPendingReadsBackAsUnknown() {
