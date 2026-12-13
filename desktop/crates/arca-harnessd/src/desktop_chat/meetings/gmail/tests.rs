@@ -42,7 +42,7 @@ impl share::Connections for Fake {
     ) -> std::result::Result<Value, share::ToolError> {
         panic!("must not use generic tools or writes")
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
+    async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
         panic!("must not touch calendar")
     }
     async fn gmail_links(&self) -> GmailResult<Value> {

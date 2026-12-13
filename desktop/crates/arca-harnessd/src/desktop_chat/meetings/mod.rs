@@ -397,7 +397,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
-    let share = share::Share::for_owner(&chat.owner);
+    let share = share::Share::for_owner(&chat.owner, &chat.state);
     let app = Arc::new(Meetings {
         chat,
         dir,

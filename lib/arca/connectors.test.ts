@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { composioEntity } from "../cloud.ts";
@@ -17,7 +18,7 @@ const newReq = (path: string[], args?: Record<string, unknown>) => new Request(o
 function harness({ invite, device, session, owner = "user-b" }: { invite?: string; device?: string; session?: string; owner?: string } = {}) {
   const calls: { url: URL; init: RequestInit }[] = [];
   const handle = createConnectorHandler({
-    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null, owner }),
+    credentials: async () => ({ sessionEmail: session ?? null, deviceEmail: device ?? null, owner, organizationId: "org-b" }),
     inviteEmail: () => invite ?? null,
     apiKey: () => "synthetic-provider-key",
     meter: async () => null,
@@ -108,5 +109,24 @@ test("a daemon started for one account is refused once its device belongs to ano
     assert.deepEqual(calls, []);
     assert.equal((await handle(req("user-b"), path)).status, 200);
     assert.equal((await handle(req(), path)).status, 200);
+  }
+});
+
+test("mail import requires the same organization even when the user did not change", async () => {
+  const { handle, calls } = harness({ device: linked });
+  const profile = (org: string) => createHash("sha256").update(JSON.stringify([org, "user-b"])).digest("hex");
+  for (const path of [list, execute, ["tools", "execute", "GMAIL_FETCH_EMAILS"]]) {
+    const request = (org: string) => {
+      const r = newReq(path, path === list ? undefined : { arguments: {} });
+      r.headers.set("x-arca-expected-owner", "user-b");
+      r.headers.set("x-arca-expected-profile", profile(org));
+      return r;
+    };
+    const before = calls.length;
+    assert.equal((await handle(request("org-a"), path)).status, 403);
+    assert.equal(calls.length, before);
+    const accepted = await handle(request("org-b"), path);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.headers.get("x-arca-profile"), profile("org-b"));
   }
 });

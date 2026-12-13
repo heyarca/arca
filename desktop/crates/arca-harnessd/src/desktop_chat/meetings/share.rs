@@ -250,13 +250,14 @@ impl Share {
     }
     /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
     /// Composio links the Swift app keeps in ~/.arca/connections.json.
-    pub(super) fn for_owner(owner: &str) -> Self {
+    pub(super) fn for_owner(owner: &str, state: &FsPath) -> Self {
         if owner == "local" {
             return Self::composio();
         }
         Self::new(Arc::new(Cloud::new(
             ARCA_CLOUD,
             owner,
+            state.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
             Box::new(arca_relay_link::device_credential),
         )))
     }
@@ -519,6 +520,8 @@ struct Cloud {
     /// The account this daemon was started for; the server refuses calls once the device is
     /// linked to a different account.
     owner: String,
+    // SHA-256 of [organizationId,userId], as derived by Electron in bundledChat.ts.
+    profile: String,
     /// The device sign-in the shell keeps fresh in the daemon; None while signed out.
     token: Box<dyn Fn() -> Option<String> + Send + Sync>,
     http: reqwest::Client,
@@ -528,10 +531,11 @@ struct Cloud {
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
-    fn new(base: &str, owner: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
+    fn new(base: &str, owner: &str, profile: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
         Self {
             base: base.into(),
             owner: owner.into(),
+            profile: profile.into(),
             token,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(60))
@@ -556,9 +560,13 @@ impl Cloud {
         request: reqwest::RequestBuilder,
     ) -> std::result::Result<Value, super::gmail::Issue> {
         use super::gmail::Issue;
+        if self.profile.len() != 64 || !self.profile.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Issue::ScopeChanged);
+        }
         let mut response = self
             .authorized(request)
             .map_err(|_| Issue::Disconnected)?
+            .header("x-arca-expected-profile", &self.profile)
             .send()
             .await
             .map_err(|_| Issue::Unavailable)?;
@@ -567,6 +575,10 @@ impl Cloud {
             401 | 404 => return Err(Issue::Disconnected),
             403 => return Err(Issue::ReadDenied),
             _ => return Err(Issue::Unavailable),
+        }
+        // Older proxies cannot verify the organization. Do not consume their payloads.
+        if response.headers().get("x-arca-profile").and_then(|h| h.to_str().ok()) != Some(self.profile.as_str()) {
+            return Err(Issue::ScopeChanged);
         }
         // Bound untrusted provider responses before parsing. Never log the response.
         let mut body = Vec::new();
@@ -2453,7 +2465,7 @@ mod tests {
         let base = cloud_server(calls.clone(), active.clone()).await;
         let token = Arc::new(std::sync::Mutex::new(Some("d1.dev.sig".to_owned())));
         let t = token.clone();
-        let cloud = Cloud::new(&base, "user-a", Box::new(move || t.lock().unwrap().clone()));
+        let cloud = Cloud::new(&base, "user-a", "fixture-profile", Box::new(move || t.lock().unwrap().clone()));
         // Nothing is connected until the server has been asked; only ACTIVE accounts count.
         assert!(!cloud.connected("GMAIL"));
         cloud.refresh().await;
@@ -2527,6 +2539,7 @@ mod tests {
         let cloud = Cloud::new(
             "http://127.0.0.1:9",
             "user-a",
+            "fixture-profile",
             Box::new(|| Some("d1.dev.sig".into())),
         );
         assert!(cloud.connect("GMAIL").await.is_err());

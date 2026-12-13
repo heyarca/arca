@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { composioEntity, isFreeTier } from "@/lib/cloud";
 
 const COMPOSIO = "https://backend.composio.dev/api/v3";
@@ -11,7 +12,7 @@ const TOOLS = new Set([
 const EMAIL_ATTACHMENT_TOOLS = new Set(["GMAIL_SEND_EMAIL", "GMAIL_REPLY_TO_THREAD"]);
 
 type Deps = {
-  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null; owner?: string | null } | Response>;
+  credentials(req: Request): Promise<{ sessionEmail: string | null; deviceEmail: string | null; owner?: string | null; organizationId?: string } | Response>;
   inviteEmail(req: Request): string | null;
   apiKey(): string | undefined;
   meter(email: string): Promise<Response | null>;
@@ -19,7 +20,6 @@ type Deps = {
 };
 
 const error = (code: string, status: number) => Response.json({ error: code }, { status });
-const result = (body: unknown) => Response.json(body, { headers: { "cache-control": "no-store" } });
 const realEmail = (email: string | null) => email && !isFreeTier(email) ? email : null;
 const record = (obj: unknown): obj is Record<string, unknown> => Boolean(obj && typeof obj === "object" && !Array.isArray(obj));
 const items = (obj: unknown) => record(obj) && Array.isArray(obj.items) ? obj.items.filter(record) : [];
@@ -36,6 +36,15 @@ export function createConnectorHandler(deps: Deps) {
     const expected = req.headers.get("x-arca-expected-owner");
     if (expected !== null && expected !== (identity.owner ?? null)) return error("connector_owner_mismatch", 403);
 
+    const profile = req.headers.get("x-arca-expected-profile");
+    if (profile !== null) {
+      if (!identity.owner || !identity.organizationId) return error("connector_profile_mismatch", 403);
+      const actual = createHash("sha256").update(JSON.stringify([identity.organizationId, identity.owner])).digest("hex");
+      if (profile !== actual) return error("connector_profile_mismatch", 403);
+    }
+    const result = (body: unknown) => Response.json(body, {
+      headers: { "cache-control": "no-store", ...(profile ? { "x-arca-profile": profile } : {}) },
+    });
     const op = path.join("/");
     const tool = path.length === 3 && path[0] === "tools" && path[1] === "execute" && TOOLS.has(path[2]) ? path[2] : null;
     const list = req.method === "GET" && path.length === 1 && op === "connected_accounts";
