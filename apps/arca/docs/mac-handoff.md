@@ -11,7 +11,7 @@ The export contains the active account's eleven SwiftData collections, including
 
 ## Import into Electron
 
-In the linked Electron profile, open **Settings > Import > Swift Mac archive**. Choose the export folder. Review the source account, target profile, counts, and unavailable or excluded files before approving the read-only copy. Review does not import anything. The archive stays local to the destination organization and user. It does not populate the active Library, tasks, chats, or Brain, and cannot run an old proposal or resume an old task or sync grant.
+In the linked Electron profile, open **Settings > Import > Swift Mac archive**. Choose the export folder. Review the source account, target profile, counts, and unavailable or excluded files before approving the read-only copy. Review does not import anything. Electron checks file integrity and archive structure. Swift validates the full record types when restoring the archive. The archive stays local to the destination organization and user. It does not populate the active Library, tasks, chats, or Brain, and cannot run an old proposal or resume an old task or sync grant.
 
 Open the archive to search and read its indexed entries. Use **Save audio copy** to save an individual audio asset, or **Save original archive** to write all the original records and files for recovery. Neither action replaces existing data. Attachments and project state remain in the original archive; the Electron reader does not open them. Use a local folder on a filesystem that supports hard links when saving audio or the original archive. Do not remove the original Swift profile just because the archive can be opened.
 

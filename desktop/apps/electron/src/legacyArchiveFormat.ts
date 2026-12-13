@@ -150,44 +150,81 @@ function checkRecords(bytes: Buffer, assets: Archive["assets"]) {
   const doc = json(bytes);
   if (doc.schema !== 1) invalid("unsupported records format");
   keys(doc, ["schema", "collections"]);
-  const collections = Object.entries(object(doc.collections));
+  const collections = object(doc.collections);
+  const names = ["RecordingSession", "AudioAsset", "StoredSegment", "SpeakerRecord", "SessionNote", "TodoTask",
+    "TaskStep", "ChatLogEntry", "MemoryFact", "ReplyProposal", "ActionProposal"] as const;
+  keys(collections, names);
+  const ids = new Set<string>();
+  const rows = Object.fromEntries(names.map(name => {
+    const collection = collections[name];
+    if (!Array.isArray(collection)) invalid("missing or invalid records collection");
+    return [name, collection.map(raw => {
+      const row = object(raw);
+      return { ...row, id: uniqueID(row.id, ids).toLowerCase() };
+    })];
+  })) as Record<(typeof names)[number], (Record<string, unknown> & { id: string })[]>;
+  const usedFiles = new Set<string>();
   function asset(reference: unknown, kind: Asset["kind"]) {
-    if (reference != null && (!isUUID(reference) || assets.get(reference.toLowerCase())?.kind !== kind)) invalid("unknown logical record file");
+    if (reference == null) return null;
+    if (!isUUID(reference)) invalid("unknown logical record file");
+    const id = reference.toLowerCase();
+    if (assets.get(id)?.kind !== kind) invalid("unknown logical record file");
+    usedFiles.add(id);
+    return id;
   }
-  if (collections.length > 256) invalid("too many records collections");
   function finite(value: unknown): void {
     if (typeof value === "number" && !Number.isFinite(value)) invalid("nonfinite records value");
     if (value !== null && typeof value === "object") {
       for (const item of Object.values(value)) finite(item);
     }
   }
+  finite(collections);
   function safeRelativePath(value: unknown, single = false) {
     const path = string(value, 4096);
     const parts = path.split("/");
     if ((single && parts.length !== 1) || path.includes("\\") || path.includes(":") || path.includes("\0") ||
       parts.some(part => !part || part.startsWith("."))) invalid("suspicious records path");
+    return path;
   }
-  const ids = new Set<string>();
-  for (const [name, collection] of collections) {
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(name)) invalid("invalid records collection");
-    if (!Array.isArray(collection)) invalid("invalid records collection");
-    for (const raw of collection) {
-      const row = object(raw);
-      uniqueID(row.id, ids);
-      finite(row);
-      if (name === "RecordingSession") safeRelativePath(row.directoryName, true);
-      if (name === "AudioAsset") {
-        safeRelativePath(row.relativePath);
-        asset(row.fileID, "audio");
-        if (row.fileID == null) string(row.missingReason, 4096);
-        else if (row.missingReason != null) invalid("conflicting audio availability");
-      } else if (name === "ChatLogEntry") asset(row.imageFileID, "attachment");
-      else if (name === "ReplyProposal") {
-        asset(row.attachmentFileID, "attachment");
-        if (row.attachmentFileID != null && (row.attachmentPath == null || row.missingAttachmentReason != null)) invalid("conflicting attachment availability");
-        if (row.attachmentFileID == null && row.attachmentPath != null) string(row.missingAttachmentReason, 4096);
-      }
-    }
+  function relation(ref: unknown, targets: Set<string>) {
+    if (!isUUID(ref) || !targets.has(ref.toLowerCase())) invalid("unknown logical record relation");
+  }
+  const audio = new Set(rows.AudioAsset.map(row => row.id));
+  const segments = new Set(rows.StoredSegment.map(row => row.id));
+  const notes = new Set(rows.SessionNote.map(row => row.id));
+  const speakers = new Set(rows.SpeakerRecord.map(row => row.id));
+  for (const row of rows.RecordingSession) {
+    safeRelativePath(row.directoryName, true);
+    if (!Array.isArray(row.audioAssetIDs) || !Array.isArray(row.segmentIDs)) invalid("missing logical record relations");
+    for (const id of row.audioAssetIDs) relation(id, audio);
+    for (const id of row.segmentIDs) relation(id, segments);
+    if (row.noteID != null) relation(row.noteID, notes);
+  }
+  for (const row of rows.StoredSegment) if (row.speakerID != null) relation(row.speakerID, speakers);
+  const knownAudio = new Map<string, string | null>();
+  for (const row of rows.AudioAsset) {
+    const path = safeRelativePath(row.relativePath);
+    const file = asset(row.fileID, "audio");
+    if (knownAudio.has(path) && knownAudio.get(path) !== file) invalid("conflicting audio files at the same path");
+    knownAudio.set(path, file);
+    if (file === null) string(row.missingReason, 4096);
+    else if (row.missingReason != null) invalid("conflicting audio availability");
+  }
+  for (const row of rows.ChatLogEntry) asset(row.imageFileID, "attachment");
+  for (const row of rows.ReplyProposal) {
+    const file = asset(row.attachmentFileID, "attachment");
+    if (file !== null && (typeof row.attachmentPath !== "string" || row.missingAttachmentReason != null)) invalid("conflicting attachment availability");
+    if (file === null && row.attachmentPath != null) string(row.missingAttachmentReason, 4096);
+  }
+  if ([...assets].some(([id, file]) => (file.kind === "audio" || file.kind === "attachment") && !usedFiles.has(id))) {
+    invalid("file not linked by any logical record");
+  }
+}
+
+function checkProjects(bytes: Buffer) {
+  const projects = json(bytes);
+  for (const field of ["projects", "placements", "titles"]) {
+    if (projects[field] != null) for (const row of Object.values(object(projects[field]))) object(row);
   }
 }
 
@@ -274,6 +311,6 @@ export async function streamAsset(dir: Folder, asset: Asset, assets: Archive["as
     const after = await handle.stat();
     if (after.size !== asset.size || after.ctimeMs !== stats.ctimeMs || hash.digest("hex") !== asset.sha256) invalid("file hash mismatch");
     if (structured && asset.kind === "records") checkRecords(structured, assets);
-    if (structured && asset.kind === "projects") json(structured);
+    if (structured && asset.kind === "projects") checkProjects(structured);
   } finally { await handle.close(); }
 }

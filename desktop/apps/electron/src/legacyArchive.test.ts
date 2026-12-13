@@ -14,10 +14,14 @@ const ITEM = "44444444-4444-4444-A444-444444444444";
 const OTHER = "55555555-5555-4555-A555-555555555555";
 const sample = Buffer.alloc(2 * 1024 * 1024 + 3, 0x35);
 const attachment = Buffer.from("Attachment is not playable audio");
-const records = Buffer.from(JSON.stringify({ schema: 1, collections: {
-  RecordingSession: [{ id: ITEM, directoryName: "meeting", createdAt: 12.345 }],
-  AudioAsset: [{ id: AUDIO, relativePath: "meeting/Original.m4a", fileID: AUDIO.toLowerCase() }],
-} }));
+const collections = {
+  RecordingSession: [{ id: ITEM, directoryName: "meeting", createdAt: 12.345, audioAssetIDs: [AUDIO], segmentIDs: [] }],
+  AudioAsset: [{ id: AUDIO, channelRaw: "mic", relativePath: "meeting/Original.m4a", fileID: AUDIO.toLowerCase() }],
+  StoredSegment: [], SpeakerRecord: [], SessionNote: [], TodoTask: [], TaskStep: [], ChatLogEntry: [], MemoryFact: [],
+  ReplyProposal: [{ id: OTHER, attachmentFileID: ATTACHMENT, attachmentPath: "fixture.pdf" }], ActionProposal: [],
+};
+const rows = (collections: object) => Buffer.from(JSON.stringify({ schema: 1, collections }));
+const records = rows(collections);
 
 function member(id: string, kind: string, name: string, value: Buffer) {
   return { id, name, kind, size: value.length, sha256: digest(value) };
@@ -186,6 +190,20 @@ describe("Swift archive handoff", () => {
     expect(await readdir(profile)).toEqual([]);
   });
 
+  it("requires the v1 collection set and rejects broken row relationships", async () => {
+    const { inspect } = controller();
+    const setRecords = async (value: object) => {
+      const bytes = rows(value);
+      const original = fixture();
+      await writeFile(join(source, RECORD), bytes);
+      await manifest({ ...original, files: original.files.map(file => file.id === RECORD ? member(RECORD, "records", "records.json", bytes) : file) });
+    };
+    await setRecords({ AudioAsset: collections.AudioAsset });
+    await expect(inspect()).rejects.toThrow("missing or invalid records collection");
+    await setRecords({ ...collections, RecordingSession: collections.RecordingSession.map(row => ({ ...row, audioAssetIDs: [OTHER] })) });
+    await expect(inspect()).rejects.toThrow("unknown logical record relation");
+  });
+
   it("rejects replacement bytes after review without publishing an archive", async () => {
     const { inspect, run } = controller();
     const { reviewId } = await inspect();
@@ -226,10 +244,10 @@ describe("Swift archive handoff", () => {
   it("preserves a projects sidecar and an explicit missing audio record, not an empty file ID", async () => {
     const { inspect, run } = controller();
     const projectsID = "66666666-6666-4666-A666-666666666666";
-    const projects = Buffer.from('{"projects":[]}');
-    const withMissing = (fileID: string | null) => Buffer.from(JSON.stringify({ schema: 1, collections: { AudioAsset: [
+    const projects = Buffer.from('{"projects":{},"placements":{},"titles":{}}');
+    const withMissing = (fileID: string | null) => rows({ ...collections, RecordingSession: [], ReplyProposal: [], AudioAsset: [
       { id: OTHER, relativePath: "sessions/missing.m4a", fileID, missingReason: "Local source not present" },
-    ] } }));
+    ] });
     const src = fixture();
     const doc = (bytes: Buffer) => ({ ...src, entries: [], files: [member(RECORD, "records", "records.json", bytes),
       member(projectsID, "projects", "projects.json", projects)] });
@@ -266,7 +284,7 @@ describe("Swift archive handoff", () => {
     await expect(inspect()).rejects.toThrow("invalid date");
     await writeFile(join(source, "manifest.json"), JSON.stringify(content).replace('"schema":1', '"schema":2,"\\u0073chema":1'));
     await expect(inspect()).rejects.toThrow("unreadable JSON");
-    const fakeRecords = Buffer.from(`{"schema":1,"collections":{"RecordingSession":[{"id":"${ITEM}","createdAt":1e400}]}}`);
+    const fakeRecords = Buffer.from(records.toString().replace('"createdAt":12.345', '"createdAt":1e400'));
     await writeFile(join(source, RECORD), fakeRecords);
     await manifest({ ...content, files: [member(RECORD, "records", "records.json", fakeRecords), ...content.files.slice(1)] });
     await expect(inspect()).rejects.toThrow("nonfinite records value");
