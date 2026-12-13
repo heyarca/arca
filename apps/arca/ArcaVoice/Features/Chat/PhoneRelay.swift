@@ -330,14 +330,24 @@ final class PhoneRelay {
             }
             do {
                 try check()
-                let socket = try connection(host: pair.host, libraryAccount: owner)
-                defer { socket.cancel(with: .goingAway, reason: nil) }
-                try await withTaskCancellationHandler {
-                    try await PrivateMeetingInbox.shared.run(context: context, pair: pair, check: check) { body in
-                        try await Self.exchange(socket, "meetingPrivate", body, check: check)
+                var socket: URLSessionWebSocketTask?
+                defer { socket?.cancel(with: .goingAway, reason: nil) }
+                try await PrivateMeetingInbox.shared.run(context: context, pair: pair, sessions: SessionPaths.sessionsRoot,
+                                                         accountID: localAccount, check: check) { body in
+                    try check()
+                    let active = try socket ?? connection(host: pair.host, libraryAccount: owner)
+                    socket = active
+                    do {
+                        return try await withTaskCancellationHandler {
+                            try await Self.exchange(active, "meetingPrivate", body, check: check)
+                        } onCancel: {
+                            active.cancel(with: .goingAway, reason: nil)
+                        }
+                    } catch {
+                        active.cancel(with: .goingAway, reason: nil)
+                        socket = nil
+                        throw error
                     }
-                } onCancel: {
-                    socket.cancel(with: .goingAway, reason: nil)
                 }
             } catch { continue }
         }

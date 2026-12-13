@@ -75,6 +75,7 @@ targets:
     sources:
       - path: AudioRelayTests
       - path: ArcaVoice/App/MeetingLibrarySync.swift
+      - path: ArcaVoice/App/PrivateMeetingInbox.swift
       - path: ArcaVoice/Features/Sessions/SessionAudioDownloadCommit.swift
     dependencies:
       - package: ArcaVoiceKit

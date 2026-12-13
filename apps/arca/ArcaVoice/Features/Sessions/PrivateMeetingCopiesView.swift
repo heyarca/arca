@@ -14,7 +14,7 @@ struct PrivateMeetingCopiesView: View {
 
     var body: some View {
         let _ = inbox.updated
-        if let root = PrivateMeetingInbox.root(for: session) {
+        if let root = PrivateMeetingInbox.root(for: session, sessions: SessionPaths.sessionsRoot) {
             let audio = PrivateMeetingCopy.installed(root: root, kind: .audioSync)
             let draft = PrivateMeetingCopy.installed(root: root, kind: .draftSync)
             if audio != nil || draft != nil {

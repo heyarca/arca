@@ -281,6 +281,7 @@
 		50E38125E02E5A174DEFF7CD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE3D17BAB77EB7A2054C849E /* SettingsView.swift */; };
 		5105A62996215256730F9325 /* SkinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785C78DA8EA61A38047E7465 /* SkinsView.swift */; };
 		5143AF69AAC5413810270C72 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 82E14C2427FACB1DDC96537F /* Assets.xcassets */; };
+		51E3E91E9F1EBE2CF158C448 /* PrivateMeetingInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A49D92BC41945170695680FB /* PrivateMeetingInbox.swift */; };
 		51F5ABDDD0D37B9EAD7474E6 /* CompanionHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FEEDCAD2492CA691357BAE /* CompanionHomeView.swift */; };
 		525AE78151032FF12256D55E /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF038E0787776F6E8E323E0D /* SessionDetailView.swift */; };
 		525FABDD6039BAABBDE8103B /* SessionPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B4B3F94BCBC98EA2405CEB /* SessionPlayback.swift */; };
@@ -394,6 +395,7 @@
 		6D249AD79B5155805D6DA957 /* CompanionLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE7CBB4858F309EA5A4C39FB /* CompanionLibraryView.swift */; };
 		6D25F5D537ED818295A779A6 /* TranscriptionPrefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC4336384285DD9ED9D8280 /* TranscriptionPrefs.swift */; };
 		6D3C61039122955D9CE9059E /* MacOnboardingCoachPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4100DFCBEE357C7179679F53 /* MacOnboardingCoachPreviews.swift */; };
+		6D6473F3A5C03335B6AF0257 /* PrivateMeetingInboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2EEB1BD1233273B2E10363C /* PrivateMeetingInboxTests.swift */; };
 		6D96C4B37E3AE5536C564C8E /* MacShellRestPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4674891122B9AB130C573B09 /* MacShellRestPreviews.swift */; };
 		6E6C11135530D634B5D9F798 /* NoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5C08EED5621563BF61D1E3 /* NoteEditorView.swift */; };
 		6ED49E0799DE4A58151A9F30 /* PretendardToday-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DBE148C38B287EA5C1F8EBD3 /* PretendardToday-Medium.ttf */; };
@@ -1314,6 +1316,7 @@
 		C0DDCF20A4A4EA9B0B6B9FD0 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C19D6E95879D84E3D4F140F3 /* WatchRecordingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecordingStore.swift; sourceTree = "<group>"; };
 		C22048F7D139B6DD943BAB8A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C2EEB1BD1233273B2E10363C /* PrivateMeetingInboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateMeetingInboxTests.swift; sourceTree = "<group>"; };
 		C38C547C32973DE30FF429EE /* MacSettingsPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsPreviews.swift; sourceTree = "<group>"; };
 		C3B44B5FCB1FFE081FE509A4 /* NoteMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteMarkdown.swift; sourceTree = "<group>"; };
 		C3F1DCFBBA40C0DF085C69E2 /* ChatTaskPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTaskPreviews.swift; sourceTree = "<group>"; };
@@ -2133,6 +2136,7 @@
 			children = (
 				F33486FD1B41F93C030C12C0 /* AudioRelayTests.swift */,
 				A2F78ABB438A0674148F4433 /* MeetingLibrarySyncTests.swift */,
+				C2EEB1BD1233273B2E10363C /* PrivateMeetingInboxTests.swift */,
 			);
 			path = AudioRelayTests;
 			sourceTree = "<group>";
@@ -4076,6 +4080,8 @@
 				4DE562930BFBADE2A5C2343C /* AudioRelayTests.swift in Sources */,
 				E2F2C3B6F4533AC8A7100F76 /* MeetingLibrarySync.swift in Sources */,
 				06F1731A6C6BD29199C8B306 /* MeetingLibrarySyncTests.swift in Sources */,
+				51E3E91E9F1EBE2CF158C448 /* PrivateMeetingInbox.swift in Sources */,
+				6D6473F3A5C03335B6AF0257 /* PrivateMeetingInboxTests.swift in Sources */,
 				D9B084EB0E5E6BF940946DAB /* SessionAudioDownloadCommit.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
