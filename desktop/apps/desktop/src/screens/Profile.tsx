@@ -34,6 +34,7 @@ const UsagePage = lazy(() => import("../components/settings/UsagePage").then(m =
 const StoragePage = lazy(() => import("../components/settings/StoragePage").then(m => ({ default: m.StoragePage })));
 const ShortcutsPage = lazy(() => import("../components/settings/ShortcutsPage").then(m => ({ default: m.ShortcutsPage })));
 const SecretsPage = lazy(() => import("../components/settings/SecretsPage").then(m => ({ default: m.SecretsPage })));
+const SwiftArchive = lazy(() => import("../components/settings/SwiftArchive").then(m => ({ default: m.SwiftArchive })));
 const ImportPage = lazy(() => import("../components/settings/ImportPage").then(m => ({ default: m.ImportPage })));
 const TypographySection = lazy(() => import("../components/settings/TypographySection").then(m => ({ default: m.TypographySection })));
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
@@ -70,7 +71,8 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
     section === "general" ? Boolean(data?.admin || data?.system)
       : section === "projects" ? Boolean(data?.admin && data.listProjects)
       : section === "skills" ? Boolean(data?.agentSkillLinks && data.listProjects)
-      : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" || section === "import" ? Boolean(data?.admin)
+      : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" ? Boolean(data?.admin)
+      : section === "import" ? Boolean(data?.admin || data?.legacyArchive)
       : section === "providers" ? Boolean(data?.providerAction)
       : section === "notifications" ? Boolean(data?.chatAlerts)
       : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
@@ -142,7 +144,11 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} meetings={data.localMeetings} /></Suspense>
           : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
           : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
-          : section === "import" && data?.admin ? <Suspense fallback={null}><ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} /></Suspense>
+          : section === "import" && data ? <Suspense fallback={null}>
+            {data.legacyArchive && (signIn.state.status === "linked" ? <SwiftArchive key={signIn.ownerGeneration} api={data.legacyArchive} account={signIn.state.identity.email} />
+              : <p className="settings-note">{t("archive.signIn")}</p>)}
+            {data.admin && <ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} />}
+          </Suspense>
           : section === "providers" && data ? <ProviderSetup data={data} />
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
