@@ -519,6 +519,11 @@ struct SessionListView: View {
     }
 
     private func delete(_ session: RecordingSession) {
+        #if os(iOS)
+        let accountID = ArcaVoiceApp.activeAccountId
+        guard AccountStore.currentAccountId() == accountID else { return }
+        MeetingLibrarySync.recordLocalDeletion(session.directoryName, accountID: accountID)
+        #endif
         if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)

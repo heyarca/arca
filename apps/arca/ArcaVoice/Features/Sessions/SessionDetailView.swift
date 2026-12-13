@@ -576,6 +576,7 @@ struct SessionDetailView: View {
         } catch {
             return
         }
+        MeetingLibrarySync.recordLocalDeletion(deletion.uid, accountID: deletion.accountID)
         deletion.context.delete(session)
         try? deletion.context.save()
         if let onClose { onClose() } else { dismiss() }

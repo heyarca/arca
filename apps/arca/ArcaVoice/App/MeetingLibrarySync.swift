@@ -95,6 +95,15 @@ enum MeetingLibrarySync {
 
     private static func key(_ uid: String) -> String { UUID(uuidString: uid)?.uuidString ?? uid }
 
+    private static func deletedKey(_ uid: String, accountID: String) -> String {
+        AccountDefaults.key("meetingLibrary.deleted.v1." + key(uid), accountId: accountID)
+    }
+
+    static func recordLocalDeletion(_ uid: String, accountID: String, defaults: UserDefaults = .standard) {
+        guard SyncRecordingID.isValid(uid) else { return }
+        defaults.set(true, forKey: deletedKey(uid, accountID: accountID))
+    }
+
     static func hasUnsupportedSharePeer(for uid: String, defaults: UserDefaults = .standard) -> Bool {
         let marker = "." + key(uid)
         let prefix = AccountDefaults.key("meetingLibrary.v1.")
@@ -139,17 +148,18 @@ enum MeetingLibrarySync {
         throw SyncError.invalidRecord
     }
 
-    static func run(context: ModelContext, scope: String, reportActionConflict: (String, Bool) -> Void = { _, _ in },
+    static func run(context: ModelContext, scope: String, accountID: String = AccountStore.currentAccountId(),
+                    defaults: UserDefaults = .standard, reportActionConflict: (String, Bool) -> Void = { _, _ in },
                     exchange: Exchange) async throws {
-        let prefix = AccountDefaults.key("meetingLibrary.v1." + scope)
-        let defaults = UserDefaults.standard
+        let prefix = AccountDefaults.key("meetingLibrary.v1." + scope, accountId: accountID)
         var locals = Dictionary(try context.fetch(FetchDescriptor<RecordingSession>()).map { (key($0.directoryName), $0) },
                                 uniquingKeysWith: { $0.updatedAt >= $1.updatedAt ? $0 : $1 })
         var firstError: SyncError?
         func reconcileRecord(uid: String, rev: String?, local: RecordingSession?, supported: Bool) async throws {
             do {
                 try await reconcile(uid: uid, rev: rev, local: local, context: context, defaults: defaults,
-                                    marker: prefix + "." + key(uid), shareSupported: supported, exchange: exchange)
+                                    marker: prefix + "." + key(uid), deletion: deletedKey(uid, accountID: accountID),
+                                    shareSupported: supported, exchange: exchange)
                 reportActionConflict(key(uid), false)
             } catch let error as SyncError {
                 if error == .actionConflict { reportActionConflict(key(uid), true) }
@@ -178,7 +188,7 @@ enum MeetingLibrarySync {
                     continue
                 }
                 if let local {
-                    guard local.state == .ready else { continue }
+                    guard !local.isDeleted, local.state == .ready else { continue }
                     // An older peer can still send a copy it already holds. Remember its
                     // presence without claiming that this record has reconciled.
                     if !supported, local.locallyAuthoredForSharing != false {
@@ -192,7 +202,7 @@ enum MeetingLibrarySync {
             if rows.count < 64 { break }
             guard after > pageStart else { throw SyncError.invalidRecord }
         } while true
-        for local in locals.values where supported && local.source != .shared && SyncRecordingID.isValid(local.directoryName) {
+        for local in locals.values where supported && !local.isDeleted && local.source != .shared && SyncRecordingID.isValid(local.directoryName) {
             try await reconcileRecord(uid: local.directoryName, rev: nil, local: local, supported: supported)
         }
         if let firstError { throw firstError }
@@ -256,8 +266,9 @@ enum MeetingLibrarySync {
     }
 
     private static func reconcile(uid: String, rev: String?, local: RecordingSession?, context: ModelContext,
-                                  defaults: UserDefaults, marker: String, shareSupported: Bool,
+                                  defaults: UserDefaults, marker: String, deletion: String, shareSupported: Bool,
                                   exchange: Exchange) async throws {
+        guard !defaults.bool(forKey: deletion) else { return }
         let checkpoint = defaults.dictionary(forKey: marker)
         let last = checkpoint?["local"] as? [String:String]
         var row = try local.flatMap(payload)
@@ -266,6 +277,7 @@ enum MeetingLibrarySync {
         if let rev {
             if rev == checkpoint?["rev"] as? String, let fingerprint, fingerprint == last { return }
             var incoming = try await pull(uid, rev: rev, exchange: exchange)
+            guard !defaults.bool(forKey: deletion) else { return }
             let remoteFields = incoming
             let wire = try decode(incoming, uid: uid)
             // Adopt share claims even when ordinary edits cannot reconcile. This must
@@ -288,6 +300,7 @@ enum MeetingLibrarySync {
             }
             if try bytes(incoming) != bytes(remoteFields) {
                 next = try await push(incoming, uid: uid, base: rev, exchange: exchange)
+                guard !defaults.bool(forKey: deletion) else { return }
                 // Do not replace edits made after this upload started.
                 if try local.flatMap(payload).map(hashes) != fingerprint { return }
             }
@@ -310,6 +323,7 @@ enum MeetingLibrarySync {
             fingerprint = try hashes(upload)
             upload[actionKey] = try actionSync { try MeetingActionSync.prepare(upload[actionKey]) }
             next = try await push(upload, uid: uid, base: nil, exchange: exchange)
+            guard !defaults.bool(forKey: deletion) else { return }
             if try payload(local).map(hashes) != fingerprint { return }
             let saved = try apply(upload, uid: uid, to: local, context: context)
             row = try payload(saved)

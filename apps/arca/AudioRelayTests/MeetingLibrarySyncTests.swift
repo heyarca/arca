@@ -185,4 +185,49 @@ import Testing
         #expect(session.locallyAuthoredForSharing == false)
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
     }
+
+    @Test func localDeletionSuppressesReimportAcrossHostsButNotAcrossAccounts() async throws {
+        typealias Object = MeetingLibrarySync.Object
+        let schema = Schema([RecordingSession.self, SessionNote.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: config)
+        let context = container.mainContext
+        let suite = "MeetingDeletionFixture." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let uid = UUID().uuidString
+        let record: Object = ["uid":uid, "title":"Existing host fixture", "createdAt":1000, "updatedAt":1000,
+                              "sourceRaw":"macMeeting", "stateRaw":"ready", "duration":0, "segments":[]]
+        let data = try JSONSerialization.data(withJSONObject: record)
+        var gets = 0, puts = 0
+        var deleteInFlight = true
+        func exchange(_ q: Object) async throws -> Object {
+            switch q["op"] as? String {
+            case "list": return ["rows":[["uid":uid.lowercased(), "id":uid, "rev":"1"]]]
+            case "get":
+                gets += 1
+                if deleteInFlight {
+                    deleteInFlight = false
+                    MeetingLibrarySync.recordLocalDeletion(uid, accountID: "fixture-a", defaults: defaults)
+                }
+                return ["data":data.base64EncodedString(), "size":data.count]
+            default:
+                puts += 1
+                return [:]
+            }
+        }
+
+        // Deleting while a fetch is in flight must not let it re-create the row.
+        try await MeetingLibrarySync.run(context: context, scope: "host-a", accountID: "fixture-a", defaults: defaults, exchange: exchange)
+        #expect(gets == 1)
+        #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 0)
+        try await MeetingLibrarySync.run(context: context, scope: "host-b", accountID: "fixture-a", defaults: defaults, exchange: exchange)
+        #expect(gets == 1 && puts == 0)
+        #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 0)
+
+        let other = try ModelContainer(for: schema, configurations: config)
+        try await MeetingLibrarySync.run(context: other.mainContext, scope: "host-a", accountID: "fixture-b", defaults: defaults, exchange: exchange)
+        #expect(gets == 2 && puts == 0)
+        #expect(try other.mainContext.fetchCount(FetchDescriptor<RecordingSession>()) == 1)
+    }
 }
