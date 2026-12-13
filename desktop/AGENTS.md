@@ -140,11 +140,12 @@ a clean-checkout release recipe.
   [copy-engine.mjs](apps/electron/scripts/copy-engine.mjs) checks staged
   engine and speech resources, compiles the system-voice helper, and builds
   and stages `arca-talk-model` beside the daemon.
-- The current engine packaging hook requires macOS arm64, while the Builder
-  configuration declares a universal target. Resolve and verify that mismatch
-  before treating the default build command as a release procedure.
-- The Builder configuration uses ad-hoc signing. A local package does not
-  establish distribution signing, notarization, or runtime readiness.
+- Both release targets and the native staging hook require macOS arm64.
+  Use [release-mac.sh](apps/electron/scripts/release-mac.sh) through
+  `pnpm --filter @arca/electron dist` for a full release build.
+- Follow the [signed release qualification runbook](docs/macos-release-qualification.md).
+  A local ad hoc package does not establish distribution signing, notarization,
+  runtime readiness, or Swift retirement readiness.
 
 The existing [gate.sh](scripts/gate.sh), invoked by `pnpm gate`, still builds
 Tauri e2e and release bundles. Do not use it as the Electron release gate or
