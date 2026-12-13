@@ -7,7 +7,7 @@ import SwiftData
 enum MeetingLibrarySync {
     typealias Object = [String: Any]
     typealias Exchange = @MainActor (Object) async throws -> Object
-    enum SyncError: Error, Equatable { case invalidRecord, conflict, actionConflict }
+    enum SyncError: Error, Equatable { case invalidRecord, conflict, actionConflict, transcriptConflict }
 
     private static let actionKey = "actionItemsJSON"
     private static let shareAuthority = "shareAuthorityV1"
@@ -208,6 +208,7 @@ enum MeetingLibrarySync {
                     accountID: String = AccountStore.currentAccountId(), defaults: UserDefaults = .standard,
                     audioExists: (String) -> Bool = { _ in false },
                     reportActionConflict: (String, Bool) -> Void = { _, _ in },
+                    reportTranscriptConflict: (String, Bool) -> Void = { _, _ in },
                     exchange send: Exchange) async throws {
         func exchange(_ query: Object) async throws -> Object {
             var query = query
@@ -225,8 +226,10 @@ enum MeetingLibrarySync {
                                     originHost: supported ? hostID : nil, shareSupported: supported,
                                     accountID: accountID, audioExists: audioExists, exchange: exchange)
                 reportActionConflict(key(uid), false)
+                reportTranscriptConflict(key(uid), false)
             } catch let error as SyncError {
                 if error == .actionConflict { reportActionConflict(key(uid), true) }
+                if error == .transcriptConflict { reportTranscriptConflict(key(uid), true) }
                 firstError = firstError ?? error
             }
         }
@@ -284,36 +287,110 @@ enum MeetingLibrarySync {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func overlayRows(_ local: [Object], on remote: [Object], using field: String) throws -> [Object] {
-        func identity(_ row: Object) throws -> Data {
-            if field == "participants" {
-                return try bytes(rosterID(row))
-            }
-            return try bytes([row["text"], row["start"], row["end"], row["channelRaw"]].map { $0 ?? NSNull() })
-        }
-        let keys = field == "participants"
-            ? ["name", "email", "origin", "emailOrigin", "confirmed", "rosterId"]
-            : ["text", "start", "end", "channelRaw", "speakerName", "speakerKey", "isFinal"]
-        var rows: [Data: [Object]] = [:]
-        for value in remote.reversed() { rows[try identity(value), default: []].append(value) }
-        return try local.map { edited in
-            guard var original = rows[try identity(edited)]?.popLast() else { return edited }
+    private static func overlayRoster(_ local: [Object], on remote: [Object]) -> [Object] {
+        let keys = ["name", "email", "origin", "emailOrigin", "confirmed", "rosterId"]
+        var rows = Dictionary(grouping: remote.reversed(), by: rosterID)
+        return local.map { edited in
+            guard var original = rows[rosterID(edited)]?.popLast() else { return edited }
             for key in keys { original[key] = edited[key] }
             return original
         }
     }
 
+    // A turn's timing and channel identify it while spelling and speaker fields
+    // may change. Ambiguous timing collisions are never paired by array position.
+    private static let turnFields = ["text", "speakerName", "speakerKey", "isFinal"]
+    private typealias TurnBase = [String: [[Data]]]
+
+    private static func turnID(_ turn: Object) throws -> String {
+        let timing = ["start", "end", "channelRaw"].map { turn[$0] ?? NSNull() }
+        return Data(SHA256.hash(data: try bytes(timing))).base64EncodedString()
+    }
+
+    private static func turnBase(_ turns: [Object]) throws -> TurnBase {
+        let groups = try Dictionary(grouping: turns) { try turnID($0) }
+        return try groups.mapValues { group in
+            try group.map { turn in
+                try turnFields.map { field in
+                    let value: Any = turn[field] ?? (field == "isFinal" ? true as Any : NSNull())
+                    return Data(SHA256.hash(data: try bytes(value)))
+                }
+            }
+        }
+    }
+
+    private static func mergeTurns(_ local: [Object], on remote: [Object], base checkpoint: Data?,
+                                   sameRevision: Bool) throws -> [Object] {
+        // An empty local processing result is not a request to delete the transcript.
+        guard !local.isEmpty else { return remote }
+        let edited = try turnBase(local)
+        let current = try turnBase(remote)
+        guard edited != current else { return remote }
+        let base: TurnBase
+        if let checkpoint {
+            guard let stored = try? PropertyListDecoder().decode(TurnBase.self, from: checkpoint) else {
+                throw SyncError.transcriptConflict
+            }
+            base = stored
+        } else if sameRevision {
+            // An older checkpoint has a revision but no per-turn snapshot. Only
+            // use the remote as a baseline if it is still at that revision.
+            base = current
+        } else {
+            throw SyncError.transcriptConflict
+        }
+
+        let baseIDs = Set(base.keys), editedIDs = Set(edited.keys), currentIDs = Set(current.keys)
+        if !baseIDs.subtracting(editedIDs.union(currentIDs)).isEmpty {
+            let localAdded = editedIDs.subtracting(baseIDs), remoteAdded = currentIDs.subtracting(baseIDs)
+            // Both replaced timing on a deleted turn, and the new turns may be the
+            // same line resegmented differently. Don't add two versions of it.
+            if !localAdded.isEmpty, !remoteAdded.isEmpty, localAdded != remoteAdded { throw SyncError.transcriptConflict }
+        }
+
+        let localRows = try Dictionary(grouping: local) { try turnID($0) }
+        let remoteRows = try Dictionary(grouping: remote) { try turnID($0) }
+        var changes: [String: [Object]] = [:]
+        for id in baseIDs.union(editedIDs) {
+            guard edited[id] != base[id], edited[id] != current[id] else { continue }
+            if (base[id]?.count ?? 0) > 1 || (localRows[id]?.count ?? 0) > 1 || (remoteRows[id]?.count ?? 0) > 1 {
+                throw SyncError.transcriptConflict
+            }
+            if let before = base[id]?.first, let wanted = edited[id]?.first, let latest = current[id]?.first,
+               let localTurn = localRows[id]?.first, var remoteTurn = remoteRows[id]?.first {
+                for (i, field) in turnFields.enumerated() where wanted[i] != before[i] {
+                    guard latest[i] == before[i] || latest[i] == wanted[i] else { throw SyncError.transcriptConflict }
+                    remoteTurn[field] = localTurn[field]
+                }
+                changes[id] = [remoteTurn]
+            } else {
+                guard current[id] == base[id] else { throw SyncError.transcriptConflict }
+                changes[id] = localRows[id] ?? []
+            }
+        }
+        let merged = try remote.compactMap { turn -> Object? in
+            if let changed = changes[try turnID(turn)] { return changed.first }
+            return turn
+        }
+        return try merged + local.filter {
+            let id = try turnID($0)
+            return !currentIDs.contains(id) && changes[id] != nil
+        }
+    }
+
     private static func mergeLocalChanges(_ row: Object, fingerprint: [String:String], last: [String:String]?,
-                                          rosterBase: [String:String]?, stored: inout Object) throws {
+                                          rosterBase: [String:String]?, turns: Data?, sameRevision: Bool,
+                                          stored: inout Object) throws {
         let localNewer = (row["updatedAt"] as? Double ?? 0) > (stored["updatedAt"] as? Double ?? 0)
         let keys = Set(row.keys).union(last?.keys.map { $0 } ?? [])
         for field in keys.subtracting(localOnlyKeys).subtracting(shareKeys) where field != actionKey {
             let changed = last.map { $0[field] != fingerprint[field] } ?? localNewer
             guard changed else { continue }
-            if (field == "participants" || field == "segments"),
-               let local = row[field] as? [Object], let remote = stored[field] as? [Object] {
-                let overlay = try overlayRows(local, on: remote, using: field)
-                if field == "participants", let rosterBase {
+            if field == "segments", let local = row[field] as? [Object], let remote = stored[field] as? [Object] {
+                stored[field] = try mergeTurns(local, on: remote, base: turns, sameRevision: sameRevision)
+            } else if field == "participants", let local = row[field] as? [Object], let remote = stored[field] as? [Object] {
+                let overlay = overlayRoster(local, on: remote)
+                if let rosterBase {
                     let updated = try rosterFingerprint(local)
                     let changes = Set(rosterBase.keys).union(updated.keys).filter { rosterBase[$0] != updated[$0] }
                     let byID = Dictionary(overlay.map { (rosterID($0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -352,7 +429,9 @@ enum MeetingLibrarySync {
             fingerprint = try row.map(hashes)
             if let row, let fingerprint {
                 try mergeLocalChanges(row, fingerprint: fingerprint, last: last,
-                                      rosterBase: checkpoint?["roster"] as? [String:String], stored: &incoming)
+                                      rosterBase: checkpoint?["roster"] as? [String:String],
+                                      turns: checkpoint?["turns"] as? Data, sameRevision: rev == checkpoint?["rev"] as? String,
+                                      stored: &incoming)
                 if last.map({ $0[actionKey] != fingerprint[actionKey] }) ?? true {
                     incoming[actionKey] = try actionSync {
                         try MeetingActionSync.merge(local: row[actionKey], remote: incoming[actionKey],
@@ -403,6 +482,7 @@ enum MeetingLibrarySync {
         if let fingerprint, let next {
             var value: Object = ["rev": next, "local": fingerprint]
             if let roster = row?["participants"] as? [Object] { value["roster"] = try rosterFingerprint(roster) }
+            if let segments = row?["segments"] as? [Object] { value["turns"] = try PropertyListEncoder().encode(turnBase(segments)) }
             value["actions"] = try actionSync { try MeetingActionSync.checkpoint(row?[actionKey]) }
             defaults.set(value, forKey: marker)
         }

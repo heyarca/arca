@@ -1164,6 +1164,15 @@ struct SessionDetailView: View {
     /// iOS emits rows into the page's lazy stack; macOS keeps its document spacing.
     @ViewBuilder
     private func transcriptSection(model: TranscriptModel) -> some View {
+        #if os(iOS)
+        if PhoneRelay.shared.hasTranscriptConflict(meeting: session.directoryName) {
+            Label(L("Mac과 iPhone의 받아쓰기 변경 사항을 합칠 수 없어요. iPhone의 변경 사항은 아직 동기화되지 않았어요.",
+                    "Transcript edits conflict with the Mac copy. Your iPhone edits have not been synced."),
+                  systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        #endif
         if !model.segments.isEmpty {
             #if os(macOS)
             LazyVStack(alignment: .leading, spacing: 12) {

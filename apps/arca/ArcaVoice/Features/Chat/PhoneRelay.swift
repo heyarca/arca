@@ -96,6 +96,7 @@ final class PhoneRelay {
             destination = nil
             currentAccount = nil
             actionConflictsByScope.removeAll()
+            transcriptConflictsByScope.removeAll()
             registeredCredential = nil
             if var req = try? request("unregister", credential: old) {
                 req.httpMethod = "DELETE"
@@ -222,10 +223,16 @@ final class PhoneRelay {
 
     private(set) var libraryScope: String?
     private var actionConflictsByScope: [String: Set<String>] = [:]
+    private var transcriptConflictsByScope: [String: Set<String>] = [:]
 
     func hasActionConflict(meeting uid: String) -> Bool {
         let key = UUID(uuidString: uid)?.uuidString ?? uid
         return actionConflictsByScope.values.contains { $0.contains(key) }
+    }
+
+    func hasTranscriptConflict(meeting uid: String) -> Bool {
+        let key = UUID(uuidString: uid)?.uuidString ?? uid
+        return transcriptConflictsByScope.values.contains { $0.contains(key) }
     }
     private let libraryPath = NWPathMonitor()
     private var libraryLoop: Task<Void, Never>?
@@ -363,6 +370,7 @@ final class PhoneRelay {
         try check()
         let scopes = Set(hosts.map { owner + "." + $0 })
         actionConflictsByScope = actionConflictsByScope.filter { scopes.contains($0.key) }
+        transcriptConflictsByScope = transcriptConflictsByScope.filter { scopes.contains($0.key) }
         for host in Set(hosts).sorted() {
             try check()
             let socket = try connection(host: host, libraryAccount: owner)
@@ -373,12 +381,20 @@ final class PhoneRelay {
             func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
                 try await Self.exchange(socket, collection, body, check: check)
             }
-            try? await MeetingLibrarySync.run(context: context, scope: scope, hostID: host, accountID: localAccount,
-                                              audioExists: MeetingShareSend.localAudioExists, reportActionConflict: { uid, conflict in
+            func reportActionConflict(_ uid: String, _ conflict: Bool) {
                 guard (try? check()) != nil else { return }
-                if conflict { self.actionConflictsByScope[scope, default: []].insert(uid) }
-                else { self.actionConflictsByScope[scope]?.remove(uid) }
-            }) { try await exchange("meetings", $0) }
+                if conflict { actionConflictsByScope[scope, default: []].insert(uid) }
+                else { actionConflictsByScope[scope]?.remove(uid) }
+            }
+            func reportTranscriptConflict(_ uid: String, _ conflict: Bool) {
+                guard (try? check()) != nil else { return }
+                if conflict { transcriptConflictsByScope[scope, default: []].insert(uid) }
+                else { transcriptConflictsByScope[scope]?.remove(uid) }
+            }
+            try? await MeetingLibrarySync.run(context: context, scope: scope, hostID: host, accountID: localAccount,
+                                              audioExists: MeetingShareSend.localAudioExists,
+                                              reportActionConflict: reportActionConflict,
+                                              reportTranscriptConflict: reportTranscriptConflict) { try await exchange("meetings", $0) }
             try check()
             try? await ChatLibrarySync.run(context: context) { try await exchange("chats", $0) }
         }

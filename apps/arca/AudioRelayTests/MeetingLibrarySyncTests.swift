@@ -30,7 +30,9 @@ import Testing
                            "roughMarkdown":"Legacy explicit relay fixture", "extension":["extra":true],
                            "topics":[["title":"Planning", "body":"Independent topic"]],
                            "segments":[["text":"A synthetic turn", "start":0, "end":2, "channelRaw":"systemAudio",
-                                        "speakerKey":"stable-key", "speakerName":"Rae", "futureSegment":true]],
+                                        "speakerKey":"stable-key", "speakerName":"Rae", "futureSegment":true],
+                                       ["text":"Another turn", "start":2, "end":3, "channelRaw":"systemAudio",
+                                        "speakerKey":"second-key", "speakerName":"Min"]],
                            "participants":[["name":"Kim", "email":"kim@first.example", "origin":"calendar",
                                              "emailOrigin":"calendar", "confirmed":true, "rosterId":firstPerson, "futureRow":true],
                                             ["name":"Kim", "email":"kim@second.example", "origin":"typed", "rosterId":secondPerson]]]
@@ -80,9 +82,10 @@ import Testing
         #expect(imported.source == .shared)
         #expect(imported.meetingLibraryOriginHost == "mac-fixture")
         #expect(!MeetingLibrarySync.canShareHere(imported, audioExists: { _ in true }))
-        #expect(imported.segments.first?.relaySpeakerName == "Rae")
-        #expect(imported.segments.first?.speakerKey == "stable-key")
-        #expect(imported.segments.first?.speaker == nil)
+        let firstTurn = try #require(imported.segments.first { $0.start == 0 })
+        #expect(firstTurn.relaySpeakerName == "Rae")
+        #expect(firstTurn.speakerKey == "stable-key")
+        #expect(firstTurn.speaker == nil)
         #expect(imported.participants.map(\.name) == ["Kim", "Kim"])
         #expect(imported.participants.first?.emailOrigin == .calendar)
         #expect(imported.participants.first?.confirmed == true)
@@ -102,11 +105,21 @@ import Testing
         #expect(local.note?.roughMarkdown == "Private phone draft fixture")
         let first = try #require(imported.participants.first)
         imported.participants = [first.editing(name: "Kim Park", email: first.email)]
-        imported.segments.first?.relaySpeakerName = "Rae Kim"
+        let phoneTurn = try #require(imported.segments.first { $0.start == 0 })
+        phoneTurn.relaySpeakerName = "Rae Kim"
         imported.touch()
         try context.save()
-        // The revision has not changed on the host. A local edit still pulls
-        // that document first so newer, unknown fields are not overwritten.
+        // The Mac corrects a different speaker and adds a turn while the
+        // phone is offline. Two different edits to one turn should also merge.
+        let currentMac = try #require(remote[macID]?.1)
+        var revisedMac = try #require(JSONSerialization.jsonObject(with: currentMac) as? Object)
+        var revisedTurns = try #require(revisedMac["segments"] as? [Object])
+        revisedTurns[0]["text"] = "A corrected synthetic turn"
+        revisedTurns[1]["speakerName"] = "Min Park"
+        revisedTurns.append(["text":"A new Mac turn", "start":4, "end":5, "channelRaw":"systemAudio",
+                             "speakerName":"Alex", "futureSegment":true])
+        revisedMac["segments"] = revisedTurns
+        remote[macID] = ("mac-transcript-edit", try JSONSerialization.data(withJSONObject: revisedMac))
         try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture", exchange: exchange)
         let remoteData = try #require(remote[macID]?.1)
         let roundTrip = try #require(JSONSerialization.jsonObject(with: remoteData) as? Object)
@@ -116,14 +129,41 @@ import Testing
         #expect(roster.first?["futureRow"] as? Bool == true)
         #expect(roster.first?["emailOrigin"] as? String == "calendar")
         #expect((roundTrip["extension"] as? Object)?["extra"] as? Bool == true)
-        #expect((roundTrip["segments"] as? [Object])?.first?["futureSegment"] as? Bool == true)
-        #expect((roundTrip["segments"] as? [Object])?.first?["speakerName"] as? String == "Rae Kim")
+        let mergedTurns = try #require(roundTrip["segments"] as? [Object])
+        #expect(mergedTurns.compactMap { $0["speakerName"] as? String } == ["Rae Kim", "Min Park", "Alex"])
+        #expect(mergedTurns.compactMap { $0["text"] as? String } == ["A corrected synthetic turn", "Another turn", "A new Mac turn"])
+        #expect(mergedTurns.first?["futureSegment"] as? Bool == true)
+        #expect(mergedTurns.last?["futureSegment"] as? Bool == true)
+        #expect(imported.segments.sorted { $0.start < $1.start }.compactMap(\.relaySpeakerName) == ["Rae Kim", "Min Park", "Alex"])
         #expect(roundTrip["roughMarkdown"] as? String == "Legacy explicit relay fixture")
         #expect(imported.note?.relayTopics.map(\.body) == ["Independent topic"])
         let after = puts
         try await MeetingLibrarySync.run(context: ModelContext(container), scope: scope, hostID: "mac-fixture", exchange: exchange)
         #expect(puts == after)
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
+
+        // Overlapping edits should neither upload nor overwrite the phone edit.
+        let editedTurn = try #require(imported.segments.first { $0.start == 0 })
+        editedTurn.relaySpeakerName = "Phone label"
+        try context.save()
+        var conflictingWire = roundTrip
+        var conflictingTurns = mergedTurns
+        conflictingTurns[0]["speakerName"] = "Mac label"
+        conflictingWire["segments"] = conflictingTurns
+        remote[macID] = ("overlap", try JSONSerialization.data(withJSONObject: conflictingWire))
+        var conflictIDs = Set<String>()
+        do {
+            try await MeetingLibrarySync.run(context: context, scope: scope, hostID: "mac-fixture",
+                                             reportTranscriptConflict: { uid, conflict in
+                if conflict { conflictIDs.insert(uid) } else { conflictIDs.remove(uid) }
+            }, exchange: exchange)
+            Issue.record("Expected overlapping speaker edits to conflict")
+        } catch let error as MeetingLibrarySync.SyncError {
+            #expect(error == .transcriptConflict)
+        }
+        #expect(conflictIDs == [macID])
+        #expect(editedTurn.relaySpeakerName == "Phone label")
+        #expect(puts == after)
     }
 
     @Test func firstSyncRetainsOnlyProvenLegacySendAuthority() async throws {
