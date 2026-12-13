@@ -41,7 +41,7 @@ it("alerts each background meeting outcome and opens the Library item", () => {
   expect(host.show).toHaveBeenCalledTimes(1);
   expect(host.show.mock.calls[0]![2]).toBe("notes");
   host.show.mock.calls[0]![1]();
-  expect(host.openMeeting).toHaveBeenCalledWith(meeting);
+  expect(host.openMeeting).toHaveBeenCalledWith(meeting, "notes");
   expect(host.open).not.toHaveBeenCalled();
   expect(host.refresh).not.toHaveBeenCalled();
   // Malformed meeting events never alert: no id outcome, wrong thread shape, or a notify flag.
