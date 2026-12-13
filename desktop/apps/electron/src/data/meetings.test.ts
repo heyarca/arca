@@ -118,6 +118,21 @@ it("keeps the exact note model and grants usage billing only in the explicit set
   ]);
 });
 
+it("keeps paired iPhone management and one-time transfers off the general meeting sync route", async () => {
+  const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({}));
+  const transfer = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request })).deviceTransfer!;
+  await transfer.list();
+  await transfer.start("Test iPhone");
+  await transfer.revoke("old-device");
+  await transfer.allowOnce({ meeting: "synthetic", id: "paired-device", kind: "draftSync" });
+  expect(request.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
+    ["/p/v3/meetings/devices", "GET", undefined],
+    ["/p/v3/meetings/devices", "POST", JSON.stringify({ op: "start", label: "Test iPhone" })],
+    ["/p/v3/meetings/devices", "POST", JSON.stringify({ op: "revoke", id: "old-device" })],
+    ["/p/v3/meetings/devices/once", "POST", JSON.stringify({ meeting: "synthetic", id: "paired-device", kind: "draftSync" })],
+  ]);
+});
+
 it("routes note corrections, roster corrections and due edits to their own endpoints", async () => {
   const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ revision: "rev2", changed: true, seq: 8, status: "open", dueAt: null, dueLocalDate: "2026-12-18", dueTimezone: "UTC" }));
@@ -192,10 +207,27 @@ it("reads and saves the meeting notes gateway through the daemon route", async (
   expect(JSON.parse(String(request.mock.calls[1]![1]!.body))).toEqual({ origin: "http://studio.local:8787", token: "fixture-token" });
 });
 
-it("reads whether meeting audio goes to cloud transcription from the settings", async () => {
+it("reads Scribe availability separately from the recurring approval", async () => {
   const fetch = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () =>
-    Response.json({ disabled: false, audioRetentionDays: 0, cloudTranscription: true }));
+    Response.json({ disabled: false, audioRetentionDays: 0, scribe: { scope: "fixture-scope", automatic: false } }));
   const api = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch }));
-  await expect(api.cloudTranscription!()).resolves.toBe(true);
+  await expect(api.scribe!()).resolves.toEqual({ scope: "fixture-scope", automatic: false });
   expect(new URL(String(fetch.mock.calls[0]![0])).pathname).toBe("/p/v3/meetings/settings");
+});
+
+it("passes the one-time transcription choice only to the requested capture or import", async () => {
+  const request = vi.fn<typeof fetch>(async () => Response.json("fixture-id"));
+  const client = new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request });
+  const capture = localCapture(client, () => 0);
+  const meeting = localMeetings(client);
+  const once = { transcription: "allowOnce", scribeScope: "fixture-scope" } as const;
+  await capture.start(true, once);
+  await capture.stop({ transcription: "local" });
+  const file = new File(["dummy audio"], "dummy.wav", { type: "audio/wav" });
+  await meeting.import(file, once);
+  await meeting.import(file);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject(once);
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toMatchObject({ transcription: "local" });
+  expect(new URL(String(request.mock.calls[3]?.[0])).searchParams.get("scribeScope")).toBe("fixture-scope");
+  expect(new URL(String(request.mock.calls[4]?.[0])).searchParams.has("transcription")).toBe(false);
 });

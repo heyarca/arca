@@ -63,13 +63,21 @@ describe("Ask about a screen", () => {
   });
 
   it("points a denied permission at System Settings", async () => {
-    const { api } = screenAskBridge(status({ enabled: true, registered: true, permission: "required" }));
+    const bridge = screenAskBridge(status({ enabled: true, registered: true, permission: "required" }));
+    const { api } = bridge;
     const pane = await openScreenAskSection(api);
     // Wait out the loading note, which shares the status role.
     await within(pane).findByText(en["screenAsk.on"]);
     expect(within(pane).getByRole("status").textContent).toBe(en["screenAsk.permissionRequired"]);
-    fireEvent.click(within(pane).getByRole("button", { name: en["screenAsk.systemSettings"] }));
+    expect(api.openPermissionSettings).not.toHaveBeenCalled();
+    const openSettings = within(pane).getByRole("button", { name: en["screenAsk.systemSettings"] });
+    fireEvent.click(openSettings);
     await waitFor(() => expect(api.openPermissionSettings).toHaveBeenCalledOnce());
+    await waitFor(() => expect(openSettings.hasAttribute("disabled")).toBe(false));
+    bridge.current = status({ enabled: true, registered: true });
+    fireEvent.click(within(pane).getByRole("button", { name: en["screenAsk.recheckPermission"] }));
+    await waitFor(() => expect(within(pane).queryByRole("status")).toBeNull());
+    expect(api.openPermissionSettings).toHaveBeenCalledOnce();
   });
 
   it("puts a captured screen into a new chat draft, untouched until Send", async () => {

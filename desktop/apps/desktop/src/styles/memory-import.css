@@ -32,3 +32,12 @@
 @keyframes mi-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: no-preference) { .mi-bar > i { transition: width .25s ease-out; } }
 @media (prefers-reduced-motion: reduce) { .mi-offer { animation: none; } .mi-primary { transition: none; } }
+
+.gmail-memory fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.gmail-memory legend { padding: 8px 0; font: 600 14px/20px var(--font); }
+.gmail-memory .mi-actions { align-items: flex-end; gap: 8px; }
+.gmail-choice { display: flex; align-items: flex-start; gap: 10px; padding-block: 12px; border-block-start: 1px solid var(--line); cursor: pointer; }
+.gmail-choice input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--agent); }
+.gmail-excerpt { display: grid; min-width: 0; gap: 3px; color: var(--dim); overflow-wrap: anywhere; font: 400 13px/18px var(--font); }
+.gmail-excerpt strong { font: 600 14px/20px var(--font); color: var(--ink); }
+.gmail-memory [role="alert"] { color: var(--rec); }

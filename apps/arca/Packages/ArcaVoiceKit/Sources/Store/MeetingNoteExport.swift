@@ -24,10 +24,11 @@ public enum MeetingNoteExport {
         guard let note = session.note,
               let summary = note.summaryMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
               !summary.isEmpty else { return nil }
+        let topics = note.relayTopics.map { "## \($0.title)\n\($0.body)" }
         var content = MeetingNoteMarkdown.Content(
             title: session.title,
             date: session.createdAt,
-            summary: summary,
+            summary: ([summary] + topics).joined(separator: "\n\n"),
             decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
             actionItems: MeetingNoteMarkdown.decodeActionItems(from: note.actionItemsJSON),
             durationSeconds: session.duration)
@@ -57,7 +58,7 @@ public enum MeetingNoteExport {
         let turns = session.segments.sorted { $0.start < $1.start }
         var names: [String] = []
         for turn in turns {
-            if let name = turn.speakerKey, !name.isEmpty, !names.contains(name) { names.append(name) }
+            if let name = turn.relaySpeakerName ?? turn.speakerKey, !name.isEmpty, !names.contains(name) { names.append(name) }
         }
         return SharedMeetingNote(
             schemaVersion: 1, title: content.title, date: date, time: time,
@@ -72,7 +73,7 @@ public enum MeetingNoteExport {
                 return SharedMeetingNote.Action(text: item.text, assignee: item.assigneeName, due: due,
                     evidence: (item.evidence ?? []).map { .init(start: $0, speaker: item.assigneeName ?? "", text: nil) })
             },
-            transcript: turns.map { .init(start: $0.start, end: $0.end, speaker: $0.speakerKey ?? "참석자", text: $0.text) },
+            transcript: turns.map { .init(start: $0.start, end: $0.end, speaker: $0.relaySpeakerName ?? $0.speakerKey ?? "참석자", text: $0.text) },
             durationSeconds: content.durationSeconds)
     }
 

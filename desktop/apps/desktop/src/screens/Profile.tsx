@@ -16,9 +16,12 @@ import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
+import { GmailMemoryPanel } from "../components/GmailMemoryPanel";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
+import { TransferDevices } from "../components/settings/TransferDevices";
+import { AutoYes } from "../components/settings/AutoYes";
 import { Account } from "./Account";
 import { MeetingPreferences } from "./LocalMeetings";
 import { RelayAttach } from "./RelayAttach";
@@ -31,12 +34,13 @@ const UsagePage = lazy(() => import("../components/settings/UsagePage").then(m =
 const StoragePage = lazy(() => import("../components/settings/StoragePage").then(m => ({ default: m.StoragePage })));
 const ShortcutsPage = lazy(() => import("../components/settings/ShortcutsPage").then(m => ({ default: m.ShortcutsPage })));
 const SecretsPage = lazy(() => import("../components/settings/SecretsPage").then(m => ({ default: m.SecretsPage })));
+const SwiftArchive = lazy(() => import("../components/settings/SwiftArchive").then(m => ({ default: m.SwiftArchive })));
 const ImportPage = lazy(() => import("../components/settings/ImportPage").then(m => ({ default: m.ImportPage })));
 const TypographySection = lazy(() => import("../components/settings/TypographySection").then(m => ({ default: m.TypographySection })));
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m => ({ default: m.AgentSkillsPage })));
 
-export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "autoYes" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
 const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
   account: { label: "settingsUi.account", icon: "profile" },
@@ -50,6 +54,7 @@ const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }>
   secrets: { label: "saSecrets", icon: "store" },
   import: { label: "saImport", icon: "forward" },
   notifications: { label: "chatNotifications", icon: "bell" },
+  autoYes: { label: "autoYes.title", icon: "bolt" },
   briefings: { label: "settingsUi.briefings", icon: "bolt" },
   recording: { label: "settingsUi.recording", icon: "mic" },
   memory: { label: "settingsMemoryFolder", icon: "library" },
@@ -66,12 +71,14 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
     section === "general" ? Boolean(data?.admin || data?.system)
       : section === "projects" ? Boolean(data?.admin && data.listProjects)
       : section === "skills" ? Boolean(data?.agentSkillLinks && data.listProjects)
-      : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" || section === "import" ? Boolean(data?.admin)
+      : section === "usage" || section === "storage" || section === "shortcuts" || section === "secrets" ? Boolean(data?.admin)
+      : section === "import" ? Boolean(data?.admin || data?.legacyArchive)
       : section === "providers" ? Boolean(data?.providerAction)
       : section === "notifications" ? Boolean(data?.chatAlerts)
+      : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
-            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport)
+            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport || data?.gmailMemory)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : section === "screenAsk" ? Boolean(data?.screenAsk)
                 : true);
@@ -126,6 +133,10 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
+          : section === "autoYes" && data?.localMeetings?.autoYes ? <>
+            <AutoYes api={data.localMeetings.autoYes} account={signIn.state.status === "linked" ? signIn.state.identity.email : null} />
+            <TransferDevices api={data.localMeetings} />
+          </>
           : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>
           : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
           : section === "skills" && data ? <Suspense fallback={null}><AgentSkillsPage data={data} initialProjectId={skillProjectId} /></Suspense>
@@ -133,12 +144,16 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           : section === "storage" && data?.admin ? <Suspense fallback={null}><StoragePage admin={data.admin} meetings={data.localMeetings} /></Suspense>
           : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
           : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
-          : section === "import" && data?.admin ? <Suspense fallback={null}><ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} /></Suspense>
+          : section === "import" && data ? <Suspense fallback={null}>
+            {data.legacyArchive && (signIn.state.status === "linked" ? <SwiftArchive key={signIn.ownerGeneration} api={data.legacyArchive} account={signIn.state.identity.email} />
+              : <p className="settings-note">{t("archive.signIn")}</p>)}
+            {data.admin && <ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} />}
+          </Suspense>
           : section === "providers" && data ? <ProviderSetup data={data} />
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
-                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport) ? <MemorySettings data={data} />
+                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
                   : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
@@ -154,11 +169,14 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
 function MemorySettings({ data }: { data: DesktopData }) {
   const { t } = useLanguage();
   const folder = data.notes?.openFolder;
+  const connect = data.localMeetings?.share?.connect;
   return <>
     {data.memoryImport && <section className="swift-profile-section">
       <p className="settings-note">{t("miHint")}</p>
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
     </section>}
+    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings?.autoYes)}
+      connect={connect ? async () => data.openMarkdownLink((await connect("GMAIL")).url) : undefined} />}
     {folder && <MemoryFolder openFolder={folder} />}
   </>;
 }

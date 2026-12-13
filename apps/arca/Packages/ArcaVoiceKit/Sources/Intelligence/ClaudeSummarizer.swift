@@ -518,7 +518,8 @@ public struct ClaudeSummarizer: Summarizer {
                 assigneeName: blankToNil(item.assigneeName),
                 due: parsed,
                 dueText: parsed == nil ? blankToNil(item.due) : nil,
-                evidence: cited.isEmpty ? nil : cited
+                evidence: cited.isEmpty ? nil : cited,
+                dueDay: parsed != nil && item.due?.count == 10 ? item.due : nil
             )
         }
 

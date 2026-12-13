@@ -420,6 +420,8 @@ private struct ParticipantChips: View {
         case .typed: return "keyboard"
         case .calendar: return "calendar"
         case .screen: return "display"
+        case .transcript: return "text.bubble"
+        case .legacy: return "person"
         }
     }
 }

@@ -1,0 +1,53 @@
+{
+  "numeric": {
+    "uid": "2A36ABCF-01AB-408F-A60C-2019AE0B1CB2",
+    "title": "Synthetic review",
+    "createdAt": 1796346000000,
+    "updatedAt": 1796346000000,
+    "stateRaw": "ready",
+    "sourceRaw": "voiceMemo",
+    "duration": 42,
+    "segments": [],
+    "summaryMarkdown": "Synthetic notes.",
+    "sharedAt": 1796346123123,
+    "sharedTo": "sent@example.com",
+    "sharedReceipts": "{\"key\":\"fixture-share-claim\",\"targets\":[{\"address\":\"sent@example.com\",\"kind\":\"gmail\",\"receipt\":\"synthetic-receipt\",\"state\":\"sent\"},{\"address\":\"CFAKE\",\"kind\":\"slack\",\"state\":\"unknown\"}]}"
+  },
+  "legacyISO": {
+    "uid": "2A36ABCF-01AB-408F-A60C-2019AE0B1CB2",
+    "title": "Synthetic review",
+    "createdAt": 1796346000000,
+    "updatedAt": 1796346000000,
+    "stateRaw": "ready",
+    "sourceRaw": "voiceMemo",
+    "duration": 42,
+    "segments": [],
+    "summaryMarkdown": "Synthetic notes.",
+    "sharedAt": "2026-12-04T01:02:03.123Z"
+  },
+  "malformedMarker": {
+    "uid": "2A36ABCF-01AB-408F-A60C-2019AE0B1CB2",
+    "title": "Synthetic review",
+    "createdAt": 1796346000000,
+    "updatedAt": 1796346000000,
+    "stateRaw": "ready",
+    "sourceRaw": "voiceMemo",
+    "duration": 42,
+    "segments": [],
+    "summaryMarkdown": "Synthetic notes.",
+    "sharedAt": {
+      "future": "claim"
+    }
+  },
+  "omitted": {
+    "uid": "2A36ABCF-01AB-408F-A60C-2019AE0B1CB2",
+    "title": "Synthetic review",
+    "createdAt": 1796346000000,
+    "updatedAt": 1796346000000,
+    "stateRaw": "ready",
+    "sourceRaw": "voiceMemo",
+    "duration": 42,
+    "segments": [],
+    "summaryMarkdown": "Synthetic notes."
+  }
+}

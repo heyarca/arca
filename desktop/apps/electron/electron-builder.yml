@@ -6,11 +6,14 @@ files:
   - dist/**
   - "!dist/**/*.map"
   - "!dist/electron/screen-snapshot"
+  - "!dist/electron/release-build.json"
   - package.json
 asar: true
 # The daemon is spawned from Contents/Resources/harnessd/arca-harnessd at runtime.
 afterPack: scripts/copy-engine.mjs
 extraResources:
+  - from: dist/electron/release-build.json
+    to: release-build.json
   - from: resources/whisper
     to: whisper
   - from: resources/harnessd
@@ -31,11 +34,16 @@ protocols:
 publish:
   provider: generic
   url: https://updates.invalid/
+# The updater serves the ZIP. The DMG can be stapled after Builder without changing the feed.
+dmg:
+  writeUpdateInfo: false
 mac:
   icon: build/icon.icns
   type: distribution
   notarize: false
   entitlements: build/entitlements.mac.plist
+  # EventKit, microphone capture, and Notes automation also run from native children.
+  entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: Arca uses your microphone for Talk and for meetings you choose to record.
     NSCalendarsFullAccessUsageDescription: Arca adds events you review and confirm, like a follow-up from a meeting.

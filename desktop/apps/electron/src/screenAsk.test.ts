@@ -11,6 +11,7 @@ function fixture({ permission = true, registers = true, pref = false, sources }:
 } = {}) {
   const events: string[] = [];
   let prefValue = pref;
+  let granted = permission;
   let trigger: (() => void) | null = null;
   let payload: unknown;
   const deps: ScreenAskDeps = {
@@ -31,7 +32,7 @@ function fixture({ permission = true, registers = true, pref = false, sources }:
       getDisplayNearestPoint: vi.fn(() => display(2)),
     },
     capturer: { getSources: vi.fn(async () => sources ?? [source("2"), source("1")]) },
-    permission: () => permission,
+    permission: () => granted,
     openPermissionSettings: vi.fn(async () => { events.push("permission-settings"); }),
     send: vi.fn((channel: string, ...sent: unknown[]) => { events.push(`send:${channel}`); payload = sent[0]; }),
     present: vi.fn(() => { events.push("present"); }),
@@ -45,6 +46,7 @@ function fixture({ permission = true, registers = true, pref = false, sources }:
     get trigger() { return trigger; },
     get payload() { return payload; },
     get prefValue() { return prefValue; },
+    setPermission(value: boolean) { granted = value; },
   };
 }
 
@@ -161,6 +163,54 @@ describe("screen ask", () => {
     expect(env.deps.capturer.getSources).not.toHaveBeenCalled();
     expect(env.events).not.toContain("send:arca:screen-ask:captured");
     expect(env.events.indexOf("present")).toBeLessThan(env.events.indexOf("send:arca:screen-ask:unavailable"));
+  });
+
+  it("only opens System Settings on request and rechecks permission without capturing", async () => {
+    const env = fixture({ permission: false });
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    await controller.handle("enable");
+    expect((await controller.handle("status")).permission).toBe("required");
+    expect(env.deps.openPermissionSettings).not.toHaveBeenCalled();
+    await controller.handle("permission-settings");
+    expect(env.deps.openPermissionSettings).toHaveBeenCalledTimes(1);
+    env.setPermission(true);
+    expect((await controller.handle("status")).permission).toBe("granted");
+    expect(env.deps.capturer.getSources).not.toHaveBeenCalled();
+    vi.mocked(env.deps.openPermissionSettings).mockRejectedValueOnce(new Error("cannot open"));
+    await expect(controller.handle("permission-settings")).rejects.toThrow("cannot open");
+  });
+
+  it.each(["revoked", "disabled and enabled"])("discards the in-flight image when access is %s", async reason => {
+    const env = fixture({ pref: true });
+    let finish!: (sources: ScreenAskSource[]) => void;
+    const promise = new Promise<ScreenAskSource[]>(resolve => { finish = resolve; });
+    vi.mocked(env.deps.capturer.getSources).mockReturnValueOnce(promise);
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    env.trigger?.();
+    if (reason === "revoked") env.setPermission(false);
+    else {
+      await controller.handle("disable");
+      await controller.handle("enable");
+    }
+    finish([source("2")]);
+    await promise;
+    expect(controller.takeCaptured()).toBeNull();
+    expect(controller.takeUnavailable()).toBe(reason === "revoked");
+    expect(env.events).not.toContain("send:arca:screen-ask:captured");
+  });
+
+  it("does not hand a waiting image to a late renderer after permission is revoked", async () => {
+    const env = fixture({ pref: true });
+    const controller = createScreenAsk(env.deps);
+    controller.start();
+    env.trigger?.();
+    await vi.waitFor(() => expect(env.events).toContain("send:arca:screen-ask:captured"));
+    env.setPermission(false);
+    expect(controller.takeCaptured()).toBeNull();
+    env.setPermission(true);
+    expect(controller.takeCaptured()).toBeNull();
   });
 
   it("an empty frame is unavailable too", async () => {

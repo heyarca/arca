@@ -5,6 +5,7 @@ import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as N
 
 import type { GestureReceipt, GestureRequest } from "./brain";
 import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
+import type { LegacyArchiveData } from "./legacyArchive";
 import type { ScreenAskData } from "./screenAsk";
 
 export type { DeviceAuthorization, RelayConnection, Scoped } from "../bindings";
@@ -410,6 +411,7 @@ export interface DesktopData {
   dispatchGesture?(request: GestureRequest): Promise<GestureReceipt>;
   /** "Bring in my memory": find the notes and files already on this Mac and import them into the local Brain. */
   memoryImport?: import("./memoryImport").MemoryImportData;
+  gmailMemory?: import("./gmailMemory").GmailMemoryData;
   memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
@@ -450,6 +452,8 @@ export interface DesktopData {
   snapshots?: import("./snapshots").SnapshotData;
   /** "Ask about a screen": the global shortcut into a chat draft (the Electron shell). */
   screenAsk?: ScreenAskData;
+  /** Read-only Swift Mac handoff, in the private Electron runtime only. */
+  legacyArchive?: LegacyArchiveData;
   chatAlerts?: {
     enabled(): Promise<boolean>;
     setEnabled(value: boolean): Promise<void>;
@@ -457,7 +461,7 @@ export interface DesktopData {
     setAttention?(count: number): Promise<void>;
     onOpen(listener: (thread: string) => void): () => void;
     /** A finished or failed background recording; opens the Library item. Absent on older shells. */
-    onOpenMeeting?(listener: (meetingId: string) => void): () => void;
+    onOpenMeeting?(listener: (meetingId: string | null) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
   };
   /** The daemon's briefing store; absent where the host has no briefing routes. */

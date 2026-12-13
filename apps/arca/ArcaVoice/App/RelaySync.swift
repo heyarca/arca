@@ -15,6 +15,21 @@ final class RelaySync {
     private(set) var lastSyncAt: Date?
     private(set) var lastError: String?
 
+    #if os(macOS)
+    private(set) var handoffPaused = false
+
+    func setHandoffPaused(_ paused: Bool) {
+        let account = ArcaVoiceApp.activeAccountId
+        guard account == AccountStore.currentAccountId(), SyncCenter.shared.busy == .none else { return }
+        MacHandoffRelayPause.shared.setPaused(paused, account: account)
+        handoffPaused = paused
+        SyncCenter.shared.invalidateHandoffAccess()
+        debounceTask?.cancel()
+        syncRequestedWhileBusy = false
+        if !paused { scheduleSync(after: 0) }
+    }
+    #endif
+
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
@@ -30,7 +45,12 @@ final class RelaySync {
 
     func configure(container: ModelContainer) {
         self.container = container
+        #if os(macOS)
+        handoffPaused = MacHandoffRelayPause.shared.isPaused(account: ArcaVoiceApp.activeAccountId)
+        if !handoffPaused { dedupeUIDs() }
+        #else
         dedupeUIDs()
+        #endif
         #if os(macOS)
         // The Mac is the always-on side: poll so phone-created tasks get
         // picked up and run without the app being touched.
@@ -39,7 +59,7 @@ final class RelaySync {
                 await self?.syncNow()
                 // Ambient ops, todo triage, and the Obsidian pull/push all ride
                 // the same heartbeat (each throttles itself internally).
-                if let context = self?.container?.mainContext {
+                if self?.handoffPaused == false, let context = self?.container?.mainContext {
                     await AmbientOps.shared.harvest(context: context)
                     await AmbientOps.shared.autoBriefIfDue(context: context)
                     TodoTriage.sweepIfDue(context: context)
@@ -52,7 +72,7 @@ final class RelaySync {
                     FinalPassRunner.markSilentRecordings(context: context)
                 }
                 // Crashes from the phone can only reach the vault via the Mac.
-                await CrashNoteSync.runIfDue()
+                if self?.handoffPaused == false { await CrashNoteSync.runIfDue() }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -61,6 +81,9 @@ final class RelaySync {
 
     /// Push soon (debounced) — call after local mutations.
     func scheduleSync(after seconds: Double = 3) {
+        #if os(macOS)
+        guard !handoffPaused else { return }
+        #endif
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
@@ -565,7 +588,8 @@ final class RelaySync {
                 state.remote = remote.value
                 return remote.value.map {
                     .init(sharedAt: $0.sharedAt, sharedTo: $0.sharedTo,
-                          sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts)
+                          sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts,
+                          needsReconciliation: $0.sharedNeedsReconciliation == true)
                 }
             },
             pushClaim: {
@@ -576,6 +600,7 @@ final class RelaySync {
                 let note = state.session.note
                 var wire = state.remote ?? SessionWire(state.session)
                 wire.sharedAt = note?.sharedAt
+                wire.sharedNeedsReconciliation = note?.sharedNeedsReconciliation == true ? true : nil
                 wire.sharedTo = note?.sharedTo
                 wire.sharedSlackChannel = note?.sharedSlackChannel
                 wire.sharedReceipts = note?.sharedReceipts

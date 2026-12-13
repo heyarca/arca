@@ -95,6 +95,8 @@ final class PhoneRelay {
         if let old = lastCredential, old != credential {
             destination = nil
             currentAccount = nil
+            actionConflictsByScope.removeAll()
+            transcriptConflictsByScope.removeAll()
             registeredCredential = nil
             if var req = try? request("unregister", credential: old) {
                 req.httpMethod = "DELETE"
@@ -220,8 +222,21 @@ final class PhoneRelay {
     }
 
     private(set) var libraryScope: String?
+    private var actionConflictsByScope: [String: Set<String>] = [:]
+    private var transcriptConflictsByScope: [String: Set<String>] = [:]
+
+    func hasActionConflict(meeting uid: String) -> Bool {
+        let key = UUID(uuidString: uid)?.uuidString ?? uid
+        return actionConflictsByScope.values.contains { $0.contains(key) }
+    }
+
+    func hasTranscriptConflict(meeting uid: String) -> Bool {
+        let key = UUID(uuidString: uid)?.uuidString ?? uid
+        return transcriptConflictsByScope.values.contains { $0.contains(key) }
+    }
     private let libraryPath = NWPathMonitor()
     private var libraryLoop: Task<Void, Never>?
+    private var privateMeetingsLoop: Task<Void, Never>?
     private var librarySocket: URLSessionWebSocketTask?
 
     func configureLibrary(_ container: ModelContainer) {
@@ -229,6 +244,7 @@ final class PhoneRelay {
             Task { @MainActor in
                 guard let self else { return }
                 self.libraryLoop?.cancel()
+                self.privateMeetingsLoop?.cancel()
                 self.librarySocket?.cancel(with: .goingAway, reason: nil)
                 guard path.status == .satisfied, path.usesInterfaceType(.wifi) else { return }
                 self.libraryLoop = Task { @MainActor in
@@ -237,19 +253,116 @@ final class PhoneRelay {
                         try? await Task.sleep(for: .seconds(30))
                     }
                 }
+                self.privateMeetingsLoop = Task { @MainActor in
+                    while !Task.isCancelled {
+                        await self.syncPrivateMeetings(container.mainContext)
+                        try? await Task.sleep(for: .seconds(30))
+                    }
+                }
             }
         }
         libraryPath.start(queue: DispatchQueue(label: "app.heyarca.library-wifi"))
     }
 
+    func pairPrivateMeetings(_ input: String) async throws {
+        guard !SidebarFixtureMode.isActive, let pairing = PrivateMeetingInbox.parsePairingCode(input),
+              let credential = ArcaCloudAccount.storedToken,
+              let phone = PrivateMeetingInbox.device(credential) else { throw RelayError.signedOut }
+        let localAccount = AccountStore.currentAccountId()
+        func check() throws {
+            try checkPrivatePhone(credential: credential, localAccount: localAccount)
+        }
+        try check()
+        var identity = try request("identity", credential: credential)
+        identity.allowsCellularAccess = false
+        let owner = try JSONDecoder().decode([String: String].self, from: await data(identity))
+        try check()
+        guard let account = owner["account"], owner["device"] == phone,
+              AccountDefaults.string("phoneLibraryCloudOwner.v1").map({ $0 == account }) ?? true else {
+            throw RelayError.signedOut
+        }
+        let socket = try connection(host: pairing.host, libraryAccount: account)
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        let reply = try await Self.exchange(socket, "meetingPrivate", ["op": "pair", "code": pairing.code], check: check)
+        guard reply["paired"] as? Bool == true else { throw RelayError.offline }
+        try check()
+        var pairs = PrivateMeetingInbox.pairs.filter { $0.owner == account && $0.phone == phone && $0.host != pairing.host }
+        pairs.append(.init(owner: account, host: pairing.host, phone: phone))
+        try PrivateMeetingInbox.savePairs(pairs)
+    }
+
+    func unpairPrivateMeetings(_ pair: PrivateMeetingInbox.Pair) async throws {
+        let localAccount = AccountStore.currentAccountId()
+        guard localAccount == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+        // Even if the Mac is offline, remove this phone's permission to fetch first.
+        try PrivateMeetingInbox.savePairs(PrivateMeetingInbox.pairs.filter { $0 != pair })
+        guard let credential = ArcaCloudAccount.storedToken, PrivateMeetingInbox.device(credential) == pair.phone else {
+            throw RelayError.signedOut
+        }
+        func check() throws {
+            try checkPrivatePhone(credential: credential, localAccount: localAccount)
+        }
+        try check()
+        let socket = try connection(host: pair.host, libraryAccount: pair.owner)
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        _ = try await Self.exchange(socket, "meetingPrivate", ["op": "unpair"], check: check)
+    }
+
+    private func checkPrivatePhone(credential: String, localAccount: String) throws {
+        try Task.checkCancellation()
+        guard libraryPath.currentPath.usesInterfaceType(.wifi),
+              ArcaCloudAccount.storedToken == credential,
+              AccountStore.currentAccountId() == localAccount, localAccount == ArcaVoiceApp.activeAccountId else {
+            throw RelayError.signedOut
+        }
+    }
+
+    private func syncPrivateMeetings(_ context: ModelContext) async {
+        guard !SidebarFixtureMode.isActive, let credential = ArcaCloudAccount.storedToken,
+              let owner = AccountDefaults.string("phoneLibraryCloudOwner.v1"),
+              let phone = PrivateMeetingInbox.device(credential) else { return }
+        let localAccount = AccountStore.currentAccountId()
+        for pair in PrivateMeetingInbox.pairs where pair.owner == owner && pair.phone == phone {
+            func check() throws {
+                try checkPrivatePhone(credential: credential, localAccount: localAccount)
+                guard PrivateMeetingInbox.pairs.contains(pair),
+                      AccountDefaults.string("phoneLibraryCloudOwner.v1") == owner else { throw RelayError.signedOut }
+            }
+            do {
+                try check()
+                var socket: URLSessionWebSocketTask?
+                defer { socket?.cancel(with: .goingAway, reason: nil) }
+                try await PrivateMeetingInbox.shared.run(context: context, pair: pair, sessions: SessionPaths.sessionsRoot,
+                                                         accountID: localAccount, check: check) { body in
+                    try check()
+                    let active = try socket ?? connection(host: pair.host, libraryAccount: owner)
+                    socket = active
+                    do {
+                        return try await withTaskCancellationHandler {
+                            try await Self.exchange(active, "meetingPrivate", body, check: check)
+                        } onCancel: {
+                            active.cancel(with: .goingAway, reason: nil)
+                        }
+                    } catch {
+                        active.cancel(with: .goingAway, reason: nil)
+                        socket = nil
+                        throw error
+                    }
+                }
+            } catch { continue }
+        }
+    }
+
     private func syncLibraries(_ context: ModelContext) async throws {
-        guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
+        let localAccount = AccountStore.currentAccountId()
+        guard localAccount == ArcaVoiceApp.activeAccountId,
               let credential = ArcaCloudAccount.storedToken else { return }
         func check() throws {
             try Task.checkCancellation()
             guard libraryPath.currentPath.usesInterfaceType(.wifi),
                   ArcaCloudAccount.storedToken == credential,
-                  AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
+                  AccountStore.currentAccountId() == localAccount,
+                  localAccount == ArcaVoiceApp.activeAccountId else { throw RelayError.signedOut }
         }
         var identity = try request("identity", credential: credential)
         identity.allowsCellularAccess = false
@@ -264,16 +377,34 @@ final class PhoneRelay {
         discovery.allowsCellularAccess = false
         discovery.setValue(owner, forHTTPHeaderField: "x-expected-account")
         let hosts = try JSONDecoder().decode([String].self, from: await data(discovery))
+        try check()
+        let scopes = Set(hosts.map { owner + "." + $0 })
+        actionConflictsByScope = actionConflictsByScope.filter { scopes.contains($0.key) }
+        transcriptConflictsByScope = transcriptConflictsByScope.filter { scopes.contains($0.key) }
         for host in Set(hosts).sorted() {
             try check()
             let socket = try connection(host: host, libraryAccount: owner)
-            libraryScope = owner + "." + host
+            let scope = owner + "." + host
+            libraryScope = scope
             librarySocket = socket
             defer { if librarySocket === socket { libraryScope = nil }; socket.cancel(with: .goingAway, reason: nil) }
             func exchange(_ collection: String, _ body: [String:Any]) async throws -> [String:Any] {
                 try await Self.exchange(socket, collection, body, check: check)
             }
-            try? await MeetingLibrarySync.run(context: context, scope: owner + "." + host) { try await exchange("meetings", $0) }
+            func reportActionConflict(_ uid: String, _ conflict: Bool) {
+                guard (try? check()) != nil else { return }
+                if conflict { actionConflictsByScope[scope, default: []].insert(uid) }
+                else { actionConflictsByScope[scope]?.remove(uid) }
+            }
+            func reportTranscriptConflict(_ uid: String, _ conflict: Bool) {
+                guard (try? check()) != nil else { return }
+                if conflict { transcriptConflictsByScope[scope, default: []].insert(uid) }
+                else { transcriptConflictsByScope[scope]?.remove(uid) }
+            }
+            try? await MeetingLibrarySync.run(context: context, scope: scope, hostID: host, accountID: localAccount,
+                                              audioExists: MeetingShareSend.localAudioExists,
+                                              reportActionConflict: reportActionConflict,
+                                              reportTranscriptConflict: reportTranscriptConflict) { try await exchange("meetings", $0) }
             try check()
             try? await ChatLibrarySync.run(context: context) { try await exchange("chats", $0) }
         }

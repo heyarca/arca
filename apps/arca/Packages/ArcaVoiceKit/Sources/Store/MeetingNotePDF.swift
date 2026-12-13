@@ -19,7 +19,7 @@ public enum MeetingNotePDF {
 
     public static func data(_ content: MeetingNoteMarkdown.Content, calendar: Calendar = .current) -> Data {
         let actions = content.actionItemDetails.flatMap { $0.isEmpty ? nil : $0 }?.map {
-            [$0.text, $0.assigneeName, $0.due != nil || $0.dueText != nil ? $0.dueDisplay : nil]
+            [$0.text, $0.assigneeName, $0.hasDeadlineValue ? $0.dueDisplay : nil]
                 .compactMap { $0 }.joined(separator: " · ")
         } ?? content.actionItems
         return document(title: content.title,

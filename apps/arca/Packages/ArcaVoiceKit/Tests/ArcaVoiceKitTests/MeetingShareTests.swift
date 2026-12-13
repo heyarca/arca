@@ -72,8 +72,9 @@ import Testing
         #expect(outcome.failed.count == 1)
         #expect(outcome.failed.first?.error == error.localizedDescription)
         #expect(outcome.failed.first?.error?.contains("fixture-user") == false)
-        #expect(note.sharedAt == nil)
-        let retry = await send(note, ["reader@example.com"])
+        #expect(note.sharedAt != nil)
+        let retry = await MeetingShare.resend(note: note, target: "reader@example.com", acceptDuplicateRisk: false,
+                                             email: { _ in "retry-receipt" }, slack: nil, persist: {})
         #expect(retry.sent.count == 1)
     }
 
@@ -154,12 +155,16 @@ import Testing
 
     // MARK: P1-4 unknown vs failed
 
-    @Test func definiteFailuresReleaseTheClaimForARetry() async {
+    @Test func definiteFailuresRetainTheClaimAndAllowExplicitRetry() async {
         let note = SessionNote()
         let outcome = await send(note, ["a@example.com"],
                                  email: { _ in throw ComposioEmailSender.EmailError.http(401, "auth") })
         #expect(outcome.failed.count == 1 && outcome.unknown.isEmpty)
-        #expect(note.sharedAt == nil)
+        #expect(note.sharedAt != nil)
+        #expect(MeetingShare.Ledger.decode(note.sharedReceipts)?.targets.first?.state == .failed)
+        let retried = await MeetingShare.resend(note: note, target: "a@example.com", acceptDuplicateRisk: false,
+                                               email: { _ in "synthetic" }, slack: nil, persist: {})
+        #expect(retried.sent.count == 1)
     }
 
     @Test func ambiguousNetworkErrorKeepsTheClaimAndIsNeverAutoResent() async {
@@ -188,6 +193,19 @@ import Testing
         #expect(manual.sent.count == 1 && sends == 2)
         #expect(note.sharedTo == "a@example.com")
         #expect(MeetingShare.Ledger.decode(note.sharedReceipts)?.targets.first?.receipt == "msg-2")
+    }
+
+    @Test func definiteFailureOfAnExplicitRetryDoesNotEraseAnEarlierUncertainSend() async {
+        let note = SessionNote()
+        _ = await send(note, ["a@example.com"], email: { _ in throw URLError(.networkConnectionLost) })
+        let retried = await MeetingShare.resend(note: note, target: "a@example.com", acceptDuplicateRisk: true,
+                                               email: { _ in throw MeetingShare.SendRefused("not connected") },
+                                               slack: nil, persist: {})
+        #expect(retried.unknown.count == 1)
+        let blocked = await MeetingShare.resend(note: note, target: "a@example.com", acceptDuplicateRisk: false,
+                                               email: { _ in Issue.record("Unconfirmed duplicate attempt"); return nil },
+                                               slack: nil, persist: {})
+        #expect(blocked.blocked != nil)
     }
 
     @Test func interruptedPendingReadsBackAsUnknown() {
@@ -243,11 +261,43 @@ import Testing
         let conflict = MeetingShare.RelayGate(latest: { nil }, pushClaim: { throw GitHubRelay.RelayError.conflict })
         let blocked = await send(racing, ["a@example.com"], email: { _ in sends += 1; return nil }, relay: conflict)
         #expect(blocked.blocked != nil && sends == 0)
-        #expect(racing.sharedAt == nil, "a lost race leaves nothing claimed locally")
+        #expect(racing.sharedNeedsReconciliation)
+        let refused = await MeetingShare.resend(note: racing, target: "a@example.com", acceptDuplicateRisk: true,
+                                               email: { _ in sends += 1; return nil }, slack: nil, persist: {})
+        #expect(refused.blocked != nil && sends == 0)
 
         let offline = MeetingShare.RelayGate(latest: { throw URLError(.notConnectedToInternet) }, pushClaim: {})
         let unreachable = await send(SessionNote(), ["a@example.com"], email: { _ in sends += 1; return nil }, relay: offline)
         #expect(unreachable.blocked != nil && sends == 0)
+    }
+
+    @Test func desktopShareFixturesDecodeAndNeverEraseEvidence() throws {
+        let url = try #require(Bundle.module.url(forResource: "share-wire", withExtension: "json", subdirectory: "NotesShare"))
+        let data = try Data(contentsOf: url)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let fixtures = try decoder.decode([String: SessionWire].self, from: data)
+        let numeric = try #require(fixtures["numeric"])
+        let legacy = try #require(fixtures["legacyISO"])
+        let malformed = try #require(fixtures["malformedMarker"])
+        let omitted = try #require(fixtures["omitted"])
+        #expect(numeric.sharedAt == legacy.sharedAt)
+        #expect(malformed.sharedAt != nil && malformed.sharedNeedsReconciliation == true)
+        #expect(omitted.sharedAt == nil)
+        let session = RecordingSession(title: "Replica", source: .shared)
+        #expect(numeric.adoptShare(into: session))
+        #expect(!omitted.adoptShare(into: session))
+        #expect(!legacy.adoptShare(into: session))
+        let targets = try #require(MeetingShare.Ledger.decode(session.note?.sharedReceipts)?.targets)
+        #expect(targets.map(\.state) == [.sent, .unknown])
+        #expect(targets.first?.receipt == "synthetic-receipt")
+        #expect(malformed.adoptShare(into: session))
+        #expect(session.note?.sharedNeedsReconciliation == true)
+        #expect(session.note?.sharedAt == numeric.sharedAt)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let encoded = try #require(JSONSerialization.jsonObject(with: encoder.encode(numeric)) as? [String: Any])
+        #expect((encoded["sharedAt"] as? Double)?.rounded() == 1_796_346_123_123)
     }
 
     @Test func sentFlagAndLedgerCrossTheRelayAndAreNeverUndone() throws {

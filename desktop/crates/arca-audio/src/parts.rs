@@ -5,6 +5,7 @@ use crate::{
     source::PcmPacket,
 };
 use cap_std::fs::{Dir, File};
+use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,6 +20,77 @@ const SESSIONS: &str = "sessions";
 const MANIFEST: &str = "session.json";
 const MANIFEST_VERSION: u32 = 1;
 const DAMAGED_ATTEMPTS: usize = 32;
+const CAPTURE_TIME: &str = "capture-time.json";
+const CAPTURE_TIME_PENDING: &str = ".capture-time.pending";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingWindow {
+    pub started_at_ms: i64,
+    pub ended_at_ms: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CaptureTime {
+    start: i64,
+    frozen_end: Option<i64>,
+    frozen: bool,
+}
+
+impl SessionDir {
+    /// Call immediately after the capture sources start, before polling.
+    pub fn mark_capture_started(&self, start: i64) -> io::Result<()> {
+        self.write_capture_time(CaptureTime {
+            start,
+            frozen_end: None,
+            frozen: false,
+        })
+    }
+
+    /// Track files are append-only during capture. An empty part after resume
+    /// contributes no end time, and a paused part's PCM mtime stays unchanged.
+    /// Freeze before orphan repair, which can otherwise change track mtimes.
+    pub fn recording_window(&self, freeze: bool) -> io::Result<Option<RecordingWindow>> {
+        let Some(file) = session_fs::open_file(&self.root, CAPTURE_TIME, false)? else {
+            return Ok(None);
+        };
+        let mut timing: CaptureTime = serde_json::from_reader(file.take(1024))?;
+        let end = if timing.frozen {
+            timing.frozen_end
+        } else {
+            PartStore(self.try_clone()?).last_pcm_write()?
+        };
+        if freeze && !timing.frozen {
+            timing.frozen_end = end;
+            timing.frozen = true;
+            let start = timing.start;
+            self.write_capture_time(timing)?;
+            return Ok(window(start, end));
+        }
+        Ok(window(timing.start, end))
+    }
+
+    fn write_capture_time(&self, timing: CaptureTime) -> io::Result<()> {
+        if session_fs::open_file(&self.root, CAPTURE_TIME_PENDING, false)?.is_some() {
+            self.root.remove_file(CAPTURE_TIME_PENDING)?;
+        }
+        let mut file = session_fs::create_file(&self.root, CAPTURE_TIME_PENDING)?;
+        serde_json::to_writer(&mut file, &timing)?;
+        file.sync_all()?;
+        drop(file);
+        self.root
+            .rename(CAPTURE_TIME_PENDING, &self.root, CAPTURE_TIME)?;
+        session_fs::sync_dir(&self.root)
+    }
+}
+
+fn window(start: i64, end: Option<i64>) -> Option<RecordingWindow> {
+    end.filter(|&end| start > 0 && end > start)
+        .map(|end| RecordingWindow {
+            started_at_ms: start,
+            ended_at_ms: end,
+        })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Channel {
@@ -428,7 +500,10 @@ impl OwnerSessions {
                         return Err(invalid());
                     }
                 }
-            } else if (matches!(name, MANIFEST | FINISHED | PENDING) || is_recorded_track(name))
+            } else if (matches!(
+                name,
+                MANIFEST | FINISHED | PENDING | CAPTURE_TIME | CAPTURE_TIME_PENDING
+            ) || is_recorded_track(name))
                 && session_fs::open_file(&dir, name, false)?.is_some()
             {
                 continue;
@@ -548,7 +623,11 @@ fn empty_artifacts(dir: &Dir) -> Option<(Vec<String>, Vec<String>)> {
                 files.push(format!("{name}/{sub_name}"));
             }
             parts.push(name);
-        } else if name == MANIFEST {
+        } else if matches!(
+            name.as_str(),
+            MANIFEST | CAPTURE_TIME | CAPTURE_TIME_PENDING
+        ) {
+            session_fs::open_file(dir, &name, false).ok()??;
             files.push(name);
         } else if is_track_name(&name) {
             if !empty_track(dir, &name) {
@@ -642,6 +721,40 @@ impl PartStore {
         }
         parts.sort_unstable_by_key(|(index, _)| *index);
         Ok(parts)
+    }
+
+    fn last_pcm_write(&self) -> io::Result<Option<i64>> {
+        let root = &self.0.root;
+        let mut last = None;
+        for (index, name) in self.parts()? {
+            let handle;
+            let part = if index == 0 {
+                root
+            } else {
+                handle = session_fs::open_dir(root, &name)?;
+                &handle
+            };
+            for channel in [Channel::Microphone, Channel::SystemAudio] {
+                let Some(file) = session_fs::open_file(part, channel.filename(), false)? else {
+                    continue;
+                };
+                match caf::frames(&file, false) {
+                    Ok(0) => continue,
+                    Ok(_) => {}
+                    // A damaged part may have contained later audio. Do not
+                    // use an earlier part as a trusted end in that case.
+                    Err(_) => return Ok(None),
+                }
+                let ms = file
+                    .metadata()?
+                    .modified()?
+                    .duration_since(cap_std::time::SystemClock::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
+                last = last.max(ms);
+            }
+        }
+        Ok(last)
     }
 
     pub(crate) fn new_part(&self, with_system_audio: bool) -> io::Result<Part> {
@@ -851,6 +964,27 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn damaged_later_part_never_turns_an_earlier_end_into_a_trusted_window() {
+        let parent = tempdir().unwrap();
+        let directory = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        directory.mark_capture_started(1).unwrap();
+        let store = PartStore::create(&directory).unwrap();
+        let mut first = store.new_part(false).unwrap();
+        first.write(Channel::Microphone, packet(160)).unwrap();
+        first.close().unwrap();
+        assert!(directory.recording_window(false).unwrap().is_some());
+        let second = store.new_part(false).unwrap();
+        second.close().unwrap();
+        let damaged = directory.path().join("part-1/microphone.caf");
+        fs::write(&damaged, b"damaged").unwrap();
+        assert_eq!(directory.recording_window(true).unwrap(), None);
+        // A later recovery may quarantine the damaged track. Its absence does
+        // not make the earlier track trustworthy for calendar matching.
+        fs::remove_file(damaged).unwrap();
+        assert_eq!(directory.recording_window(false).unwrap(), None);
+    }
 
     #[test]
     fn completion_requires_every_sync_before_and_after_marker_rename() {

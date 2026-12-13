@@ -12,11 +12,14 @@ use std::{
 use uuid::Uuid;
 
 mod actions;
+mod auto_yes;
 mod capture;
 mod corrections;
+mod device;
 mod diagram;
 mod draft;
 mod gateway;
+mod gmail;
 mod inference;
 mod live;
 mod notes;
@@ -25,6 +28,7 @@ use participants::Participant;
 mod promises;
 mod recording_tools;
 mod retention;
+mod scribe;
 mod share;
 mod snapshots;
 mod speakers;
@@ -68,6 +72,10 @@ struct Choice {
     timezone: String,
     #[serde(default)]
     date: String,
+    #[serde(default, skip_serializing)]
+    transcription: scribe::Mode,
+    #[serde(default, skip_serializing, rename = "scribeScope")]
+    scribe_scope: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +127,8 @@ struct Meeting {
     relay: Option<sync::Replica>,
     id: Uuid,
     created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording_window: Option<arca_audio::RecordingWindow>,
     phase: Phase,
     choice: Choice,
     segments: Vec<Segment>,
@@ -129,6 +139,8 @@ struct Meeting {
     thread: Option<String>,
     notes: Option<Notes>,
     transcription_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription: Option<scribe::Processing>,
     notes_ms: u64,
     duration_ms: u64,
     error: Option<String>,
@@ -145,16 +157,23 @@ struct Meetings {
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
     capture: Mutex<Option<capture::Active>>,
+    scribe_binding: std::sync::Mutex<()>,
+    #[cfg(test)]
+    scribe_test_key: std::sync::Mutex<Option<String>>,
+    devices: Mutex<device::Pending>,
     /// Live-capture projections the status endpoint reads without touching
     /// audio, plus the test hook for its recognizer (meetings/live.rs).
     live: live::Shared,
     share: share::Share,
+    gmail: gmail::StateData,
     /// Meetings whose diagram is being drawn right now.
     drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     /// Tests replace the subscription call with a fixture reply.
     model_call: std::sync::OnceLock<ModelCall>,
     /// Tests replace the capture sources with fixtures.
     capture_recorder: std::sync::OnceLock<capture::RecorderFactory>,
+    #[cfg(test)]
+    meeting_events: std::sync::Mutex<Vec<String>>,
     /// The optional access token of the configured AI Gateway, keyed by owner.
     gateway_tokens: Arc<dyn gateway::TokenStore>,
     #[cfg(test)]
@@ -185,12 +204,12 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 struct IndexedMeeting {
-    replica: Option<Value>,
+    replica: Option<sync::Index>,
     row: Value,
     text: String,
 }
 impl IndexedMeeting {
-    fn new(m: &Meeting) -> Self {
+    fn new(s: &Meetings, m: &Meeting) -> Self {
         let row = meeting_row(m);
         let mut text = String::new();
         if let Some(notes) = &m.notes {
@@ -215,7 +234,7 @@ impl IndexedMeeting {
         Self {
             row,
             text: text.to_lowercase(),
-            replica: sync::manifest(m),
+            replica: sync::index(s, m),
         }
     }
 }
@@ -268,7 +287,14 @@ impl Meetings {
             .write()
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
-        rows.insert((m.created_at, m.id), IndexedMeeting::new(m));
+        rows.insert((m.created_at, m.id), IndexedMeeting::new(self, m));
+        Ok(())
+    }
+    fn refresh_index(&self, m: &Meeting) -> Result<()> {
+        self.recent
+            .write()
+            .map_err(|_| Failure("could not index local meetings"))?
+            .insert((m.created_at, m.id), IndexedMeeting::new(self, m));
         Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
@@ -287,7 +313,7 @@ impl Meetings {
             .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
             .collect())
     }
-    fn queue(self: &Arc<Self>, id: Uuid) {
+    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>) {
         let app = self.clone();
         tokio::spawn(async move {
             let _guard = app.worker.lock().await;
@@ -298,22 +324,35 @@ impl Meetings {
             ) {
                 return;
             }
-            run_job(&app, &mut meeting, NotesRun::Automatic).await;
+            let approval = scribe::take(&app, id, meeting.phase, once);
+            let run = match approval {
+                scribe::Approval::Local => NotesRun::Automatic,
+                approval => NotesRun::AutomaticWithScribe(approval),
+            };
+            run_job(&app, &mut meeting, run).await;
             diagram::ensure(&app, &meeting, false);
-            // Tell the shell so it can raise a native alert while Arca is in
-            // the background. Only the transition itself speaks; a meeting
-            // that was already finished or failed before startup is silent.
-            if let Some(line) = meeting_signal(&meeting) {
-                println!("{line}");
-            }
         });
     }
-    fn enqueue(self: &Arc<Self>, id: Uuid, choice: Choice) -> Result<()> {
+    fn report(&self, id: Uuid, outcome: &str) {
+        let line = meeting_signal(id, Uuid::new_v4(), outcome);
+        #[cfg(test)]
+        self.meeting_events.lock().unwrap().push(line.clone());
+        println!("{line}");
+    }
+    fn enqueue(
+        self: &Arc<Self>,
+        id: Uuid,
+        choice: Choice,
+        created_at: i64,
+        recording_window: Option<arca_audio::RecordingWindow>,
+        approval: scribe::Approval,
+    ) -> Result<()> {
         self.save(&Meeting {
             relay: None,
             participants: None,
             id,
-            created_at: now(),
+            created_at,
+            recording_window,
             phase: Phase::Queued,
             choice,
             segments: vec![],
@@ -322,11 +361,13 @@ impl Meetings {
             thread: None,
             notes: None,
             transcription_ms: 0,
+            transcription: None,
             notes_ms: 0,
             duration_ms: 0,
             error: None,
         })?;
-        self.queue(id);
+        let once = scribe::queue(self, id, approval)?;
+        self.queue(id, once);
         Ok(())
     }
     fn brain(&self) -> &arca_brain::BrainStore {
@@ -356,7 +397,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
-    let share = share::Share::for_owner(&chat.owner);
+    let share = share::Share::for_owner(&chat.owner, &chat.state);
     let app = Arc::new(Meetings {
         chat,
         dir,
@@ -368,11 +409,18 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         capture: Mutex::new(None),
+        scribe_binding: Default::default(),
+        #[cfg(test)]
+        scribe_test_key: Default::default(),
+        devices: Default::default(),
         live: Default::default(),
         share,
+        gmail: Default::default(),
         drawing: Default::default(),
         model_call: Default::default(),
         capture_recorder: Default::default(),
+        #[cfg(test)]
+        meeting_events: Default::default(),
         gateway_tokens: gateway::token_store(),
         #[cfg(test)]
         gateway_call: Default::default(),
@@ -392,7 +440,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 app.recent
                     .write()
                     .map_err(|_| Error::Config("could not index local meetings".into()))?
-                    .insert((m.created_at, m.id), IndexedMeeting::new(&m));
+                    .insert((m.created_at, m.id), IndexedMeeting::new(&app, &m));
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error = Some(if m.thread.is_some() {
@@ -407,7 +455,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                         m.phase,
                         Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
                     ) {
-                        app.queue(id);
+                        app.queue(id, None);
                     }
                 }
             } else {
@@ -421,14 +469,39 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
     retention::autorun(&app);
+    gmail::autorun(&app);
+    let gmail = gmail::router(app.clone());
     Ok(Router::new()
         .route("/v3/talk/prepare", post(inference::prepare))
         .route(
             "/v3/talk/transcribe",
             post(inference::talk).layer(DefaultBodyLimit::max(520_000)),
         )
+        .route(
+            "/v3/meetings/auto-yes",
+            get(auto_yes::settings).post(auto_yes::update),
+        )
+        .route("/v3/meetings/auto-yes/choices", get(auto_yes::choices))
+        .route(
+            "/v3/meetings/{id}/exclude",
+            get(auto_yes::exclusion).post(auto_yes::exclude),
+        )
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))
+        .route(
+            "/v3/meetings/devices",
+            get(device::get)
+                .post(device::update)
+                .layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/v3/meetings/devices/once",
+            post(device::once).layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/v3/meetings/devices/exchange",
+            post(device::exchange).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/v3/meetings/recent", get(recent))
         .route("/v3/meetings/library", get(library))
         .route(
@@ -506,7 +579,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/capture/snapshot",
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
-        .route("/v3/meetings/capture/{action}", post(capture::command))
+        .route("/v3/meetings/capture/{action}", post(capture::command_http))
         .route(
             "/v3/meetings/{id}/draft",
             get(draft::read)
@@ -521,7 +594,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/snapshots/delete",
             post(snapshots::remove),
         )
-        .with_state(app))
+        .with_state(app)
+        .merge(gmail))
 }
 async fn note_model(State(s): State<MeetingsApp>) -> Result<Json<Option<NoteModel>>> {
     Ok(Json(s.note_model()?))
@@ -532,6 +606,11 @@ async fn set_note_model(
     Json(model): Json<Option<NoteModel>>,
 ) -> Result<Json<Option<NoteModel>>> {
     require_local(phone)?;
+    let _gmail_selection = s
+        .gmail
+        .analysis_selection
+        .try_lock()
+        .map_err(|_| Failure("Gmail analysis is already running"))?;
     let _action = s
         .recording_action
         .try_lock()
@@ -588,11 +667,10 @@ fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()>
     }
     Ok(())
 }
-/// The saved preferences, plus whether meeting audio is sent to a cloud
-/// transcription service (read-only; the key itself is never returned).
+/// The saved notes preferences and available audio transcription choices.
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     let mut view = json!(s.prefs()?);
-    view["cloudTranscription"] = json!(inference::cloud_transcription());
+    view["scribe"] = scribe::settings(&s);
     Ok(Json(view))
 }
 /// A write merges into the saved settings, so a caller updating one switch
@@ -700,11 +778,15 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
     let speakers = speakers::detail(&s, &m).ok();
     let action_revision = actions::revision(&m)?;
+    let heads = promises::heads(&s, &m)?;
     let mut meeting = json!(m);
+    if m.notes.is_some() {
+        meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
+    }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":promises::heads(&s, &m)?});
+    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
         detail["noteModel"] = json!(model);
@@ -714,17 +796,24 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
 async fn import(
     State(s): State<MeetingsApp>,
     Query(choice): Query<Choice>,
+    phone: Option<Extension<super::idle::FromPhone>>,
     body: axum::body::Bytes,
 ) -> Result<Json<Uuid>> {
+    require_local(phone)?;
+    let transfer_admission = device::Admission::snapshot(&s);
     let duration = inference::wav_duration(&body)?;
     if duration == 0 {
         return Err(Failure("empty audio"));
     }
     let id = Uuid::new_v4();
+    let approval = scribe::admit(&s, id, &choice)?;
     let dir = s.folder(id);
     fs::create_dir(&dir)?;
+    if transfer_admission.persist(&s, id).is_err() {
+        eprintln!("Could not persist private transfer admission");
+    }
     fs::write(dir.join("import.wav"), body)?;
-    s.enqueue(id, choice)?;
+    s.enqueue(id, choice, now(), None, approval)?;
     Ok(Json(id))
 }
 #[derive(Deserialize)]
@@ -733,7 +822,7 @@ struct Retry {
     expected_revision: Option<String>,
     #[serde(default, deserialize_with = "supplied_note_model")]
     expected_note_model: Option<Option<NoteModel>>,
-    // Compatibility with the previous renderer. Retries keep the stored recording date.
+    // Compatibility with the previous renderer. Retries keep the stored recording timing.
     #[serde(rename = "date")]
     _date: Option<String>,
     #[serde(rename = "timezone")]
@@ -807,29 +896,17 @@ async fn retry(
     });
     Ok(Json(id))
 }
-/// The stdout line the shell turns into a native meeting alert. The text is
-/// the shell's own generic copy, so nothing here carries note content; the id
-/// key keeps a repeated transition in one session from alerting twice.
-fn meeting_signal(m: &Meeting) -> Option<String> {
-    let outcome = match m.phase {
-        Phase::Complete => "notes",
-        Phase::TranscriptReady => "transcript",
-        Phase::Failed => "failed",
-        _ => return None,
-    };
-    Some(format!(
+/// The shell supplies generic copy. Each attempt has its own dedupe key.
+fn meeting_signal(id: Uuid, attempt: Uuid, outcome: &str) -> String {
+    format!(
         "chat-event {}",
-        json!({
-            "kind": "meeting",
-            "thread": m.id,
-            "id": format!("{}:{outcome}", m.id),
-            "outcome": outcome,
-        })
-    ))
+        json!({"kind": "meeting", "thread": id, "id": attempt, "outcome": outcome})
+    )
 }
 
 enum NotesRun {
     Automatic,
+    AutomaticWithScribe(scribe::Approval),
     Retry {
         model: Option<NoteModel>,
         confirmed: bool,
@@ -844,12 +921,22 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
             eprintln!("Could not persist meeting failure");
         }
     }
+    match m.phase {
+        Phase::Complete => s.report(m.id, "notes"),
+        Phase::TranscriptReady => s.report(m.id, "transcript"),
+        Phase::Failed => s.report(m.id, "failed"),
+        _ => {}
+    }
 }
 
 async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Result<()> {
     let saved_transcript = !m.segments.is_empty();
     if !saved_transcript {
-        inference::transcribe(s, m).await?;
+        let approval = match &run {
+            NotesRun::AutomaticWithScribe(approval) => approval,
+            _ => &scribe::Approval::Local,
+        };
+        inference::transcribe(s, m, approval).await?;
     }
     if m.notes.is_none() {
         let manual_notes = saved_transcript
@@ -870,7 +957,7 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
             return s.save(m);
         }
         let model = match run {
-            NotesRun::Automatic => s.note_model()?,
+            NotesRun::Automatic | NotesRun::AutomaticWithScribe(_) => s.note_model()?,
             NotesRun::Retry { model, .. } => model,
         };
         if !manual_notes && model.as_ref().is_some_and(|m| m.allow_metered) {
@@ -941,11 +1028,16 @@ mod tests {
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
             capture: Mutex::new(None),
+            scribe_binding: Default::default(),
+            scribe_test_key: Default::default(),
+            devices: Default::default(),
             live: Default::default(),
             share,
+            gmail: Default::default(),
             drawing: Default::default(),
             model_call: Default::default(),
             capture_recorder: Default::default(),
+            meeting_events: Default::default(),
             gateway_tokens: Arc::new(gateway::MemoryTokens::default()),
             gateway_call: Default::default(),
         })
@@ -958,6 +1050,7 @@ mod tests {
             participants: None,
             id,
             created_at: now(),
+            recording_window: None,
             phase: Phase::Saving,
             choice: Choice::default(),
             segments: vec![Segment {
@@ -984,6 +1077,7 @@ mod tests {
                 }],
             }),
             transcription_ms: 10,
+            transcription: None,
             notes_ms: 30,
             duration_ms: 5000,
             error: None,
@@ -1009,7 +1103,10 @@ mod tests {
             m.phase = Phase::Complete;
             s.save(&m).unwrap();
         }
-        let call = |q| sync::exchange(State(s.clone()), Json(q));
+        let call = |mut q: Value| {
+            q["shareAuthorityV1"] = json!(true);
+            sync::exchange(State(s.clone()), Json(q))
+        };
         let page = call(json!({"op":"list"})).await.unwrap().0;
         assert_eq!(page["rows"].as_array().unwrap().len(), 64);
         let tail = call(json!({"op":"list","after":page["rows"][63]["id"]}))
@@ -1031,7 +1128,13 @@ mod tests {
         let mut wire: Value =
             serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
                 .unwrap();
-        assert!(wire["summaryMarkdown"].as_str().unwrap().contains("Cedar"));
+        assert_eq!(wire["topics"][0]["body"], "Cedar");
+        assert!(
+            !wire["summaryMarkdown"]
+                .as_str()
+                .unwrap()
+                .contains("## Projects")
+        );
         wire["roughMarkdown"] = "phone offline edit".repeat(9000).into();
         let data = serde_json::to_vec(&wire).unwrap();
         let transfer = Uuid::new_v4();
@@ -1046,17 +1149,12 @@ mod tests {
             .0;
         assert_eq!(stale["conflict"], true);
         let persisted = s.get(id).unwrap();
-        assert_eq!(sync::manifest(&persisted).unwrap()["rev"], last["rev"]);
+        assert_eq!(sync::manifest(&s, &persisted).unwrap()["rev"], last["rev"]);
         assert_eq!(
-            persisted
-                .notes
-                .unwrap()
-                .topics
-                .iter()
-                .filter(|t| t.title == "Notes")
-                .count(),
-            1
+            sync::wire(&persisted).unwrap()["roughMarkdown"],
+            wire["roughMarkdown"]
         );
+        assert_eq!(persisted.notes.unwrap().topics[0].title, "Projects");
         assert_eq!(s.ids().unwrap().len(), 65);
         assert_eq!(
             fs::read(s.folder(id).join("import.wav")).unwrap(),
@@ -1088,38 +1186,65 @@ mod tests {
         assert_eq!(rows[0].due_local_date.as_deref(), Some("2026-12-04"));
     }
 
-    #[test]
-    fn a_finished_or_failed_transition_speaks_and_in_progress_phases_stay_silent() {
+    #[tokio::test]
+    async fn processing_failure_and_each_retry_report_one_terminal_outcome() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let dir = tempdir().unwrap();
-        let mut m = fixture(&service(dir.path()));
-        m.phase = Phase::Complete;
-        let line = meeting_signal(&m).unwrap();
-        assert!(line.starts_with("chat-event "));
-        let signal: Value = serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
-        assert_eq!(signal["kind"], json!("meeting"));
-        assert_eq!(signal["thread"], json!(m.id.to_string()));
-        assert_eq!(signal["outcome"], json!("notes"));
-        assert_eq!(signal["id"], json!(format!("{}:notes", m.id)));
-        let outcome = |m: &Meeting| {
-            let line = meeting_signal(m).unwrap();
-            let signal: Value =
-                serde_json::from_str(line.trim_start_matches("chat-event ")).unwrap();
-            signal["outcome"].clone()
-        };
-        m.phase = Phase::TranscriptReady;
-        assert_eq!(outcome(&m), json!("transcript"));
-        m.phase = Phase::Failed;
-        assert_eq!(outcome(&m), json!("failed"));
-        for (name, silent) in [
-            ("queued", Phase::Queued),
-            ("downloading", Phase::Downloading),
-            ("transcribing", Phase::Transcribing),
-            ("writing", Phase::Writing),
-            ("saving", Phase::Saving),
-        ] {
-            m.phase = silent;
-            assert!(meeting_signal(&m).is_none(), "{name}");
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Queued;
+        s.save(&m).unwrap();
+        run_job(&s, &mut m, NotesRun::Automatic).await;
+        assert!(m.phase == Phase::Failed);
+        let paid = gateway_preference();
+        save_preference(&s, &paid);
+        let calls = AtomicUsize::new(0);
+        assert!(s.gateway_call.set(Box::new(move |_, _, _, _| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(Failure("synthetic failure"));
+            }
+            Ok(json!({"title":"Review","tldr":"Review is complete.","topics":[],"decisions":[],"promises":[]}).to_string())
+        })).is_ok());
+        for _ in 0..2 {
+            let saved = s.get(m.id).unwrap();
+            let _ = retry(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                retry_request(&saved, Some(paid.clone())),
+            )
+            .await
+            .unwrap();
+            drop(s.worker.lock().await);
         }
+        let events: Vec<Value> = s
+            .meeting_events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| serde_json::from_str(line.strip_prefix("chat-event ").unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["failed", "failed", "notes"]
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event["kind"] == "meeting" && event["thread"] == json!(m.id))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event["id"].as_str().unwrap())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            events.len()
+        );
     }
 
     #[tokio::test]

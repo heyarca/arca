@@ -154,9 +154,20 @@ pub(super) trait Connections: Send + Sync {
     ) -> std::result::Result<Value, ToolError> {
         Err(ToolError::not_sent("attachments are not supported"))
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item>;
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item>;
     /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
     async fn refresh(&self) {}
+    /// Read-only Gmail import never uses the cached sharing account or local credentials.
+    async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
+        Err(super::gmail::Issue::Disconnected)
+    }
+    async fn gmail_read(
+        &self,
+        _account: &str,
+        _read: super::gmail::Read,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        Err(super::gmail::Issue::Disconnected)
+    }
     /// The page that connects `toolkit` for this account, when the server can do that. An Err
     /// means "not here": the UI sends the user to Settings.
     async fn connect(&self, _toolkit: &str) -> std::result::Result<String, ToolError> {
@@ -239,19 +250,26 @@ impl Share {
     }
     /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
     /// Composio links the Swift app keeps in ~/.arca/connections.json.
-    pub(super) fn for_owner(owner: &str) -> Self {
+    pub(super) fn for_owner(owner: &str, state: &FsPath) -> Self {
         if owner == "local" {
             return Self::composio();
         }
         Self::new(Arc::new(Cloud::new(
             ARCA_CLOUD,
             owner,
+            state
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default(),
             Box::new(arca_relay_link::device_credential),
         )))
     }
     /// The tools, bound to this daemon's owner and profile.
     fn tools(&self, s: &Meetings) -> &dyn Connections {
         self.tools.bind(&s.chat.owner, &s.chat.state);
+        &*self.tools
+    }
+    pub(super) fn gmail_tools(&self) -> &dyn Connections {
         &*self.tools
     }
     /// The tools with what is connected read again (rate-limited by the tools themselves).
@@ -386,8 +404,8 @@ impl Connections for Composio {
     }
     /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
     /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        calendar_via(self).await
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+        calendar_via(self, start, end).await
     }
 }
 
@@ -464,11 +482,14 @@ async fn put_presigned(
 }
 /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
 /// account isn't added to macOS Calendar), the connected Google Calendar.
-async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
-    let local =
-        tokio::task::spawn_blocking(|| arca_connectors::Calendar.for_meeting().unwrap_or_default())
-            .await
-            .unwrap_or_default();
+async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+    let local = tokio::task::spawn_blocking(move || {
+        arca_connectors::Calendar
+            .for_meeting(start, end)
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
     if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
         return local;
     }
@@ -480,8 +501,8 @@ async fn calendar_via(c: &dyn Connections) -> Vec<arca_connectors::Item> {
                     .ok()
             })
     };
-    let now = now();
-    let (Some(from), Some(to)) = (rfc(now - 7 * 86_400_000), rfc(now + 86_400_000)) else {
+    // The Google API ignores milliseconds. Round the upper bound outwards.
+    let (Some(from), Some(to)) = (rfc(start), rfc(end.saturating_add(999))) else {
         return local;
     };
     let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
@@ -502,6 +523,8 @@ struct Cloud {
     /// The account this daemon was started for; the server refuses calls once the device is
     /// linked to a different account.
     owner: String,
+    // SHA-256 of [organizationId,userId], as derived by Electron in bundledChat.ts.
+    profile: String,
     /// The device sign-in the shell keeps fresh in the daemon; None while signed out.
     token: Box<dyn Fn() -> Option<String> + Send + Sync>,
     http: reqwest::Client,
@@ -511,10 +534,16 @@ struct Cloud {
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
-    fn new(base: &str, owner: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
+    fn new(
+        base: &str,
+        owner: &str,
+        profile: &str,
+        token: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> Self {
         Self {
             base: base.into(),
             owner: owner.into(),
+            profile: profile.into(),
             token,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(60))
@@ -533,6 +562,46 @@ impl Cloud {
         Ok(request
             .header("x-arca-device", token)
             .header("x-arca-expected-owner", &self.owner))
+    }
+    async fn gmail_json(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        use super::gmail::Issue;
+        if self.profile.len() != 64 || !self.profile.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Issue::ScopeChanged);
+        }
+        let mut response = self
+            .authorized(request)
+            .map_err(|_| Issue::Disconnected)?
+            .header("x-arca-expected-profile", &self.profile)
+            .send()
+            .await
+            .map_err(|_| Issue::Unavailable)?;
+        match response.status().as_u16() {
+            200 => {}
+            401 | 404 => return Err(Issue::Disconnected),
+            403 => return Err(Issue::ReadDenied),
+            _ => return Err(Issue::Unavailable),
+        }
+        // Older proxies cannot verify the organization. Do not consume their payloads.
+        if response
+            .headers()
+            .get("x-arca-profile")
+            .and_then(|h| h.to_str().ok())
+            != Some(self.profile.as_str())
+        {
+            return Err(Issue::ScopeChanged);
+        }
+        // Bound untrusted provider responses before parsing. Never log the response.
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Issue::Unavailable)? {
+            if body.len() + chunk.len() > 256 * 1024 {
+                return Err(Issue::Unavailable);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| Issue::Unavailable)
     }
     async fn json(
         &self,
@@ -558,6 +627,28 @@ impl Connections for Cloud {
             .ok()
             .and_then(|a| a.as_ref().map(|(_, m)| m.contains_key(toolkit)))
             .unwrap_or(false)
+    }
+    async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
+        self.gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
+            .await
+    }
+    async fn gmail_read(
+        &self,
+        account: &str,
+        read: super::gmail::Read,
+    ) -> std::result::Result<Value, super::gmail::Issue> {
+        let (slug, arguments) = read.request();
+        let data = self
+            .gmail_json(
+                self.http
+                    .post(format!("{}/tools/execute/{slug}", self.base))
+                    .json(&json!({"connected_account_id":account,"arguments":arguments})),
+            )
+            .await?;
+        if data["successful"] != true || !data["data"].is_object() {
+            return Err(super::gmail::Issue::ReadDenied);
+        }
+        Ok(data["data"].clone())
     }
     async fn refresh(&self) {
         let fresh = self
@@ -642,8 +733,8 @@ impl Connections for Cloud {
         // S3, not Arca: a plain client, so the device credential stays with Arca's server.
         put_presigned(&reqwest::Client::new(), response, file).await
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
-        calendar_via(self).await
+    async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
+        calendar_via(self, start, end).await
     }
     async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
         let failed = |m: &str| ToolError::not_sent(m.to_owned());
@@ -760,20 +851,16 @@ fn normalized(recipients: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// Calendar attendees for a recording. Recordings are stamped when they stop,
-/// so the meeting ran [end - duration, end]. Returns the emails to pre-select,
-/// which is non-empty only when exactly one event overlaps and it starts and
-/// ends within TOLERANCE of the recording. Otherwise the most-overlapping event
-/// comes back as an unselected suggestion: (title, emails).
+/// Exactly one overlapping event with a close end and a plausible start can
+/// be matched. Otherwise the largest overlap is only a suggestion.
 fn matching_events(
     items: &[arca_connectors::Item],
+    start: i64,
     end: i64,
-    duration: i64,
 ) -> (
     Option<&arca_connectors::Item>,
     Option<&arca_connectors::Item>,
 ) {
-    let start = end - duration.max(60_000);
     let overlapping: Vec<_> = items
         .iter()
         .filter_map(|item| {
@@ -802,8 +889,8 @@ fn matching_events(
 /// necessarily that account's, so even a matching event is only a suggestion the user must tick.
 fn attendees(
     items: &[arca_connectors::Item],
+    start: i64,
     end: i64,
-    duration: i64,
     preselect: bool,
 ) -> (Vec<String>, Option<(String, Vec<String>)>) {
     let emails = |item: &arca_connectors::Item| -> Vec<String> {
@@ -815,7 +902,7 @@ fn attendees(
                 .map(str::to_owned),
         )
     };
-    let (matched, suggestion) = matching_events(items, end, duration);
+    let (matched, suggestion) = matching_events(items, start, end);
     let (matched, suggestion) = if preselect {
         (matched, suggestion)
     } else {
@@ -832,9 +919,11 @@ fn attendees(
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
 /// invited, so the notes can name people instead of "an advisor". Only the event the share card
 /// would pre-select, so a nearby meeting never lends its names.
-pub(super) async fn invited(s: &Meetings, end: i64, duration: i64) -> Option<Value> {
-    let items = s.share.fresh(s).await.calendar().await;
-    let (matched, _) = matching_events(&items, end, duration);
+pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
+    let window = m.recording_window?;
+    let (start, end) = (window.started_at_ms, window.ended_at_ms);
+    let items = s.share.fresh(s).await.calendar(start, end).await;
+    let (matched, _) = matching_events(&items, start, end);
     let event = matched?;
     Some(
         json!({"title": event.body, "invited": event.participants, "recorder":event.reference.get("recorder")}),
@@ -1072,13 +1161,213 @@ pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
 }
 
 /// The relay claim, when another device made it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TargetKind {
+    Gmail,
+    Slack,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TargetState {
+    Pending,
+    Failed,
+    Unknown,
+    Sent,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct WireTarget {
+    kind: TargetKind,
+    address: String,
+    state: TargetState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct WireLedger {
+    pub(super) key: String,
+    targets: Vec<WireTarget>,
+}
+
+impl WireLedger {
+    pub(super) fn read(value: &Value) -> Option<Self> {
+        let ledger: Self = serde_json::from_str(value.as_str()?).ok()?;
+        (!ledger.key.trim().is_empty()
+            && !ledger.targets.is_empty()
+            && ledger
+                .targets
+                .iter()
+                .all(|target| !target.address.trim().is_empty()))
+        .then_some(ledger)
+    }
+
+    pub(super) fn merge(&mut self, incoming: &Self) {
+        for target in &incoming.targets {
+            if let Some(saved) = self.targets.iter_mut().find(|saved| {
+                target.kind == saved.kind && target.address.eq_ignore_ascii_case(&saved.address)
+            }) {
+                if target.state > saved.state {
+                    *saved = target.clone();
+                } else if target.state == saved.state && saved.receipt.is_none() {
+                    saved.receipt.clone_from(&target.receipt);
+                }
+            } else {
+                self.targets.push(target.clone());
+            }
+        }
+    }
+
+    pub(super) fn write(&self, wire: &mut Value) {
+        wire["sharedReceipts"] = json!(serde_json::to_string(self).expect("serializable receipts"));
+        let emails = self
+            .targets
+            .iter()
+            .filter(|target| target.kind == TargetKind::Gmail && target.state == TargetState::Sent)
+            .map(|target| target.address.as_str())
+            .collect::<Vec<_>>();
+        let slack = self
+            .targets
+            .iter()
+            .find(|target| target.kind == TargetKind::Slack && target.state == TargetState::Sent)
+            .map(|target| target.address.as_str());
+        if !emails.is_empty() {
+            wire["sharedTo"] = json!(emails.join(", "));
+        }
+        if let Some(channel) = slack {
+            wire["sharedSlackChannel"] = json!(channel);
+        }
+    }
+}
+
+fn local_claim_key(id: Uuid, at: i64) -> String {
+    format!("desktop:{id}:{at}")
+}
+
+fn claimed_at(shared: &Shared) -> Option<i64> {
+    sync::share_timestamp(&json!(shared.claimed_at))
+}
+
+pub(super) fn project(s: &Meetings, id: Uuid, wire: &mut Value) {
+    let shared = match load(s, id) {
+        Ok(Some(shared)) => shared,
+        Ok(None) => return,
+        Err(_) => {
+            wire["sharedNeedsReconciliation"] = json!(true);
+            if sync::share_timestamp(&wire["sharedAt"]).is_none() {
+                wire["sharedAt"] = json!(0);
+            }
+            return;
+        }
+    };
+    let Some(at) = claimed_at(&shared) else {
+        if shared.claimed_at.is_some()
+            || shared
+                .emails
+                .iter()
+                .chain(shared.slack.as_ref())
+                .any(|d| d.started_at.is_some() || d.delivered())
+        {
+            wire["sharedNeedsReconciliation"] = json!(true);
+            if sync::share_timestamp(&wire["sharedAt"]).is_none() {
+                wire["sharedAt"] = json!(0);
+            }
+        }
+        return;
+    };
+    let target = |kind, d: &Delivery| WireTarget {
+        kind,
+        address: d.to.clone(),
+        state: if d.delivered() {
+            TargetState::Sent
+        } else if d.unknown() {
+            TargetState::Unknown
+        } else if d.error.is_some() {
+            TargetState::Failed
+        } else {
+            TargetState::Pending
+        },
+        receipt: d.receipt.clone(),
+    };
+    let ledger = WireLedger {
+        key: local_claim_key(id, at),
+        targets: shared
+            .emails
+            .iter()
+            .map(|d| target(TargetKind::Gmail, d))
+            .chain(shared.slack.as_ref().map(|d| target(TargetKind::Slack, d)))
+            .collect(),
+    };
+    let previous = wire.clone();
+    wire["sharedAt"] = json!(at);
+    ledger.write(wire);
+    sync::merge_share_fields(wire, &previous);
+}
+
+async fn save_share(s: &Meetings, id: Uuid, shared: &Shared) -> Result<()> {
+    let _worker = s.worker.lock().await;
+    let m = s.get(id)?;
+    write(&s.folder(id).join("share.json"), shared)?;
+    s.recent
+        .write()
+        .map_err(|_| Failure("could not index local meetings"))?
+        .insert((m.created_at, m.id), IndexedMeeting::new(s, &m));
+    Ok(())
+}
+
 fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
-    let remote = sync::shared_at(m)?;
-    if shared.and_then(|sh| sh.claimed_at.as_deref()) == Some(remote) {
+    let remote = sync::wire(m).filter(|wire| sync::share_claim(wire))?;
+    let ledger = WireLedger::read(&remote["sharedReceipts"]);
+    let at = sync::share_timestamp(&remote["sharedAt"]);
+    if let Some(shared) = shared
+        && let Some(local) = claimed_at(shared)
+        && at == Some(local)
+        && remote["sharedNeedsReconciliation"] != true
+        && (ledger
+            .as_ref()
+            .is_some_and(|l| l.key == local_claim_key(m.id, local))
+            || (ledger.is_none() && remote["sharedAt"].as_str() == shared.claimed_at.as_deref()))
+    {
         return None;
     }
+    let status = if at.is_none() || remote["sharedNeedsReconciliation"] == true {
+        "uncertain"
+    } else if let Some(ledger) = &ledger {
+        if ledger
+            .targets
+            .iter()
+            .all(|target| target.state == TargetState::Sent)
+        {
+            "complete"
+        } else if ledger
+            .targets
+            .iter()
+            .any(|target| target.state == TargetState::Sent)
+        {
+            "partial"
+        } else if ledger
+            .targets
+            .iter()
+            .any(|target| target.state == TargetState::Unknown)
+        {
+            "uncertain"
+        } else if ledger
+            .targets
+            .iter()
+            .all(|target| target.state == TargetState::Failed)
+        {
+            "failed"
+        } else {
+            "claimed"
+        }
+    } else {
+        "uncertain"
+    };
     Some(
-        json!({"sharedAt": remote, "sharedTo": sync::wire(m).and_then(|w| w["sharedTo"].as_str())}),
+        json!({"status":status,"sharedAt": at,"sharedTo":remote["sharedTo"],
+        "sharedSlackChannel":remote["sharedSlackChannel"],"targets":ledger.map(|l| l.targets)}),
     )
 }
 
@@ -1097,6 +1386,21 @@ pub(super) async fn state(
             }
         }
     }
+    if let Some(elsewhere) = foreign_claim(&m, shared.as_ref()).or_else(|| {
+        if !sync::locally_authored_for_sharing(&s, &m) {
+            Some(json!({"status":"remote"}))
+        } else {
+            m.relay
+                .as_ref()
+                .filter(|r| r.local_author.is_none())
+                .map(|_| json!({"status":"upgrade"}))
+        }
+    }) {
+        return Ok(Json(
+            json!({"elsewhere":elsewhere,"recipients":[],"autoSend":false,
+            "gmail":false,"slack":false,"canConnect":false}),
+        ));
+    }
     let tools = s.share.fresh(&s).await;
     let gmail = tools.connected("GMAIL");
     let slack = tools.connected("SLACK");
@@ -1111,13 +1415,23 @@ pub(super) async fn state(
         let me = s.share.owner(&s).await;
         recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
-            let items = tools.calendar().await;
+            let (start, end) = m.recording_window.map_or_else(
+                || {
+                    (
+                        m.created_at
+                            .saturating_sub(m.duration_ms.clamp(60_000, i64::MAX as u64) as i64),
+                        m.created_at,
+                    )
+                },
+                |window| (window.started_at_ms, window.ended_at_ms),
+            );
+            let items = tools.calendar(start, end).await;
+            // A legacy timestamp or another profile's calendar can only suggest.
             let (matched, suggested) = attendees(
                 &items,
-                m.created_at,
-                m.duration_ms as i64,
-                // Only the signed-out Mac user's own calendar is trusted to pick people.
-                s.chat.owner == "local",
+                start,
+                end,
+                m.recording_window.is_some() && s.chat.owner == "local",
             );
             recipients.extend(matched);
             suggestion = suggested.and_then(|(title, emails)| {
@@ -1130,7 +1444,6 @@ pub(super) async fn state(
         }
     }
     Ok(Json(json!({
-        "elsewhere": foreign_claim(&m, shared.as_ref()),
         "shared": shared,
         "recipients": normalized(recipients),
         "suggestion": suggestion,
@@ -1203,10 +1516,30 @@ pub(super) async fn approve(
     }
     let attachment = a.attachment.as_ref().map(Attachment::pdf).transpose()?;
     let _sending = s.share.lock.lock().await;
+    // A meeting may have changed while this request waited. Incoming relay commits
+    // use the same lock, so an old view cannot authorize an external request.
+    let m = s.get(id)?;
+    if m.phase != Phase::Complete || m.notes.is_none() {
+        return Err(Failure("meeting notes are not ready"));
+    }
     let mut shared = load(&s, id)?.unwrap_or_default();
-    // Another device already claimed this meeting: never send from here too.
     if foreign_claim(&m, Some(&shared)).is_some() {
-        return Err(Failure("already shared from another device"));
+        return Err(Failure(
+            "meeting sharing needs reconciliation on the source device",
+        ));
+    }
+    if m.relay.as_ref().is_some_and(|r| r.local_author.is_none()) {
+        return Err(Failure(
+            "reconnect an updated iPhone before sharing this meeting",
+        ));
+    }
+    if !sync::locally_authored_for_sharing(&s, &m) {
+        return Err(Failure(
+            "approve and send on the device that created this meeting",
+        ));
+    }
+    if shared.claimed_at.is_some() && claimed_at(&shared).is_none() {
+        return Err(Failure("meeting sharing needs reconciliation"));
     }
     // Under the lock nothing is in flight: a claim without a result was cut off.
     for d in shared.emails.iter_mut().chain(shared.slack.as_mut()) {
@@ -1248,28 +1581,27 @@ pub(super) async fn approve(
             Some(d) if d.delivered() => {}
             // An unknown Slack post is kept on record, never replaced by another channel.
             Some(d) if d.unknown() && !(a.resend_unknown && d.to == channel) => {}
+            Some(d) if d.to == channel => queue.push(None),
             _ => {
                 shared.slack = Some(Delivery::new(channel));
                 queue.push(None);
             }
         }
     }
-    let path = s.folder(id).join("share.json");
-    write(&path, &shared)?;
+    save_share(&s, id, &shared).await?;
     if !a.send || queue.is_empty() {
         return Ok(Json(json!(shared)));
     }
-    // Claim the relay record while holding the same lock as share.json. This
-    // closes the Mac/iPhone race before the first external request starts.
+    // Save the claim before any external request. The library projects this ledger even
+    // when the meeting has never been edited by a phone.
     let claimed_at = match shared.claimed_at.clone() {
         Some(claim) => claim,
         None => jiff::Timestamp::from_millisecond(now())
             .map_err(|_| Failure("could not timestamp meeting share"))?
             .to_string(),
     };
-    shared.claimed_at = Some(claimed_at.clone());
-    write(&path, &shared)?;
-    sync::record_share(&s, id, &claimed_at, None, None, None)?;
+    shared.claimed_at = Some(claimed_at);
+    save_share(&s, id, &shared).await?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
     // The PDF is uploaded once for every email in this click. If that fails the emails are not
@@ -1316,16 +1648,19 @@ pub(super) async fn approve(
                 .as_mut()
                 .ok_or(Failure("missing Slack delivery"))?,
         };
+        let already_uncertain = delivery.unknown();
         if refused {
-            delivery.started_at = None;
-            delivery.error = Some("This Slack destination is not allowed".into());
-            write(&path, &shared)?;
+            if !already_uncertain {
+                delivery.error = Some("This Slack destination is not allowed".into());
+            }
+            save_share(&s, id, &shared).await?;
             continue;
         }
         if let (Some(_), Some(message)) = (target, &upload_failed) {
-            delivery.started_at = None;
-            delivery.error = Some(message.clone());
-            write(&path, &shared)?;
+            if !already_uncertain {
+                delivery.error = Some(message.clone());
+            }
+            save_share(&s, id, &shared).await?;
             continue;
         }
         let kind = if target.is_some() { "gmail" } else { "slack" };
@@ -1334,7 +1669,7 @@ pub(super) async fn approve(
         delivery.started_at = Some(now());
         delivery.error = None;
         let to = delivery.to.clone();
-        write(&path, &shared)?;
+        save_share(&s, id, &shared).await?;
         let result = match target {
             Some(_) => {
                 let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
@@ -1371,43 +1706,11 @@ pub(super) async fn approve(
                 delivery.sent_at = Some(now());
                 delivery.receipt = receipt(&data);
             }
-            Err(e) if e.maybe_sent => delivery.error = Some(UNKNOWN.into()),
+            Err(e) if e.maybe_sent || already_uncertain => delivery.error = Some(UNKNOWN.into()),
             Err(e) => delivery.error = Some(e.message),
         }
-        write(&path, &shared)?;
+        save_share(&s, id, &shared).await?;
     }
-    let shared_to = shared
-        .emails
-        .iter()
-        .filter(|d| d.sent_at.is_some())
-        .map(|d| d.to.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let slack_channel = shared
-        .slack
-        .as_ref()
-        .filter(|d| d.sent_at.is_some())
-        .map(|d| d.to.as_str());
-    let receipts = shared
-        .emails
-        .iter()
-        .filter_map(|d| d.receipt.as_ref().map(|r| format!("gmail:{}={r}", d.to)))
-        .chain(
-            shared
-                .slack
-                .as_ref()
-                .and_then(|d| d.receipt.as_ref().map(|r| format!("slack:{}={r}", d.to))),
-        )
-        .collect::<Vec<_>>()
-        .join("; ");
-    sync::record_share(
-        &s,
-        id,
-        &claimed_at,
-        (!shared_to.is_empty()).then_some(shared_to.as_str()),
-        slack_channel,
-        (!receipts.is_empty()).then_some(receipts.as_str()),
-    )?;
     Ok(Json(json!(shared)))
 }
 
@@ -1423,7 +1726,7 @@ impl Connections for Offline {
     async fn tool(&self, _: &str, _: &str, _: Value) -> std::result::Result<Value, ToolError> {
         Err(ToolError::not_sent("offline"))
     }
-    async fn calendar(&self) -> Vec<arca_connectors::Item> {
+    async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
         vec![]
     }
 }
@@ -1503,7 +1806,7 @@ mod tests {
                 .push((toolkit.into(), slug.into(), file.bytes.len()));
             Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":"fixture/key"}))
         }
-        async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
             self.events
                 .iter()
                 .map(|e| arca_connectors::Item {
@@ -1634,6 +1937,10 @@ mod tests {
         m.phase = Phase::Complete;
         m.created_at = 3_500_000;
         m.duration_ms = 2_000_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: 1_500_000,
+            ended_at_ms: 3_500_000,
+        });
         s.save(&m).unwrap();
         let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
         assert_eq!(
@@ -1672,9 +1979,8 @@ mod tests {
 
     #[test]
     fn a_signed_in_account_never_preselects_calendar_attendees_only_suggests_them() {
-        let (end, duration) = (3_500_000, 2_000_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration, false);
+        let (picked, suggested) = attendees(&[close], 1_500_000, 3_500_000, false);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1684,15 +1990,14 @@ mod tests {
 
     #[test]
     fn attendees_are_preselected_only_for_one_close_matching_event() {
-        // Recording ran [1_500_000, 3_500_000].
-        let (end, duration) = (3_500_000, 2_000_000);
+        let (start, end) = (1_500_000, 3_500_000);
         let close = event(1_000_000, 4_000_000, &["guest@example.com"]);
-        let (picked, suggested) = attendees(&[close], end, duration, true);
+        let (picked, suggested) = attendees(&[close], start, end, true);
         assert_eq!(picked, vec!["guest@example.com"]);
         assert!(suggested.is_none());
         // One overlapping event, but it runs an hour past the recording.
         let long = event(1_500_000, 7_200_000, &["late@example.com"]);
-        let (picked, suggested) = attendees(&[long], end, duration, true);
+        let (picked, suggested) = attendees(&[long], start, end, true);
         assert!(picked.is_empty());
         assert_eq!(
             suggested,
@@ -1701,12 +2006,12 @@ mod tests {
         // Two overlapping events: suggest the larger overlap, select nobody.
         let a = event(1_000_000, 4_000_000, &["a@example.com"]);
         let b = event(3_000_000, 6_000_000, &["b@example.com"]);
-        let (picked, suggested) = attendees(&[b, a], end, duration, true);
+        let (picked, suggested) = attendees(&[b, a], start, end, true);
         assert!(picked.is_empty());
         assert_eq!(suggested.unwrap().1, vec!["a@example.com".to_owned()]);
         // Nothing overlapping: nothing at all.
         let far = event(10_000_000, 11_000_000, &["far@example.com"]);
-        assert_eq!(attendees(&[far], end, duration, true), (vec![], None));
+        assert_eq!(attendees(&[far], start, end, true), (vec![], None));
     }
 
     #[test]
@@ -1714,17 +2019,66 @@ mod tests {
         // 12/4: booked 23:30-24:00, the guest ran late, recorded 23:51-24:00 (9 minutes).
         let (slot, min) = (1_796_394_600_000_i64, 60_000);
         let booked = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, suggested) = attendees(&[booked], slot + 30 * min + 21_267, 548_981, true);
+        let end = slot + 30 * min + 21_267;
+        let (picked, suggested) = attendees(&[booked], end - 548_981, end, true);
         assert_eq!(picked, vec!["brian@heybaro.com"]);
         assert!(suggested.is_none());
         // A recording that runs well past its slot is another meeting: suggest only.
         let early = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
-        let (picked, _) = attendees(&[early], slot + 60 * min, 30 * min, true);
+        let (picked, _) = attendees(&[early], slot + 30 * min, slot + 60 * min, true);
         assert!(picked.is_empty());
         // A short recording early in a long block is not that block's meeting.
         let block = event(slot, slot + 4 * 60 * min, &["team@example.com"]);
-        let (picked, _) = attendees(&[block], slot + 60 * min, 30 * min, true);
+        let (picked, _) = attendees(&[block], slot + 30 * min, slot + 60 * min, true);
         assert!(picked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recovered_recording_uses_its_own_event_and_legacy_timing_only_suggests() {
+        let day = 86_400_000;
+        let start = 1_796_394_600_000;
+        let end = start + 1_800_000;
+        let temp = tempdir().unwrap();
+        let s = service_with(
+            temp.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![
+                    event(start, end, &["original@example.com"]),
+                    event(start + day, end + day, &["unrelated@example.com"]),
+                ],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.created_at = start;
+        m.duration_ms = 1_800_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: start,
+            ended_at_ms: end,
+        });
+        s.save(&m).unwrap();
+        let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+        assert_eq!(
+            read["recipients"],
+            json!(["owner@example.com", "original@example.com"])
+        );
+        assert_eq!(
+            invited(&s, &m).await.unwrap()["invited"][0]["email"],
+            "original@example.com"
+        );
+
+        // An older record only carries the queue/recovery timestamp. It must not select guests.
+        m.recording_window = None;
+        m.created_at = end + day;
+        s.save(&m).unwrap();
+        let read = state(State(s.clone()), Path(m.id)).await.unwrap().0;
+        assert_eq!(read["recipients"], json!(["owner@example.com"]));
+        assert_eq!(
+            read["suggestion"]["emails"],
+            json!(["unrelated@example.com"])
+        );
+        assert!(invited(&s, &m).await.is_none());
     }
 
     #[test]
@@ -1766,10 +2120,12 @@ mod tests {
         m.phase = Phase::Complete;
         m.created_at = slot + 1_821_267;
         m.duration_ms = 548_981;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: m.created_at - m.duration_ms as i64,
+            ended_at_ms: m.created_at,
+        });
         s.save(&m).unwrap();
-        let named = invited(&s, m.created_at, m.duration_ms as i64)
-            .await
-            .unwrap();
+        let named = invited(&s, &m).await.unwrap();
         assert_eq!(named["title"], "Sync");
         assert_eq!(named["invited"][0]["email"], "brian@heybaro.com");
         let read = state(State(s), Path(m.id)).await.unwrap().0;
@@ -1800,6 +2156,10 @@ mod tests {
         let mut m = fixture(&s);
         m.created_at = slot + 1_800_000;
         m.duration_ms = 1_800_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: slot,
+            ended_at_ms: m.created_at,
+        });
         m.segments[0].text = "박민성입니다. 승호님 들어오셨네요. 준호가 말합니다.".into();
         m.notes = None;
         write(
@@ -2130,7 +2490,12 @@ mod tests {
         let base = cloud_server(calls.clone(), active.clone()).await;
         let token = Arc::new(std::sync::Mutex::new(Some("d1.dev.sig".to_owned())));
         let t = token.clone();
-        let cloud = Cloud::new(&base, "user-a", Box::new(move || t.lock().unwrap().clone()));
+        let cloud = Cloud::new(
+            &base,
+            "user-a",
+            "fixture-profile",
+            Box::new(move || t.lock().unwrap().clone()),
+        );
         // Nothing is connected until the server has been asked; only ACTIVE accounts count.
         assert!(!cloud.connected("GMAIL"));
         cloud.refresh().await;
@@ -2204,6 +2569,7 @@ mod tests {
         let cloud = Cloud::new(
             "http://127.0.0.1:9",
             "user-a",
+            "fixture-profile",
             Box::new(|| Some("d1.dev.sig".into())),
         );
         assert!(cloud.connect("GMAIL").await.is_err());
@@ -2325,41 +2691,213 @@ mod tests {
         assert_eq!(read["elsewhere"]["sharedTo"], "me@example.com");
     }
 
+    async fn shared_document(s: &MeetingsApp, id: Uuid) -> (String, Value) {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let state = State(s.clone());
+        let name = id.to_string().to_uppercase();
+        let list = sync::exchange(
+            state.clone(),
+            Json(json!({"shareAuthorityV1":true,"op":"list"})),
+        )
+        .await
+        .unwrap()
+        .0;
+        let rev = list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(id))
+            .unwrap()["rev"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let response = sync::exchange(
+            state,
+            Json(json!({"shareAuthorityV1":true,"op":"get","uid":name,"rev":rev})),
+        )
+        .await
+        .unwrap()
+        .0;
+        let wire =
+            serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
+                .unwrap();
+        (rev, wire)
+    }
+
+    async fn put_document(s: &MeetingsApp, id: Uuid, base: Option<&str>, wire: Value) -> Value {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        sync::exchange(
+            State(s.clone()),
+            Json(
+                json!({"shareAuthorityV1":true,"op":"put","uid":id,"base":base,
+            "size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}),
+            ),
+        )
+        .await
+        .unwrap()
+        .0
+    }
+
     #[tokio::test]
-    async fn local_send_emits_the_shared_wire_keys_and_its_own_claim_allows_a_retry() {
+    async fn local_send_without_replica_keeps_receipts_on_stale_edits_and_retry() {
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         fake.fail.lock().unwrap().push("bad@example.com".into());
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
-        add_relay(&s, &m, json!({}));
-        let _ = send(
+        let (old_rev, mut old_wire) = shared_document(&s, m.id).await;
+        assert!(old_wire["sharedAt"].is_null());
+        send(
             &s,
             &m,
             approval(&["me@example.com", "bad@example.com"], Some("U0SELF"), true),
         )
         .await
         .unwrap();
-        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
-        let wire = sync::wire(&saved).unwrap();
-        let claim = wire["sharedAt"].as_str().unwrap().to_owned();
+        assert!(s.get(m.id).unwrap().relay.is_none());
+        let (rev, wire) = shared_document(&s, m.id).await;
+        let claim = wire["sharedAt"].as_i64().unwrap();
         assert_eq!(wire["sharedTo"], "me@example.com");
         assert_eq!(wire["sharedSlackChannel"], "U0SELF");
+        let ledger = WireLedger::read(&wire["sharedReceipts"]).unwrap();
+        assert!(ledger.targets[0].state == TargetState::Sent);
+        assert!(ledger.targets[1].state == TargetState::Failed);
+        assert_eq!(ledger.targets[0].receipt.as_deref(), Some("msg-1"));
+        old_wire["title"] = json!("Stale phone edit");
         assert_eq!(
-            wire["sharedReceipts"],
-            "gmail:me@example.com=msg-1; slack:U0SELF=msg-3"
+            put_document(&s, m.id, Some(&old_rev), old_wire.clone()).await["conflict"],
+            true
         );
-        // This Mac's own claim does not block retrying the failed recipient.
+        let ack = put_document(&s, m.id, Some(&rev), old_wire).await;
+        let (rev, wire) = shared_document(&s, m.id).await;
+        assert_eq!(
+            ack["rev"], rev,
+            "acknowledge the effective revision, not submitted bytes"
+        );
+        assert_eq!(wire["sharedAt"], claim);
+        assert_eq!(wire["sharedTo"], "me@example.com");
+        assert!(sync::locally_authored_for_sharing(
+            &s,
+            &s.get(m.id).unwrap()
+        ));
+
+        // The caller can lose the acknowledgment. A new process still reads share.json,
+        // and an explicit retry addresses the known failure without repeating successes.
+        let s = service_with(dir.path(), Share::new(fake.clone()));
         fake.fail.lock().unwrap().clear();
-        let card = state(State(s.clone()), Path(m.id)).await.unwrap().0;
-        assert!(card["elsewhere"].is_null());
-        let again = send(&s, &m, approval(&["bad@example.com"], None, true))
-            .await
-            .unwrap();
+        let again = send(
+            &s,
+            &m,
+            approval(&["me@example.com", "bad@example.com"], Some("U0SELF"), true),
+        )
+        .await
+        .unwrap();
         assert!(again["emails"][1]["sentAt"].is_i64());
         assert_eq!(fake.calls.lock().unwrap().len(), 4);
-        let saved: Meeting = read(&s.folder(m.id).join("meeting.json")).unwrap();
-        assert_eq!(sync::wire(&saved).unwrap()["sharedAt"], claim.as_str());
+        let (_, wire) = shared_document(&s, m.id).await;
+        assert_eq!(wire["sharedAt"], claim);
+        assert_eq!(wire["sharedTo"], "me@example.com, bad@example.com");
+    }
+
+    #[tokio::test]
+    async fn imported_phone_meeting_defers_before_and_after_its_phone_claim() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../../../apps/arca/Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/NotesShare/share-wire.json")).unwrap();
+        let id = Uuid::parse_str(fixture["numeric"]["uid"].as_str().unwrap()).unwrap();
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let new = put_document(&s, id, None, fixture["omitted"].clone()).await;
+        let m = s.get(id).unwrap();
+        assert!(!sync::locally_authored_for_sharing(&s, &m));
+        assert_eq!(
+            state(State(s.clone()), Path(id)).await.unwrap().0["elsewhere"]["status"],
+            "remote"
+        );
+        assert!(
+            send(&s, &m, approval(&["sent@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        let next = put_document(&s, id, new["rev"].as_str(), fixture["numeric"].clone()).await;
+        assert_eq!(
+            state(State(s.clone()), Path(id)).await.unwrap().0["elsewhere"]["status"],
+            "partial"
+        );
+        let legacy = put_document(&s, id, next["rev"].as_str(), fixture["legacyISO"].clone()).await;
+        let (rev, wire) = shared_document(&s, id).await;
+        assert_eq!(legacy["rev"], rev);
+        assert_eq!(wire["sharedAt"], fixture["numeric"]["sharedAt"]);
+        assert_eq!(wire["sharedTo"], "sent@example.com");
+        assert!(
+            send(&s, &m, approval(&["sent@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_replica_with_locally_generated_notes_is_not_a_recording_origin() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        assert!(m.provider.is_some());
+        add_relay(&s, &m, json!({}));
+        assert!(
+            send(&s, &m, approval(&["me@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+        // A native file proves the origin, not that an old copy can no longer send.
+        fs::write(s.folder(m.id).join("import.wav"), b"synthetic import").unwrap();
+        let legacy = s.get(m.id).unwrap();
+        s.refresh_index(&legacy).unwrap();
+        assert!(
+            send(&s, &m, approval(&["me@example.com"], None, true))
+                .await
+                .is_err()
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+        let (rev, wire) = shared_document(&s, m.id).await;
+        assert_eq!(wire["confirmAuthorityV1"], true);
+        assert!(put_document(&s, m.id, Some(&rev), wire).await["rev"].is_string());
+        send(&s, &m, approval(&["me@example.com"], None, true))
+            .await
+            .unwrap();
+        assert_eq!(fake.calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn waiting_approval_rereads_unknown_share_marker_under_lock() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let lock = s.share.lock.lock().await;
+        let waiting = tokio::spawn({
+            let s = s.clone();
+            let id = m.id;
+            async move {
+                approve(
+                    State(s),
+                    Path(id),
+                    Json(approval(&["me@example.com"], None, true)),
+                )
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        add_relay(&s, &m, json!({"sharedAt":{"future":"claim"}}));
+        drop(lock);
+        assert!(waiting.await.unwrap().is_err());
+        assert!(fake.calls.lock().unwrap().is_empty());
+        assert_eq!(
+            state(State(s), Path(m.id)).await.unwrap().0["elsewhere"]["status"],
+            "uncertain"
+        );
     }
 
     fn pdf(name: &str, body: &[u8]) -> AttachmentInput {

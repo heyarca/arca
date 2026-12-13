@@ -7,6 +7,7 @@ use arca_audio::{
 pub(super) struct Active {
     id: Uuid,
     recording: Recording,
+    approval: scribe::Approval,
     /// What the recorder itself started with. False is the microphone-only
     /// fallback, reported to the person instead of a guessed status.
     system_audio: bool,
@@ -33,6 +34,7 @@ impl Active {
         Self {
             id,
             recording: recorder(false),
+            approval: scribe::Approval::Local,
             system_audio: false,
         }
     }
@@ -56,6 +58,16 @@ fn recorder(system: bool) -> Recording {
         Box::<MonotonicClock>::default(),
     )
 }
+pub(super) async fn command_http(
+    state: State<MeetingsApp>,
+    action: Path<String>,
+    phone: Option<Extension<super::super::idle::FromPhone>>,
+    choice: Json<Choice>,
+) -> Result<Json<Value>> {
+    require_local(phone)?;
+    command(state, action, choice).await
+}
+
 pub(super) async fn command(
     State(s): State<MeetingsApp>,
     Path(action): Path<String>,
@@ -68,6 +80,8 @@ pub(super) async fn command(
             return Err(Failure("a recording is already active"));
         }
         let id = Uuid::new_v4();
+        let transfer_admission = device::Admission::snapshot(&s);
+        let approval = scribe::admit(&s, id, &choice)?;
         let dir = sessions.create(&id.to_string())?;
         let make = |system: bool| match s.capture_recorder.get() {
             Some(factory) => factory(system),
@@ -84,9 +98,16 @@ pub(super) async fn command(
                 return Err(Failure("microphone could not start"));
             }
         }
+        if dir.mark_capture_started(now()).is_err() {
+            eprintln!("Could not persist recording start time");
+        }
+        if transfer_admission.persist(&s, id).is_err() {
+            eprintln!("Could not persist private transfer admission");
+        }
         *slot = Some(Active {
             id,
             recording,
+            approval,
             system_audio,
         });
         s.live.begin(id);
@@ -95,20 +116,13 @@ pub(super) async fn command(
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(25)).await;
-                let mut guard = app.capture.lock().await;
-                let Some(a) = guard.as_mut().filter(|a| a.id == id) else {
-                    break;
-                };
-                if a.recording.poll().is_err() {
-                    *guard = None;
-                    drop(guard);
-                    app.live.clear(id);
+                if !poll(&app, id).await {
                     break;
                 }
             }
         });
     } else if action == "stop" || action == "recover" {
-        let id = if action == "recover" {
+        let (id, created_at, window, approval) = if action == "recover" {
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
@@ -116,20 +130,60 @@ pub(super) async fn command(
                 .into_iter()
                 .next()
                 .ok_or(Failure("no recoverable recording"))?;
+            let id = Uuid::parse_str(&c.session_id).map_err(|_| Failure("invalid capture id"))?;
+            let dir = sessions.open_prepared(&c.session_id)?;
+            let window = dir.recording_window(!c.finished).unwrap_or_else(|_| {
+                eprintln!("Could not recover recording timing");
+                None
+            });
             if !c.finished {
                 let mut r = recorder(false);
-                r.recover(&sessions.open_prepared(&c.session_id)?)?;
+                r.recover(&dir)?;
                 r.stop()?;
             }
-            Uuid::parse_str(&c.session_id).map_err(|_| Failure("invalid capture id"))?
+            let created_at = window.map_or_else(
+                || {
+                    c.created_at
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64
+                },
+                |window| window.started_at_ms,
+            );
+            (id, created_at, window, scribe::Approval::Local)
         } else {
+            let local = matches!(choice.transcription, scribe::Mode::Local);
+            if local {
+                let active = slot.as_ref().ok_or(Failure("no active recording"))?;
+                auto_yes::set_private(&s, active.id, true)?;
+            }
             let mut active = slot.take().ok_or(Failure("no active recording"))?;
             s.live.clear(active.id);
-            active.recording.stop()?;
-            active.id
+            if let Err(error) = active.recording.stop() {
+                s.report(active.id, "interrupted");
+                return Err(error.into());
+            }
+            let stopped_at = now();
+            let window = sessions
+                .open_prepared(&active.id.to_string())
+                .and_then(|dir| dir.recording_window(false))
+                .unwrap_or_else(|_| {
+                    eprintln!("Could not read recording timing");
+                    None
+                });
+            (
+                active.id,
+                stopped_at,
+                window,
+                if local {
+                    scribe::Approval::Local
+                } else {
+                    active.approval
+                },
+            )
         };
         fs::create_dir_all(s.folder(id))?;
-        s.enqueue(id, choice)?;
+        s.enqueue(id, choice, created_at, window, approval)?;
         return Ok(Json(json!(id)));
     } else if action == "pause" || action == "resume" {
         let a = slot.as_mut().ok_or(Failure("no active recording"))?;
@@ -146,10 +200,24 @@ pub(super) async fn command(
         let snap = a.recording.snapshot();
         json!({"phase":format!("{:?}",snap.phase).to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false,"systemAudio":a.system_audio,"live":s.live.snapshot(a.id)})
     } else {
-        let recoverable = !recoverable_sessions(&s, &sessions)?.is_empty();
-        json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable,"live":null})
+        let recoverable = recoverable_sessions(&s, &sessions)?.into_iter().next();
+        json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable.is_some(),"recoverableSessionId":recoverable.map(|c| c.session_id),"live":null})
     };
     Ok(Json(state))
+}
+
+async fn poll(app: &Meetings, id: Uuid) -> bool {
+    let mut guard = app.capture.lock().await;
+    let Some(active) = guard.as_mut().filter(|active| active.id == id) else {
+        return false;
+    };
+    if active.recording.poll().is_err() {
+        *guard = None;
+        app.live.clear(id);
+        app.report(id, "interrupted");
+        return false;
+    }
+    true
 }
 
 pub(super) fn recoverable_sessions(
@@ -167,6 +235,11 @@ pub(super) fn recoverable_sessions(
             recoverable.push(candidate);
         }
     }
+    recoverable.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then(a.session_id.cmp(&b.session_id))
+    });
     Ok(recoverable)
 }
 
@@ -256,6 +329,97 @@ mod tests {
         );
         assert!(recoverable_sessions(&s, &sessions).unwrap().is_empty());
         assert!(sessions.candidates().unwrap().is_empty());
+    }
+
+    fn set_pcm_end(dir: &arca_audio::SessionDir, ended_at_ms: u64) {
+        let file = fs::File::options()
+            .write(true)
+            .open(dir.path().join("microphone.caf"))
+            .unwrap();
+        file.set_times(
+            fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_millis(ended_at_ms)),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn interruption_reports_once_and_recovers_the_original_pre_midnight_window() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = super::super::tests::service_with(
+            temp.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let _worker = app.worker.lock().await;
+        let clock = ManualClock::default();
+        let source_clock = clock.clone();
+        app.set_capture_recorder(Arc::new(move |_| {
+            Recording::new(Box::new(speech()), None, Box::new(source_clock.clone()))
+        }));
+        let status = run(&app, "start").await.unwrap().0;
+        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        assert!(poll(&app, id).await);
+        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
+        let dir = sessions.open_prepared(&id.to_string()).unwrap();
+        let midnight = 1_796_396_400_000u64;
+        let start = midnight - 1_800_000;
+        let end = midnight - 5_000;
+        dir.mark_capture_started(start as i64).unwrap();
+        set_pcm_end(&dir, end);
+        clock.advance(Duration::from_secs(3));
+        assert!(!poll(&app, id).await);
+        assert!(!poll(&app, id).await);
+        let status = run(&app, "status").await.unwrap().0;
+        assert_eq!(status["phase"], "idle");
+        assert_eq!(status["recoverableSessionId"], json!(id));
+        let signals = app.meeting_events.lock().unwrap().clone();
+        assert_eq!(signals.len(), 1);
+        let signal: Value =
+            serde_json::from_str(signals[0].strip_prefix("chat-event ").unwrap()).unwrap();
+        assert_eq!(signal["outcome"], "interrupted");
+        assert_eq!(signal["thread"], json!(id));
+        // The wall clock of this recovery command is unrelated to the saved media.
+        assert_eq!(run(&app, "recover").await.unwrap().0, json!(id));
+        let saved = app.get(id).unwrap();
+        assert_eq!(saved.created_at, start as i64);
+        assert_eq!(saved.recording_window.unwrap().ended_at_ms, end as i64);
+        assert_eq!(run(&app, "status").await.unwrap().0["recoverable"], false);
+    }
+
+    #[tokio::test]
+    async fn stopping_while_paused_keeps_stop_time_and_the_last_captured_end() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = super::super::tests::service_with(
+            temp.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let _worker = app.worker.lock().await;
+        app.set_capture_recorder(Arc::new(|_| {
+            Recording::new(Box::new(speech()), None, Box::<ManualClock>::default())
+        }));
+        let status = run(&app, "start").await.unwrap().0;
+        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        assert!(poll(&app, id).await);
+        let _ = run(&app, "pause").await.unwrap();
+        // Resuming into an empty part does not overwrite the old audio boundary.
+        let _ = run(&app, "resume").await.unwrap();
+        let _ = run(&app, "pause").await.unwrap();
+        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
+        let dir = sessions.open_prepared(&id.to_string()).unwrap();
+        let start = 1_796_394_600_000;
+        let end = 1_796_396_400_000;
+        dir.mark_capture_started(start).unwrap();
+        set_pcm_end(&dir, end as u64);
+        let before = now();
+        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        let saved = app.get(id).unwrap();
+        assert!((before..=now()).contains(&saved.created_at));
+        assert_eq!(
+            saved.recording_window,
+            Some(arca_audio::RecordingWindow {
+                started_at_ms: start,
+                ended_at_ms: end
+            })
+        );
     }
 
     #[tokio::test]

@@ -1,8 +1,8 @@
 // Electron main process of the Arca shell: it runs the arca-harnessd sidecar,
 // exposes the daemon through a loopback proxy, and hosts the shared React UI.
 
-import { chatAlertCoordinator, type ChatSignal } from "./chatAlerts";
-import { meetingReady, ownerMatches } from "./meetingAlerts";
+import { chatAlertCoordinator, type ChatSignal, type MeetingOutcome } from "./chatAlerts";
+import { meetingAlertCopy, meetingAlertTarget, ownerMatches, type MeetingAlertTarget } from "./meetingAlerts";
 import { app, Notification, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, safeStorage, ShareMenu, screen, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
 import { registerUpdates, type UpdateControl } from "./updates";
@@ -14,6 +14,8 @@ import { attachPhoneLink } from "../../../relay/desktop-session";
 import { deviceRequest } from "./deviceRequest";
 import { profileCloudRequest, profileToken } from "./profileCloud";
 import { createScreenAsk } from "./screenAsk";
+import { createLegacyArchiveLibrary } from "./legacyArchive";
+import { createLegacyArchiveIpc } from "./legacyArchiveIpc";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -119,7 +121,7 @@ function focusMainWindow(): void {
 
 let openFromAlert: string | null = null;
 // A finished-meeting alert, held until the window's renderer takes it.
-let openFromMeetingAlert: string | null = null;
+let openFromMeetingAlert: { target: MeetingAlertTarget; owner: ChatOwnerShape } | null = null;
 let alertLanguage: string | undefined;
 // The saved sign-in record the shell reads for owner checks (set when ready).
 let ownerStore: SignInStore | null = null;
@@ -154,42 +156,25 @@ const alerts = chatAlertCoordinator({
             : kind === "overdue"
               ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
               : kind === "meeting"
-                ? meeting === "transcript"
-                  ? (ko ? "회의 전사가 끝났어요." : "The meeting transcript is ready.")
-                  : meeting === "failed"
-                    ? (ko ? "회의 처리에 실패했어요." : "A meeting could not be processed.")
-                    : (ko ? "회의 정리가 끝났어요." : "Your meeting notes are ready.")
+                ? meetingAlertCopy(meeting, ko)
             : (ko ? "작업이 끝났습니다." : "Your chat run has finished.");
     const notification = new Notification({ title: "Arca", body, silent: false, sound: "Glass" });
     notification.once("click", open);
     notification.show();
   },
   open: thread => openChatThread(thread),
-  openMeeting: id => void openMeetingFromAlert(id),
+  openMeeting: (id, outcome) => void openMeetingFromAlert(id, outcome),
 });
 
-/** A meeting alert opens the Library item only for the owner it belongs to, and only while the recording is still there. */
-async function openMeetingFromAlert(id: string): Promise<void> {
+async function openMeetingFromAlert(id: string, outcome: MeetingOutcome | undefined): Promise<void> {
+  const service = chatProxy, store = ownerStore, owner = chatOwnerAtStart;
+  if (!service || !store) return;
+  const target = await meetingAlertTarget(id, outcome, service.url, owner, () => store.load());
+  if (!target || chatProxy !== service || chatOwnerAtStart !== owner) return;
+  openFromMeetingAlert = { target, owner };
   if (!mainWindow || mainWindow.isDestroyed()) createWindow();
   focusMainWindow();
-  const record = ownerStore ? await ownerStore.load().catch(() => null) : null;
-  if (!ownerMatches(record, chatOwnerAtStart)) return;
-  const service = chatProxy;
-  if (!service) return;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
-  let valid = false;
-  try {
-    const response = await fetch(`${service.url}/v3/meetings/${encodeURIComponent(id)}`, { signal: controller.signal, redirect: "error" });
-    valid = response.ok && meetingReady(id, await response.json().catch(() => null));
-  } catch {
-    valid = false;
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (!valid) return;
-  openFromMeetingAlert = id;
-  mainWindow?.webContents.send("arca:open-meeting", id);
+  mainWindow?.webContents.send("arca:open-meeting");
 }
 
 function openChatThread(thread: string): void {
@@ -297,6 +282,31 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  const legacyArchive = createLegacyArchiveIpc({
+    library: createLegacyArchiveLibrary(app.getPath("userData")),
+    runtimeOwner: () => chatProxy && !quitting ? chatOwnerAtStart : null,
+    currentOwner: async () => chatOwner(await signInStore.load()),
+  });
+  ipcMain.handle("arca:legacy-archive", (event, operation: unknown, ...args: unknown[]) => {
+    trusted(event);
+    const owner = mainWindow!;
+    return legacyArchive.run(() => trusted(event), {
+      async directory(purpose) {
+        const picked = await dialog.showOpenDialog(owner, {
+          title: purpose === "inspect" ? "Choose a Swift Mac Archive" : "Choose a Folder for the Original Archive",
+          properties: purpose === "inspect" ? ["openDirectory"] : ["openDirectory", "createDirectory"],
+        });
+        return picked.canceled ? null : picked.filePaths[0] ?? null;
+      },
+      async audio(name, extension) {
+        const picked = await dialog.showSaveDialog(owner, {
+          title: "Save a Copy of the Original Audio", defaultPath: name,
+          filters: [{ name: "Original Audio", extensions: [extension] }], properties: ["createDirectory"],
+        });
+        return picked.canceled ? null : picked.filePath ?? null;
+      },
+    }, operation, ...args);
+  });
   // "Ask about a screen": a global shortcut that is off until Settings turns it
   // on, captures the display under the pointer, and hands the PNG to the
   // renderer as a chat draft attachment. The capture precedes every focus
@@ -306,7 +316,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     screen,
     capturer: desktopCapturer,
     permission: () => process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") === "granted",
-    openPermissionSettings: () => { void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"); },
+    openPermissionSettings: () => shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
     present: () => {
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
       app.focus({ steal: true });
@@ -392,11 +402,13 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     openFromAlert = null;
     return id;
   });
-  ipcMain.handle("arca:take-open-meeting", event => {
+  ipcMain.handle("arca:take-open-meeting", async event => {
     trusted(event);
-    const id = openFromMeetingAlert;
+    const pending = openFromMeetingAlert;
     openFromMeetingAlert = null;
-    return id;
+    if (!pending) return null;
+    const record = await signInStore.load().catch(() => undefined);
+    return record !== undefined && ownerMatches(record, pending.owner) ? pending.target : null;
   });
   if (app.isPackaged) ipcMain.on("arca:update-language", (event, lang) => {
     if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && (lang === "en" || lang === "ko")) { alertLanguage = lang; notch?.setLanguage(lang); }
@@ -484,12 +496,17 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     return signInStore.load();
   });
   async function changeOwner(update: () => void | Promise<void>) {
-    const before = JSON.stringify(chatOwner(await signInStore.load()));
-    await update();
-    if (app.isPackaged && before !== JSON.stringify(chatOwner(await signInStore.load())) && !process.env.ARCA_HARNESSD_CONFIG) {
-      app.relaunch();
-      app.quit();
-    }
+    const endUpdate = legacyArchive.beginOwnerUpdate();
+    try {
+      const before = JSON.stringify(chatOwner(await signInStore.load()));
+      await update();
+      if (before === JSON.stringify(chatOwner(await signInStore.load()))) return;
+      openFromMeetingAlert = null;
+      if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
+        app.relaunch();
+        app.quit();
+      }
+    } finally { endUpdate(); }
   }
   ipcMain.handle("arca:sign-in-record:save", (event, record: string) => {
     trusted(event);
@@ -723,7 +740,10 @@ app.whenReady().then(() => {
 
 /** Meeting events carry their daemon's owner: drop them when the sign-in owner already changed. */
 async function deliverChatSignal(signal: ChatSignal, store: SignInStore): Promise<void> {
-  if (signal.kind === "meeting" && !ownerMatches(await store.load().catch(() => null), chatOwnerAtStart)) return;
+  if (signal.kind === "meeting") {
+    const record = await store.load().catch(() => undefined);
+    if (record === undefined || !ownerMatches(record, chatOwnerAtStart)) return;
+  }
   alerts.receive(signal);
   notch?.refresh();
 }

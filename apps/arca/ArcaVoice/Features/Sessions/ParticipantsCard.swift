@@ -5,10 +5,11 @@ import ArcaVoiceKit
 typealias SessionParticipant = MacSessionParticipant
 #else
 struct SessionParticipant: Identifiable, Hashable {
-    var id: String { email?.lowercased() ?? name.lowercased() }
+    var id: String { plannedParticipantID ?? email?.lowercased() ?? name.lowercased() }
     var name: String
     var email: String?
     var isSegmentSpeaker: Bool
+    var plannedParticipantID: String? = nil
 }
 #endif
 
@@ -16,9 +17,7 @@ struct SpeakerEditRequest: Identifiable, Equatable {
     enum Mode: Equatable {
         case existing(oldName: String)
         case suggestion(attendee: CalendarAttendeeInfo)
-        #if os(macOS)
         case planned(id: String)
-        #endif
     }
 
     let id = UUID()
@@ -41,6 +40,8 @@ struct ParticipantsCard: View {
     var onRemoveCalendarParticipant: (Set<String>) -> Void = { _ in }
     #else
     let onAddParticipantOnly: (String, String) -> Void
+    var onEditPlannedParticipant: (String, String, String?) -> Void = { _, _, _ in }
+    var onRemovePlannedParticipant: (String) -> Void = { _ in }
     let isFetching: Bool
     let calendarError: String?
     let suggestedEvent: CalendarEventInfo?
@@ -110,8 +111,8 @@ struct ParticipantsCard: View {
                     ForEach(participants) { participant in
                         Button {
                             var mode = SpeakerEditRequest.Mode.existing(oldName: participant.name)
-                            #if os(macOS)
                             if let id = participant.plannedParticipantID { mode = .planned(id: id) }
+                            #if os(macOS)
                             let email = participant.emailForEditing
                             #else
                             let email = participant.email
@@ -145,6 +146,17 @@ struct ParticipantsCard: View {
                             .arcaInteractiveCursor()
                             .help(L("캘린더 참가자 빼기", "Remove calendar participant"))
                             .accessibilityLabel(L("캘린더 참가자 \(participant.name) 빼기", "Remove calendar participant \(participant.name)"))
+                        }
+                        #else
+                        if let id = participant.plannedParticipantID {
+                            Button {
+                                onRemovePlannedParticipant(id)
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("참가자 \(participant.name) 빼기", "Remove participant \(participant.name)"))
                         }
                         #endif
                     }
@@ -378,9 +390,9 @@ struct ParticipantsCard: View {
         switch request.mode {
         case .existing(let oldName):
             onSaveSpeaker(oldName, name, email.isEmpty ? nil : email)
-        #if os(macOS)
         case .planned(let id):
             onEditPlannedParticipant(id, name, email.isEmpty ? nil : email)
+        #if os(macOS)
         case .suggestion(let attendee):
             let original = MeetingParticipant(name: attendee.displayName ?? attendee.email,
                                               email: attendee.email, origin: .calendar)

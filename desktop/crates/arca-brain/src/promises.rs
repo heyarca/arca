@@ -542,63 +542,76 @@ impl BrainStore {
         expected_seq: i64,
         due: Option<DueSpec>,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
-        if let Some(due) = &due {
-            validate_due_spec(due)?;
+        self.set_promises_due(vec![(commit, promise_id, expected_seq, due)])?
+            .pop()
+            .ok_or_else(|| BrainError::Internal("missing deadline outcome".to_string()))
+    }
+
+    /// Apply several optimistic deadline edits together. A stale or closed row aborts
+    /// the entire batch; no new promises or state transitions are made.
+    pub fn set_promises_due(
+        &self,
+        edits: Vec<(&Commit, &str, i64, Option<DueSpec>)>,
+    ) -> Result<Vec<WriteOutcome<Promise>>, BrainError> {
+        for (_, _, _, due) in &edits {
+            if let Some(due) = due {
+                validate_due_spec(due)?;
+            }
         }
         self.with_tx(|tx, context| {
-            let current = fetch_promise_tx(tx, promise_id)?
-                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
-            if current.seq != expected_seq {
-                return Err(BrainError::VersionConflict {
-                    expected_seq,
-                    current_seq: current.seq,
-                });
-            }
-            if matches!(
-                current.status,
-                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
-            ) {
-                return Err(BrainError::InvalidTransition(
-                    "a closed promise keeps its deadline".to_string(),
-                ));
-            }
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return match fetch_promise_tx(tx, promise_id)? {
-                    Some(existing) => Ok(WriteOutcome::existing(existing)),
-                    None => Err(BrainError::Internal(format!(
-                        "commit {} replayed but its promise is missing",
-                        commit.command_id
-                    ))),
-                };
-            }
-            let status = current.status;
-            let next = state_of(&current);
-            let (snooze, evidence) = match &next {
-                PromiseState::Snoozed { until } => (Some(*until), None),
-                PromiseState::Done { evidence } | PromiseState::Broken { evidence } => {
-                    (None, Some(evidence.event_id.as_str()))
+            let mut outcomes = Vec::with_capacity(edits.len());
+            for (commit, promise_id, expected_seq, due) in edits {
+                let current = fetch_promise_tx(tx, promise_id)?
+                    .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+                if current.seq != expected_seq {
+                    return Err(BrainError::VersionConflict {
+                        expected_seq,
+                        current_seq: current.seq,
+                    });
                 }
-                PromiseState::Open => (None, None),
-            };
-            // `Some` replaces the deadline; `None` clears it. Neither carries
-            // the previous fields forward the way state transitions do.
-            let previous = due.as_ref().map(|_| &current);
-            insert_history_row_tx(
-                tx,
-                promise_id,
-                receipt.seq,
-                status,
-                previous,
-                due.as_ref(),
-                snooze,
-                evidence,
-            )?;
-            context.touch(&current.promisor_id);
-            context.touch(&current.beneficiary_id);
-            let stored = fetch_promise_tx(tx, promise_id)?
-                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
-            Ok(WriteOutcome::fresh(stored))
+                if matches!(
+                    current.status,
+                    PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
+                ) {
+                    return Err(BrainError::InvalidTransition(
+                        "a closed promise keeps its deadline".to_string(),
+                    ));
+                }
+                let receipt = self.record_commit_tx(tx, context, commit)?;
+                if receipt.replayed {
+                    outcomes.push(WriteOutcome::existing(current));
+                    continue;
+                }
+                let status = current.status;
+                let next = state_of(&current);
+                let (snooze, evidence) = match &next {
+                    PromiseState::Snoozed { until } => (Some(*until), None),
+                    PromiseState::Done { evidence } | PromiseState::Broken { evidence } => {
+                        (None, Some(evidence.event_id.as_str()))
+                    }
+                    PromiseState::Open => (None, None),
+                };
+                // `Some` replaces the deadline; `None` clears it. Neither carries
+                // the previous fields forward the way state transitions do.
+                let previous = due.as_ref().map(|_| &current);
+                insert_history_row_tx(
+                    tx,
+                    promise_id,
+                    receipt.seq,
+                    status,
+                    previous,
+                    due.as_ref(),
+                    snooze,
+                    evidence,
+                )?;
+                context.touch(&current.promisor_id);
+                context.touch(&current.beneficiary_id);
+                let stored = fetch_promise_tx(tx, promise_id)?.ok_or_else(|| {
+                    BrainError::Internal("updated promise is missing".to_string())
+                })?;
+                outcomes.push(WriteOutcome::fresh(stored));
+            }
+            Ok(outcomes)
         })
     }
 
@@ -624,5 +637,23 @@ impl BrainStore {
     /// Open rows come first, then snoozed, then closed ones.
     pub fn list_promises(&self, entity_id: Option<&str>) -> Result<Vec<Promise>, BrainError> {
         self.with_tx(|tx, _| list_promises_tx(tx, entity_id))
+    }
+
+    /// Read selected promise heads and whether they ever had a deadline, in
+    /// one snapshot. A never-set date differs from the removal of a prior date.
+    pub fn promise_deadline_heads(&self, ids: &[&str]) -> Result<Vec<(Promise, bool)>, BrainError> {
+        let ids = serde_json::to_string(ids)?;
+        self.with_tx(|tx, _| {
+            let mut statement = tx.prepare(&format!(
+                "SELECT {PROMISE_COLUMNS}, EXISTS (
+                    SELECT 1 FROM promise_history h WHERE h.promise_id = current_promises.id
+                      AND (h.due_at IS NOT NULL OR h.due_local_date IS NOT NULL)
+                ) AS had_deadline FROM current_promises WHERE id IN (SELECT value FROM json_each(?1))"
+            ))?;
+            let rows = statement.query_map(params![ids], |row| {
+                Ok((promise_from_row(row)?, row.get("had_deadline")?))
+            })?.collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
     }
 }

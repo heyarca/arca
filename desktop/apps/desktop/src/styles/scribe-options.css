@@ -1,0 +1,11 @@
+.scribe-options {
+  color: var(--mute);
+  font-size: 12px;
+}
+.scribe-options summary { cursor: pointer; }
+.scribe-options > div {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+}
+.scribe-options .button { white-space: normal; }

@@ -32,6 +32,8 @@ pub(super) struct PromiseHead {
     pub due_at: Option<i64>,
     pub due_local_date: Option<String>,
     pub due_timezone: Option<String>,
+    #[serde(skip)]
+    pub(super) had_deadline: bool,
 }
 
 impl PromiseHead {
@@ -42,6 +44,7 @@ impl PromiseHead {
             due_at: p.due_at,
             due_local_date: p.due_local_date.clone(),
             due_timezone: p.due_timezone.clone(),
+            had_deadline: p.due_at.is_some() || p.due_local_date.is_some(),
         }
     }
 }
@@ -57,42 +60,44 @@ fn brain_failure(error: BrainError) -> Failure {
     }
 }
 
-/// The ledger heads of this meeting's receipted promises, by receipt id.
-pub(super) fn heads(
+pub(super) type Heads = std::collections::BTreeMap<String, PromiseHead>;
+
+pub(super) fn heads_for<'a>(
     s: &Meetings,
-    m: &Meeting,
-) -> Result<std::collections::BTreeMap<String, PromiseHead>> {
-    let mut heads = std::collections::BTreeMap::new();
-    let receipts: std::collections::BTreeSet<&str> = m
-        .notes
-        .iter()
-        .flat_map(|n| n.promises.iter())
-        .filter_map(|p| p.receipt.as_deref())
-        .collect();
+    receipts: impl IntoIterator<Item = &'a str>,
+) -> Result<Heads> {
+    let receipts: Vec<_> = receipts.into_iter().collect();
     if receipts.is_empty() {
-        return Ok(heads);
+        return Ok(Heads::new());
     }
-    for p in s
-        .brain()
-        .list_promises(None)
+    Ok(s.brain()
+        .promise_deadline_heads(&receipts)
         .map_err(|_| Failure("could not read promise states"))?
-    {
-        if receipts.contains(p.id.as_str()) {
-            heads.insert(p.id.clone(), PromiseHead::new(&p));
-        }
-    }
-    Ok(heads)
+        .into_iter()
+        .map(|(p, had_deadline)| {
+            let mut head = PromiseHead::new(&p);
+            head.had_deadline = had_deadline;
+            (p.id, head)
+        })
+        .collect())
 }
 
-/// The note as it is rendered or sent: each receipted promise carries its ledger deadline.
+/// The ledger heads of this meeting's receipted promises, by receipt id.
+pub(super) fn heads(s: &Meetings, m: &Meeting) -> Result<Heads> {
+    heads_for(
+        s,
+        m.notes
+            .iter()
+            .flat_map(|n| &n.promises)
+            .filter_map(|p| p.receipt.as_deref()),
+    )
+}
+
+/// The rendered note combines the local extraction, replica edits and ledger.
 pub(super) fn effective_notes(s: &Meetings, m: &Meeting) -> Result<Option<Notes>> {
     let heads = heads(s, m)?;
     Ok(m.notes.clone().map(|mut notes| {
-        for p in &mut notes.promises {
-            if let Some(head) = p.receipt.as_ref().and_then(|r| heads.get(r)) {
-                p.due = head.due_local_date.clone();
-            }
-        }
+        notes.promises = sync::effective_actions(m, &heads);
         notes
     }))
 }
@@ -104,6 +109,7 @@ pub(super) async fn edit_due(
     Json(input): Json<DueEdit>,
 ) -> Result<Json<PromiseHead>> {
     local_only(phone)?;
+    let _guard = s.worker.lock().await;
     let m = meeting(&s, id)?;
     if !m.notes.iter().any(|n| {
         n.promises

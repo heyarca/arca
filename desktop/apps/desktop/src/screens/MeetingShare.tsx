@@ -30,6 +30,12 @@ const en = {
   suggested: "Invited to {title} on your calendar",
   addSuggested: "Add {email}",
   elsewhere: "Already sent from another device.",
+  elsewherePartial: "Some recipients were reached from another device.",
+  elsewhereClaimed: "Sharing was started on another device.",
+  elsewhereUncertain: "Check sharing on the device that recorded this meeting.",
+  elsewhereFailed: "The share was not delivered. Review it on the recording device.",
+  upgrade: "Update Arca on your iPhone and reconnect before sharing this meeting.",
+  recordingDevice: "Approve and send on the device that recorded this meeting.",
   pdfBadge: "PDF",
   pdfMaking: "Making the PDF…",
   pdfFailed: "Couldn't make the PDF. The notes still go out as text.",
@@ -58,6 +64,12 @@ const ko: typeof en = {
   suggested: "캘린더 일정 {title} 참석자",
   addSuggested: "{email} 추가",
   elsewhere: "다른 기기에서 이미 보냈어요.",
+  elsewherePartial: "다른 기기에서 일부 받는 사람에게 보냈어요.",
+  elsewhereClaimed: "다른 기기에서 공유를 시작했어요.",
+  elsewhereUncertain: "이 회의를 녹음한 기기에서 공유 상태를 확인해 주세요.",
+  elsewhereFailed: "전송하지 못했어요. 녹음한 기기에서 확인해 주세요.",
+  upgrade: "iPhone에서 Arca를 업데이트한 후 다시 연결해야 이 회의록을 공유할 수 있어요.",
+  recordingDevice: "이 회의를 녹음한 기기에서 승인하고 보내 주세요.",
   pdfBadge: "PDF",
   pdfMaking: "PDF를 만들고 있어요…",
   pdfFailed: "PDF를 만들지 못했어요. 회의록은 글로 보내져요.",
@@ -82,7 +94,12 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 /** The daemon's extra fields: a suggested event's attendees and a send claimed by another device. */
 type CardState = ShareState & {
   suggestion?: { title: string; emails: string[] } | null;
-  elsewhere?: { sharedAt: string; sharedTo: string | null } | null;
+  elsewhere?: {
+    status?: "upgrade" | "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
+    sharedAt?: number | string | null;
+    sharedTo?: string | null;
+    sharedSlackChannel?: string | null;
+  } | null;
   /** False for the signed-out Mac user: only a signed-in account can start a connection here. */
   canConnect?: boolean;
 };
@@ -272,12 +289,21 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   </>);
   if (!notes) return null;
   if (!state) return loadFailed ? <section className="swiftLib-card meeting-share"><p role="alert">{t("meetingLoadError")}</p></section> : null;
-  if (state.elsewhere && !shared) {
+  if (state.elsewhere) {
+    const { status, sharedTo, sharedSlackChannel } = state.elsewhere;
+    const label = status === "upgrade" ? words.upgrade
+      : status === "remote" ? words.recordingDevice
+      : status === "uncertain" ? words.elsewhereUncertain
+      : status === "failed" ? words.elsewhereFailed
+      : status === "partial" ? words.elsewherePartial
+      : status === "claimed" ? words.elsewhereClaimed
+      : status === "complete" || sharedTo || sharedSlackChannel ? words.elsewhere : words.elsewhereUncertain;
+    const destinations = [sharedTo, sharedSlackChannel].filter(Boolean).join(", ");
     return (
       <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
         <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
-        <p role="status" className="meeting-share-done">{words.elsewhere}</p>
-        {state.elsewhere.sharedTo && <p className="meeting-share-hint">{state.elsewhere.sharedTo}</p>}
+        <p role="status" className="meeting-share-done">{label}</p>
+        {destinations && <p className="meeting-share-hint">{destinations}</p>}
       </section>
     );
   }

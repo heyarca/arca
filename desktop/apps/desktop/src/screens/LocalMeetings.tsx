@@ -1,3 +1,5 @@
+import { TransferOnce } from "../components/settings/TransferDevices";
+import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   promisesThisWeek,
@@ -9,6 +11,8 @@ import {
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
+import { ScribeOptions } from "../components/ScribeOptions";
+import { requestSettingsSection } from "../data/settingsNav";
 import { ProviderLogo } from "../components/ModelPicker";
 import { agentMark, modelDisplay } from "../data/worldAgents";
 import { MeetingDiagram } from "../components/MeetingDiagram";
@@ -23,7 +27,7 @@ import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
-import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
+import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel, RecordingTranscription } from "../data/localMeetings";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
 import type { RecordingController, RecordingStatus } from "../data/recording";
@@ -262,8 +266,6 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
-  const readCloud = useCallback(async () => (await api.cloudTranscription?.()) ?? false, [api]);
-  const cloud = useRead(readCloud, false).value;
   const [gatewayRevision, setGatewayRevision] = useState(0);
   const [updated, setUpdated] = useState<boolean>();
   const [busy, setBusy] = useState(false);
@@ -294,7 +296,8 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
       {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
       {api.share && <SharePreferences api={api.share} />}
 
-      {cloud !== undefined && <small>{t(cloud ? "meetingPrivacyCloud" : "meetingPrivacy")}</small>}
+      <small>{t("meetingPrivacy")}</small>
+      {api.scribe && <button type="button" className="button" onClick={() => requestSettingsSection("autoYes")}>{t("meetingScribeManage")}</button>}
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
     </div>
   );
@@ -363,6 +366,19 @@ export function LocalLibrary({
   const id = page?.kind === "recording" ? page.id : undefined;
   const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
   const select = (id: string) => navigate([{ kind: "recording", id }]);
+  const chosenImport = useRef<HTMLInputElement>(null);
+  const pendingTranscription = useRef<RecordingTranscription | undefined>(undefined);
+  const importFile = async (input: HTMLInputElement, transcription?: RecordingTranscription) => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    setFailed(false);
+    try {
+      select(await (transcription ? api.import(file, transcription) : api.import(file)));
+    } catch {
+      setFailed(true);
+    }
+  };
   return (
     <div className="swiftLib meeting-library">
       <aside className="swiftLib-list">
@@ -373,19 +389,20 @@ export function LocalLibrary({
           <input
             type="file"
             accept=".wav,audio/wav"
-            onChange={async (e) => {
-              const file = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (!file) return;
-              setFailed(false);
-              try {
-                select(await api.import(file));
-              } catch {
-                setFailed(true);
-              }
-            }}
+            onChange={event => void importFile(event.currentTarget)}
           />
         </label>
+        {api.scribe && <>
+          <input type="file" accept=".wav,audio/wav" ref={chosenImport} hidden onChange={event => {
+            const choice = pendingTranscription.current;
+            pendingTranscription.current = undefined;
+            if (choice) void importFile(event.currentTarget, choice);
+          }} />
+          <ScribeOptions read={api.scribe} choose={choice => {
+            pendingTranscription.current = choice;
+            chosenImport.current?.click();
+          }} />
+        </>}
         {failed && <p role="alert">{t("meetingImportError")}</p>}
         {rowTools.overlay}
         {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
@@ -513,6 +530,9 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         </section>
       ) : null}
       <RecordingAudioBar playback={playback} />
+      {api.autoYes && <RecordingExclusion key={id} api={api.autoYes} id={id} />}
+      {api.deviceTransfer && <TransferOnce key={id} api={api} meetingId={id} />}
+      {m.transcription && <small>{t(({ local: "meetingScribeStatusLocal", elevenLabs: "meetingScribeStatusCloud", mixed: "meetingScribeStatusMixed" } as const)[m.transcription])}</small>}
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">
           {(["notes", "transcript"] as const).map((item) => (

@@ -43,6 +43,7 @@ const members = [
   "pickFolder",
   "microphoneAccess",
   "notes",
+  "legacyArchive",
   "revealPath",
   "revealProject",
   "shareText",
@@ -68,6 +69,18 @@ beforeEach(() => {
 describe("the window.arca preload surface", () => {
   it("exposes only the named shell operations", () => {
     expect([...Object.keys(exposed.api!)].sort()).toEqual([...members].sort());
+  });
+
+  it("requests archive review, approval, and export without accepting a filesystem path", () => {
+    const archive = exposed.api!.legacyArchive as import("../../desktop/src/data/legacyArchive").LegacyArchiveData;
+    void archive.inspect();
+    void archive.approve("review");
+    void archive.saveAudio("archive", "item", "file");
+    void archive.exportOriginal("archive");
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "approve", "review"],
+      ["arca:legacy-archive", "saveAudio", "archive", "item", "file"], ["arca:legacy-archive", "exportOriginal", "archive"],
+    ]);
   });
 
   it("routes the local notes through one arca:notes channel", () => {

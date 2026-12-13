@@ -55,6 +55,7 @@ export function createScreenAsk(deps: ScreenAskDeps) {
   let enabled = deps.pref.read();
   let live = false;
   let capturing = false;
+  let generation = 0;
   // The renderer may not listen yet (the shortcut just created the window), so
   // the last result waits here until the renderer takes it.
   let heldCapture: ScreenAskCapture | null = null;
@@ -77,11 +78,13 @@ export function createScreenAsk(deps: ScreenAskDeps) {
   function deactivate(): void {
     if (live) deps.shortcut.unregister(SCREEN_ASK_ACCELERATOR);
     live = false;
+    generation++;
     heldCapture = null;
     heldUnavailable = false;
   }
 
   function unavailable(): void {
+    heldCapture = null;
     heldUnavailable = true;
     deps.present();
     deps.send(SCREEN_ASK_UNAVAILABLE);
@@ -91,6 +94,7 @@ export function createScreenAsk(deps: ScreenAskDeps) {
   async function capture(): Promise<void> {
     if (!live || capturing) return;
     capturing = true;
+    const attempt = generation;
     try {
       if (!deps.permission()) { unavailable(); return; }
       const display = nearestDisplay(deps.screen);
@@ -101,15 +105,18 @@ export function createScreenAsk(deps: ScreenAskDeps) {
           height: Math.round(display.size.height * display.scaleFactor),
         },
       });
-      if (!live) return;
-      const png = pickSource(sources, String(display.id))?.thumbnail.toPNG();
+      if (attempt !== generation) return;
+      if (!deps.permission()) { unavailable(); return; }
+      const thumbnail = pickSource(sources, String(display.id))?.thumbnail;
+      const png = thumbnail && !thumbnail.isEmpty() ? thumbnail.toPNG() : null;
       if (!png?.length) { unavailable(); return; }
       // Arca comes forward only after the selected display has been captured.
+      heldUnavailable = false;
       heldCapture = { name: CAPTURE_NAME, bytes: new Uint8Array(png) };
       deps.present();
       deps.send(SCREEN_ASK_CAPTURED);
     } catch {
-      if (live) unavailable();
+      if (attempt === generation) unavailable();
     } finally {
       capturing = false;
     }
@@ -146,7 +153,7 @@ export function createScreenAsk(deps: ScreenAskDeps) {
     takeCaptured(): ScreenAskCapture | null {
       const capture = heldCapture;
       heldCapture = null;
-      return capture;
+      return capture && deps.permission() ? capture : null;
     },
     /// Whether an unavailable notice is waiting for the renderer, handed over once.
     takeUnavailable(): boolean {

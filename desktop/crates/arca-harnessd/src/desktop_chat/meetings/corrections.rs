@@ -18,7 +18,7 @@ const MAX_REQUEST_BYTES: usize = 4 * 1024;
 pub(super) fn correctable(m: &Meeting) -> bool {
     // A Swift replica can contain human-authored text this projection cannot
     // distinguish from generated notes, so its note stays untouched, like re-summarize.
-    m.relay.is_none() && m.notes.is_some() && has_saved_transcript(m)
+    sync::locally_authored(m) && m.notes.is_some() && has_saved_transcript(m)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -688,6 +688,7 @@ mod tests {
         let mut replica = fixture(&s);
         complete(&mut replica);
         replica.relay = Some(sync::Replica {
+            local_author: Some(false),
             wire: json!({"uid": replica.id.to_string().to_uppercase()}),
             projection: Default::default(),
         });

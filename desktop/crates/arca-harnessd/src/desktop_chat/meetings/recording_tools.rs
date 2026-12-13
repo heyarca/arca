@@ -82,6 +82,9 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "import.wav"
                     | "library-upload.part"
                     | "draft.json"
+                    | "scribe-approval.json"
+                    | device::ADMISSION_FILE
+                    | "part.wav"
             ) || speakers::is_work_file(name)
                 || [
                     "meeting",
@@ -89,6 +92,8 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     "share",
                     "meeting-conversation",
                     "draft",
+                    "scribe-approval",
+                    "device-transfer-admission",
                     "note-correction",
                     "participants-user",
                 ]
@@ -318,8 +323,8 @@ mod tests {
         assert!(is_deleted(&reopened, id).unwrap());
         let uid = id.to_string().to_uppercase();
         for request in [
-            json!({"op":"put","uid":uid,"base":null}),
-            json!({"op":"get","uid":uid,"rev":"old"}),
+            json!({"shareAuthorityV1":true,"op":"put","uid":uid,"base":null}),
+            json!({"shareAuthorityV1":true,"op":"get","uid":uid,"rev":"old"}),
         ] {
             assert_eq!(
                 sync::exchange(State(reopened.clone()), Json(request))

@@ -64,7 +64,7 @@ final class SyncCenter {
             let transport = GitHubRelay.transport
             return GitHubRelay(token: token, repo: repo,
                 apiBase: transport?.api ?? URL(string: "https://api.github.com")!,
-                session: transport?.session ?? .shared)
+                session: transport?.session ?? .shared, accountId: account)
         }
     }
     @ObservationIgnored private(set) var store = SyncConnectionStore()
@@ -143,8 +143,15 @@ final class SyncCenter {
 
     /// The same stored account, repository and credential must authorize both
     /// the start and later commits of an async operation.
+    #if os(macOS)
+    func invalidateHandoffAccess() { connectionRevision += 1 }
+    #endif
+
     func relayAccess(allowOffline: Bool = false) -> RelayAccess? {
         let account = accountId
+        #if os(macOS)
+        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return nil }
+        #endif
         guard isLaunchAccount,
               let connection = store.connection(accountId: account),
               SyncPairing.isRepositoryName(connection.repo),
@@ -341,6 +348,9 @@ final class SyncCenter {
 
     func createRepository() async {
         let account = accountId
+        #if os(macOS)
+        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return }
+        #endif
         let flow = flowRevision
         guard busy == .none, login != nil, isCurrentFlow(flow, account: account),
               let token = store.token(accountId: account) else { return }
@@ -366,6 +376,9 @@ final class SyncCenter {
     private func verify(repo: String, configuring: Bool) async -> Bool {
         let target = repo.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = accountId
+        #if os(macOS)
+        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return false }
+        #endif
         let flow = flowRevision
         guard busy == .none, isCurrentFlow(flow, account: account) else { return false }
         guard let token = store.token(accountId: account) else {

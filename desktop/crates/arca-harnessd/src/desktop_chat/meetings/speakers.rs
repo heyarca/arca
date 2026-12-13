@@ -9,10 +9,10 @@ use std::{
     io::{Seek, SeekFrom, Write},
 };
 
-/// Desktop-only annotations. Do not write these names into SessionWire, notes,
-/// promises or participants: those have separate owners and sync policies.
+/// Local diarizer state. Only the effective per-turn label crosses the relay,
+/// not local annotation IDs, audio or voice profiles.
 #[derive(Default, Serialize, Deserialize)]
-struct Annotations {
+pub(super) struct Annotations {
     names: BTreeMap<String, String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
@@ -126,29 +126,141 @@ fn keys(m: &Meeting) -> Vec<String> {
         .collect()
 }
 
-fn inherited(m: &Meeting) -> BTreeMap<String, String> {
-    // Replicas written before speaker support kept the entire Swift record.
-    // Match source text and times instead of using an index from another revision.
+fn wire_key(turn: &Value) -> Option<String> {
+    Some(content_key(&Segment {
+        start_ms: (turn["start"].as_f64()? * 1000.).round() as i64,
+        end_ms: (turn["end"].as_f64()? * 1000.).round() as i64,
+        text: turn["text"].as_str()?.into(),
+        channel: turn["channelRaw"].as_str().map(str::to_owned),
+    }))
+}
+
+fn wire_turns(turns: &[Value]) -> BTreeMap<String, &Value> {
     let mut counts = HashMap::<_, usize>::new();
-    let turns = sync::wire(m).and_then(|wire| wire["segments"].as_array());
     turns
-        .into_iter()
-        .flatten()
+        .iter()
         .filter_map(|turn| {
-            let segment = Segment {
-                start_ms: (turn["start"].as_f64()? * 1000.).round() as i64,
-                end_ms: (turn["end"].as_f64()? * 1000.).round() as i64,
-                text: turn["text"].as_str()?.into(),
-                channel: turn["channelRaw"].as_str().map(str::to_owned),
-            };
-            let key = content_key(&segment);
+            let key = wire_key(turn)?;
             let ordinal = counts.entry(key.clone()).or_default();
             let key = format!("{key}:{ordinal}");
             *ordinal += 1;
-            let name = turn["speakerKey"].as_str()?.trim();
-            (!name.is_empty()).then(|| (key, name.to_owned()))
+            Some((key, turn))
         })
         .collect()
+}
+
+fn inherited(m: &Meeting) -> BTreeMap<String, &Value> {
+    sync::wire(m)
+        .and_then(|wire| wire["segments"].as_array())
+        .map_or_else(BTreeMap::new, |turns| wire_turns(turns))
+}
+
+pub(super) fn project(s: &Meetings, m: &Meeting) -> Vec<Value> {
+    let keys = keys(m);
+    let annotations = load(s, m.id).unwrap_or_default();
+    let resolved = resolved(m, &keys, &annotations);
+    let inherited = inherited(m);
+    m.segments.iter().zip(keys).zip(resolved).map(|((segment, key), speaker)| {
+        let channel = match source(segment.channel.as_deref()) {
+            Fallback::Microphone => "microphone",
+            Fallback::System => "systemAudio",
+            _ => "mixed",
+        };
+        let mut turn = json!({"start":segment.start_ms as f64 / 1000., "end":segment.end_ms as f64 / 1000.,
+                                "text":segment.text,"channelRaw":channel,"isFinal":true});
+        let stored = inherited.get(&key);
+        if let Some(name) = speaker.name.or_else(|| speaker.number.map(|n| format!("Speaker {n}"))) {
+            turn["speakerName"] = json!(name);
+            // Scoped to this transcript; do not expose internal diarizer identity.
+            turn["speakerKey"] = stored.and_then(|turn| turn["speakerKey"].as_str())
+                .map_or_else(|| json!(digest(&(m.id, &speaker.id))), |key| json!(key));
+        }
+        turn
+    }).collect()
+}
+
+pub(super) fn merge_wire(wire: &mut Value, previous: &Value, inherit_names: bool) {
+    let Some(old) = previous["segments"].as_array() else {
+        return;
+    };
+    let Some(rows) = wire["segments"].as_array_mut() else {
+        return;
+    };
+    let old = wire_turns(old);
+    let mut counts = HashMap::<_, usize>::new();
+    for turn in rows {
+        let Some(key) = wire_key(turn) else { continue };
+        let ordinal = counts.entry(key.clone()).or_default();
+        let previous = old
+            .get(&format!("{key}:{ordinal}"))
+            .and_then(|v| v.as_object());
+        *ordinal += 1;
+        if let Some(previous) = previous
+            && let Some(turn) = turn.as_object_mut()
+        {
+            for (key, value) in previous {
+                if inherit_names || !matches!(key.as_str(), "speakerName" | "speakerKey") {
+                    turn.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn apply_wire_labels(
+    s: &Meetings,
+    m: &Meeting,
+    incoming: &Value,
+    previous: &Value,
+) -> Result<Option<Annotations>> {
+    let Some(incoming) = incoming["segments"].as_array() else {
+        return Ok(None);
+    };
+    let Some(previous) = previous["segments"].as_array() else {
+        return Ok(None);
+    };
+    let mut annotations = load(s, m.id)?;
+    let keys = keys(m);
+    let incoming = wire_turns(incoming);
+    let previous = wire_turns(previous);
+    let mut renamed = BTreeMap::new();
+    for (key, speaker) in keys.iter().zip(resolved(m, &keys, &annotations)) {
+        if !(speaker.edited || annotations.turns.contains_key(key)) {
+            continue;
+        }
+        let Some(before) = previous.get(key) else {
+            continue;
+        };
+        let Some(after) = incoming.get(key) else {
+            continue;
+        };
+        let Some(name) = after["speakerName"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        if before["speakerName"].as_str() == Some(name) {
+            continue;
+        }
+        if name.chars().any(char::is_control) || name.chars().count() > 120 {
+            return Err(Failure("invalid speaker name"));
+        }
+        if renamed
+            .insert(speaker.id, name)
+            .is_some_and(|old| old != name)
+        {
+            return Err(Failure("conflicting speaker names"));
+        }
+    }
+    if !renamed.is_empty() {
+        annotations
+            .names
+            .extend(renamed.into_iter().map(|(id, name)| (id, name.to_owned())));
+        return Ok(Some(annotations));
+    }
+    Ok(None)
 }
 
 fn path(s: &Meetings, id: Uuid) -> PathBuf {
@@ -177,18 +289,24 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                 .and_then(|id| annotations.voices.get(id))
                 .cloned()
                 .unwrap_or_else(|| {
-                    let name = inherited.get(key).cloned();
-                    let id = match &name {
-                        Some(name) => format!("stored:{}", digest(name)),
-                        None => match fallback {
-                            Fallback::Microphone => "source:mic".into(),
-                            Fallback::System => "source:system".into(),
-                            _ => "source:mixed".into(),
-                        },
+                    let stored = inherited.get(key);
+                    let label = stored.and_then(|turn| turn["speakerName"].as_str());
+                    let speaker_key = stored.and_then(|turn| turn["speakerKey"].as_str());
+                    let fallback_id = match fallback {
+                        Fallback::Microphone => "source:mic",
+                        Fallback::System => "source:system",
+                        _ => "source:mixed",
+                    };
+                    let local_fallback = sync::locally_authored(m)
+                        && speaker_key.is_some_and(|key| key == digest(&(m.id, fallback_id)));
+                    let name = label.or(speaker_key).filter(|name| !name.trim().is_empty());
+                    let id = match speaker_key.or(name) {
+                        Some(key) if !local_fallback => format!("stored:{}", digest(&key)),
+                        _ => fallback_id.to_owned(),
                     };
                     Speaker {
                         id,
-                        name,
+                        name: name.filter(|_| !local_fallback).map(str::to_owned),
                         edited: false,
                         fallback,
                         number: None,
@@ -341,6 +459,7 @@ pub(super) async fn rename(
             .insert(request.speaker_id, name.to_owned());
     }
     save(&s, id, &annotations)?;
+    s.refresh_index(&m)?;
     Ok(Json(view(&s, &m, &annotations)))
 }
 
@@ -366,7 +485,7 @@ pub(super) fn is_work_file(name: &str) -> bool {
         })
 }
 
-fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
+pub(super) fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
     let mut output = work_file(&s.folder(id), ".tmp")?;
     serde_json::to_writer(output.as_file_mut(), annotations)
         .map_err(|_| Failure("could not serialize speakers"))?;
@@ -439,6 +558,7 @@ pub(super) async fn resplit(
         Assignment::NamesConflict => Ok(Json(Outcome::NamesConflict)),
         Assignment::Split(count) => {
             save(&s, id, &annotations)?;
+            s.refresh_index(&m)?;
             Ok(Json(Outcome::Split { count }))
         }
     }
@@ -664,7 +784,14 @@ fn assign(
                     base.edited = false;
                     base.name = indices.iter().find_map(|&index| {
                         (previous[index].id == base.id)
-                            .then(|| inherited.get(&keys[index]).cloned())
+                            .then(|| {
+                                inherited.get(&keys[index]).and_then(|turn| {
+                                    turn["speakerName"]
+                                        .as_str()
+                                        .or_else(|| turn["speakerKey"].as_str())
+                                        .map(str::to_owned)
+                                })
+                            })
                             .flatten()
                     });
                     base
@@ -788,7 +915,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn swift_participants_and_stored_identity_projection_are_not_rewritten() {
+    async fn swift_roster_and_speaker_labels_are_preserved_and_speaker_edits_revise_wire() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let folder = tempdir().unwrap();
         let s = super::super::tests::service_with(
@@ -806,10 +933,10 @@ mod tests {
             ]
         });
         let bytes = serde_json::to_vec(&wire).unwrap();
-        let _ = sync::exchange(State(s.clone()), Json(json!({"op":"put","uid":id,"size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}))).await.unwrap();
+        let _ = sync::exchange(State(s.clone()), Json(json!({"shareAuthorityV1":true,"op":"put","uid":id,"size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}))).await.unwrap();
         let m = s.get(id).unwrap();
         let view = detail(&s, &m).unwrap();
-        let revision = sync::manifest(&m);
+        let revision = sync::manifest(&s, &m);
         assert_eq!(view.turns[0].name.as_deref(), Some("Rae"));
         assert_ne!(view.turns[1].id, view.turns[2].id);
         let Json(after) = rename(
@@ -821,8 +948,21 @@ mod tests {
         .unwrap();
         assert_eq!(after.turns[0].name.as_deref(), Some("Renamed"));
         let persisted = s.get(id).unwrap();
-        assert_eq!(sync::manifest(&persisted), revision);
-        assert_eq!(sync::wire(&persisted), Some(&wire));
+        let revised = sync::manifest(&s, &persisted).unwrap();
+        assert_ne!(Some(revised.clone()), revision);
+        let reply = sync::exchange(
+            State(s.clone()),
+            Json(json!({"shareAuthorityV1":true,"op":"get","uid":id,"rev":revised["rev"]})),
+        )
+        .await
+        .unwrap()
+        .0;
+        let updated: Value =
+            serde_json::from_slice(&STANDARD.decode(reply["data"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(updated["participants"][0]["email"], "rae@example.test");
+        assert_eq!(updated["segments"][0]["speakerName"], "Renamed");
+        assert_eq!(updated["segments"][0]["speakerKey"], "Rae");
     }
 
     #[tokio::test]

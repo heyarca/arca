@@ -17,6 +17,7 @@ import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
+import { electronGmailMemory } from "./electronGmailMemory";
 import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
@@ -59,6 +60,7 @@ export interface ArcaElectronBridge {
   system?: ArcaBridge["system"];
   profileCloud?: ArcaBridge["profileCloud"];
   screenAsk?: ArcaBridge["screenAsk"];
+  legacyArchive?: ArcaBridge["legacyArchive"];
 }
 
 // The window.arca global stays typed by src/renderer/global.d.ts (ArcaBridge,
@@ -176,6 +178,7 @@ export async function createElectronRuntime(
         resolved.notes!.forgetWriting!(claimId, expectedRevision) } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(resolved.screenAsk ? { screenAsk: resolved.screenAsk } : {}),
+      ...(local && resolved.legacyArchive ? { legacyArchive: resolved.legacyArchive } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {
         openChat: (selection?: ChatSelection) => local.json<{ id: string }>("POST", "/v3/chat/talk/sessions", selection ?? {}),
@@ -214,6 +217,7 @@ export async function createElectronRuntime(
       // Reviewed calendar events are private-chat routes with the calendar
       // helper beside the daemon; never advertised on a configured-only daemon.
       ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
+      ...(local ? { gmailMemory: electronGmailMemory(local) } : {}),
 
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),

@@ -33,7 +33,7 @@ afterEach(() => {
 function controller(phase: "idle" | "recording" = "idle"): ReturnType<typeof useRecording> {
   return {
     state: { phase, elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 },
-    issue: null, busy: false, isCurrent: true, start: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), recover: vi.fn(),
+    issue: null, busy: false, isCurrent: true, start: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), stopPrivate: vi.fn(), recover: vi.fn(),
   };
 }
 

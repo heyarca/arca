@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -sm)" == "Darwin arm64" ]]
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "Build the release from a clean checkout so the embedded commit identifies its source." >&2
+  exit 1
+fi
 export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 workspace="$(cd ../.. && pwd)"
@@ -37,16 +41,30 @@ pnpm build:main
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 options=(-c.mac.type=distribution)
-if security find-identity -v -p codesigning | grep -q '"Developer ID Application:'; then
+notarize=false
+identities="$(security find-identity -v -p codesigning)"
+if [[ "$identities" == *'"Developer ID Application:'* ]]; then
   options+=(-c.forceCodeSigning=true)
   if [[ -n "${APPLE_KEYCHAIN_PROFILE:-}" ]]; then
-    options+=(-c.mac.notarize=true)
+    options+=(-c.mac.notarize=true -c.dmg.sign=true)
+    notarize=true
   fi
 else
   options+=(-c.mac.identity=-)
+  echo "No Developer ID Application identity found. Building an ad hoc package for local use only." >&2
 fi
 pnpm exec electron-builder --mac --arm64 --publish never "-c.directories.output=$stage" "${options[@]}"
-mkdir -p "$out"
-artifacts=("$stage"/*.dmg "$stage"/*.zip "$stage/latest-mac.yml")
+dmgs=("$stage"/*.dmg)
+zips=("$stage"/*.zip)
+[[ "${#dmgs[@]}" -eq 1 && "${#zips[@]}" -eq 1 ]]
+artifacts=("${dmgs[0]}" "${zips[0]}" "$stage/latest-mac.yml")
 for artifact in "${artifacts[@]}"; do test -s "$artifact"; done
+if "$notarize"; then
+  # Builder notarizes the app before archiving it, not the disk image itself.
+  xcrun notarytool submit "${dmgs[0]}" --keychain-profile "$APPLE_KEYCHAIN_PROFILE" --wait
+  xcrun stapler staple "${dmgs[0]}"
+else
+  echo "Artifacts are not notarized and must not be distributed." >&2
+fi
+mkdir -p "$out"
 mv -f "${artifacts[@]}" "$out/"

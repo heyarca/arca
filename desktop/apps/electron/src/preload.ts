@@ -39,8 +39,10 @@ contextBridge.exposeInMainWorld(
       },
       onOpenMeeting: listener => {
         let active = true;
-        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(meeting => {
-          if (active && typeof meeting === "string") listener(meeting);
+        const forward = () => { void ipcRenderer.invoke("arca:take-open-meeting").then(target => {
+          if (!active || !target) return;
+          if (target.kind === "recording" && typeof target.id === "string") listener(target.id);
+          else if (target.kind === "recovery") listener(null);
         }); };
         ipcRenderer.on("arca:open-meeting", forward);
         queueMicrotask(() => { if (active) forward(); });
@@ -145,6 +147,16 @@ contextBridge.exposeInMainWorld(
       const forward = (): void => listener();
       ipcRenderer.on("arca:linked", forward);
       return () => ipcRenderer.removeListener("arca:linked", forward);
+    },
+    legacyArchive: {
+      inspect: () => ipcRenderer.invoke("arca:legacy-archive", "inspect"),
+      approve: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "approve", reviewId),
+      discard: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "discard", reviewId),
+      list: () => ipcRenderer.invoke("arca:legacy-archive", "list"),
+      search: (id, query, offset) => ipcRenderer.invoke("arca:legacy-archive", "search", id, query, offset),
+      read: (id, itemId) => ipcRenderer.invoke("arca:legacy-archive", "read", id, itemId),
+      saveAudio: (id, itemId, fileId) => ipcRenderer.invoke("arca:legacy-archive", "saveAudio", id, itemId, fileId),
+      exportOriginal: (id) => ipcRenderer.invoke("arca:legacy-archive", "exportOriginal", id),
     },
     profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),
     screenAsk: {

@@ -10,6 +10,30 @@ import UIKit
 /// they share one claim, one ledger and one relay check (`MeetingShare`).
 @MainActor
 enum MeetingShareSend {
+    private static var activeShares: Set<String> = []
+
+    #if os(macOS)
+    static var handoffShareInProgress: Bool { !activeShares.isEmpty }
+    #endif
+
+    static func canShareHere(_ session: RecordingSession) -> Bool {
+        MeetingLibrarySync.canShareHere(session, audioExists: localAudioExists)
+    }
+
+    static func localAudioExists(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: SessionPaths.resolve(relativePath: path).path)
+    }
+
+    static var useRecordingDevice: String {
+        L("이 회의를 녹음한 기기에서 승인하고 보내 주세요.",
+          "Approve and send on the device that recorded this meeting.")
+    }
+
+    static func canResendHere(_ session: RecordingSession) -> Bool {
+        guard canShareHere(session), let note = session.note, let at = note.sharedAt else { return false }
+        return !note.sharedNeedsReconciliation && note.locallyClaimedForSharingAt == at
+    }
+
     /// The user's own address: preselected, and where "send to me" goes.
     static var ownerEmail: String? {
         [AccountDefaults.string("summaryEmailRecipient"), AccountDefaults.string("cloudAccountEmail")]
@@ -19,10 +43,20 @@ enum MeetingShareSend {
 
     static func approve(session: RecordingSession, notes: MeetingNotes, recipients: [String],
                         slackChannel: String?, context: ModelContext) async -> MeetingShare.Outcome {
+        #if os(macOS)
+        guard !RelaySync.shared.handoffPaused else { return .blocked(L("GitHub 동기화를 다시 시작한 후 공유해 주세요.", "Resume GitHub Relay before sharing.")) }
+        #endif
+        guard canShareHere(session) else { return .blocked(useRecordingDevice) }
+        let shareID = AccountDefaults.key("meetingShare." + session.directoryName)
+        guard activeShares.insert(shareID).inserted else { return .blocked(L("공유 중이에요.", "Sharing is already in progress.")) }
+        defer { activeShares.remove(shareID) }
         let mail = ComposioEmailSender.fromArcaConfig()
         if mail == nil, !recipients.isEmpty {
             return .blocked(ComposioEmailSender.EmailError.gmailNotConnected.localizedDescription)
         }
+        // An explicit approval on a proven legacy original retains that provenance even
+        // after this meeting acquires a supported peer's sync checkpoint.
+        if session.locallyAuthoredForSharing == nil { session.locallyAuthoredForSharing = true }
         let note = noteFor(session)
         let title = session.title
         let date = session.createdAt
@@ -45,7 +79,7 @@ enum MeetingShareSend {
             slack: channel.isEmpty ? nil : { channel in try await postSlack(channel, title: title, notes: notes) },
             relay: RelaySync.shared.shareGate(for: session),
             persist: { session.touch(); try context.save() })
-        finish(session, outcome)
+        finish(outcome)
         return outcome
     }
 
@@ -53,6 +87,13 @@ enum MeetingShareSend {
     /// duplicate warning acknowledged first.
     static func resend(session: RecordingSession, notes: MeetingNotes, target: String,
                        acceptDuplicateRisk: Bool, context: ModelContext) async -> MeetingShare.Outcome {
+        #if os(macOS)
+        guard !RelaySync.shared.handoffPaused else { return .blocked(L("GitHub 동기화를 다시 시작한 후 공유해 주세요.", "Resume GitHub Relay before sharing.")) }
+        #endif
+        guard canResendHere(session), let note = session.note else { return .blocked(useRecordingDevice) }
+        let shareID = AccountDefaults.key("meetingShare." + session.directoryName)
+        guard activeShares.insert(shareID).inserted else { return .blocked(L("공유 중이에요.", "Sharing is already in progress.")) }
+        defer { activeShares.remove(shareID) }
         let mail = ComposioEmailSender.fromArcaConfig()
         let title = session.title
         let date = session.createdAt
@@ -62,7 +103,7 @@ enum MeetingShareSend {
             if let pdf { try? FileManager.default.removeItem(at: pdf.deletingLastPathComponent()) }
         }
         let outcome = await MeetingShare.resend(
-            note: noteFor(session), target: target, acceptDuplicateRisk: acceptDuplicateRisk,
+            note: note, target: target, acceptDuplicateRisk: acceptDuplicateRisk,
             email: { to in
                 guard let mail else { throw MeetingShare.SendRefused(L("Gmail을 먼저 연결해 주세요.", "Connect Gmail first.")) }
                 guard let pdf else { throw MeetingShare.SendRefused(L("PDF를 만들지 못했어요.", "Couldn’t create the PDF.")) }
@@ -71,7 +112,7 @@ enum MeetingShareSend {
             },
             slack: { channel in try await postSlack(channel, title: title, notes: notes) },
             persist: { session.touch(); try context.save() })
-        finish(session, outcome)
+        finish(outcome)
         return outcome
     }
 
@@ -89,8 +130,7 @@ enum MeetingShareSend {
         return (data["ts"] as? String) ?? ((data["response_data"] as? [String: Any])?["ts"] as? String)
     }
 
-    private static func finish(_ session: RecordingSession, _ outcome: MeetingShare.Outcome) {
-        DebugTrace.log("meeting-share \(session.directoryName): \(session.note?.sharedReceipts ?? "none")")
+    private static func finish(_ outcome: MeetingShare.Outcome) {
         if !outcome.receipts.isEmpty || outcome.alreadySent { RelaySync.shared.scheduleSync(after: 0.5) }
     }
 }
@@ -132,15 +172,24 @@ struct ApproveSendCard: View {
         ArcaInfoCard(maxWidth: .infinity) {
             if let note, let sentAt = MeetingShare.sentDate(of: note), !sending {
                 sentState(note: note, at: sentAt)
-            } else {
+            } else if MeetingShareSend.canShareHere(session) {
                 approveState
+            } else {
+                Text(MeetingLibrarySync.hasUnsupportedSharePeer(for: session.directoryName)
+                     ? L("페어링한 Mac을 업데이트하고 동기화한 뒤 공유해 주세요.",
+                         "Update and sync the paired Mac before sharing this meeting.")
+                     : MeetingShareSend.useRecordingDevice)
+                    .arcaTypography(size: 14, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
             }
         }
         .task {
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "arcaShareFixtureSlack") { slackConnected = true; return }
             #endif
-            guard !SidebarFixtureMode.isActive else { slackConnected = false; return }
+            guard !SidebarFixtureMode.isActive, MeetingShareSend.canShareHere(session) else {
+                slackConnected = false
+                return
+            }
             slackConnected = await AmbientOps.shared.hasAccount("slack")
         }
         .confirmationDialog(
@@ -256,14 +305,19 @@ struct ApproveSendCard: View {
     // MARK: - After
 
     @ViewBuilder private func sentState(note: SessionNote, at date: Date) -> some View {
-        let ledger = MeetingShare.Ledger.decode(note.sharedReceipts)?.settlingPending()
-        let needsCheck = ledger?.targets.contains { $0.state == .unknown } ?? false
+        let ledger = MeetingShare.Ledger.decode(note.sharedReceipts)
+        let claimed = ledger?.targets.contains { $0.state == .pending } ?? false
+        let needsCheck = note.sharedNeedsReconciliation || (ledger?.targets.contains { $0.state == .unknown }
+            ?? (note.sharedAt != nil && note.sharedTo == nil && note.sharedSlackChannel == nil))
         let anyFailed = ledger?.targets.contains { $0.state == .failed } ?? false
-        Label(needsCheck ? L("확인이 필요해요", "Needs a check")
-              : anyFailed ? L("일부만 보냈어요", "Partly sent") : L("보냈어요", "Sent"),
-              systemImage: needsCheck || anyFailed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+        let anySent = ledger?.targets.contains { $0.state == .sent } ?? false
+        Label(needsCheck ? (anySent ? L("일부만 보냈어요. 확인이 필요해요", "Partly sent. Needs a check")
+                                    : L("확인이 필요해요", "Needs a check"))
+              : anyFailed ? (anySent ? L("일부만 보냈어요", "Partly sent") : L("보내지 못했어요", "Not sent"))
+                          : claimed ? L("공유를 시작했어요", "Sharing started") : L("보냈어요", "Sent"),
+              systemImage: needsCheck || anyFailed || claimed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
             .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-            .foregroundStyle(needsCheck || anyFailed ? ArcaTheme.o1 : ArcaTheme.ink)
+            .foregroundStyle(needsCheck || anyFailed || claimed ? ArcaTheme.o1 : ArcaTheme.ink)
             .accessibilityIdentifier("approve-send-sent")
         if let ledger {
             ForEach(ledger.targets, id: \.address) { target in targetRow(target) }
@@ -297,14 +351,18 @@ struct ApproveSendCard: View {
                 Image(systemName: "xmark").foregroundStyle(ArcaTheme.o1)
                 Text(label + L(" · 못 보냈어요", " · not sent")).foregroundStyle(ArcaTheme.dim)
                 Spacer(minLength: 4)
-                Button(L("다시 보내기", "Send again")) { resend(target.address, acceptDuplicateRisk: false) }
-                    .foregroundStyle(ArcaTheme.link).disabled(sending)
+                if MeetingShareSend.canResendHere(session) {
+                    Button(L("다시 보내기", "Send again")) { resend(target.address, acceptDuplicateRisk: false) }
+                        .foregroundStyle(ArcaTheme.link).disabled(sending)
+                }
             case .unknown, .pending:
                 Image(systemName: "questionmark").foregroundStyle(ArcaTheme.o1)
                 Text(label + L(" · 확인 필요", " · needs a check")).foregroundStyle(ArcaTheme.dim)
                 Spacer(minLength: 4)
-                Button(L("다시 보내기", "Send again")) { confirmResend = target.address }
-                    .foregroundStyle(ArcaTheme.link).disabled(sending)
+                if MeetingShareSend.canResendHere(session) {
+                    Button(L("다시 보내기", "Send again")) { confirmResend = target.address }
+                        .foregroundStyle(ArcaTheme.link).disabled(sending)
+                }
             }
         }
         .arcaTypography(size: 14, lineHeight: 20)

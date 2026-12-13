@@ -36,7 +36,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
   const { phase, elapsedMs, recoverable } = recording.state;
   const busy = recording.busy;
   const idle = phase === "idle" || phase === "finished" || phase === "failed";
-  const start = onRecord ?? recording.start;
+  const start = onRecord ?? (() => recording.start());
   useEffect(() => {
     if (variant !== "sidebar") return;
     const shortcut = (event: KeyboardEvent) => {
@@ -91,7 +91,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
           {stopButton}
         </>
       ) : phase === "starting" || phase === "stopping" ? null : (
-        <button type="button" className="button primary" disabled={busy} onClick={recording.start}>
+        <button type="button" className="button primary" disabled={busy} onClick={() => void recording.start()}>
           {t("record")}
         </button>
       )}

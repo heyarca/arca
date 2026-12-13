@@ -534,7 +534,10 @@ extension FocusedValues {
     }
 }
 
+@MainActor
 struct MacShellCommands: Commands {
+    @State private var handoff = MacHandoffCommands.shared
+    @State private var relay = RelaySync.shared
     @FocusedValue(\.macShellCommand) private var perform
     @FocusedValue(\.macInspectorEnabled) private var inspectorEnabled
 
@@ -547,6 +550,17 @@ struct MacShellCommands: Commands {
                 Button(L("새 녹음", "New recording")) {}.disabled(true)
             }
             Button(L("새 채팅", "New chat")) { perform?(.newChat) }.disabled(perform == nil)
+            Divider()
+            Button(relay.handoffPaused
+                   ? L("GitHub 동기화 다시 시작", "Resume GitHub Relay")
+                   : L("GitHub 동기화 일시 정지", "Pause GitHub Relay")) {
+                handoff.togglePause()
+            }
+            .disabled(handoff.running || SidebarFixtureMode.isActive)
+            Button(L("로컬 아카이브 내보내기…", "Export Local Archive…")) { handoff.export() }
+                .disabled(!relay.handoffPaused || handoff.running || SidebarFixtureMode.isActive)
+            Button(L("아카이브를 오프라인 복사본으로 복원…", "Restore Archive to Offline Copy…")) { handoff.restore() }
+                .disabled(handoff.running || SidebarFixtureMode.isActive)
         }
         CommandGroup(replacing: .appSettings) {
             Button(L("설정…", "Settings…")) { perform?(.settings) }
@@ -559,6 +573,128 @@ struct MacShellCommands: Commands {
             Button(L("확인할 일 보기", "Toggle Needs you")) { perform?(.inspector) }
                 .disabled(perform == nil || inspectorEnabled != true)
         }
+    }
+}
+
+/// File panels only choose input and new destinations. No operation registers
+/// an account, changes sync consent, or opens any restored content.
+@MainActor @Observable
+private final class MacHandoffCommands {
+    static let shared = MacHandoffCommands()
+    private(set) var running = false
+
+    func togglePause() {
+        let relay = RelaySync.shared
+        guard ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId() else {
+            show(L("계정 변경을 적용하려면 Arca를 다시 열어 주세요.", "Restart Arca to use the selected account."))
+            return
+        }
+        guard SyncCenter.shared.busy == .none, !MeetingShareSend.handoffShareInProgress else {
+            show(L("현재 GitHub 설정이나 회의 공유가 끝날 때까지 기다려 주세요.",
+                   "Wait for GitHub setup or the current meeting share to finish."))
+            return
+        }
+        if relay.handoffPaused {
+            let alert = NSAlert()
+            alert.messageText = L("GitHub 동기화를 다시 시작할까요?", "Resume GitHub Relay?")
+            alert.informativeText = L("이 Mac에서 기존 계정의 GitHub 동기화가 다시 시작돼요.",
+                                      "This Mac will resume GitHub sync for the current account.")
+            alert.addButton(withTitle: L("다시 시작", "Resume"))
+            alert.addButton(withTitle: L("취소", "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            relay.setHandoffPaused(false)
+        } else {
+            relay.setHandoffPaused(true)
+            guard relay.handoffPaused else { return }
+            show(L("이 계정의 GitHub 동기화를 일시 정지했어요.", "GitHub Relay is paused for this account."),
+                 detail: L("진행 중인 GitHub 요청이 종료된 뒤 내보내기를 시작해요. 동기화는 직접 다시 시작해 주세요.",
+                           "Export waits for current relay requests. Sync stays paused until you explicitly resume it."))
+        }
+    }
+
+    func export() {
+        guard let account = activeAccount(), let container = AppServices.shared.container,
+              !container.configurations.contains(where: \.isStoredInMemoryOnly),
+              RelaySync.shared.handoffPaused, AppServices.shared.coordinator.phase == .idle else {
+            showFailure(MacHandoffArchive.Failure.sourceUnavailable)
+            return
+        }
+        guard let destination = newFolder(title: L("로컬 아카이브 내보내기", "Export Local Archive"),
+                                          proposedName: "Arca Archive") else { return }
+        running = true
+        Task { @MainActor in
+            defer { running = false }
+            do {
+                await MacHandoffRelayPause.shared.waitForIdle(account: account.id)
+                guard activeAccount()?.id == account.id, RelaySync.shared.handoffPaused,
+                      AppServices.shared.coordinator.phase == .idle else { throw MacHandoffArchive.Failure.sourceUnavailable }
+                try container.mainContext.save()
+                try MacHandoffArchive.export(context: container.mainContext, account: account,
+                    sessions: SessionPaths.sessionsRoot, attachmentVault: DocumentVault.folderURL,
+                    projects: ChatProjectsStore.shared.state, to: destination)
+                show(L("로컬 아카이브를 내보냈어요.", "Local archive exported."), detail: destination.path)
+            } catch { showFailure(error) }
+        }
+    }
+
+    func restore() {
+        let panel = NSOpenPanel()
+        panel.title = L("Arca 아카이브 선택", "Choose an Arca Archive")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.resolvesAliases = false
+        guard panel.runModal() == .OK, let archive = panel.url,
+              let destination = newFolder(title: L("새 오프라인 복사본 위치", "Save a New Offline Copy"),
+                  proposedName: "Arca Offline Copy \(UUID().uuidString.prefix(8))") else { return }
+        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath().path
+        let accountStorage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        let protected = accountStorage + [ArcaConfig.arcaDirectory]
+        guard !protected.contains(where: { url in
+            let path = url.resolvingSymlinksInPath().path
+            return parent == path || parent.hasPrefix(path + "/")
+        }) else {
+            show(L("Arca 데이터 폴더 밖의 위치를 선택해 주세요.", "Choose a location outside Arca’s account storage."))
+            return
+        }
+        running = true
+        Task { @MainActor in
+            defer { running = false }
+            do {
+                try await Task.detached { try MacHandoffArchive.restore(from: archive, to: destination) }.value
+                show(L("새 오프라인 복사본을 만들었어요.", "A new offline copy was created."), detail: destination.path)
+            } catch { showFailure(error) }
+        }
+    }
+
+    private func activeAccount() -> MacHandoffArchive.Account? {
+        let account = AccountStore.current()
+        guard account.id == ArcaVoiceApp.activeAccountId else { return nil }
+        return .init(id: account.id, name: account.displayName, email: account.email)
+    }
+
+    private func newFolder(title: String, proposedName: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = title
+        panel.nameFieldStringValue = proposedName
+        panel.prompt = L("폴더 만들기", "Create Folder")
+        panel.message = L("기존 폴더는 바꾸지 않아요. 동기화되지 않는 개인 위치에 새 폴더를 만들어 주세요.",
+                          "Choose a private, unsynced location for a new folder. Existing folders are not replaced.")
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    private func showFailure(_ error: Error) {
+        let detail = (error as? MacHandoffArchive.Failure)?.errorDescription
+            ?? L("선택한 폴더와 아카이브가 읽기 가능한지 확인해 주세요.", "Check the selected folders and archive, then try again.")
+        show(L("아카이브 작업을 완료하지 못했어요.", "The archive operation could not finish."), detail: detail)
+    }
+
+    private func show(_ title: String, detail: String = "") {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.runModal()
     }
 }
 #endif

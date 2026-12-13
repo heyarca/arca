@@ -9,6 +9,7 @@ struct ActionItemsCard: View {
 
     @Environment(\.modelContext) private var modelContext
     @State private var editing: EditingDraft?
+    @State private var editConflict = false
     @State private var linkingIndices: Set<Int> = []
     @Query private var tasks: [TodoTask]
     @State private var calendarErrors: [Int: String] = [:]
@@ -76,6 +77,11 @@ struct ActionItemsCard: View {
             #endif
             .presentationCompactAdaptation(.sheet)
         }
+        .alert(L("할 일이 변경됐어요", "The action item changed"), isPresented: $editConflict) {
+            Button(L("확인", "OK"), role: .cancel) {}
+        } message: {
+            Text(L("할 일을 확인한 다음 다시 시도해 주세요.", "Review the action items and try again."))
+        }
     }
 
     #if os(macOS)
@@ -131,7 +137,7 @@ struct ActionItemsCard: View {
                         .foregroundStyle(ArcaTheme.ink)
                         .textSelection(.enabled)
                         .frame(minHeight: 20)
-                    Text(([name] + [item.due.map { $0.formatted(date: .abbreviated, time: .omitted) },
+                    Text(([name] + [item.hasDeadlineValue ? item.dueDisplay : nil,
                                     item.evidence?.min().map(MeetingNoteMarkdown.clock)].compactMap { $0 })
                             .joined(separator: " · "))
                         .arcaTypography(size: 13, lineHeight: 16)
@@ -164,7 +170,7 @@ struct ActionItemsCard: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button(L("할 일 고치기", "Edit to-do")) {
-                editing = EditingDraft(index: entry.index, item: item)
+                editing = EditingDraft(item: item)
             }
             macAddAll
         }
@@ -178,6 +184,16 @@ struct ActionItemsCard: View {
     private var cardContent: some View {
         Label(L("할 일", "Action items"), systemImage: "flag.fill")
             .arcaText(.headline)
+
+        #if os(iOS)
+        if PhoneRelay.shared.hasActionConflict(meeting: session.directoryName) {
+            Label(L("Mac과 iPhone의 할 일 변경 내용이 달라요. 두 기기의 할 일을 확인해 주세요.",
+                    "Action items conflict with the Mac copy. Review both versions before syncing."),
+                  systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        #endif
 
         ForEach(groupedItems) { group in
             groupView(group)
@@ -242,8 +258,8 @@ struct ActionItemsCard: View {
                     .font(.body)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let due = item.due {
-                    dueChip(due)
+                if item.hasDeadlineValue {
+                    dueChip(item.dueDisplay)
                 }
                 if isOwner(item.assigneeName), item.todoTaskUID == nil {
                     Button(L("넣기", "Add")) {
@@ -254,7 +270,7 @@ struct ActionItemsCard: View {
                     .disabled(linkingIndices.contains(entry.index))
                 }
                 Button {
-                    editing = EditingDraft(index: entry.index, item: item)
+                    editing = EditingDraft(item: item)
                 } label: {
                     Image(systemName: "pencil.circle")
                 }
@@ -281,9 +297,9 @@ struct ActionItemsCard: View {
         }
     }
 
-    private func dueChip(_ due: Date) -> some View {
+    private func dueChip(_ due: String) -> some View {
         Label {
-            Text(due, format: .dateTime.month().day())
+            Text(due)
         } icon: {
             Image(systemName: "calendar")
         }
@@ -297,11 +313,21 @@ struct ActionItemsCard: View {
     #endif
 
     private func saveEditedItem(_ draft: EditingDraft) {
-        var next = items
-        guard next.indices.contains(draft.index) else { return }
-        next[draft.index].text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        next[draft.index].assigneeName = normalized(draft.assigneeName)
-        next[draft.index].due = draft.hasDue ? draft.due : nil
+        guard let raw = note.actionItemsJSON, items.contains(draft.original),
+              let next = try? MeetingActionSync.edit(raw, expected: draft.original, change: { item in
+                  item["text"] = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let name = normalized(draft.assigneeName)
+                  if name != draft.original.assigneeName { item["assigneeName"] = name as Any? ?? NSNull() }
+                  let chosen = draft.hasDue ? MeetingNotes.ActionItem.civilDay(draft.due) : nil
+                  let before = draft.original.resolvedDue.map { MeetingNotes.ActionItem.civilDay($0) }
+                  if chosen != before || draft.clearTextDeadline {
+                      MeetingActionSync.setDeadline(&item, day: chosen)
+                  }
+              }) else {
+            editing = nil
+            editConflict = true
+            return
+        }
         save(next)
         editing = nil
     }
@@ -312,13 +338,16 @@ struct ActionItemsCard: View {
         calendarErrors[index] = nil
 
         Task { @MainActor in
-            var next = items
-            guard next.indices.contains(index), next[index].todoTaskUID == nil else {
-                linkingIndices.remove(index)
+            defer { linkingIndices.remove(index) }
+            let current = items
+            guard current.indices.contains(index), current[index].todoTaskUID == nil else { return }
+            guard let raw = note.actionItemsJSON,
+                  let prepared = try? MeetingActionSync.edit(raw, expected: current[index], change: { _ in }),
+                  let migrated = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: prepared) else {
+                editConflict = true
                 return
             }
-
-            let item = next[index]
+            let item = migrated[index]
             let detail = taskDetail(for: item)
             let task = TodoTask(
                 title: item.text,
@@ -326,23 +355,26 @@ struct ActionItemsCard: View {
                 actionKind: .manual,
                 source: "meeting:\(session.directoryName)"
             )
-            task.urgency = urgency(for: item.due)
-            task.dueAt = item.due
+            task.urgency = urgency(for: item.resolvedDue)
+            task.dueAt = item.resolvedDue
             modelContext.insert(task)
-            next[index].todoTaskUID = task.uid.uuidString
+            if let linked = try? MeetingActionSync.edit(prepared, expected: item, change: {
+                $0["todoTaskUID"] = task.uid.uuidString
+            }) { save(linked) }
 
-            if let due = item.due {
+            if let due = item.resolvedDue {
                 do {
                     let eventID = try await createCalendarEvent(title: item.text, due: due, description: detail)
-                    next[index].calendarEventID = eventID
+                    if let raw = note.actionItemsJSON,
+                       let updated = try? MeetingActionSync.edit(raw, expected: item, change: {
+                           $0["calendarEventID"] = eventID
+                       }) { save(updated) }
                 } catch {
                     calendarErrors[index] = L("캘린더에 넣지 못했어요. \(error.localizedDescription)",
                                               "Couldn't add it to your calendar. \(error.localizedDescription)")
                 }
             }
 
-            save(next)
-            linkingIndices.remove(index)
         }
     }
 
@@ -360,16 +392,16 @@ struct ActionItemsCard: View {
         try await CalendarEventCreator.create(title: title, start: due, description: description)
     }
 
-    private func save(_ next: [MeetingNotes.ActionItem]) {
-        note.actionItemsJSON = try? JSONEncoder().encode(next)
+    private func save(_ next: Data) {
+        note.actionItemsJSON = next
         session.touch()
         try? modelContext.save()
     }
 
     private func taskDetail(for item: MeetingNotes.ActionItem) -> String {
         var detail = L("회의: \(session.title)", "Meeting: \(session.title)")
-        if let due = item.due {
-            let formatted = due.formatted(date: .abbreviated, time: .omitted)
+        if item.hasDeadlineValue {
+            let formatted = item.dueDisplay
             detail += L("\n마감: \(formatted)", "\nDue: \(formatted)")
         }
         return detail
@@ -415,17 +447,18 @@ private struct ActionItemGroup: Identifiable {
 
 private struct EditingDraft: Identifiable {
     let id = UUID()
-    let index: Int
+    let original: MeetingNotes.ActionItem
     var text: String
     var hasDue: Bool
     var due: Date
+    var clearTextDeadline = false
     var assigneeName: String
 
-    init(index: Int, item: MeetingNotes.ActionItem) {
-        self.index = index
+    init(item: MeetingNotes.ActionItem) {
+        self.original = item
         self.text = item.text
-        self.hasDue = item.due != nil
-        self.due = item.due ?? Date.now
+        self.hasDue = item.resolvedDue != nil
+        self.due = item.resolvedDue ?? Date.now
         self.assigneeName = item.assigneeName ?? ""
     }
 }
@@ -434,6 +467,13 @@ private struct ActionItemEditor: View {
     @State var draft: EditingDraft
     let onCancel: () -> Void
     let onSave: (EditingDraft) -> Void
+
+    @ViewBuilder
+    private var clearTextDeadline: some View {
+        if draft.original.hasDeadlineValue && draft.original.resolvedDue == nil && !draft.clearTextDeadline {
+            Button(L("마감일 지우기", "Clear deadline")) { draft.clearTextDeadline = true }
+        }
+    }
 
     #if os(macOS)
     var body: some View {
@@ -448,6 +488,7 @@ private struct ActionItemEditor: View {
             .toggleStyle(.switch)
             .tint(ArcaTheme.ember)
             .frame(minHeight: 44)
+            if !draft.hasDue { clearTextDeadline }
             if draft.hasDue {
                 DatePicker(selection: $draft.due, displayedComponents: .date) {
                     Text(L("날짜", "Date"))
@@ -478,6 +519,7 @@ private struct ActionItemEditor: View {
             TextField(L("할 일", "To-do"), text: $draft.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
             Toggle(L("마감일", "Due date"), isOn: $draft.hasDue)
+            if !draft.hasDue { clearTextDeadline }
             if draft.hasDue {
                 DatePicker(L("날짜", "Date"), selection: $draft.due, displayedComponents: .date)
                     .datePickerStyle(.compact)
@@ -502,7 +544,7 @@ private struct ActionItemEditor: View {
 enum MacActionItemEditorPreview {
     static func editor(text: String, assignee: String?, due: Date?) -> some View {
         ActionItemEditor(
-            draft: EditingDraft(index: 0, item: MeetingNotes.ActionItem(text: text, assigneeName: assignee, due: due)),
+            draft: EditingDraft(item: MeetingNotes.ActionItem(text: text, assigneeName: assignee, due: due)),
             onCancel: {}, onSave: { _ in })
     }
 }

@@ -14,9 +14,19 @@ const requiredEntitlement: Record<string, string> = {
 };
 
 it("signs the app with the hardened-runtime entitlement for every declared usage description", () => {
-  const described = [...readFileSync(join(root, "electron-builder.yml"), "utf8").matchAll(/^\s+(NS\w+UsageDescription):/gm)].map((match) => match[1]!);
+  const config = readFileSync(join(root, "electron-builder.yml"), "utf8");
+  const described = [...config.matchAll(/^\s+(NS\w+UsageDescription):/gm)].map((match) => match[1]!);
   const granted = [...readFileSync(join(root, "build/entitlements.mac.plist"), "utf8").matchAll(/<key>([^<]+)<\/key><true\/>/g)].map((match) => match[1]!);
   expect(described).toContain("NSCalendarsFullAccessUsageDescription");
   const missing = described.filter((key) => key in requiredEntitlement && !granted.includes(requiredEntitlement[key]!));
   expect(missing).toEqual([]);
+});
+
+it("preserves native TCC entitlements when Builder signs the bundled executables", () => {
+  const config = readFileSync(join(root, "electron-builder.yml"), "utf8");
+  const inherited = config.match(/^ {2}entitlementsInherit: (\S+)$/m)?.[1];
+  expect(inherited).toBeDefined();
+  const keys = [...readFileSync(join(root, inherited!), "utf8").matchAll(/<key>([^<]+)<\/key><true\/>/g)]
+    .map(match => match[1]);
+  expect(keys).toEqual(expect.arrayContaining(Object.values(requiredEntitlement)));
 });

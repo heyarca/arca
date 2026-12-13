@@ -7,6 +7,20 @@ enum Source {
     Calendar,
     Transcript,
     Legacy,
+    Typed,
+    Screen,
+}
+
+impl Source {
+    fn from_wire(raw: Option<&str>) -> Self {
+        match raw {
+            Some("calendar") => Self::Calendar,
+            Some("transcript") => Self::Transcript,
+            Some("typed") => Self::Typed,
+            Some("screen") => Self::Screen,
+            _ => Self::Legacy,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +30,10 @@ pub(super) struct Participant {
     pub email: Option<String>,
     source: Source,
     pub person_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roster_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email_origin: Option<Source>,
     /// The owner corrected this row; imported evidence keeps its own source.
     #[serde(default)]
     pub(super) confirmed: bool,
@@ -91,7 +109,7 @@ pub(super) struct Context {
 
 impl Context {
     pub async fn load(s: &Meetings, m: &Meeting) -> Result<Self> {
-        let event = share::invited(s, m.created_at, m.duration_ms as i64).await;
+        let event = share::invited(s, m).await;
         let mut owner: HashSet<String> = ["me", "i", "user", "나", "저", "본인"]
             .into_iter()
             .map(String::from)
@@ -196,6 +214,7 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
     let key = normalized(name);
     let found = list.iter_mut().find(|p| match (email, p.email.as_deref()) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (Some(_), None) if p.confirmed => false,
         _ => {
             normalized(&p.name) == key
                 || p.email
@@ -204,8 +223,9 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
         }
     });
     if let Some(p) = found {
-        if p.email.is_none() && email.is_some() {
+        if p.email.is_none() && !p.confirmed && email.is_some() {
             p.email = email.map(str::to_owned);
+            p.email_origin = Some(source);
             p.source = source;
         }
     } else {
@@ -214,6 +234,8 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
             email: email.map(str::to_owned),
             source,
             person_id: None,
+            roster_id: None,
+            email_origin: email.map(|_| source),
             confirmed: false,
         });
     }
@@ -235,6 +257,8 @@ pub(super) struct Identity {
 pub(super) struct RosterEdit {
     from: Identity,
     to: Identity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email_origin: Option<Source>,
 }
 
 /// One stored removal. A calendar-suggested row is removed with
@@ -270,7 +294,7 @@ impl Removal {
             name: self.name.clone(),
             email: self.email.clone(),
         };
-        matches_row(row, &identity)
+        matches_stored(row, &identity)
             && (!self.calendar_only
                 || (row.source == Source::Calendar && !transcript_evidences(m, &row.name)))
     }
@@ -289,6 +313,13 @@ pub(super) struct UserOverrides {
 }
 
 impl Identity {
+    fn of(row: &Participant) -> Self {
+        Self {
+            name: row.name.clone(),
+            email: row.email.clone(),
+        }
+    }
+
     fn valid_name(&self) -> Result<&str> {
         let name = self.name.trim();
         if name.chars().any(char::is_control) || name.chars().count() > 254 {
@@ -341,6 +372,201 @@ fn matches_stored(row: &Participant, identity: &Identity) -> bool {
     matches_row(row, identity) && (identity.email.is_some() || row.email.is_none())
 }
 
+fn row_id(id: Uuid, row: &Participant) -> Uuid {
+    row.roster_id.unwrap_or_else(|| {
+        let identity = match &row.email {
+            Some(email) => format!("email:{}", email.to_lowercase()),
+            None => format!("name:{}", normalized(&row.name)),
+        };
+        Uuid::new_v5(&id, identity.as_bytes())
+    })
+}
+
+pub(super) fn project(m: &Meeting) -> Vec<Value> {
+    let mut legacy = Vec::new();
+    let list = m.participants.as_ref().unwrap_or_else(|| {
+        for topic in m
+            .notes
+            .iter()
+            .flat_map(|n| &n.topics)
+            .filter(|topic| is_roster_topic(&topic.title))
+        {
+            for name in topic.body.lines() {
+                merge(&mut legacy, name.trim(), None, Source::Legacy);
+            }
+        }
+        &legacy
+    });
+    list.iter().map(|row| {
+        let mut result = json!({"name": row.name, "origin": row.source, "confirmed": row.confirmed,
+                                "rosterId": row_id(m.id, row)});
+        let origin = row.email_origin.unwrap_or(row.source);
+        if let Some(email) = &row.email
+            && matches!(origin, Source::Calendar | Source::Typed)
+            && share::valid_email(email)
+        {
+            result["email"] = json!(email);
+            result["emailOrigin"] = json!(origin);
+        }
+        result
+    }).collect()
+}
+
+pub(super) fn is_roster_topic(title: &str) -> bool {
+    matches!(title.trim(), "Participants" | "참석자")
+}
+
+/// A newer client identifies the original row even after editing both its name
+/// and email. Older clients only match exact identities or an unchanged email.
+fn wire_match(value: &Value, old: &[Value]) -> Option<usize> {
+    let id = value["rosterId"].as_str();
+    let email = value["email"].as_str();
+    let name = normalized(value["name"].as_str()?);
+    let mut matching = old.iter().enumerate().filter(|(_, previous)| {
+        if let (Some(a), Some(b)) = (id, previous["rosterId"].as_str()) {
+            return a.eq_ignore_ascii_case(b);
+        }
+        match (email, previous["email"].as_str()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => previous["name"]
+                .as_str()
+                .is_some_and(|n| normalized(n) == name),
+            _ => false,
+        }
+    });
+    let (index, _) = matching.next()?;
+    matching.next().is_none().then_some(index)
+}
+
+pub(super) fn preserve_wire_fields(current: &mut [Value], old: &[Value]) {
+    let matches: Vec<_> = current.iter().map(|row| wire_match(row, old)).collect();
+    for (row, previous) in current.iter_mut().zip(matches) {
+        if let Some(previous) = previous.and_then(|i| old[i].as_object())
+            && let Some(row) = row.as_object_mut()
+        {
+            for (key, value) in previous {
+                if !matches!(
+                    key.as_str(),
+                    "name" | "email" | "confirmed" | "origin" | "emailOrigin" | "personId"
+                ) {
+                    row.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn apply_replica(
+    s: &Meetings,
+    m: &mut Meeting,
+    incoming: &mut [Value],
+    previous: &[Value],
+    local_author: bool,
+) -> Result<Option<UserOverrides>> {
+    preserve_wire_fields(incoming, previous);
+    let mut overrides = load_overrides(s, m.id)?;
+    let mut old_rows = m.participants.take().unwrap_or_default();
+    if old_rows.is_empty() && m.notes.is_some() {
+        for p in previous.iter().filter(|p| p["origin"] == "legacy") {
+            if let Some(name) = p["name"].as_str() {
+                merge(&mut old_rows, name.trim(), None, Source::Legacy);
+            }
+        }
+    }
+    let mut ids = HashSet::new();
+    let mut list = Vec::new();
+    for value in incoming.iter_mut() {
+        let Some(object) = value.as_object_mut() else {
+            return Err(Failure("invalid participant"));
+        };
+        object.remove("personId");
+        let previous_row = wire_match(value, previous).map(|index| &previous[index]);
+        let raw_name = value["name"].as_str().unwrap_or_default().trim();
+        let source = previous_row
+            .and_then(|p| p["origin"].as_str())
+            .or(value["origin"].as_str());
+        let source = Source::from_wire(source);
+        let raw_email = value["email"]
+            .as_str()
+            .map(str::trim)
+            .filter(|e| share::valid_email(e));
+        let same_email = raw_email
+            .zip(previous_row.and_then(|p| p["email"].as_str()))
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        let email_origin = if same_email {
+            Source::from_wire(
+                previous_row
+                    .and_then(|p| p["emailOrigin"].as_str())
+                    .or(previous_row.and_then(|p| p["origin"].as_str())),
+            )
+        } else {
+            value["emailOrigin"]
+                .as_str()
+                .map(|s| Source::from_wire(Some(s)))
+                .unwrap_or(source)
+        };
+        let email = raw_email
+            .filter(|_| matches!(email_origin, Source::Typed | Source::Calendar))
+            .map(str::to_owned);
+        let name = if raw_name.is_empty() {
+            email.as_deref().unwrap_or_default()
+        } else {
+            raw_name
+        };
+        if name.is_empty() || name.chars().count() > 254 || name.chars().any(char::is_control) {
+            return Err(Failure("invalid participant name"));
+        }
+        let name = name.to_owned();
+        let roster_id = value["rosterId"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok());
+        let mut row = Participant {
+            name,
+            email,
+            source,
+            roster_id,
+            person_id: None,
+            email_origin: Some(email_origin),
+            confirmed: value["confirmed"].as_bool().unwrap_or(false),
+        };
+        let id = row_id(m.id, &row);
+        if !ids.insert(id) {
+            return Err(Failure("duplicate participant identity"));
+        }
+        row.roster_id = Some(id);
+        if let Some(old) = old_rows.iter().find(|old| row_id(m.id, old) == id) {
+            row.person_id = old.person_id.clone();
+            let from = Identity::of(old);
+            let to = Identity::of(&row);
+            row.confirmed |= old.confirmed || from != to;
+            if local_author && from != to {
+                remember_edit(&mut overrides, &from, to, row.email_origin);
+            }
+        }
+        value["rosterId"] = json!(id);
+        value["name"] = json!(row.name);
+        value["origin"] = json!(row.source);
+        value["confirmed"] = json!(row.confirmed);
+        if let Some(email) = &row.email {
+            value["email"] = json!(email);
+            value["emailOrigin"] = json!(email_origin);
+        } else if let Some(value) = value.as_object_mut() {
+            value.remove("email");
+            value.remove("emailOrigin");
+        }
+        list.push(row);
+    }
+    if local_author {
+        for old in &old_rows {
+            if !ids.contains(&row_id(m.id, old)) {
+                remember_removal(&mut overrides, &Identity::of(old), false);
+            }
+        }
+    }
+    m.participants = Some(list);
+    Ok(local_author.then_some(overrides))
+}
+
 fn overrides_path(s: &Meetings, id: Uuid) -> PathBuf {
     s.folder(id).join("participants-user.json")
 }
@@ -354,7 +580,7 @@ pub(super) fn load_overrides(s: &Meetings, id: Uuid) -> Result<UserOverrides> {
     }
 }
 
-fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<()> {
+pub(super) fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<()> {
     write(&overrides_path(s, id), overrides)
 }
 
@@ -378,8 +604,10 @@ pub(super) fn apply_user_overrides(m: &mut Meeting, overrides: &UserOverrides) {
             .iter()
             .find(|edit| matches_stored(row, &edit.from))
         {
+            row.roster_id = Some(row_id(m.id, row));
             row.name = edit.to.name.trim().to_owned();
             row.email = edit.to.email.clone();
+            row.email_origin = edit.email_origin.or(row.email_origin);
             row.confirmed = true;
         }
     }
@@ -410,6 +638,55 @@ fn fold(list: &mut Vec<Participant>) {
     *list = kept;
 }
 
+fn remember_edit(
+    overrides: &mut UserOverrides,
+    from: &Identity,
+    to: Identity,
+    email_origin: Option<Source>,
+) {
+    overrides
+        .removals
+        .retain(|removal| !removal.same_person(from));
+    if overrides.edits.iter().any(|edit| &edit.to == from) {
+        for edit in overrides.edits.iter_mut().filter(|edit| &edit.to == from) {
+            edit.to = to.clone();
+            edit.email_origin = email_origin;
+        }
+    } else {
+        overrides.edits.retain(|edit| &edit.from != from);
+        overrides.edits.push(RosterEdit {
+            from: from.clone(),
+            to,
+            email_origin,
+        });
+    }
+}
+
+fn remember_removal(overrides: &mut UserOverrides, row: &Identity, calendar_only: bool) {
+    let mut removed: Vec<Identity> = overrides
+        .edits
+        .iter()
+        .filter(|edit| &edit.to == row)
+        .map(|edit| edit.from.clone())
+        .collect();
+    if removed.is_empty() {
+        removed.push(row.clone());
+    }
+    overrides
+        .edits
+        .retain(|edit| &edit.to != row && &edit.from != row);
+    overrides
+        .removals
+        .retain(|removal| !removed.iter().any(|id| removal.same_person(id)));
+    overrides
+        .removals
+        .extend(removed.into_iter().map(|id| Removal {
+            name: id.name,
+            email: id.email,
+            calendar_only,
+        }));
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RosterRequest {
@@ -427,7 +704,7 @@ async fn roster(
 ) -> Result<Json<Vec<Participant>>> {
     let _guard = s.worker.lock().await;
     let mut m = s.get(id)?;
-    if m.relay.is_some() || !actions::has_saved_transcript(&m) {
+    if !sync::locally_authored(&m) || !actions::has_saved_transcript(&m) {
         return Err(Failure("this roster cannot be corrected on this Mac"));
     }
     if actions::revision(&m)? != request.revision {
@@ -459,39 +736,13 @@ async fn roster(
     let Some(&index) = matching.first() else {
         return Err(Failure("no saved participant matches this name"));
     };
-    let captured = Identity {
-        name: list[index].name.clone(),
-        email: list[index].email.clone(),
-    };
+    let captured = Identity::of(&list[index]);
     if remove {
-        // A calendar-suggested row is removed with calendar scope: the same
-        // suggestion on a later extraction goes, but a participant the
-        // transcript independently evidences stays even with an overlapping name.
-        let calendar_only = list[index].source == Source::Calendar;
-        // A corrected row is removed under the extraction identity its edit
-        // came from, so a fresh extraction of that person goes too.
-        let mut removed: Vec<Identity> = overrides
-            .edits
-            .iter()
-            .filter(|edit| edit.to == captured)
-            .map(|edit| edit.from.clone())
-            .collect();
-        if removed.is_empty() {
-            removed.push(captured.clone());
-        }
-        overrides.edits.retain(|edit| {
-            edit.to != captured && edit.from != captured && edit.from != request.from
-        });
-        overrides
-            .removals
-            .retain(|removal| !removed.iter().any(|identity| removal.same_person(identity)));
-        overrides
-            .removals
-            .extend(removed.into_iter().map(|identity| Removal {
-                name: identity.name,
-                email: identity.email,
-                calendar_only,
-            }));
+        remember_removal(
+            &mut overrides,
+            &captured,
+            list[index].source == Source::Calendar,
+        );
         list.remove(index);
     } else {
         let to = request
@@ -500,33 +751,23 @@ async fn roster(
             .ok_or(Failure("a correction needs its new values"))?;
         let (name, email) = to.validated()?;
         let to = Identity { name, email };
-        overrides
-            .removals
-            .retain(|removal| !removal.same_person(&captured));
-        if overrides.edits.iter().any(|edit| edit.to == captured) {
-            // The row is already a correction: move its destination and keep the
-            // extraction identity it came from, so no intermediate name returns.
-            for edit in overrides
-                .edits
-                .iter_mut()
-                .filter(|edit| edit.to == captured)
-            {
-                edit.to = to.clone();
-            }
-        } else {
-            overrides
-                .edits
-                .retain(|edit| edit.from != captured && edit.from != request.from);
-            overrides.edits.push(RosterEdit {
-                from: captured.clone(),
-                to: to.clone(),
-            });
-        }
         let row = &mut list[index];
+        let same_email = captured
+            .email
+            .as_ref()
+            .zip(to.email.as_ref())
+            .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new));
+        let email_origin = if same_email {
+            row.email_origin.or(row.email.as_ref().map(|_| row.source))
+        } else {
+            to.email.as_ref().map(|_| Source::Typed)
+        };
+        remember_edit(&mut overrides, &captured, to.clone(), email_origin);
+        row.roster_id = Some(row_id(id, row));
         row.name = to.name;
         row.email = to.email;
+        row.email_origin = email_origin;
         row.confirmed = true;
-        // The row keeps its Brain person: its id is never repointed.
         fold(list);
     }
     save_overrides(&s, id, &overrides)?;
@@ -567,6 +808,8 @@ mod tests {
             email: email.map(str::to_owned),
             source: Source::Calendar,
             person_id: None,
+            roster_id: None,
+            email_origin: None,
             confirmed: false,
         }
     }
@@ -577,6 +820,8 @@ mod tests {
             email: None,
             source: Source::Transcript,
             person_id: person.map(str::to_owned),
+            roster_id: None,
+            email_origin: None,
             confirmed: false,
         }
     }
@@ -800,6 +1045,8 @@ mod tests {
             email: Some("kim@calendar.example".into()),
             source: Source::Calendar,
             person_id: Some("person/kim".into()),
+            roster_id: None,
+            email_origin: None,
             confirmed: false,
         }]);
         s.save(&m).unwrap();
@@ -819,6 +1066,8 @@ mod tests {
             email: Some("kim@calendar.example".into()),
             source: Source::Calendar,
             person_id: Some("person/kim".into()),
+            roster_id: None,
+            email_origin: None,
             confirmed: false,
         }]);
         let overrides = load_overrides(&s, m.id).unwrap();
@@ -870,6 +1119,7 @@ mod tests {
         replica.phase = Phase::Complete;
         replica.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
         replica.relay = Some(sync::Replica {
+            local_author: Some(false),
             wire: json!({"uid": replica.id.to_string().to_uppercase()}),
             projection: Default::default(),
         });
@@ -949,6 +1199,49 @@ mod tests {
             .filter(|e| e.entity.kind == arca_brain::EntityKind::Person)
             .map(|e| e.entity.display_name)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn relay_roster_edits_keep_original_identity_and_stay_after_regeneration() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![
+            calendar_row("Kim", Some("kim@first.example")),
+            calendar_row("Kim", Some("kim@second.example")),
+            transcript_row("Mina", Some("person/mina")),
+        ]);
+        m.participants.as_mut().unwrap()[0].person_id = Some("person/local-kim".into());
+        s.save(&m).unwrap();
+        let mut previous = project(&m);
+        previous[0]["futureField"] = json!("preserved");
+        let mut incoming = vec![previous[0].clone(), previous[2].clone()];
+        incoming[0].as_object_mut().unwrap().remove("futureField");
+        incoming[0]["name"] = json!("Kim Park");
+        incoming[0]["email"] = json!("kim.park@new.example");
+        incoming[0]["emailOrigin"] = json!("typed");
+        // Neither a transcript guess nor a bogus local identifier grants access.
+        incoming[1]["email"] = json!("guess@untrusted.example");
+        incoming[1]["personId"] = json!("person/should-not-be-adopted");
+        let edits = apply_replica(&s, &mut m, &mut incoming, &previous, true)
+            .unwrap()
+            .unwrap();
+        save_overrides(&s, m.id, &edits).unwrap();
+        assert_eq!(incoming[0]["futureField"], "preserved");
+        assert_eq!(incoming[0]["emailOrigin"], "typed");
+        assert!(incoming[1].get("personId").is_none());
+        assert!(incoming[1].get("email").is_none());
+        let rows = m.participants.as_mut().unwrap();
+        assert_eq!(rows[0].person_id.as_deref(), Some("person/local-kim"));
+        assert_eq!(rows[1].person_id.as_deref(), Some("person/mina"));
+        merge(rows, "Kim", Some("kim@first.example"), Source::Calendar);
+        merge(rows, "Kim", Some("kim@second.example"), Source::Calendar);
+        let overrides = load_overrides(&s, m.id).unwrap();
+        apply_user_overrides(&mut m, &overrides);
+        let rows = m.participants.unwrap();
+        assert_eq!(names(&rows), ["Kim Park<kim.park@new.example>", "Mina<>"]);
+        assert_eq!(rows[0].person_id.as_deref(), Some("person/local-kim"));
     }
 
     #[tokio::test]
@@ -1082,7 +1375,7 @@ mod tests {
         ) -> std::result::Result<Value, share::ToolError> {
             Ok(Value::Null)
         }
-        async fn calendar(&self) -> Vec<arca_connectors::Item> {
+        async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
             let end = self.0["endAt"].as_i64().unwrap();
             vec![arca_connectors::Item {
                 account: "a".into(),
@@ -1108,6 +1401,10 @@ mod tests {
         std::fs::write(s.dir.join("preferences.json"), r#"{"disabled":true}"#).unwrap();
         let mut m = fixture(&s);
         m.created_at = created_at;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: created_at - 1_800_000,
+            ended_at_ms: created_at,
+        });
         m.notes = None;
         process_notes(&s, &mut m, NotesRun::Automatic)
             .await
