@@ -80,6 +80,7 @@ pub(super) async fn command(
             return Err(Failure("a recording is already active"));
         }
         let id = Uuid::new_v4();
+        let transfer_admission = device::Admission::snapshot(&s);
         let approval = scribe::admit(&s, id, &choice)?;
         let dir = sessions.create(&id.to_string())?;
         let make = |system: bool| match s.capture_recorder.get() {
@@ -99,6 +100,9 @@ pub(super) async fn command(
         }
         if dir.mark_capture_started(now()).is_err() {
             eprintln!("Could not persist recording start time");
+        }
+        if transfer_admission.persist(&s, id).is_err() {
+            eprintln!("Could not persist private transfer admission");
         }
         *slot = Some(Active {
             id,

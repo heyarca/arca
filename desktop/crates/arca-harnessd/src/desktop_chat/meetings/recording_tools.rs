@@ -83,6 +83,7 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     | "library-upload.part"
                     | "draft.json"
                     | "scribe-approval.json"
+                    | device::ADMISSION_FILE
                     | "part.wav"
             ) || speakers::is_work_file(name)
                 || [
@@ -92,6 +93,7 @@ fn verify_folder(path: &FsPath) -> Result<()> {
                     "meeting-conversation",
                     "draft",
                     "scribe-approval",
+                    "device-transfer-admission",
                     "note-correction",
                     "participants-user",
                 ]

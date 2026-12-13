@@ -21,6 +21,7 @@ const PAGE: usize = 16;
 const PAIR_WINDOW: Duration = Duration::from_secs(300);
 const ONCE_WINDOW: Duration = Duration::from_secs(3600);
 const UNAVAILABLE: Failure = Failure("this private transfer is not available");
+pub(super) const ADMISSION_FILE: &str = "device-transfer-admission.json";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +126,43 @@ pub(super) async fn scopes(s: &MeetingsApp) -> Vec<auto_yes::Scope> {
             ]
         })
         .collect()
+}
+
+/// Recurring transfers may use only grants present when this source was admitted.
+/// A missing record (old data, interrupted admission, or no grants) denies automation.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Admission(Vec<String>);
+
+impl Admission {
+    pub(super) fn snapshot(s: &Meetings) -> Self {
+        let mut ids = Vec::new();
+        for pair in pairs(s).unwrap_or_default() {
+            if pair.account != s.chat.owner {
+                continue;
+            }
+            let pair_id = pair.id.to_string();
+            for kind in [Kind::AudioSync, Kind::DraftSync] {
+                if let Some(grant) = auto_yes::grant(s, kind.key(), &pair_id) {
+                    ids.push(grant.id);
+                }
+            }
+        }
+        Self(ids)
+    }
+
+    pub(super) fn persist(&self, s: &Meetings, meeting: Uuid) -> Result<()> {
+        if !self.0.is_empty() {
+            let folder = s.folder(meeting);
+            fs::create_dir_all(&folder)?;
+            write(&folder.join(ADMISSION_FILE), self)?;
+        }
+        Ok(())
+    }
+
+    fn admitted(s: &Meetings, meeting: Uuid, grant: &str) -> bool {
+        read::<Self>(&s.folder(meeting).join(ADMISSION_FILE))
+            .is_ok_and(|admission| admission.0.iter().any(|id| id == grant))
+    }
 }
 
 fn view(s: &Meetings, code: Option<String>) -> Result<Json<Value>> {
@@ -422,7 +460,7 @@ fn permit(
         });
     }
     let grant = auto_yes::grant(s, kind.key(), &pair.id.to_string())?;
-    (source.created >= grant.since).then_some(Permit {
+    Admission::admitted(s, meeting, &grant.id).then_some(Permit {
         id: grant.id,
         once: None,
     })
@@ -537,7 +575,6 @@ fn list(
 }
 
 struct Source {
-    created: i64,
     revision: String,
     files: Vec<Asset>,
 }
@@ -689,7 +726,6 @@ fn source(s: &Meetings, meeting: Uuid, kind: Kind) -> Result<Source> {
         return Err(UNAVAILABLE);
     }
     Ok(Source {
-        created: m.created_at,
         revision: format!("{:x}", digest.finalize()),
         files,
     })
@@ -735,8 +771,9 @@ mod tests {
         pairs(s).unwrap()[0].id
     }
 
-    fn sourced(s: &MeetingsApp, created_at: i64) -> Uuid {
+    fn sourced(s: &MeetingsApp, created_at: i64, admission: Admission) -> Uuid {
         let mut m = fixture(s);
+        admission.persist(s, m.id).unwrap();
         m.created_at = created_at;
         m.phase = Phase::Complete;
         s.save(&m).unwrap();
@@ -780,12 +817,14 @@ mod tests {
     async fn only_enrolled_principal_and_selected_kind_receive_prospective_items() {
         let temp = tempfile::tempdir().unwrap();
         let s = service_with(temp.path(), share::Share::new(Arc::new(share::Offline)));
-        let old = sourced(&s, 100);
-        let new = sourced(&s, 300);
         let id = enroll(&s).await;
+        let old_admission = Admission::snapshot(&s);
         assert!(rows(&s, Kind::DraftSync).await.is_empty());
         assert!(rows(&s, Kind::AudioSync).await.is_empty());
         auto_yes::allow_test(&s, "draftSync", &id.to_string(), 200);
+        // Both records stop after approval. Only the second started after approval.
+        let old = sourced(&s, 299, old_admission);
+        let new = sourced(&s, 300, Admission::snapshot(&s));
         assert!(rows(&s, Kind::AudioSync).await.is_empty());
         let rows = rows(&s, Kind::DraftSync).await;
         assert_eq!(rows.len(), 1);
@@ -854,9 +893,9 @@ mod tests {
     async fn chunks_stop_on_pause_and_revoke_and_delivery_is_idempotent_after_restart() {
         let temp = tempfile::tempdir().unwrap();
         let s = service_with(temp.path(), share::Share::new(Arc::new(share::Offline)));
-        let meeting = sourced(&s, 300);
         let pair = enroll(&s).await;
         auto_yes::allow_test(&s, "audioSync", &pair.to_string(), 100);
+        let meeting = sourced(&s, 300, Admission::snapshot(&s));
         let first = rows(&s, Kind::AudioSync).await;
         let old_ticket = first[0]["ticket"].as_str().unwrap();
         let chunk = handle(
@@ -891,7 +930,11 @@ mod tests {
             .await
             .is_err()
         );
+        assert!(rows(&s, Kind::AudioSync).await.is_empty());
+        // A replacement grant never adopts the previous recording, even on restart.
+        let meeting = sourced(&s, 301, Admission::snapshot(&s));
         let list = rows(&s, Kind::AudioSync).await;
+        assert_eq!(list.len(), 1);
         let current = list[0]["ticket"].as_str().unwrap();
         assert!(
             handle(
@@ -943,8 +986,8 @@ mod tests {
     async fn one_time_permission_is_revision_bound_and_does_not_grant_another_item() {
         let temp = tempfile::tempdir().unwrap();
         let s = service_with(temp.path(), share::Share::new(Arc::new(share::Offline)));
-        let meeting = sourced(&s, 300);
-        let other = sourced(&s, 301);
+        let meeting = sourced(&s, 300, Admission::snapshot(&s));
+        let other = sourced(&s, 301, Admission::snapshot(&s));
         let pair = enroll(&s).await;
         let kind = Kind::DraftSync;
         let original = source(&s, meeting, kind).unwrap().revision;

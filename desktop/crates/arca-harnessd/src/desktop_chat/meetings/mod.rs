@@ -800,6 +800,7 @@ async fn import(
     body: axum::body::Bytes,
 ) -> Result<Json<Uuid>> {
     require_local(phone)?;
+    let transfer_admission = device::Admission::snapshot(&s);
     let duration = inference::wav_duration(&body)?;
     if duration == 0 {
         return Err(Failure("empty audio"));
@@ -808,6 +809,9 @@ async fn import(
     let approval = scribe::admit(&s, id, &choice)?;
     let dir = s.folder(id);
     fs::create_dir(&dir)?;
+    if transfer_admission.persist(&s, id).is_err() {
+        eprintln!("Could not persist private transfer admission");
+    }
     fs::write(dir.join("import.wav"), body)?;
     s.enqueue(id, choice, now(), None, approval)?;
     Ok(Json(id))
