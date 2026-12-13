@@ -257,7 +257,10 @@ impl Share {
         Self::new(Arc::new(Cloud::new(
             ARCA_CLOUD,
             owner,
-            state.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
+            state
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default(),
             Box::new(arca_relay_link::device_credential),
         )))
     }
@@ -531,7 +534,12 @@ struct Cloud {
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
-    fn new(base: &str, owner: &str, profile: &str, token: Box<dyn Fn() -> Option<String> + Send + Sync>) -> Self {
+    fn new(
+        base: &str,
+        owner: &str,
+        profile: &str,
+        token: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> Self {
         Self {
             base: base.into(),
             owner: owner.into(),
@@ -577,7 +585,12 @@ impl Cloud {
             _ => return Err(Issue::Unavailable),
         }
         // Older proxies cannot verify the organization. Do not consume their payloads.
-        if response.headers().get("x-arca-profile").and_then(|h| h.to_str().ok()) != Some(self.profile.as_str()) {
+        if response
+            .headers()
+            .get("x-arca-profile")
+            .and_then(|h| h.to_str().ok())
+            != Some(self.profile.as_str())
+        {
             return Err(Issue::ScopeChanged);
         }
         // Bound untrusted provider responses before parsing. Never log the response.
@@ -2465,7 +2478,12 @@ mod tests {
         let base = cloud_server(calls.clone(), active.clone()).await;
         let token = Arc::new(std::sync::Mutex::new(Some("d1.dev.sig".to_owned())));
         let t = token.clone();
-        let cloud = Cloud::new(&base, "user-a", "fixture-profile", Box::new(move || t.lock().unwrap().clone()));
+        let cloud = Cloud::new(
+            &base,
+            "user-a",
+            "fixture-profile",
+            Box::new(move || t.lock().unwrap().clone()),
+        );
         // Nothing is connected until the server has been asked; only ACTIVE accounts count.
         assert!(!cloud.connected("GMAIL"));
         cloud.refresh().await;
@@ -2665,10 +2683,13 @@ mod tests {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let state = State(s.clone());
         let name = id.to_string().to_uppercase();
-        let list = sync::exchange(state.clone(), Json(json!({"op":"list"})))
-            .await
-            .unwrap()
-            .0;
+        let list = sync::exchange(
+            state.clone(),
+            Json(json!({"shareAuthorityV1":true,"op":"list"})),
+        )
+        .await
+        .unwrap()
+        .0;
         let rev = list["rows"]
             .as_array()
             .unwrap()
@@ -2678,10 +2699,13 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        let response = sync::exchange(state, Json(json!({"op":"get","uid":name,"rev":rev})))
-            .await
-            .unwrap()
-            .0;
+        let response = sync::exchange(
+            state,
+            Json(json!({"shareAuthorityV1":true,"op":"get","uid":name,"rev":rev})),
+        )
+        .await
+        .unwrap()
+        .0;
         let wire =
             serde_json::from_slice(&STANDARD.decode(response["data"].as_str().unwrap()).unwrap())
                 .unwrap();
@@ -2693,8 +2717,10 @@ mod tests {
         let bytes = serde_json::to_vec(&wire).unwrap();
         sync::exchange(
             State(s.clone()),
-            Json(json!({"op":"put","uid":id,"base":base,
-            "size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()})),
+            Json(
+                json!({"shareAuthorityV1":true,"op":"put","uid":id,"base":base,
+            "size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}),
+            ),
         )
         .await
         .unwrap()

@@ -321,8 +321,8 @@ mod tests {
         assert!(is_deleted(&reopened, id).unwrap());
         let uid = id.to_string().to_uppercase();
         for request in [
-            json!({"op":"put","uid":uid,"base":null}),
-            json!({"op":"get","uid":uid,"rev":"old"}),
+            json!({"shareAuthorityV1":true,"op":"put","uid":uid,"base":null}),
+            json!({"shareAuthorityV1":true,"op":"get","uid":uid,"rev":"old"}),
         ] {
             assert_eq!(
                 sync::exchange(State(reopened.clone()), Json(request))

@@ -12,7 +12,7 @@ use std::{
 /// Local diarizer state. Only the effective per-turn label crosses the relay,
 /// not local annotation IDs, audio or voice profiles.
 #[derive(Default, Serialize, Deserialize)]
-struct Annotations {
+pub(super) struct Annotations {
     names: BTreeMap<String, String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
@@ -212,12 +212,12 @@ pub(super) fn apply_wire_labels(
     m: &Meeting,
     incoming: &Value,
     previous: &Value,
-) -> Result<()> {
+) -> Result<Option<Annotations>> {
     let Some(incoming) = incoming["segments"].as_array() else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(previous) = previous["segments"].as_array() else {
-        return Ok(());
+        return Ok(None);
     };
     let mut annotations = load(s, m.id)?;
     let keys = keys(m);
@@ -258,9 +258,9 @@ pub(super) fn apply_wire_labels(
         annotations
             .names
             .extend(renamed.into_iter().map(|(id, name)| (id, name.to_owned())));
-        save(s, m.id, &annotations)?;
+        return Ok(Some(annotations));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn path(s: &Meetings, id: Uuid) -> PathBuf {
@@ -485,7 +485,7 @@ pub(super) fn is_work_file(name: &str) -> bool {
         })
 }
 
-fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
+pub(super) fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
     let mut output = work_file(&s.folder(id), ".tmp")?;
     serde_json::to_writer(output.as_file_mut(), annotations)
         .map_err(|_| Failure("could not serialize speakers"))?;
@@ -933,7 +933,7 @@ mod tests {
             ]
         });
         let bytes = serde_json::to_vec(&wire).unwrap();
-        let _ = sync::exchange(State(s.clone()), Json(json!({"op":"put","uid":id,"size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}))).await.unwrap();
+        let _ = sync::exchange(State(s.clone()), Json(json!({"shareAuthorityV1":true,"op":"put","uid":id,"size":bytes.len(),"data":STANDARD.encode(bytes),"upload":Uuid::new_v4()}))).await.unwrap();
         let m = s.get(id).unwrap();
         let view = detail(&s, &m).unwrap();
         let revision = sync::manifest(&s, &m);
@@ -952,7 +952,7 @@ mod tests {
         assert_ne!(Some(revised.clone()), revision);
         let reply = sync::exchange(
             State(s.clone()),
-            Json(json!({"op":"get","uid":id,"rev":revised["rev"]})),
+            Json(json!({"shareAuthorityV1":true,"op":"get","uid":id,"rev":revised["rev"]})),
         )
         .await
         .unwrap()

@@ -124,7 +124,7 @@ test("a phone reconnects and updates an offline desktop meeting through the auth
   await until("Mac upgrade", () => count("/upgrade/host"));
   assert.deepEqual(await (await http("/hosts")).json(), ["mac"]);
   let phone = await connect();
-  const library = async body => (await phone.read(phone.send("librarySync",{collection:"meetings",body}), "libraryResult")).body;
+  const library = async body => (await phone.read(phone.send("librarySync",{collection:"meetings",body:{...body, shareAuthorityV1:true}}), "libraryResult")).body;
   let manifest = await library({op:"list"});
   const [record] = manifest.rows;
   assert.equal(record.id, meetingID);
@@ -134,7 +134,9 @@ test("a phone reconnects and updates an offline desktop meeting through the auth
   const disconnected = once(phone.ws,"close");
   phone.ws.close(1000);
   await disconnected;
-  phoneCopy.roughMarkdown = "Offline change from phone";
+  assert.equal(phoneCopy.macOriginV1, true);
+  phoneCopy.roughMarkdown = "Legacy phone note";
+  phoneCopy.title = "Offline change from phone";
   const payload = Buffer.from(JSON.stringify(phoneCopy));
   phone = await connect();
   const meetingUpload = {op:"put",uid:record.uid,base:record.rev,upload:randomUUID(),size:payload.length,offset:0,data:payload.toString("base64")};
@@ -145,6 +147,9 @@ test("a phone reconnects and updates an offline desktop meeting through the auth
   assert.equal(manifest.rows.length,1);
   assert.equal(manifest.rows[0].rev,acknowledged.rev);
   const detail = await local("/v3/meetings/"+meetingID);
-  assert.ok(detail.meeting.notes.topics.some(t=>t.body===phoneCopy.roughMarkdown));
+  assert.equal(detail.meeting.notes.title, phoneCopy.title);
+  assert.ok(!detail.meeting.notes.topics.some(t=>t.body===phoneCopy.roughMarkdown));
+  const readBack = await library({op:"get", uid:record.uid, rev:acknowledged.rev});
+  assert.equal(JSON.parse(Buffer.from(readBack.data,"base64")).roughMarkdown, phoneCopy.roughMarkdown);
   assert.equal(readFileSync(join(meetingDir,"import.wav"),"utf8"),"synthetic local audio");
 });

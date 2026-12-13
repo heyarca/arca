@@ -162,6 +162,8 @@ fn project(s: &Meetings, m: &Meeting) -> Value {
 
 fn document(s: &Meetings, m: &Meeting) -> Value {
     let mut wire = content(s, m);
+    // Only this host can vouch for its originals. Never relay a peer's assertion.
+    wire["macOriginV1"] = json!(locally_authored_for_sharing(s, m));
     normalize_share(&mut wire);
     share::project(s, m.id, &mut wire);
     wire
@@ -444,11 +446,15 @@ fn apply(
             incoming.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
+    if let Some(fields) = wire.as_object_mut() {
+        fields.remove("macOriginV1");
+    }
     merge_share_fields(&mut wire, &prev);
     if wire["segments"].as_array().is_some_and(Vec::is_empty) && !m.segments.is_empty() {
         wire["segments"] = prev["segments"].clone();
     }
-    if let Some(rows) = wire.get_mut("participants").and_then(Value::as_array_mut)
+    let roster_edits = if let Some(rows) =
+        wire.get_mut("participants").and_then(Value::as_array_mut)
         && (fresh || m.participants.is_none() || prev["participants"].as_array() != Some(rows))
     {
         participants::apply_replica(
@@ -457,8 +463,10 @@ fn apply(
             rows,
             prev["participants"].as_array().map_or(&[], Vec::as_slice),
             local_author,
-        )?;
-    }
+        )?
+    } else {
+        None
+    };
     speakers::merge_wire(&mut wire, &prev, true);
     if local_author {
         migrate_legacy_topics(&m, &mut wire);
@@ -466,8 +474,8 @@ fn apply(
     let r: Record =
         serde_json::from_value(wire.clone()).map_err(|_| Failure("invalid meeting record"))?;
     let changed = |k: &str| fresh || prev.get(k) != wire.get(k);
-    if changed("segments") {
-        speakers::apply_wire_labels(s, &m, &wire, &prev)?;
+    let speaker_edits = if changed("segments") {
+        let labels = speakers::apply_wire_labels(s, &m, &wire, &prev)?;
         m.segments = r
             .segments
             .into_iter()
@@ -478,7 +486,10 @@ fn apply(
                 channel: Some(s.channel),
             })
             .collect();
-    }
+        labels
+    } else {
+        None
+    };
     m.duration_ms = (r.duration * 1000.).round() as u64;
     let n = m.notes.get_or_insert_with(|| Notes {
         title: String::new(),
@@ -511,6 +522,13 @@ fn apply(
         wire[actions_wire::KEY] =
             actions_wire::accept(s, &m, &wire[actions_wire::KEY], before, heads)?;
     }
+    // Never persist edits from a PUT whose actions failed the revision check.
+    if let Some(edits) = roster_edits {
+        participants::save_overrides(s, id, &edits)?;
+    }
+    if let Some(edits) = speaker_edits {
+        speakers::save(s, id, &edits)?;
+    }
     m.relay = Some(Replica {
         local_author: recorded_origin,
         projection: Value::Null,
@@ -530,6 +548,11 @@ pub(super) async fn exchange(
     Json(q): Json<Value>,
 ) -> Result<Json<Value>> {
     let op = q["op"].as_str().unwrap_or_default();
+    // A legacy phone could send an offline copy independently. Require the
+    // origin-only protocol on both sides before transferring meeting records.
+    if q["shareAuthorityV1"] != true {
+        return Ok(Json(json!({"conflict":true,"reason":"updateRequired"})));
+    }
     let _sharing = if op == "put" {
         Some(s.share.lock.lock().await)
     } else {
@@ -701,6 +724,7 @@ mod tests {
         assert!(before.get("roughMarkdown").is_none());
         assert!(!before.to_string().contains("private draft fixture"));
         assert_eq!(before["topics"][0]["body"], "Two fixtures");
+        assert_eq!(before["macOriginV1"], true);
         let mut edit = before.clone();
         edit["title"] = json!("Renamed on phone");
         edit["summaryMarkdown"] = json!("Edited summary only");
@@ -730,6 +754,10 @@ mod tests {
         let mut forwarded = document(&reopened, &m);
         forwarded["localAuthor"] = json!(true);
         apply(&other, id, forwarded, None, None, &Default::default()).unwrap();
+        assert_eq!(
+            document(&other, &other.get(id).unwrap())["macOriginV1"],
+            false
+        );
         let other = other.get(id).unwrap();
         assert!(!locally_authored(&other));
         assert!(!actions::can_resummarize(&other));
@@ -738,7 +766,8 @@ mod tests {
 
     use tempfile::tempdir;
 
-    async fn request(s: &MeetingsApp, q: Value) -> Value {
+    async fn request(s: &MeetingsApp, mut q: Value) -> Value {
+        q["shareAuthorityV1"] = json!(true);
         exchange(State(s.clone()), Json(q)).await.unwrap().0
     }
 
@@ -787,7 +816,7 @@ mod tests {
             .collect();
         let heads = promises::heads(&s, &original).unwrap();
         let input = serde_json::from_value(json!({"receipt":receipts[0],"due":"2026-12-19","expectedSeq":heads[&receipts[0]].seq,"editId":"fixture"})).unwrap();
-        promises::edit_due(State(s.clone()), Path(original.id), None, Json(input))
+        let _ = promises::edit_due(State(s.clone()), Path(original.id), None, Json(input))
             .await
             .unwrap();
         let second = request(&s, json!({"op":"list"})).await["rows"][0].clone();
@@ -864,6 +893,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsupported_peers_cannot_acquire_an_independent_sendable_copy() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        for op in ["list", "get", "put"] {
+            let r = exchange(State(s.clone()), Json(json!({"op":op})))
+                .await
+                .unwrap()
+                .0;
+            assert_eq!(r["reason"], "updateRequired");
+            assert!(r.get("rows").is_none() && r.get("data").is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn changed_legacy_action_identity_does_not_take_over_a_receipt() {
         let path = tempdir().unwrap();
         let s = service_with(path.path(), share::Share::new(Arc::new(share::Offline)));
@@ -876,11 +919,13 @@ mod tests {
         let mut items = actions_wire::decode(&wire[actions_wire::KEY]).unwrap();
         items[0].as_object_mut().unwrap().remove("id");
         items[0]["text"] = json!("Unrelated action");
+        wire["participants"] = json!([{"name":"Alex","origin":"typed"}]);
         wire[actions_wire::KEY] = actions_wire::encode(&items);
         assert_eq!(
             upload(&s, &entry["uid"], &entry["rev"], &wire).await["reason"],
             "actionItems"
         );
         assert_eq!(request(&s, json!({"op":"list"})).await["rows"][0], entry);
+        assert!(!s.folder(m.id).join("participants-user.json").exists());
     }
 }

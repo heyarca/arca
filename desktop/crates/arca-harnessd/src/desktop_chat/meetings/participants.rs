@@ -462,7 +462,7 @@ pub(super) fn apply_replica(
     incoming: &mut [Value],
     previous: &[Value],
     local_author: bool,
-) -> Result<()> {
+) -> Result<Option<UserOverrides>> {
     preserve_wire_fields(incoming, previous);
     let mut overrides = load_overrides(s, m.id)?;
     let mut old_rows = m.participants.take().unwrap_or_default();
@@ -562,10 +562,9 @@ pub(super) fn apply_replica(
                 remember_removal(&mut overrides, &Identity::of(old), false);
             }
         }
-        save_overrides(s, m.id, &overrides)?;
     }
     m.participants = Some(list);
-    Ok(())
+    Ok(local_author.then_some(overrides))
 }
 
 fn overrides_path(s: &Meetings, id: Uuid) -> PathBuf {
@@ -581,7 +580,7 @@ pub(super) fn load_overrides(s: &Meetings, id: Uuid) -> Result<UserOverrides> {
     }
 }
 
-fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<()> {
+pub(super) fn save_overrides(s: &Meetings, id: Uuid, overrides: &UserOverrides) -> Result<()> {
     write(&overrides_path(s, id), overrides)
 }
 
@@ -1225,7 +1224,10 @@ mod tests {
         // Neither a transcript guess nor a bogus local identifier grants access.
         incoming[1]["email"] = json!("guess@untrusted.example");
         incoming[1]["personId"] = json!("person/should-not-be-adopted");
-        apply_replica(&s, &mut m, &mut incoming, &previous, true).unwrap();
+        let edits = apply_replica(&s, &mut m, &mut incoming, &previous, true)
+            .unwrap()
+            .unwrap();
+        save_overrides(&s, m.id, &edits).unwrap();
         assert_eq!(incoming[0]["futureField"], "preserved");
         assert_eq!(incoming[0]["emailOrigin"], "typed");
         assert!(incoming[1].get("personId").is_none());

@@ -1094,7 +1094,10 @@ mod tests {
             m.phase = Phase::Complete;
             s.save(&m).unwrap();
         }
-        let call = |q| sync::exchange(State(s.clone()), Json(q));
+        let call = |mut q: Value| {
+            q["shareAuthorityV1"] = json!(true);
+            sync::exchange(State(s.clone()), Json(q))
+        };
         let page = call(json!({"op":"list"})).await.unwrap().0;
         assert_eq!(page["rows"].as_array().unwrap().len(), 64);
         let tail = call(json!({"op":"list","after":page["rows"][63]["id"]}))
