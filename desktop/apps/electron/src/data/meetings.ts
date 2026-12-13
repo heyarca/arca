@@ -37,6 +37,12 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       return audio ? { ...audio, url: `${baseUrl}${path}.wav` } : null;
     } } : {}),
     recordingText: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/recording-text"),
+    deviceTransfer: {
+      list: () => client.json("GET", base + "/devices"),
+      start: (label) => client.json("POST", base + "/devices", { op: "start", label }),
+      revoke: (id) => client.json("POST", base + "/devices", { op: "revoke", id }),
+      allowOnce: (approval) => client.json("POST", base + "/devices/once", approval),
+    },
     draft: {
       read: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/draft"),
       save: (id, text, includeInNotes) =>

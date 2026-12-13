@@ -134,12 +134,16 @@ export class Account {
       if (phone?.deserializeAttachment().host === peer.host) phone.send(raw);
     } else {
       if (msg.type === "librarySync") {
-        if (!id(msg.request) || !["chats", "meetings", "notes"].includes(msg.collection) ||
+        if (!id(msg.request) || !["chats", "meetings", "notes", "meetingPrivate"].includes(msg.collection) ||
             !msg.body || typeof msg.body !== "object" || Array.isArray(msg.body) ||
             new TextEncoder().encode(raw).length > limit) return ws.close(1003, "Invalid library request");
         const host = this.peers("host:" + peer.host)[0];
         if (!host) return ws.close(1001, "Mac offline");
-        host.send(JSON.stringify({ channel: peer.channel, request: msg.request, type: msg.type, collection: msg.collection, body: msg.body }));
+        const forwarded = { channel: peer.channel, request: msg.request, type: msg.type, collection: msg.collection, body: msg.body };
+        if (msg.collection === "meetingPrivate") {
+          forwarded.meetingPeer = { account: peer.account, device: peer.device, host: peer.host };
+        }
+        host.send(JSON.stringify(forwarded));
         return;
       }
       const threadless = ["list", "create", "approvals"].includes(msg.type);

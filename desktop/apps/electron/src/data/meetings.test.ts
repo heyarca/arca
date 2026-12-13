@@ -118,6 +118,21 @@ it("keeps the exact note model and grants usage billing only in the explicit set
   ]);
 });
 
+it("keeps paired iPhone management and one-time transfers off the general meeting sync route", async () => {
+  const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({}));
+  const transfer = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request })).deviceTransfer!;
+  await transfer.list();
+  await transfer.start("Test iPhone");
+  await transfer.revoke("old-device");
+  await transfer.allowOnce({ meeting: "synthetic", id: "paired-device", kind: "draftSync" });
+  expect(request.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
+    ["/p/v3/meetings/devices", "GET", undefined],
+    ["/p/v3/meetings/devices", "POST", JSON.stringify({ op: "start", label: "Test iPhone" })],
+    ["/p/v3/meetings/devices", "POST", JSON.stringify({ op: "revoke", id: "old-device" })],
+    ["/p/v3/meetings/devices/once", "POST", JSON.stringify({ meeting: "synthetic", id: "paired-device", kind: "draftSync" })],
+  ]);
+});
+
 it("routes note corrections, roster corrections and due edits to their own endpoints", async () => {
   const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ revision: "rev2", changed: true, seq: 8, status: "open", dueAt: null, dueLocalDate: "2026-12-18", dueTimezone: "UTC" }));

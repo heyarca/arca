@@ -98,6 +98,17 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
     send(mac, {channel:frame.channel, type:"libraryResult", request:"page", body:{rows:[]}});
     assert.deepEqual((await response).body, {rows:[]});
   }
+  {
+    const next = read(mac);
+    send(phone, { type: "librarySync", collection: "meetingPrivate", request: "transfer",
+      meetingPeer: { account: "B", device: "forged", host: "some-other-mac" },
+      body: { op: "list", kind: "draftSync" } });
+    const frame = await next;
+    assert.deepEqual(frame.meetingPeer, { account: "A", device: "phone", host: "mac" });
+    const response = read(phone);
+    send(mac, { channel: frame.channel, type: "libraryResult", request: "transfer", body: { rows: [] } });
+    assert.deepEqual((await response).body, { rows: [] });
+  }
   // Malformed approve/create frames close only the sending phone socket.
   for (const bad of [{ type: "approve", thread: "thread1", approval: "x", decision: "accept; rm" }, { type: "create", title: 7 }]) {
     const probe = await ws("/phone?host=mac", "phone");

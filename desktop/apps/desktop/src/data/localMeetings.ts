@@ -118,7 +118,17 @@ export type LocalMeetingAudio = {
 export type ScribeSettings = { scope: string | null; automatic: boolean };
 export type RecordingTranscription = { transcription: "local" } | { transcription: "allowOnce"; scribeScope: string };
 
+export type PrivateTransferKind = "audioSync" | "draftSync";
+export type MeetingTransferDevice = { id: string; label: string; available: boolean };
+export type MeetingTransferDevices = { devices: MeetingTransferDevice[]; canPair: boolean; pairingCode: string | null };
+export interface MeetingDeviceTransfer {
+  list(): Promise<MeetingTransferDevices>;
+  start(label: string): Promise<MeetingTransferDevices>;
+  revoke(id: string): Promise<MeetingTransferDevices>;
+  allowOnce(input: { meeting: string; kind: PrivateTransferKind; id: string }): Promise<{ queued: boolean }>;
+}
 export interface LocalMeetings {
+  deviceTransfer?: MeetingDeviceTransfer;
   autoYes?: import("./autoYes").AutoYesApi;
   model?(): Promise<MeetingModel | null>;
   setModel?(choice: MeetingModel | null): Promise<MeetingModel | null>;

@@ -71,6 +71,14 @@ struct Lease {
     refreshed: Option<Instant>,
 }
 
+/// Identity asserted by the authenticated relay, never read from the phone's request body.
+#[derive(Clone, Deserialize)]
+pub struct MeetingPeer {
+    pub account: String,
+    pub device: String,
+    pub host: String,
+}
+
 // The newest device sign-in the shell handed this account's daemon, for Arca server calls.
 static DEVICE: std::sync::Mutex<Option<(String, Instant)>> = std::sync::Mutex::new(None);
 
@@ -537,11 +545,17 @@ async fn respond(chat: &Router, msg: &Value, tx: &mpsc::Sender<Value>) -> Result
             Some("chats") => "/v3/chats/sync",
             Some("meetings") => "/v3/meetings/sync",
             Some("notes") => "/v3/notes/sync",
+            Some("meetingPrivate") => "/v3/meetings/devices/exchange",
             _ => return Err(()),
         };
         let body = msg["body"].as_object().ok_or(())?;
-        let req = Request::post(path)
-            .header("content-type", "application/json")
+        let mut req = Request::post(path).header("content-type", "application/json");
+        if msg["collection"] == "meetingPrivate" {
+            let peer: MeetingPeer =
+                serde_json::from_value(msg["meetingPeer"].clone()).map_err(|_| ())?;
+            req = req.extension(peer);
+        }
+        let req = req
             .body(Body::from(serde_json::to_vec(body).map_err(|_| ())?))
             .map_err(|_| ())?;
         let response = chat.clone().oneshot(req).await.unwrap();

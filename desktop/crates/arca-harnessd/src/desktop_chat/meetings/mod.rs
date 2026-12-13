@@ -15,6 +15,7 @@ mod actions;
 mod auto_yes;
 mod capture;
 mod corrections;
+mod device;
 mod diagram;
 mod draft;
 mod gateway;
@@ -159,6 +160,7 @@ struct Meetings {
     scribe_binding: std::sync::Mutex<()>,
     #[cfg(test)]
     scribe_test_key: std::sync::Mutex<Option<String>>,
+    devices: Mutex<device::Pending>,
     /// Live-capture projections the status endpoint reads without touching
     /// audio, plus the test hook for its recognizer (meetings/live.rs).
     live: live::Shared,
@@ -403,6 +405,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         scribe_binding: Default::default(),
         #[cfg(test)]
         scribe_test_key: Default::default(),
+        devices: Default::default(),
         live: Default::default(),
         share,
         gmail: Default::default(),
@@ -478,6 +481,20 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))
+        .route(
+            "/v3/meetings/devices",
+            get(device::get)
+                .post(device::update)
+                .layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/v3/meetings/devices/once",
+            post(device::once).layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/v3/meetings/devices/exchange",
+            post(device::exchange).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/v3/meetings/recent", get(recent))
         .route("/v3/meetings/library", get(library))
         .route(
@@ -993,6 +1010,7 @@ mod tests {
             capture: Mutex::new(None),
             scribe_binding: Default::default(),
             scribe_test_key: Default::default(),
+            devices: Default::default(),
             live: Default::default(),
             share,
             gmail: Default::default(),
